@@ -463,6 +463,7 @@ export const sessionMethods = {
     const warning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     await ctx.archive.forget(runtime.info.id, id)
     await ctx.names.forget(runtime.info.id, id)
+    await ctx.lastPicks.forget(runtime.info.id, id)
     const record = ctx.registry.get(runtime.info.id, id)
     if (record) {
       await record.live?.close().catch(() => {})

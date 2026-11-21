@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore, serve } from '../src/index.js'
+import { SessionPicks } from '../src/session-picks.js'
 import { FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client } from './fixtures/harness.js'
 
@@ -106,5 +107,69 @@ test('a conversation that ran on the agent\'s own choice comes back on it', asyn
       const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
       assert.equal(modelOf(resumed), 'fake-1')
     } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+const noticesAbout = (host: Host, id: string): number =>
+  host.registry.get(runtimeId('fake'), sessionId(id))?.session.turns
+    .flatMap(turn => turn.items).filter(item => item.type === 'notice' && /no longer offers/.test(item.text)).length ?? 0
+
+/** The fake's reopened handle, with `fake-2` taken off the shelf. */
+const withoutFakeTwo = (runtime: FakeRuntime): void => {
+  const resume = runtime.resumeSession.bind(runtime)
+  runtime.resumeSession = async (...args) => {
+    const live = await resume(...args) as FakeSession
+    const options = live.options.bind(live)
+    live.options = () => options().map(option => option.id === 'model' && option.type === 'select'
+      ? { ...option, choices: option.choices.filter(choice => choice.value !== 'fake-2') } : option)
+    return live
+  }
+}
+
+test('a model that is gone is said once, not on every reopen', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    for (let reopen = 0; reopen < 2; reopen++) {
+      const launched = await launch(stateDir)
+      try {
+        withoutFakeTwo(launched.runtime)
+        await launched.client.call('session/resume', { runtime: 'fake', sessionId: id })
+        await new Promise(resolve => setTimeout(resolve, 150))
+        assert.ok(noticesAbout(launched.host, id) <= 1, `reopen ${reopen + 1} left ${noticesAbout(launched.host, id)} notices`)
+      } finally { await launched.quit() }
+    }
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+    assert.equal(saved.entries[0]?.picks['model'], 'fake-1', 'the entry now names the model it is on')
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a model the reopen names itself wins over the one the last turn ran on', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    const second = await launch(stateDir)
+    try {
+      const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id, options: { cwd: '/tmp', options: { model: 'fake-1' } } }) as Session
+      assert.equal(modelOf(resumed), 'fake-1', 'what a seat or role configures is not undone by a remembered pick')
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('picks of a gone conversation are pruned, and a failed write leaves no scratch file', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const picks = new SessionPicks(join(stateDir, 'session-picks.json'))
+    const one = { picks: { model: 'm' }, labels: {} }
+    await picks.set(runtimeId('fake'), sessionId('a'), one)
+    await picks.set(runtimeId('fake'), sessionId('b'), one)
+    await picks.prune((_runtime, id) => String(id) === 'a')
+    assert.equal(picks.of(runtimeId('fake'), sessionId('a')), null)
+    assert.ok(picks.of(runtimeId('fake'), sessionId('b')))
+    // A destination that cannot be renamed over fails the write; its scratch file goes.
+    await mkdir(join(stateDir, 'blocked', 'session-picks.json'), { recursive: true })
+    const stuck = new SessionPicks(join(stateDir, 'blocked', 'session-picks.json'))
+    await assert.rejects(stuck.set(runtimeId('fake'), sessionId('c'), one))
+    assert.deepEqual((await readdir(join(stateDir, 'blocked'))).filter(name => name.endsWith('.tmp')), [])
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })

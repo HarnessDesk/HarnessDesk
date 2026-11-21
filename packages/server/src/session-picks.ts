@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
@@ -103,6 +103,21 @@ export class SessionPicks {
     await this.#write()
   }
 
+  /**
+   * Lets go of every entry whose conversation the desk knows is gone. A file
+   * that only ever grew would carry the picks of every conversation deleted
+   * through a path that did not know to forget them.
+   */
+  async prune(gone: (runtime: RuntimeId, id: SessionId) => boolean): Promise<void> {
+    await this.load()
+    let dropped = false
+    for (const key of [...this.#entries.keys()]) {
+      const gap = key.indexOf(' ')
+      if (gone(key.slice(0, gap) as RuntimeId, key.slice(gap + 1) as SessionId)) dropped = this.#entries.delete(key) || dropped
+    }
+    if (dropped) await this.#write()
+  }
+
   async #write(): Promise<void> {
     const document: Stored = {
       version: FORMAT,
@@ -116,8 +131,14 @@ export class SessionPicks {
       await previous.catch(() => {})
       await mkdir(dirname(this.#path), { recursive: true })
       const scratch = `${this.#path}.${process.pid}.${randomUUID()}.tmp`
-      await writeFile(scratch, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
-      await rename(scratch, this.#path)
+      try {
+        await writeFile(scratch, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
+        await rename(scratch, this.#path)
+      } catch (error) {
+        // A half-written scratch file is not left to pile up beside the real one.
+        await rm(scratch, { force: true }).catch(() => {})
+        throw error
+      }
     })()
     this.#writes = current.catch(() => {})
     await current

@@ -3458,6 +3458,7 @@ export class Host {
       if (this.#disposed) return
       if (pinMigrationFailed) throw pinMigrationError
       this.#sessionIndex.migratePins(pendingPins)
+      await this.#lastPicks.prune((runtime, id) => this.#sessionIndex.isRemoved(runtime, id)).catch(() => {})
       const currentListPrefs = this.#state.state.preferences['listPrefs'] as Record<string, unknown> | undefined
       if (currentListPrefs && Object.hasOwn(currentListPrefs, 'pinnedSessions')) {
         const { pinnedSessions: _legacy, ...remaining } = currentListPrefs
@@ -4014,7 +4015,9 @@ export class Host {
   #rememberPicks(record: SessionRecord): void {
     const picks: Record<string, string> = {}
     const labels: Record<string, string> = {}
-    for (const option of record.session.options ?? []) {
+    // The live handle is what the agent just ran on; the snapshot is only what
+    // the renderer was last told, and can trail it.
+    for (const option of record.live?.options() ?? record.session.options ?? []) {
       if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
       picks[option.id] = option.currentValue
       const label = option.choices.find(choice => choice.value === option.currentValue)?.label
@@ -6910,6 +6913,7 @@ export class Host {
         },
       },
       names: this.#names,
+      lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
@@ -9483,13 +9487,17 @@ export class Host {
    * and the picks are spent either way, so one that fails once cannot fail
    * every reopen after it.
    */
-  async #restoreRestedPicks(runtime: AgentRuntime, live: AgentSession, id: SessionId, check: () => void = () => {}): Promise<void> {
+  async #restoreRestedPicks(runtime: AgentRuntime, live: AgentSession, id: SessionId, check: () => void = () => {}, explicit: ReadonlySet<string> = new Set()): Promise<void> {
     const held = this.registry.forReopen(runtime.info.id, id)
     // Held in this process wins; after a restart nothing is held, and the
     // picks the last turn ran on are what the conversation comes back to.
     const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
-    const picks: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
-    if (!picks) return
+    const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
+    if (!stored) return
+    // What this reopen named itself (its options, its route, a seat's or
+    // role's configured model) was asked for just now, and wins over what a
+    // turn once ran on.
+    const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !explicit.has(optionId))) : stored
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(b === 'model') - Number(a === 'model'))
@@ -9509,6 +9517,10 @@ export class Host {
             const now = option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue)
             this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
               message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. It is on ${now} now. Choose a model to change it.` })
+            // Said once: the entry now names what it is on, so the next
+            // reopen has nothing left to report.
+            void this.#lastPicks.set(runtime.info.id, id, { picks: { ...remembered.picks, [optionId]: String(option.currentValue) }, labels: { ...remembered.labels, [optionId]: now } })
+              .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
           }
           continue
         }
@@ -9710,7 +9722,10 @@ export class Host {
         ...(reopened ? { attachments: reopened.prepared.input } : {}),
       }, this.#evidence.seats.latestOf(runtime.info.id, String(id))?.checkout.cwd)
       check()
-      await this.#restoreRestedPicks(runtime, live, id, check)
+      await this.#restoreRestedPicks(runtime, live, id, check, new Set([
+        ...Object.keys(options.options ?? {}),
+        ...(options.model || options.route?.model ? ['model'] : []),
+      ]))
       check()
     } catch (error) {
       // The adapter hands a handle it still holds to the next resume, picks and
