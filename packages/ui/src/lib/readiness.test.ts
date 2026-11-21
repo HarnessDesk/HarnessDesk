@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { runtimeId, type AccountStatus, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
 
-import { isBlocking, readinessOf, worstReadiness, type Readiness } from './readiness'
+import { hasCompletedTurn, isBlocking, readinessOf, staleReading, worstReadiness, type Readiness } from './readiness'
 
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
@@ -211,3 +211,37 @@ describe('an agent that keeps its own credential', () => {
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, accounts: true })).toBe('signin')
   })
 })
+
+describe('an agent that has completed a turn', () => {
+  it('is ready before its account has answered, which is what "Not checked yet" cannot say of it', () => {
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null })).toBe('unknown')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, completedTurn: true })).toBe('ready')
+  })
+
+  it('still says what the agent reports now: dead, signed out or out of credit', () => {
+    const dead = { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } as const
+    expect(readinessOf({ registered: true, health: dead, account: null, completedTurn: true })).toBe('broken')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, completedTurn: true })).toBe('signin')
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account, completedTurn: true, usage: [report('weekly', { lanes: [lane({ id: 'weekly', usedPercent: 100 })] })] })).toBe('limit')
+  })
+
+  it('is not taken back to unknown by an old plan reading', () => {
+    expect(staleReading('ready', true, false)).toBe('unknown')
+    expect(staleReading('limit', true, false)).toBe('unknown')
+    expect(staleReading('limit', true, true)).toBe('unknown')
+    expect(staleReading('ready', true, true)).toBe('ready')
+    expect(staleReading('ready', false, false)).toBe('ready')
+    expect(staleReading('signin', true, false)).toBe('signin')
+  })
+
+  it('is read from a finished turn only', () => {
+    const turn = (id: string, status: string) => ({ id, items: [], status })
+    const held = (turns: unknown[], runtime = 'claude') => new Map([['k', { runtime, turns }]]) as never
+    expect(hasCompletedTurn(held([turn('t1', 'completed')]), runtimeId('claude'))).toBe(true)
+    expect(hasCompletedTurn(held([turn('t1', 'failed'), turn('t2', 'interrupted')]), runtimeId('claude'))).toBe(false)
+    expect(hasCompletedTurn(held([turn('notice:1', 'completed')]), runtimeId('claude'))).toBe(false)
+    expect(hasCompletedTurn(held([turn('t1', 'completed')], 'codex'), runtimeId('claude'))).toBe(false)
+    expect(hasCompletedTurn(undefined, runtimeId('claude'))).toBe(false)
+  })
+})
+

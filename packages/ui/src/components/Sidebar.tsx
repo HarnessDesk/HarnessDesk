@@ -46,7 +46,7 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { READINESS_LABEL, readinessOf, type Readiness } from '../lib/readiness'
+import { hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
@@ -409,6 +409,7 @@ export const AccountFooter = ({
   const seats: Seat[] = snapshot.runtimes.flatMap((info): Seat[] => {
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
+    const completedTurn = hasCompletedTurn(snapshot.sessions, info.id)
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking
@@ -417,9 +418,10 @@ export const AccountFooter = ({
       account: status,
       accounts: info.capabilities.account,
       usage,
+      completedTurn,
     })
     const selected = workingAccount(usage)
-    const state = selected && describeHostReport(selected, hostTime).stale && (rawState === 'ready' || rawState === 'limit') ? 'unknown' : rawState
+    const state = selected ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === snapshot.activeRuntime
     const answered = status !== null

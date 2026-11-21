@@ -185,6 +185,38 @@ describe('an account row in Settings', () => {
     expect(runtime?.textContent).toContain('Unverified')
   })
 
+  describe('after the runtime has completed a turn (#2336)', () => {
+    const ranATurn = (): Partial<AppSnapshot> => ({
+      sessions: new Map([['claude:s1', { id: 's1', runtime: CLAUDE, turns: [{ id: 't1', items: [], status: 'completed' }] }]]),
+    }) as unknown as Partial<AppSnapshot>
+
+    it('reads Ready, not Not checked yet, from an old usage reading', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 10, resetsAt: hostNow + 60_000 })]), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, ranATurn(), false, null)
+      const runtime = container.querySelector('[data-slot="agent-row"]')
+      expect(container.textContent).not.toContain('Not checked yet')
+      expect(runtime).not.toBeNull()
+    })
+
+    it('does not call its account Unverified, and still says the usage is old', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, ranATurn(), true, null)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('olivia@acme.dev'))
+      expect(row?.textContent).not.toContain('Unverified')
+      expect(row?.textContent).toContain('Usage not current')
+      expect(row?.textContent).not.toContain('resets')
+    })
+
+    it('still withholds a limit it cannot currently confirm', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 100, resetsAt: hostNow + 60_000 })], 'weekly'), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, ranATurn(), true, null)
+      expect(container.querySelector('[data-state="limit"]')).toBeNull()
+    })
+  })
+
   it('labels an account reading unverified and withholds reset timing without Host time', async () => {
     const hostNow = Date.now()
     const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }

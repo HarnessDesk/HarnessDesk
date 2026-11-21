@@ -6374,3 +6374,12 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+## A runtime that has completed a turn is proven ready — 2026-11-21
+
+A first-run sitting added Claude Code, sent one task and got a 105-second answer, and Settings › Runtimes still filed it under "Not checked yet" with its account "Unverified" (#2336). Both words came from reads that had not answered, or from a plan reading too old to trust, while a reply had plainly come back.
+
+- **One vocabulary, one more fact.** `readinessOf` takes `completedTurn`, read by `hasCompletedTurn` from the conversations the desk holds: a finished turn, not a failed or interrupted one and not the desk's own notice turn. It stands in for an account read that has not answered (`unknown` becomes `ready`). It never outranks what the agent says now: a dead host, a signed-out answer and a spent window still win.
+- **An old reading does not undo it.** `staleReading` is the one place the age of a plan reading changes a state. A proven agent stays `ready`; a `limit` taken from an old reading is `unknown` whether or not the agent is proven, because nothing says it is current. The Settings list, the agent's page and the account menu all go through it, where the account menu had its own copy.
+- **The account says what is not verified.** An account that has completed a turn is not "Unverified"; when its usage figures are old the row says "Usage not current", and still shows no reset or limit from them. An agent with no plan answer yet says Ready with a line that its plan shows once it answers.
+- **Not done here.** Reading a runtime's account when it is added, the way OpenCode did, is a separate change: it is about the first read, not about what a finished turn proves.
