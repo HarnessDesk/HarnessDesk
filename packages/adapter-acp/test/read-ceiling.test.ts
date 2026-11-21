@@ -78,7 +78,7 @@ for (const state of ['idle', 'mid-turn'] as const) {
       const requested = new Promise<Extract<AgentEvent, { type: 'approval/requested' }>>(resolve => {
         const off = runtime.subscribe(event => { if (event.type === 'approval/requested') { off(); resolve(event) } })
       })
-      const turn = sendTurn(runtime, session, 'ceiling permission {"toolCallId":"pending-read","kind":"read"}')
+      const turn = sendTurn(runtime, session, 'ceiling permission {"toolCallId":"pending-read","kind":"fetch"}')
       pending = { turn, approval: await requested }
     }
     try {
@@ -125,7 +125,7 @@ test('a native guard refuses a read resume while the unguarded conversation is b
   const requested = new Promise<Extract<AgentEvent, { type: 'approval/requested' }>>(resolve => {
     const off = runtime.subscribe(event => { if (event.type === 'approval/requested') { off(); resolve(event) } })
   })
-  const turn = sendTurn(runtime, session, 'ceiling permission {"toolCallId":"pending-read","kind":"read"}')
+  const turn = sendTurn(runtime, session, 'ceiling permission {"toolCallId":"pending-read","kind":"fetch"}')
   const approval = await requested
   await assert.rejects(runtime.resumeSession(session.id, { knownCwd: cwd, requestedCeiling: 'read' }), /read ceiling.*turn.*running/i)
   await session.respondToApproval(approval.approval.id, { type: 'option', optionId: 'yes' })
@@ -185,7 +185,61 @@ test('trusted desk tools use their ceiling even when the generic kind disagrees'
     })}` }])
     assert.ok((await done).turn.items.some(item => item.type === 'assistantMessage' && item.text === result), tool)
   }
-  assert.equal(approvals, 1)
+  assert.equal(approvals, 0, 'a desk read tool inside the seat ceiling is its own approval; a call above it is refused')
+})
+
+test('a seat that holds read answers what its native guard admitted, and asks about the rest', { timeout: 10_000 }, async (t) => {
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], trustsBridgeProvenance: true,
+    env: { FAKE_ACP_READ_CEILING: '1' } })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/tmp/acp-held-reads', requestedCeiling: 'read' })
+  const asked: string[] = []
+  runtime.subscribe(event => {
+    if (event.type === 'approval/requested') {
+      asked.push(String(event.approval.itemId))
+      void session.respondToApproval(event.approval.id, { type: 'option', optionId: 'yes' })
+    }
+  })
+  const desk = (tool: string) => ({ harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: `mcp__harnessdesk__${tool}` } } })
+  const cases: readonly [string, Record<string, unknown>, string][] = [
+    ['read_file', { toolCall: { toolCallId: 'read_file', kind: 'other' }, _meta: desk('read_file') }, 'allowed.'],
+    ['list_directory', { toolCall: { toolCallId: 'list_directory', kind: 'other' }, _meta: desk('list_directory') }, 'allowed.'],
+    ['git_log', { toolCall: { toolCallId: 'git_log', kind: 'other' }, _meta: desk('git_log') }, 'allowed.'],
+    ['Read', { toolCallId: 'native-read', kind: 'read' }, 'allowed.'],
+    ['read-only shell', { toolCallId: 'git-status', kind: 'execute', rawInput: { command: 'git status' } }, 'allowed.'],
+    ['network', { toolCallId: 'fetch', kind: 'fetch' }, 'allowed.'],
+  ]
+  for (const [name, input] of cases) {
+    const done = new Promise<Extract<AgentEvent, { type: 'turn/completed' }>>(resolve => {
+      const off = runtime.subscribe(event => { if (event.type === 'turn/completed') { off(); resolve(event) } })
+    })
+    await session.send([{ type: 'text', text: `ceiling permission ${JSON.stringify(input)}` }])
+    assert.ok((await done).turn.items.some(item => item.type === 'assistantMessage' && item.text === 'allowed.'), name)
+  }
+  assert.equal(asked.length, 1, 'only the network call reaches the person; reads and the read-only shell do not')
+  assert.match(asked[0] ?? '', /fetch/)
+})
+
+test('a read seat is never granted always-allow in place of the person', { timeout: 10_000 }, async (t) => {
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], trustsBridgeProvenance: true })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/tmp/acp-read-always', requestedCeiling: 'read' })
+  let asked = 0
+  runtime.subscribe(event => { if (event.type === 'approval/requested') asked += 1 })
+  const done = new Promise<Extract<AgentEvent, { type: 'turn/completed' }>>(resolve => {
+    const off = runtime.subscribe(event => { if (event.type === 'turn/completed') { off(); resolve(event) } })
+  })
+  await session.send([{ type: 'text', text: `ceiling permission ${JSON.stringify({
+    reportOutcome: true,
+    toolCall: { toolCallId: 'read_file', kind: 'other' },
+    _meta: { harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__read_file' } } },
+    options: [{ optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+  })}` }])
+  const item = (await done).turn.items.find(item => item.type === 'assistantMessage')
+  assert.deepEqual(item?.type === 'assistantMessage' ? JSON.parse(item.text) : null, { outcome: 'selected', optionId: 'once' })
+  assert.equal(asked, 0)
 })
 
 test('read and search permissions pass, and an edit seat retains its normal approval path', { timeout: 10_000 }, async () => {

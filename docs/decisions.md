@@ -2323,11 +2323,18 @@ restart, when its conversation is already open and while a read is still
 loading it. An idle handle opened without a native read guard is reloaded
 with the ceiling; a running turn refuses that resume until it finishes.
 A peer holding read natively has already checked each call with its
-pre-tool guard; its permission requests retain their ordinary approval path.
+pre-tool guard, so a read, search, think or shell request that reaches the host
+is already inside the ceiling and is answered with the request's allow-once
+option; the seat's grant is the approval, and a read seat no longer asks the
+person once per read. Always-allow is never chosen, a question is still the
+person's, and a call the guard does not admit (a fetch, for one) keeps its
+ordinary approval path. For any other peer the host answers only what it can
+prove: a desk read tool named by the structured provenance of a shipped bridge.
+A kind the peer claims for itself earns no automatic answer.
 For asked ACP read seats, the host refuses write-kind, execution, mode-change
 and unknown-kind permission requests before they reach a person or an
-automatic approval policy. Read, search and think requests retain their
-ordinary approval path; fetch requests are refused because read does not
+automatic approval policy. Read, search and think requests from such a peer
+retain their ordinary approval path; fetch requests are refused because read does not
 grant network access. Trusted provenance from shipped bridges uses the shared
 desk-tool ceiling table rather than the generic ACP tool kind. A
 question-shaped request follows the same kind rule: edit, delete, move,

@@ -4278,6 +4278,26 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.get(makeSessionId(sessionId))?.applyUpdate(update)
   }
 
+  /**
+   * Whether a permission request from a read seat is already inside the
+   * ceiling, so asking the person adds nothing.
+   *
+   * A peer holding read natively checked the call with its pre-tool guard
+   * before it asked, and the guard refuses everything but reads, the narrow
+   * read-only shell list and the desk's read tools: what reaches here from it
+   * is already admitted. For any other peer the host trusts only what it can
+   * prove: a desk read tool named by a bridge HarnessDesk ships. A kind the
+   * agent claims for itself never earns this, and a question is the person's.
+   */
+  #admittedByReadCeiling(request: AcpPermissionRequest): boolean {
+    if (questionOf(request)) return false
+    const tool = this.trustsBridgeProvenance ? flowBoardToolOf(request) : null
+    if (tool) return READ_PERMISSION_TOOLS.has(tool.tool)
+    if (!this.#readCeiling) return false
+    const kind = request.toolCall.kind
+    return kind === 'read' || kind === 'search' || kind === 'think' || kind === 'execute'
+  }
+
   async #onAgentRequest(connection: AcpConnection, method: string, params: unknown): Promise<unknown> {
     const id = params && typeof params === 'object' && 'sessionId' in params ? (params as { sessionId?: unknown }).sessionId : undefined
     if (typeof id === 'string' && this.#resumeEventFence.suppress(id, connection, this.#sessions.get(makeSessionId(id)))) throw new AcpError('The reopen was given up.')
@@ -4308,6 +4328,13 @@ export class AcpRuntime implements AgentRuntime {
             ?? request.options.find(option => option.kind === 'reject_always')
           return { outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' } }
         }
+      }
+      // A seat's grant is the approval. A call the seat's ceiling already
+      // admits is answered here instead of being put to the person once per
+      // read. Only an option that allows once is taken, never an always-allow.
+      if (this.#sessionCeilings.get(session.id) === 'read' && this.#admittedByReadCeiling(request)) {
+        const allow = request.options.find(option => option.kind === 'allow_once')
+        if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
       }
       return session.requestPermission(request)
     }
