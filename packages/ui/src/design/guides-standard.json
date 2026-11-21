@@ -818,7 +818,7 @@
         "span[search] spills": 1
       },
       "offScale": {
-        "section[chart-frame] \"$1,037 22 of 30 days with u…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
+        "section[chart-frame] \"$1,000 22 of 30 days with u…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
       }
     },
     "dashboard-activity": {
@@ -832,13 +832,13 @@
         "span[text] \"Jun\" Δ2": 1
       },
       "overflow": {
-        "div[stat-row] \"Last 12 months 108.7M Activ…\" spills": 1,
+        "div[stat-row] \"Last 12 months 104.6M Activ…\" spills": 1,
         "div[stat] \"Did the most Beta\" spills": 1,
         "div[stat] \"Tue, Sep 22, 2026 9.4M\" spills": 1,
         "span[search] spills": 1
       },
       "offScale": {
-        "section[chart-frame] \"Last 12 months 108.7M Activ…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
+        "section[chart-frame] \"Last 12 months 104.6M Activ…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
       }
     },
     "dashboard-projects": {
@@ -2196,7 +2196,7 @@
         "span[search] spills": 1
       },
       "offScale": {
-        "section[chart-frame] \"$1,037 22 of 30 days with u…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
+        "section[chart-frame] \"$1,000 22 of 30 days with u…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
       }
     },
     "dashboard-activity": {
@@ -2209,13 +2209,13 @@
         "span[text] \"Jun\" Δ1.5": 1
       },
       "overflow": {
-        "div[stat-row] \"Last 12 months 108.7M Activ…\" spills": 1,
+        "div[stat-row] \"Last 12 months 104.6M Activ…\" spills": 1,
         "div[stat] \"Did the most Beta\" spills": 1,
         "div[stat] \"Tue, Sep 22, 2026 9.4M\" spills": 1,
         "span[search] spills": 1
       },
       "offScale": {
-        "section[chart-frame] \"Last 12 months 108.7M Activ…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
+        "section[chart-frame] \"Last 12 months 104.6M Activ…\" background oklab(0.9701450.00004419680.0000194311/0.6)": 1
       }
     },
     "dashboard-projects": {
