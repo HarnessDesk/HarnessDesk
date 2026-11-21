@@ -155,6 +155,19 @@ test('exception waits for person', () => {
   assert.equal(decision.reason, 'Review the new regression or security finding before continuing.')
 })
 
+test('a non-blocking security or regression claim waits for a person on any review', () => {
+  const first = closeSeries(fresh(), {
+    round: 2, at: A, carried: [],
+    raised: [raised('finding-sec', 'security', false), raised('finding-reg', 'regression', false), raised('finding-nit', 'ordinary', false), raised('finding-blk', 'security', true)],
+  })
+  assert.deepEqual(first.initial, ['finding-blk'], 'the blocking claim is the baseline, and is not also pending')
+  assert.deepEqual(first.pending, ['finding-sec', 'finding-reg'], 'a reviewer’s blocking: false is not what drops it')
+  assert.deepEqual(first.exceptions, [])
+  const later = closeSeries(first, { round: 4, at: B, raised: [raised('finding-sec2', 'security', false), raised('finding-nit2', 'ordinary', false)], carried: [] })
+  assert.deepEqual(later.pending, ['finding-sec', 'finding-reg', 'finding-sec2'])
+  assert.deepEqual(closeSeries(later, { round: 4, at: B, raised: [], carried: [] }), later, 'a round closes once')
+})
+
 test('carried unresolved findings join the first review’s blocking set', () => {
   const carried = { ...raised('finding-old', 'ordinary'), ownerGoal: 'goal-2', origin: { ...origin, goal: 'goal-1' } }
   const first = closeSeries(fresh(), { round: 1, at: A, raised: [], carried: [carried] })

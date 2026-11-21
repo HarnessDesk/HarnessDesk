@@ -964,8 +964,9 @@ card may also withdraw its own mistaken finding while it is still open;
 the reason is required and stays in the finding’s history. It cannot
 confirm a repair or reject one from that card. A claimed
 repair stays blocking until then. The first review of a subject freezes
-the blocking set; a later ordinary finding is advisory, and a later
-regression or security finding waits for a person. A ready rule also waits
+the blocking set; a later ordinary finding is advisory, and a regression
+or security finding that set does not hold, blocking or not and on any
+review, waits for a person. A ready rule also waits
 while an admitted blocker is unresolved. A review round with several
 reviewers is blind until it closes: no reviewer reads another's card,
 context, findings or messages through the desk. A later review is handed a
