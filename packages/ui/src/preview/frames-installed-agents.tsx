@@ -3,6 +3,7 @@ import { runtimeId, type AcpRegistryAgentInfo } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import { AddAgents } from '../components/SettingsAgents'
 import { StoreProvider } from '../state/context'
+import { DestinationPageScope } from '../panels/destination-page'
 import { Frame } from './main'
 import { previewStore, runtime } from './harness'
 
@@ -52,7 +53,7 @@ const RetryFrame = () => {
     return () => clearInterval(timer)
   }, [])
   return <div ref={ref} className="mx-auto max-w-[760px] px-8 py-10">
-    <StoreProvider store={store}><AddAgents onBack={() => {}} onDone={() => {}} /></StoreProvider>
+    <StoreProvider store={store}><DestinationPageScope owner="destination:settings" active><AddAgents onBack={() => {}} onDone={() => {}} /></DestinationPageScope></StoreProvider>
   </div>
 }
 
