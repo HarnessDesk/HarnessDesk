@@ -5,7 +5,7 @@ import { elapsedSince, instant } from './clock'
 import { countFileChange } from '../editor'
 import { readToolResult } from './tool-result'
 import { planOf } from './todos'
-import { GROUP_THRESHOLD, describedTitle, editedPathOf, isDescribed, isSilentReasoning, toolCallVerb } from './group-items'
+import { GROUP_THRESHOLD, describedTitle, editedPathOf, isDeclined, isDescribed, isPlanCall, isSilentReasoning, toolCallVerb } from './group-items'
 
 /**
  * A turn, as the transcript lays it out: the prompt, the work, the answer.
@@ -331,6 +331,12 @@ const tally = (work: readonly AgentItem[], planWithNoToolCall: boolean): string[
        interrupted turn read "ran 1 command" over a summary row that had
        vanished entirely, because that side had nothing left to report. */
     if ('status' in item && item.status === 'inProgress') continue
+    /* Nor is a step the person declined: it never started, so "ran 7
+       commands" over six that ran and one refused overstates the turn. The
+       refusal has its own count beside the receipt. A failed step did start
+       — the command ran and exited non-zero, the edit was attempted — so it
+       stays in "ran" and is said again as "1 failed". */
+    if (isDeclined(item)) continue
     switch (item.type) {
       case 'fileChange':
         for (const change of item.changes) paths.add(change.path)
@@ -457,14 +463,19 @@ export const describeTurnWork = (
   if (running) return { head, receipt: '', trouble: false, failed: 0, declined: 0, informative, stands: false }
 
   // A few sentences stand, and are their own receipt; more than a few fold,
-  // and the count of everything is.
-  const stands = informative && said.length <= STANDING_SENTENCES
+  // and the count of everything is. A plan write is not a step of the work
+  // even when the agent titled it — the list it wrote is drawn as a list,
+  // and three sentences beside it are still three — so it does not count
+  // toward the limit. Trouble does not hold a long turn open either: a
+  // failed or interrupted turn folds the same way, its warning ink and its
+  // failed and declined counts on the folded line.
+  const steps = work.filter((item) => isDescribed(item) && !isPlanCall(item)).length
+  const stands = informative && steps <= STANDING_SENTENCES
   // Checked against the whole turn, not what is counted: a plan tool call is
   // already described and filtered out of a standing turn's count, and
   // asking that remainder would have found no tool call there either way
   // and said the plan twice.
-  const planWithNoToolCall =
-    (turn.plan?.length ?? 0) > 0 && !work.some((item) => item.type === 'toolCall' && planOf(item.args) !== null)
+  const planWithNoToolCall = (turn.plan?.length ?? 0) > 0 && !work.some(isPlanCall)
   // Standing: the sentences first, as the agent wrote them, then the count of
   // what it did not describe — what a person scrolling back is looking for,
   // on the one line that stands for the turn when it is closed by hand.

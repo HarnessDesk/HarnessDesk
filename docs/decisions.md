@@ -6396,10 +6396,28 @@ found the transcript busier than one folded to a single line.
   sentence was tried on frames and dropped: the last step is usually
   housekeeping ("Review the change") and read as a headline the answer below
   already gives.
-- **Nothing else moves.** Opened, the steps draw exactly as a standing turn
-  draws them; the open or closed choice is remembered as before; a running
-  turn shows its live steps whatever their number. A turn closed by hand while
-  standing still reads its sentences back as its receipt.
+- **A watched turn folds when it finishes.** A running turn shows its live
+  steps whatever their number. One the person never touched takes the posture
+  its steps earn the moment it ends, so a long one folds under the person's
+  eyes — as a templated turn always has, because the answer arriving below it
+  is what they were waiting for. One they opened by hand while it ran stays
+  open: the open or closed choice is remembered, as before.
+- **Trouble does not hold a long turn open.** A failed or stopped turn with more
+  than three described steps folds too. Its warning ink, chevron and "1 failed"
+  or "1 declined" stay on the folded line, and each failed step keeps its
+  output behind its own row, as before.
+- **"Ran" means started.** The count no longer includes a declined step, in the
+  turn's receipt or a group's line: it never ran, and its own "declined" count
+  says it (a group, which has no count beside its line, says "1 declined" on
+  it). A failed step did start, so it stays in "ran 7 commands" and is said
+  again as "1 failed".
+- **A plan write is not a step toward the limit.** A task-list call the agent
+  titled does not count toward the three; the list is drawn as a list, and
+  three sentences beside it still read at a glance.
+- **Otherwise unchanged.** Opened, the steps draw exactly as a standing turn
+  draws them, templated runs between sentences still grouped. A turn with its
+  own plan still opens for the plan. A turn closed by hand while standing still
+  reads its sentences back as its receipt.
 - **Rejected:** keeping every described turn standing (the busy column this
   replaces); folding every described turn (a two-step answer loses the
   sentences that are its whole record); joining all sentences into the

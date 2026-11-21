@@ -349,7 +349,9 @@ describe('describeTurnWork', () => {
     ]
     const line = describeTurnWork(done(work), work, started)
     expect(line.trouble).toBe(false)
-    expect(line.receipt).toBe('ran 1 command, called 1 tool')
+    // The declined command never ran, so only its own count says it; the
+    // failed call did start, so it stays in the receipt and in `failed`.
+    expect(line.receipt).toBe('called 1 tool')
     expect(line.declined).toBe(1)
     expect(line.failed).toBe(1)
   })
@@ -451,7 +453,48 @@ describe('describeTurnWork', () => {
       expect(line.failed).toBe(1)
       expect(line.declined).toBe(1)
       expect(line.trouble).toBe(true)
+      // The failed run started, so it is one of the six that ran; the declined
+      // one never did, so "ran" does not count it — it is said by `declined`.
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
     })
+
+    test('at exactly four, the receipt is the count', () => {
+      const work = build(4)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(false)
+      expect(line.receipt).toBe('edited 1 file, ran 4 commands, read 1 file')
+    })
+
+    test('an interrupted long turn folds too, in its warning posture', () => {
+      const work = build(6)
+      const line = describeTurnWork(done(work, { status: 'interrupted' }), work, started)
+      expect(line.head).toBe('Stopped after 25s')
+      expect(line.stands).toBe(false)
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
+    })
+
+    test('a described plan write does not count toward the limit', () => {
+      const plan = item('toolCall', 'p1', {
+        tool: 'TodoWrite',
+        status: 'completed',
+        args: { description: 'Plan the fix', todos: [{ content: 'Fix the total', status: 'in_progress' }] },
+      })
+      const work = [...build(3), plan]
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(true)
+    })
+  })
+
+  test('a declined step is not counted as run, in the receipt or a group’s line', () => {
+    const work = [
+      item('command', 'c1', { status: 'completed', actions: [{ type: 'unknown', command: 'npm test' }] }),
+      item('command', 'c2', { status: 'completed', actions: [{ type: 'unknown', command: 'npm run lint' }] }),
+      item('command', 'c3', { status: 'declined', actions: [{ type: 'unknown', command: 'rm -rf build' }] }),
+    ]
+    const line = describeTurnWork(done(work), work, started)
+    expect(line.receipt).toBe('ran 2 commands')
+    expect(line.declined).toBe(1)
+    expect(describeGroup(work)).toBe('Ran 2 commands, 1 declined')
   })
 
   test('a turn of templated steps is not informative, and its tool calls count by what they did', () => {
