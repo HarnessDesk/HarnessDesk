@@ -17,7 +17,7 @@ import {
   registryRunSentence,
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
-import { readinessOf, type Readiness } from '../lib/readiness'
+import { hasCompletedTurn, readinessOf, type Readiness } from '../lib/readiness'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { SignInMode } from './SignInMode'
@@ -146,6 +146,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
     account: status,
     accounts: info.capabilities.account,
     usage: snapshot.usage.filter((report) => report.runtime === info.id),
+    completedTurn: hasCompletedTurn(snapshot.sessions, info.id),
   })
   if (state === 'broken') {
     return { info, status: 'out', state, detail: 'Did not start', methods, pending }

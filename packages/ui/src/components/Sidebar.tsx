@@ -700,7 +700,7 @@ const SeatPlanUsage = ({ onOpen, onSignIn }: { onOpen: (runtime?: RuntimeId) => 
 const SeatUsageFacts = ({ meter, now, hostTime, account }: { meter: StripMeter; now: number; hostTime: import('../lib/host-clock').HostTimeInterval | null; account: string | null }) => <div data-usage-details>
   <MenuLabel size="compact">{meter.name}{meter.report.planLabel ?? meter.report.plan ? ` · ${meter.report.planLabel ?? meter.report.plan}` : ''}</MenuLabel>
   {account && <MenuNote><Text as="div" role="meta" truncate title={account}>{account}</Text></MenuNote>}
-  {(describeHostReport(meter.report, hostTime).stale || meter.report.error) && <MenuNote>{meter.report.error ? "Couldn't refresh · last known values" : 'Currentness unverified · last known values'}</MenuNote>}
+  {(describeHostReport(meter.report, hostTime).stale || meter.report.error) && <MenuNote>{meter.report.error ? "Couldn't refresh · last known values" : 'Usage not current · last known values'}</MenuNote>}
   <MenuFacts rows={meter.report.lanes.map(raw => {
     const lane = describeHostReport(meter.report, hostTime, { maxLanes: meter.report.lanes.length }).all.find(item => item.id === raw.id)
     if (!lane) return { id: raw.id, name: raw.label, percent: null, countdown: '—', tone: 'neutral' as const, barless: true }

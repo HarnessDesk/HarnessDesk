@@ -102,6 +102,11 @@ export interface ReadinessInput {
  * Whether an agent has completed a turn, from the conversations held. Only a
  * finished turn counts: one that failed or was interrupted proves nothing, and
  * neither does the desk's own notice turn.
+ *
+ * The proof is any finished turn on this runtime, under any of its accounts,
+ * not one for a particular account. It only stands in while the account read
+ * is unanswered or its usage reading is old; a signed-out or spent answer
+ * the agent gives now still outranks it.
  */
 export const hasCompletedTurn = (
   sessions: ReadonlyMap<SessionKey, Session> | undefined,

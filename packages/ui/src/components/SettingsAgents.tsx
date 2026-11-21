@@ -242,7 +242,7 @@ export const UsageSection = ({ limits, name }: { limits: RateLimits | null; name
   return (
     <>
       <SectionHead level="label" name="Usage" />
-      {hostTime !== undefined && !qualified && view && <Text role="meta">Currentness unverified</Text>}
+      {hostTime !== undefined && !qualified && view && <Text role="meta">Usage not current</Text>}
       {blocked && (
         <Text role="muted" as="p" tone="danger" >
           {blocked.title} — {blocked.detail}
@@ -1580,7 +1580,7 @@ const AccountDetail = ({
   // runtime the same single report (BLOCKING 3). The Plan card below never
   // reads `report.billing` at all; it reads its own stored entry.
   const report = snapshot.usage.find((entry) => entry.runtime === info.id && usageAccount(entry) === account.label.trim())
-  const state: Readiness = report && describeHostReport(report, store.hostTime?.() ?? null).stale ? 'unknown' : report && isBlocked(report) ? 'limit' : 'ready'
+  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, hasCompletedTurn(snapshot.sessions, info.id))
   const accountWide = report?.lanes.some((lane) => lane.placeholder !== true && !lane.scope) ?? false
   const usageOptions = [
     { value: '', label: 'Automatic' },
