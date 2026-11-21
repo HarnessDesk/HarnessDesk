@@ -2,14 +2,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TREE_POLL_MS, useTreeRefresh } from './tree-refresh'
+import { TREE_POLL_MS, keepIfSame, useTreeRefresh } from './tree-refresh'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
 let root: Root
 let seen = -1
-const Probe = ({ active }: { active: boolean }) => { seen = useTreeRefresh(active); return null }
+const Probe = ({ active }: { active: boolean }) => { seen = useTreeRefresh(active).tick; return null }
 const show = (visible: boolean, focused: boolean): void => {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visible ? 'visible' : 'hidden')
   vi.spyOn(document, 'hasFocus').mockReturnValue(focused)
@@ -25,6 +25,15 @@ afterEach(() => {
   act(() => root.unmount())
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+describe('keepIfSame', () => {
+  it('returns the earlier object for an equal read and the new one for a different read', () => {
+    const before = { files: [{ path: 'a.ts' }] }
+    expect(keepIfSame(before, { files: [{ path: 'a.ts' }] })).toBe(before)
+    const next = { files: [] }
+    expect(keepIfSame(before, next)).toBe(next)
+  })
 })
 
 describe('useTreeRefresh', () => {

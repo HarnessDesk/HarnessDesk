@@ -220,7 +220,8 @@ describe('the review workspace', () => {
     try {
       await act(async () => root.render(render(false, '/w')))
       await act(async () => root.render(render(true, '/w')))
-      expect(rejects).toHaveLength(2)
+      // Status is read first; the diff follows only when it changed.
+      expect(rejects).toHaveLength(1)
       await act(async () => root.render(render(false, '/w')))
       await act(async () => rejects.forEach(reject => reject(new Error('Synthetic late read'))))
       expect(container.textContent).toContain('2 files · +3 −1')

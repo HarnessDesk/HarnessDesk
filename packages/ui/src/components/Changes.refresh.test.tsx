@@ -63,6 +63,46 @@ it('the Changes pane re-reads on a slow interval only while the window is in fro
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
+it('a poll with an unchanged status does not read the diff again, and a changed one does', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    const diffs = reads(request, 'git/diff')
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect(reads(request, 'git/status')).toBeGreaterThanOrEqual(2)
+    expect(reads(request, 'git/diff')).toBe(diffs)
+    const answer = request.getMockImplementation()!
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files: [] } : answer(method))
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect(reads(request, 'git/diff')).toBe(diffs + 1)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('a failed poll keeps the last good status and diffs on both screens', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const page = <StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:changes-review" active>
+      <ChangesReview root="/fixture" returnTo={{ kind: 'conversation', session: null }} />
+    </DestinationPageScope>
+  </TopBarProvider></StoreProvider>
+  try {
+    await act(async () => root.render(<div><StoreProvider store={store}><ChangesView /></StoreProvider>{page}</div>))
+    expect(host.textContent).toContain('a.ts')
+    request.mockImplementation(async () => { throw new Error('disk busy') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(host.textContent).toContain('a.ts')
+    expect(host.textContent).toContain('+1')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
 it('the review page re-reads on focus while it is the page in view, and not while another page is', async () => {
   const { store, request } = world()
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
