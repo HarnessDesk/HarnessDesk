@@ -35,7 +35,7 @@ const CASES: readonly (readonly [string, TurnError])[] = [
   ['network', { message: 'connect ECONNREFUSED 127.0.0.1:443', code: 'network' }],
   ['unknown', { message: 'Internal error: the model backend timed out.', code: 'unknown' }],
   ['interrupted', { message: 'Stopped when HarnessDesk quit, before it finished. Send a message to continue.', code: 'interrupted' }],
-  ['agent stopped', { message: 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.', code: 'unknown' }],
+  ['agent stopped', { message: 'Alpha stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.', code: 'unknown' }],
   ['sandboxDenied', { message: 'The sandbox denied writing outside the workspace.', code: 'sandboxDenied' }],
   ['retrying', { message: 'Too many requests.', code: 'rateLimit', retrying: true }],
 ]
