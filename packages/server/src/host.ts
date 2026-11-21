@@ -279,6 +279,7 @@ import {
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
+import { SessionPicks } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { waitFor } from './flow.js'
 import { Flows, runCheck } from './flows.js'
@@ -1034,6 +1035,8 @@ export class Host {
   /** The archive for runtimes with none of their own. See `SessionArchive`. */
   readonly #archive: SessionArchive
   readonly #names: SessionNames
+  /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
+  readonly #lastPicks: SessionPicks
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
    * the reason the editor plane is — it is the host that owns every session,
@@ -1421,6 +1424,7 @@ export class Host {
 
     this.#seatHeldCards = new SeatHeldCards(join(this.#state.directory, 'seat-held-cards.json'))
     this.#names = new SessionNames(join(this.#state.directory, 'names.json'))
+    this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
     // a HARNESSDESK_HOME that moves the state directory moves these with it.
     this.#agents = new Agents({
@@ -3442,6 +3446,7 @@ export class Host {
     // a room built before the file was read would show every conversation
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
+    await this.#lastPicks.load()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -3999,6 +4004,24 @@ export class Host {
    */
   #holdPicks(record: SessionRecord, live: AgentSession): void {
     record.restedOptions = Object.fromEntries(live.options().map(option => [option.id, option.currentValue]))
+  }
+
+  /**
+   * Writes down what a turn started on: the model and the effort the person
+   * saw in the composer, whether they picked them or the agent chose. It is
+   * what a restart reopens the conversation on (#2349).
+   */
+  #rememberPicks(record: SessionRecord): void {
+    const picks: Record<string, string> = {}
+    const labels: Record<string, string> = {}
+    for (const option of record.session.options ?? []) {
+      if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
+      picks[option.id] = option.currentValue
+      const label = option.choices.find(choice => choice.value === option.currentValue)?.label
+      if (label) labels[option.id] = label
+    }
+    void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels }).catch(error =>
+      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
   }
 
   async #reapIdleRuntime(runtime: AgentRuntime, delay: number): Promise<void> {
@@ -9462,25 +9485,38 @@ export class Host {
    */
   async #restoreRestedPicks(runtime: AgentRuntime, live: AgentSession, id: SessionId, check: () => void = () => {}): Promise<void> {
     const held = this.registry.forReopen(runtime.info.id, id)
-    if (!held?.restedOptions) return
-    const picks = held.restedOptions
+    // Held in this process wins; after a restart nothing is held, and the
+    // picks the last turn ran on are what the conversation comes back to.
+    const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
+    const picks: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
+    if (!picks) return
     try {
-      for (const [optionId, value] of Object.entries(picks)) {
+      // The model first: what effort levels exist depends on it.
+      const ordered = Object.entries(picks).sort(([a], [b]) => Number(b === 'model') - Number(a === 'model'))
+      for (const [optionId, value] of ordered) {
         check()
         const option = live.options().find(one => one.id === optionId)
         if (!option || option.currentValue === value) continue
-        const refusal = refuseOptionValue(option, value)
+        const refusal = refuseOptionValue(option, value as OptionValue)
         if (refusal) {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: refusal,
           })
+          // A model the agent no longer offers is the one pick the person
+          // would otherwise find out about from a different reply.
+          if (remembered && optionId === 'model' && option.type === 'select') {
+            const was = remembered.labels[optionId] ?? String(value)
+            const now = option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue)
+            this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
+              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. It is on ${now} now. Choose a model to change it.` })
+          }
           continue
         }
-        await live.setOption(optionId, value)
+        await live.setOption(optionId, value as OptionValue)
         check()
       }
     } finally {
-      try { check(); if (held.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
+      try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
     }
   }
 
@@ -10820,7 +10856,7 @@ export class Host {
   async #forgetSeat(runtime: RuntimeId, id: SessionId, left: SeatLeft | null): Promise<void> {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
     }
     for (const [what, forget] of forgets) {
       try {
@@ -12067,6 +12103,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#rememberPicks(record)
       this.#sendingNow.delete(recordKey(record))
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
