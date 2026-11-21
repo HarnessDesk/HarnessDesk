@@ -10,7 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 
-import { currentTurn, sessionBrowserProfile, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
+import { browserProfileSession, currentTurn, sessionBrowserProfile, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
 
 import {
   ANNOTATE_ALIVE,
@@ -783,10 +783,19 @@ const BrowserPaneContent = () => {
    * conversation — with a Room open there is no active session, so the driven
    * tab lost its mark and both menus refused with "This agent cannot receive
    * browser tools" while an agent was, in fact, driving that very tab.
+   *
+   * A conversation's own profile names its owner outright — the partition is
+   * that conversation's and nobody else's — so its pane answers with the owner
+   * between turns, rather than with whichever backend happens to be selected.
    */
+  const profileOwner = profile === null ? null : browserProfileSession(profile)
+  const profileRuntime = profileOwner
+    ? snapshot.runtimes.find((entry) => entry.id === profileOwner.runtime) ?? null
+    : null
   const drivingRuntime =
     driving?.info ??
     activeRuntime ??
+    profileRuntime ??
     snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime) ??
     null
   const canDrive = drivingRuntime?.capabilities.pluginTools ?? false
@@ -795,9 +804,10 @@ const BrowserPaneContent = () => {
    * could drive. Whoever has the wheel this second, else the conversation
    * beside the pane — a real relationship, since that is the agent whose next
    * turn would drive it. Never the selected backend: in a room of Cursor and
-   * Claude Code that put "Codex" on a tab Codex has never touched.
+   * Claude Code that put "Codex" on a tab Codex has never touched. A
+   * conversation's own profile is named by its owner, for the reason above.
    */
-  const namedDriver = profile === null ? driving?.info ?? activeRuntime : null
+  const namedDriver = driving?.info ?? (profile === null ? activeRuntime : profileRuntime)
 
   const tab = view ? activeBrowserTab(view) : null
   const spec = browserDevice(tab?.device)
@@ -1453,9 +1463,9 @@ const BrowserPaneContent = () => {
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" title={`${namedDriver?.presentation.name ?? 'Runtimes'} drive${namedDriver ? 's' : ''} this tab`}>
+                      <Chip tone="brand" emphasis size="sm" title={namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}>
                         <Dot state="signin" />
-                        {namedDriver?.presentation.name ?? 'Runtimes'}
+                        {namedDriver?.presentation.name ?? 'Driven'}
                       </Chip>
                     )}
                     <Button

@@ -10,7 +10,7 @@ import { worktreeBranch } from '../lib/worktree-branch'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
-import { describesEveryChoice, riskTone, selectedChoice } from '../lib/options'
+import { describesEveryChoice, levelWorthNaming, riskTone, selectedChoice, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
@@ -607,7 +607,7 @@ export const ModelControl = () => {
   // is a setting you cannot read back.
   const hidden = runtime ? (snapshot.hiddenModels[runtime] ?? []) : []
   const first = models[0]
-  const model =
+  const offered =
     first && first.type === 'select' && hidden.length > 0
       ? {
           ...first,
@@ -616,6 +616,10 @@ export const ModelControl = () => {
           ),
         }
       : first
+  // Judged over everything the runtime offers, not what Settings left in the
+  // picker, so hiding a model never changes how the others are named.
+  const provider = first?.type === 'select' ? withoutSharedProvider(first).provider : null
+  const model = offered?.type === 'select' && provider !== null ? withoutSharedProvider(offered).option : offered
   if (!model) {
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
@@ -687,7 +691,7 @@ export const ModelControl = () => {
               {/* The model reads as the subject, its effort as the qualifier. */}
               {!folded && <Text role="row" truncate>{name}</Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
-              {effort && !folded && !unavailable && <Text ink="muted">{effort}</Text>}
+              {levelWorthNaming(effort) && !folded && !unavailable && <Text ink="muted">{effort}</Text>}
               {!tight && <Chevron />}
             </>
           }
@@ -704,6 +708,7 @@ export const ModelControl = () => {
                   {/* What the runtime wants said about this list — a configured
                       model it cannot serve, say — sits above the list it explains. */}
                   {!model.disabled && model.description && <MenuNote>{model.description}</MenuNote>}
+                  {provider && <MenuLabel>{provider}</MenuLabel>}
                   <ChoiceRows option={model} choices={featured} />
                 </>
               ) : (

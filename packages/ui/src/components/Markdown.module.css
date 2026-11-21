@@ -361,7 +361,19 @@
   border-bottom: 1px solid var(--hd-border);
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
+}
+
+/* A cell keeps its words whole. `anywhere` — the transcript's rule above, and
+   on `code` and links below — lets a box shrink below its longest word when
+   min-content is computed, and a table's automatic layout is exactly that
+   computation: given a narrow column it squeezed a cell to one letter and
+   broke every word in it vertically. `break-word` breaks a word only when it
+   cannot fit on a line of its own, so a column is never narrower than its
+   longest word; a table wider than the transcript scrolls (`overflow-x` above)
+   rather than reading as a ladder of letters. */
+.markdown :is(th, td),
+.markdown :is(th, td) :is(code, a) {
+  overflow-wrap: break-word; /* desk: anywhere → break-word, so a narrow column keeps its words whole (#2295) */
 }
 
 .markdown th {

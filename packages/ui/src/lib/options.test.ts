@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { ConfigOption, SelectOption } from '@harnessdesk/protocol'
 
-import { describesEveryChoice, riskTone, summarise } from './options'
+import { describesEveryChoice, levelWorthNaming, riskTone, summarise, withoutSharedProvider } from './options'
 
 const select = (id: string, current: string, risk?: 'elevated' | 'high'): ConfigOption => ({
   type: 'select',
@@ -84,4 +84,34 @@ describe('describesEveryChoice', () => {
   test('an empty list has no rows to rag, either way', () => {
     expect(describesEveryChoice(list())).toBe(true)
   })
+})
+
+describe('withoutSharedProvider', () => {
+  const models = (...labels: string[]): SelectOption => ({
+    type: 'select',
+    id: 'model',
+    label: 'Model',
+    category: 'model',
+    currentValue: 'a',
+    choices: labels.map((label, index) => ({ value: `route-${index}/${label}`, label })),
+  })
+
+  test('a provider every row repeats is said once, and only labels change', () => {
+    const { option, provider } = withoutSharedProvider(models('go/Kimi K3.1 Pro', 'go/GLM-5.3'))
+    expect(provider).toBe('go')
+    expect(option.choices.map((choice) => choice.label)).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])
+    expect(option.choices.map((choice) => choice.value)).toEqual(['route-0/go/Kimi K3.1 Pro', 'route-1/go/GLM-5.3'])
+  })
+
+  test('a list that mixes providers, or names one without a route, is left whole', () => {
+    expect(withoutSharedProvider(models('go/Kimi', 'zen/Kimi')).provider).toBeNull()
+    expect(withoutSharedProvider(models('go/Kimi', 'Sonnet')).provider).toBeNull()
+    expect(withoutSharedProvider(models('Default (recommended)', 'Opus')).provider).toBeNull()
+  })
+})
+
+test('levelWorthNaming leaves a default level off the trigger', () => {
+  expect(levelWorthNaming('Default')).toBe(false)
+  expect(levelWorthNaming(null)).toBe(false)
+  expect(levelWorthNaming('High')).toBe(true)
 })

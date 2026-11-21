@@ -297,3 +297,36 @@ it.each([['model', ModelControl], ['mode', ModeControl], ['_permissions', Permis
   click(clear)
   expect(clearNewSessionDefault).toHaveBeenCalledWith(cursor.id, 'removed')
 })
+
+/*
+ * An agent that names each model by its route repeated the provider on every
+ * row and on the trigger ("go/Kimi K3.1 Pro", twenty-nine times), and its
+ * untouched effort read as a second "Default" beside the name. Said once, as
+ * the list's heading; a default level says nothing on the trigger.
+ */
+it('says a provider every model shares once, and leaves a default level off the trigger', () => {
+  const routed: ConfigOption = {
+    ...model,
+    currentValue: 'go/kimi-k3.1-pro',
+    choices: [
+      { value: 'go/kimi-k3.1-pro', label: 'go/Kimi K3.1 Pro' },
+      { value: 'go/glm-5.3', label: 'go/GLM-5.3' },
+    ],
+  }
+  const effort: ConfigOption = {
+    id: 'effort', label: 'Effort', category: 'thought_level', type: 'select', currentValue: 'default',
+    choices: [{ value: 'default', label: 'Default' }, { value: 'high', label: 'High' }],
+  }
+  const snapshot: AppSnapshot = {
+    ...emptySnapshot(), status: 'open', runtimes: [cursor], activeRuntime: cursor.id, draftOptions: [routed, effort],
+  }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, setOption: vi.fn(async () => {}) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+  expect(trigger.textContent?.trim()).toBe('Kimi K3.1 Pro')
+  click(trigger)
+  const rows = [...document.querySelectorAll('[role="menuitemradio"]')].map((row) => (row.textContent ?? '').trim())
+  expect(rows).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])
+  expect(document.body.textContent).toContain('go')
+})
