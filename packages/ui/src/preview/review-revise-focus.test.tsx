@@ -1,10 +1,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { StoreProvider } from '../state/context'
+import { StoreProvider, isFocusedPane } from '../state/context'
 import { MainPages } from '../app/MainPages'
 import { TopBarProvider, TopBarOutlet } from '../panels/top-bar'
-import { dockViews, focusedMount } from '../state/workbench'
+import { dockViews } from '../state/workbench'
 import { reviewPageStore } from './review-page-fixture'
 
 /**
@@ -36,9 +36,10 @@ it('revise this hunk gives the conversation the focus, even when a docked panel 
 
   const takers: boolean[] = []
   const listen = (event: Event) => {
-    // The composer's own check, in one line: it takes the hand-over only while it holds the focus.
-    const workbench = store.getSnapshot().workbench
-    const taken = focusedMount(workbench) === workbench.main.focused
+    // The composer's own predicate, the one `useIsFocusedPane` answers with:
+    // it takes the hand-over only while its pane holds the focus.
+    const { workbench } = store.getSnapshot()
+    const taken = isFocusedPane({ paneId: workbench.main.focused, view: review.returnTo, sessionKey: null }, workbench)
     takers.push(taken)
     if (taken) (event as CustomEvent<{ onReceived: () => void }>).detail.onReceived()
   }

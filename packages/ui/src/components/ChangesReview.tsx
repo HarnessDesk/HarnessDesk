@@ -123,6 +123,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const reviseHunk = (path: string, hunk: DiffHunk): void => {
     const quoted = hunk.text.length > QUOTE_CAP ? `${hunk.text.slice(0, QUOTE_CAP)}\n…` : hunk.text
     if (!store.selectWork(returnTo)) return
+    // The composer takes a hand-over only while its own pane holds the focus,
+    // and a review opened from a docked panel left that panel holding it.
+    store.focusView(null)
     void handOverToComposer({ text: `Please revise this hunk of ${path}:\n\`\`\`diff\n${quoted}\n\`\`\`\n` }).then(received => {
       if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
     })
