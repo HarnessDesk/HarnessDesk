@@ -444,8 +444,9 @@ export interface AcpAgentConfig {
 
 const PROTOCOL_VERSION = 1
 
-/** How long a stop waits for the cancelled prompt to settle before closing the session regardless. */
+/** How long after a turn the agent is asked once more for a name it had not given. */
 const TITLE_RETRY_MS = 3_000
+/** How long a stop waits for the cancelled prompt to settle before closing the session regardless. */
 const CANCEL_SETTLE_MS = 5_000
 /** How long a stop's close and reopen may take before the conversation is given up as a dead agent's. */
 const REOPEN_DEADLINE_MS = 15_000
@@ -1156,14 +1157,18 @@ export class AcpRuntime implements AgentRuntime {
     this.#cancelReadRest(session.id)
     const timer = setTimeout(() => {
       this.#readRest.delete(session.id)
-      const draft = this.#probe === session
+      const id = session.id
+      const probe = this.#isProbe(id)
+      // Registered before the close resolves its waiters, so a reader waiting
+      // on this close finds the spare instead of opening another session.
+      const draft = probe && this.#probe === session && this.#storedProbeIds.has(id)
+      if (draft) this.#spareProbes.set(id, session.settings().cwd)
       void session.close()
-        .catch(error => this.#config.logger?.warn?.('a read handle could not close', {
-          agent: this.#config.id, error: describeAcp(error),
-        }))
-        .then(() => {
-          if (draft && this.#storedProbeIds.has(session.id)) this.#spareProbes.add(session.id)
-          return this.#eraseProbe(session.id)
+        .then(() => probe ? this.#eraseProbe(id) : undefined, (error) => {
+          this.#spareProbes.delete(id)
+          this.#config.logger?.warn?.('a read handle could not close', {
+            agent: this.#config.id, error: describeAcp(error),
+          })
         })
     }, 5_000)
     timer.unref()
@@ -1705,6 +1710,7 @@ export class AcpRuntime implements AgentRuntime {
     // because `map` runs each `dispose()` up to its first yield before any of
     // them gets to continue.
     this.#disposed = true
+    for (const id of [...this.#titleRetries.keys()]) this.#dropTitleRetry(id)
     await this.#stopConnections()
     this.#forgetResumeOwners()
     this.#sessions.clear()
@@ -2654,28 +2660,54 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#isProbe(id) || this.#transientReads.has(id) || this.#sessions.get(id) !== session) return
     if (this.#titles.has(id) || this.#health.state !== 'ready') return
     if (!this.#initialized?.agentCapabilities?.sessionCapabilities?.list) return
+    // At most once a conversation, plus its one retry: an agent that never
+    // names it, or names it with a placeholder, is not asked again every turn.
+    if (retry) {
+      if (this.#titleAsked.has(id)) return
+      this.#titleAsked.add(id)
+    }
     let found: string | null = null
     try {
       const cwd = this.#openedIn.get(id) ?? session.settings().cwd
+      let listed = false
       for (const where of cwd ? [cwd, undefined] : [undefined]) {
         for await (const page of this.#listPages(where)) {
           const row = page.find((entry) => entry.sessionId === String(id))
-          if (row) { found = titleOf(row); break }
+          if (row) { listed = true; found = titleOf(row); break }
         }
-        if (found) break
+        // A row that is there with no usable name is the answer; only a row
+        // that is missing is looked for beyond the session's own folder.
+        if (listed) break
       }
     } catch (error) {
       this.#config.logger?.debug?.('a title could not be read after the turn', { session: String(id), error: describeAcp(error) })
       return
     }
+    // The listing took time: the conversation may have been closed or the
+    // runtime stopped, and neither is given a name.
+    if (this.#disposed || this.#sessions.get(id) !== session) return
     if (found && !this.#titles.has(id)) {
       this.noteTitle(id, found)
       this.emit({ type: 'session/title', sessionId: id, title: found })
       return
     }
     if (found || !retry) return
-    const timer = setTimeout(() => { void this.refreshTitle(session, false) }, this.#config.titleRetryMs ?? TITLE_RETRY_MS)
+    this.#dropTitleRetry(id)
+    const timer = setTimeout(() => {
+      this.#titleRetries.delete(id)
+      void this.refreshTitle(session, false)
+    }, this.#config.titleRetryMs ?? TITLE_RETRY_MS)
     timer.unref()
+    this.#titleRetries.set(id, timer)
+  }
+
+  /** Conversations already asked for their name, and the retries waiting. */
+  readonly #titleAsked = new Set<SessionId>()
+  readonly #titleRetries = new Map<SessionId, ReturnType<typeof setTimeout>>()
+
+  #dropTitleRetry(id: SessionId): void {
+    clearTimeout(this.#titleRetries.get(id))
+    this.#titleRetries.delete(id)
   }
 
   /** The agent's own name for a session, as of the last listing. */
@@ -2936,6 +2968,7 @@ export class AcpRuntime implements AgentRuntime {
     if (pending) return pending
     const closing = Promise.resolve().then(async () => {
       this.#cancelReadRest(session.id)
+      this.#dropTitleRetry(session.id)
       const connection = this.connectionFor(session.id)
       try {
         const hasSiblings = [...this.#sessionConnections].some(([id, sibling]) => id !== session.id && sibling === connection)
@@ -3012,6 +3045,8 @@ export class AcpRuntime implements AgentRuntime {
       sessionId: String(id),
     })
     this.#tasks?.forget(id)
+    this.#dropTitleRetry(id)
+    this.#titleAsked.delete(id)
     this.#titles.delete(id)
     this.#previews.delete(id)
     this.#openedIn.delete(id)
@@ -3185,10 +3220,11 @@ export class AcpRuntime implements AgentRuntime {
     const where = cwd ?? homedir()
     // Nothing is awaited unless there is a spare: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
-    const spare = this.#spareProbe()
+    const spare = this.#spareProbe(where)
     const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
       await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
     const probe = AcpSession.probe(this, opened, where)
+    this.#declaredByProbe.set(probe.id, opened)
     this.#rememberProbe(probe.id)
     // Registered so the agent's follow-up notifications (an agent may
     // re-declare its options after set_model) reach it — but silent, and
@@ -3209,32 +3245,37 @@ export class AcpRuntime implements AgentRuntime {
    * Only an agent that can reopen a stored session takes part, and one that
    * has forgotten the id simply gets a new session.
    */
-  #spareProbe(): SessionId | null {
+  #spareProbe(cwd: string): SessionId | null {
     if (this.#canDelete) return null
     const capabilities = this.#initialized?.agentCapabilities
     if (!capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
-    return [...this.#storedProbeIds].reverse()
-      .find((id) => !this.#sessions.has(id) && !this.#closing.has(id) && this.#spareProbes.has(id)) ?? null
+    // Only under the folder it was opened in: the agent keeps that with the session.
+    return [...this.#spareProbes].reverse().find(([id, where]) =>
+      where === cwd && this.#storedProbeIds.has(id) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
   }
 
   async #reopenSpareProbe(spare: SessionId, cwd: string): Promise<AcpNewSessionResult | null> {
     const verb = this.#initialized?.agentCapabilities?.loadSession ? 'session/load' : 'session/resume'
     try {
       const reopened = await this.#openWithTools<AcpNewSessionResult>(verb, { sessionId: String(spare), cwd }, undefined, true)
-      return { ...reopened, sessionId: String(spare) }
+      // A resume may answer with less than a new session does; what the probe declared when it opened stands where it says nothing.
+      return { ...this.#declaredByProbe.get(spare), ...reopened, sessionId: String(spare) }
     } catch (error) {
       this.#config.logger?.debug?.('a spare probe could not be reopened', { error: describeAcp(error) })
-      this.#spareProbes.delete(spare)
+      // A spare the agent no longer knows is not kept for ever.
+      this.#sessionConnections.delete(spare)
+      this.#retireProbe(spare)
       return null
     }
   }
-  /** Draft probes this process has closed and may reopen. */
-  readonly #spareProbes = new Set<SessionId>()
 
   #probe: AcpSession | null = null
   #probeId: SessionId | null = null
   /** Option probes in this helper generation, including agents with no stored history. */
   readonly #optionProbeIds = new Set<SessionId>()
+  /** Draft probes this process has closed, with the folder each was opened in, to reopen. */
+  readonly #spareProbes = new Map<SessionId, string>()
+  readonly #declaredByProbe = new Map<SessionId, AcpNewSessionResult>()
   /** Only agents that keep conversations can leave a probe in durable history. */
   readonly #storedProbeIds = new Set<SessionId>()
   #rememberProbe(id: SessionId): void {
@@ -3253,6 +3294,7 @@ export class AcpRuntime implements AgentRuntime {
   #retireProbe(id: SessionId): void {
     this.#optionProbeIds.delete(id)
     this.#spareProbes.delete(id)
+    this.#declaredByProbe.delete(id)
     if (this.#probeId === id) {
       this.#probe = null
       this.#probeId = null

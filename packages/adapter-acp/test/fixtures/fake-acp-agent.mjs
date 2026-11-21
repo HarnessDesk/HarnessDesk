@@ -1588,6 +1588,7 @@ const handlers = {
   },
   'session/prompt': (id, params) => void runPrompt(id, params),
   'session/list': (id, params) => {
+    if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {
       return send({
         jsonrpc: '2.0',
