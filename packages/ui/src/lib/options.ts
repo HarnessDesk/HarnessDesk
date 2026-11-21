@@ -83,3 +83,41 @@ export const describesEveryChoice = (option: SelectOption): boolean => {
   }
   return true
 }
+
+/**
+ * A model list with the provider every row repeats said once.
+ *
+ * Some agents name each model by its route — `provider/Model Name` — and
+ * when every choice names the same provider the prefix tells no row from
+ * another: it is docs/design.md's "same sentence N times", on every row and
+ * on the trigger, and it is what pushed long names onto a second line. When
+ * all of them share one, the rows keep the name and the provider is returned
+ * once, for the list to carry as its heading. A list that mixes providers is
+ * left as it is, because there the prefix is what tells two "Kimi"s apart.
+ * Only labels change; values are the agent's identifiers and stay whole.
+ */
+export const withoutSharedProvider = (option: SelectOption): { option: SelectOption; provider: string | null } => {
+  const routed = /^([^/\s]+)\/(\S.*)$/
+  let provider: string | null = null
+  for (const choice of option.choices) {
+    const match = routed.exec(choice.label)
+    if (!match || (provider !== null && match[1] !== provider)) return { option, provider: null }
+    provider = match[1] ?? null
+  }
+  // One row under a heading says nothing the row did not.
+  if (provider === null || option.choices.length < 2) return { option, provider: null }
+  const prefix = `${provider}/`
+  return {
+    option: { ...option, choices: option.choices.map((choice) => ({ ...choice, label: choice.label.slice(prefix.length) })) },
+    provider,
+  }
+}
+
+/**
+ * Whether a level's current label says anything on a trigger. "Default" is
+ * the absence of a choice, so beside a model name it reads as a second
+ * "default" rather than a qualifier — "Default (recommended) Default". The
+ * menu still names it; the trigger says nothing until something is chosen.
+ */
+export const levelWorthNaming = (label: string | null): label is string =>
+  label !== null && label.trim().toLowerCase() !== 'default'

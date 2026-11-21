@@ -381,7 +381,11 @@ export const previewLedger = (days: number, groupBy: string): unknown => {
     date.setDate(date.getDate() - index)
     const day = date.getTime()
     const weekend = [0, 6].includes(new Date(day).getDay())
-    if (weekend && index % 3 !== 0) continue
+    // Today always has a record and the six days before it always miss one
+    // weekend day: any six days in a row hold one. Kept by index alone, a
+    // Saturday kept both itself (0) and last Sunday (6), so the whole week
+    // read as complete on Saturdays only (#2304).
+    if (weekend && index !== 0 && (index < 7 || index % 3 !== 0)) continue
     // A handful of ordinary weekday gaps, so a scanned year is not a solid
     // block of colour — a day off is still the common case.
     if (yearRequest && index % 13 === 0 && index % 3 !== 0) continue
