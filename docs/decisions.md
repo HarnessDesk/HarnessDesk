@@ -6374,3 +6374,8 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+
+## Changes follow the working tree on focus and a slow interval, not a host watch
+
+Changes and the review page re-read git only when an agent turn ended, so an edit in the person's own editor, a `git restore` or a `git add` in a terminal never showed until the window was reloaded (#2338). The host has no watch of the working tree: it watches agent rosters and git metadata for its own planes, and the other git screens (History, the Explorer, the turn card) already re-read on window focus. A recursive watch over a worktree that holds its dependencies is the expensive kind, and it would need a wire notification, a subscription lifecycle per open root and a limit, for a screen that is read a few times an hour. So the two screens share one hook, `useTreeRefresh`: a counter that moves on window focus and on `visibilitychange` to visible, and every ten seconds only while the page is visible and the window has focus, covering a git command in the app's own terminal, where focus never leaves. The review page also reads only while it is the page in view, and an unchanged status keeps its object so a quiet tree does not redraw. **Rule:** a screen that shows the working tree refreshes through `useTreeRefresh`; a host watch is the answer only if a second consumer needs changes while the window is in the background.

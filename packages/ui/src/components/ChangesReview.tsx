@@ -10,6 +10,7 @@ import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
+import { useTreeRefresh } from '../lib/tree-refresh'
 
 
 /**
@@ -72,13 +73,17 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const treeDiff = treeRead?.staged === staged ? treeRead.diff : ''
   const sections = useRef<Map<string, HTMLElement>>(new Map())
 
+  // The page is read when it opens and again whenever the tree may have
+  // changed outside a turn: the window coming back, or a quiet interval while
+  // it is in front. Only the page being looked at reads (#2338).
+  const refresh = useTreeRefresh(active && root !== null)
   useEffect(() => {
     if (!active || !root) return
     let cancelled = false
     void store.transport
       .request('git/status', { root })
       .then((status) => {
-        if (!cancelled) setGit(status)
+        if (!cancelled) setGit(before => JSON.stringify(before) === JSON.stringify(status) ? before : status)
       })
       .catch(() => { if (!cancelled) setGit(null) })
     void store.transport
@@ -90,7 +95,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     return () => {
       cancelled = true
     }
-  }, [active, root, staged, store])
+  }, [active, root, staged, store, refresh])
 
   /** Each path's own diff, cut once from the tree's. */
   const diffs = useMemo(() => {

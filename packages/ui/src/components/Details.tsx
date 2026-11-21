@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { currentTurn, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { useTreeRefresh } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -271,6 +272,9 @@ const Changes = ({
   // Refresh git whenever the agent stops working, since that is when the tree
   // has just changed and the user is most likely to look.
   const busy = session?.status.type === 'active'
+  // And whenever it may have changed without a turn: the window coming back
+  // from the person's own editor, or a git command run in a terminal (#2338).
+  const refresh = useTreeRefresh(root !== null)
   useEffect(() => {
     if (!root) {
       setGit(null)
@@ -280,7 +284,8 @@ const Changes = ({
     void store.transport
       .request('git/status', { root })
       .then((status) => {
-        if (!cancelled) setGit(status)
+        // An unchanged read keeps the object, so a quiet tree does not redraw.
+        if (!cancelled) setGit(before => JSON.stringify(before) === JSON.stringify(status) ? before : status)
       })
       .catch(() => {
         if (!cancelled) setGit(null)
@@ -288,7 +293,7 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, busy, store, turnDiff])
+  }, [root, busy, store, turnDiff, refresh])
 
   // The whole tree's diff, once — which is what makes a per-file count
   // possible without a request for every row.
@@ -304,7 +309,7 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, staged, busy, store, turnDiff])
+  }, [root, staged, busy, store, turnDiff, refresh])
 
   useEffect(() => {
     if (!root || !selected) {
@@ -321,7 +326,7 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, selected, staged, store])
+  }, [root, selected, staged, store, refresh])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {

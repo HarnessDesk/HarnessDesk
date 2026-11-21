@@ -1,0 +1,71 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { TREE_POLL_MS, useTreeRefresh } from './tree-refresh'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+let seen = -1
+const Probe = ({ active }: { active: boolean }) => { seen = useTreeRefresh(active); return null }
+const show = (visible: boolean, focused: boolean): void => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visible ? 'visible' : 'hidden')
+  vi.spyOn(document, 'hasFocus').mockReturnValue(focused)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  container = document.createElement('div')
+  root = createRoot(container)
+  seen = -1
+})
+afterEach(() => {
+  act(() => root.unmount())
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('useTreeRefresh', () => {
+  it('moves when the window comes back, once per return', () => {
+    show(true, true)
+    act(() => root.render(<Probe active />))
+    expect(seen).toBe(0)
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(seen).toBe(1)
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(seen).toBe(2)
+  })
+
+  it('does not move for a page that is hidden', () => {
+    show(false, false)
+    act(() => root.render(<Probe active />))
+    act(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')) })
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS * 3) })
+    expect(seen).toBe(0)
+  })
+
+  it('polls slowly while in front, and not while another window has the focus', () => {
+    show(true, true)
+    act(() => root.render(<Probe active />))
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS - 1) })
+    expect(seen).toBe(0)
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(seen).toBe(1)
+    show(true, false)
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS * 3) })
+    expect(seen).toBe(1)
+  })
+
+  it('does nothing while inactive and stops listening afterwards', () => {
+    show(true, true)
+    act(() => root.render(<Probe active={false} />))
+    act(() => { window.dispatchEvent(new Event('focus')); vi.advanceTimersByTime(TREE_POLL_MS * 2) })
+    expect(seen).toBe(0)
+    act(() => root.render(<Probe active />))
+    act(() => root.render(<Probe active={false} />))
+    act(() => { window.dispatchEvent(new Event('focus')); vi.advanceTimersByTime(TREE_POLL_MS * 2) })
+    expect(seen).toBe(0)
+  })
+})

@@ -1,0 +1,84 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppStore } from '../state/store'
+import { DestinationPageScope } from '../panels/destination-page'
+import { TopBarProvider } from '../panels/top-bar'
+import { ChangesView } from './Details'
+import { ChangesReview } from './ChangesReview'
+import { TREE_POLL_MS } from '../lib/tree-refresh'
+
+/**
+ * The tree changes outside an agent turn — a hand edit in the person's editor,
+ * a `git restore` in a terminal — and the Changes pane and the review page
+ * followed only turns (#2338). Both re-read when the window comes back and,
+ * while it is in front, on a slow interval.
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+const world = () => {
+  let files = [{ path: 'a.ts', status: 'modified', staged: false }]
+  let diff = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new'
+  const request = vi.fn(async (method: string) => method === 'git/status'
+    ? { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files }
+    : { diff })
+  const snapshot = { ...emptySnapshot(), workspace: { path: '/fixture', name: 'Fixture', lastOpenedAt: 1 } }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, focusPane: vi.fn(), notice: vi.fn(), transport: { request } } as unknown as AppStore
+  return { store, request, restore: () => { files = []; diff = '' } }
+}
+const reads = (request: ReturnType<typeof world>['request'], method: string) => request.mock.calls.filter(([name]) => name === method).length
+
+it('the Changes pane re-reads when the window comes back, and shows what a git command in a terminal did', async () => {
+  const { store, request, restore } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('a.ts')
+    const before = reads(request, 'git/status')
+    restore()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(reads(request, 'git/status')).toBe(before + 1)
+    expect(reads(request, 'git/diff')).toBeGreaterThanOrEqual(2)
+    expect(host.textContent).not.toContain('a.ts')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('the Changes pane re-reads on a slow interval only while the window is in front', async () => {
+  vi.useFakeTimers()
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    const before = reads(request, 'git/status')
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect(reads(request, 'git/status')).toBe(before + 1)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS * 3) })
+    expect(reads(request, 'git/status')).toBe(before + 1)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('the review page re-reads on focus while it is the page in view, and not while another page is', async () => {
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const page = (active: boolean) => <StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:changes-review" active={active}>
+      <ChangesReview root="/fixture" returnTo={{ kind: 'conversation', session: null }} />
+    </DestinationPageScope>
+  </TopBarProvider></StoreProvider>
+  try {
+    await act(async () => root.render(page(true)))
+    const before = reads(request, 'git/status')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(reads(request, 'git/status')).toBe(before + 1)
+    await act(async () => root.render(page(false)))
+    const hidden = reads(request, 'git/status')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(reads(request, 'git/status')).toBe(hidden)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})

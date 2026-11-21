@@ -83,6 +83,12 @@ access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
+Changes and the review page follow the working tree, not only agent turns: they
+re-read when a turn ends, when the window comes back or becomes visible (an
+edit in your own editor), and every ten seconds while the window is in front
+(a git command in a terminal). A hidden window, or a review page that is not the
+one in view, reads nothing, and an unchanged read redraws nothing.
+
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
 both sides. Line numbers, file paths and `+N −N` counts remain visible.
