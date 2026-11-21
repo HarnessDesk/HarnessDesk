@@ -5523,6 +5523,8 @@ export class AppStore {
    * outlived the view and drew an empty panel a third of the window wide.
    */
   #withoutEmptyBrowserIntent(before: Workbench, after: Workbench, id: string): Workbench {
+    // Only a view in the right dock has an intent: a browser in the main split
+    // has no owner here, and `closePane` never touches `frameTools`.
     const owner = before.toolOwners[id]
     const intent = owner ? after.frameTools[owner] : undefined
     if (!owner || intent?.tool !== 'browser' || !intent.open) return after
@@ -5749,7 +5751,7 @@ export class AppStore {
   }
 
   selectBrowserTab(paneId: PaneId, tabId: string): void {
-    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : { ...view, active: tabId }))
+    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : claimBrowser({ ...view, active: tabId })))
   }
 
   /**
@@ -5768,7 +5770,17 @@ export class AppStore {
   }
 
   get hasClosedBrowserTabs(): boolean {
-    return (this.#closedTabs.get(this.#activeBrowserProfile() ?? 'default')?.length ?? 0) > 0
+    return this.hasClosedBrowserTabsFor(this.#activeBrowserProfile())
+  }
+
+  /**
+   * Whether a pane of this profile has a closed page to put back. A pane reads
+   * its own profile: `reopenClosedBrowserTab` pops from there. The cache is not
+   * in the snapshot, but every change to it comes with a change to the view
+   * (a tab closed, a tab put back), which is what re-renders the pane.
+   */
+  hasClosedBrowserTabsFor(profile: string | null): boolean {
+    return (this.#closedTabs.get(profile ?? 'default')?.length ?? 0) > 0
   }
 
   /** Closing the last tab closes the pane, the way closing a window's last tab does. */
@@ -5784,7 +5796,12 @@ export class AppStore {
         this.#closedTabs.set(key, [...(this.#closedTabs.get(key) ?? []).slice(-9), tab])
       }
     }
-    this.#patchBrowser(paneId, (view) => removeBrowserTab(view, tabId))
+    // Closing a tab of someone else's pane is the person's doing; the last
+    // tab takes the pane with it, so there is nothing left to mark.
+    this.#patchBrowser(paneId, (view) => {
+      const next = removeBrowserTab(view, tabId)
+      return next && claimBrowser(next)
+    })
     // That last tab was closed on purpose, so unlike closing the panel there
     // is nothing to bring back — `#release` will have kept it otherwise.
     if (closing?.kind === 'browser' && !this.#browserPane(closing.profile ?? null)) {
@@ -5806,7 +5823,7 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => {
       const index = view.tabs.findIndex((tab) => tab.id === tabId)
       if (index === -1) return view
-      return keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId))
+      return claimBrowser(keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId)))
     })
   }
 

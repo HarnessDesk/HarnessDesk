@@ -1392,7 +1392,7 @@ const BrowserPaneContent = () => {
   // A blank page is never the whole answer: bring a page back when one was
   // closed, else put the caret where an address goes.
   const blankAction = mount?.embedded || !paneId ? undefined
-    : store.hasClosedBrowserTabs
+    : store.hasClosedBrowserTabsFor(profile)
       ? { label: 'Reopen closed page', run: () => store.reopenClosedBrowserTab(paneId) }
       : { label: 'Enter an address', run: () => addressBox.current?.focus() }
   /* The strip is a sortable order: a tab is its own grip, ⌥← / ⌥→ moves the

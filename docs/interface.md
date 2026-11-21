@@ -1928,7 +1928,7 @@ other conversations' pages alone.
 
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
-opened or used (a tab, an address, the globe) as they left it. Closing the last
+opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
 tab closes the panel too. A blank page offers **Reopen closed page** when one
 was closed, else **Enter an address**, which puts the caret in the address bar.
 

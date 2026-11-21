@@ -943,6 +943,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
 class PreviewStore {
   /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
   readonly hasClosedBrowserTabs = false
+  hasClosedBrowserTabsFor(_profile: string | null): boolean { return false }
 
   /** Preview fixtures share the renderer's explicit synthetic clock. */
   hostTime(): { lowerMs: number; upperMs: number } {
