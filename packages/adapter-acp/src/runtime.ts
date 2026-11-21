@@ -299,6 +299,14 @@ export interface AcpAgentConfig {
    */
   readonly cancelLeavesSubagents?: boolean
   /**
+   * The agent's replay is its whole record, in order, so a history that ends
+   * on a step with no result and nothing after it is a turn that was cut off
+   * (the app quit, or the process died). Off by default: an agent whose
+   * replay is lossy or reordered can end on a pending step that finished,
+   * and calling that a cut-off would be a false claim.
+   */
+  readonly replayShowsCutOff?: boolean
+  /**
    * How long a stop under `cancelLeavesSubagents` waits for the cancelled
    * prompt to settle, and then for the close and reopen to finish, before it
    * gives up on each. The defaults suit a real agent; tests shorten them.
@@ -2734,6 +2742,10 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  get replayShowsCutOff(): boolean {
+    return this.#config.replayShowsCutOff === true
+  }
+
   get cancelLeavesSubagents(): boolean {
     return this.#config.cancelLeavesSubagents === true
   }
@@ -5026,10 +5038,13 @@ class AcpSession implements AgentSession {
       // History keeps no stop reason, so replayed children read as completed.
       this.#finishToolDelegations(open, 'end_turn')
       this.#currentTurn = null
-      // A history that ends on a step with no result is a turn cut off, by the
-      // app quitting or the process dying, not one that finished: said so in
-      // one line, the way a failed turn is, with the step no longer pending.
-      const cutOff = open.items.some((item) => 'status' in item && item.status === 'inProgress' && (item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'))
+      // A history that ends on a step with no result, with nothing after it, is
+      // a turn cut off — by the app quitting or the process dying — not one
+      // that finished: said so in one line, with the step no longer pending.
+      // Only where the agent vouches that its replay is faithful.
+      const last = open.items[open.items.length - 1]
+      const cutOff = this.#host.replayShowsCutOff && last !== undefined && 'status' in last && last.status === 'inProgress' &&
+        (last.type === 'toolCall' || last.type === 'command' || last.type === 'subagent')
       const items = cutOff
         ? open.items.map((item): AgentItem => (item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent') && item.status === 'inProgress' ? { ...item, status: 'failed' } : item)
         : [...open.items]
@@ -6463,7 +6478,7 @@ class AcpSession implements AgentSession {
 }
 
 /** What a replayed turn that ends mid-step says: it was cut off, and a message carries on. */
-const CUT_OFF_MESSAGE = 'Stopped when HarnessDesk quit, before it finished. Send a message to continue.'
+const CUT_OFF_MESSAGE = 'Stopped before it finished. Send a message to continue.'
 
 /** `acceptDelegations`' stand-in index for the turn in flight. */
 const OPEN_TURN = -1

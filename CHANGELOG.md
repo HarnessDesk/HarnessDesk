@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A conversation survives its agent process dying, and a turn cut off by quitting says so.** When Claude Code's process is killed mid-turn the turn ends with one line saying it stopped, Background tasks no longer read "1 running", and the next message (or Try again) starts a fresh process on the same conversation instead of failing with "Resource not found". A turn that was cut off when the app quit reads "Stopped after …" with "Stopped when HarnessDesk quit, before it finished. Send a message to continue." instead of an unexplained "1 failed".
+- **A conversation survives its agent process dying, and a turn cut off by quitting says so.** When Claude Code's process is killed mid-turn the turn ends with one line saying it stopped, Background tasks no longer read "1 running", and the next message (or Try again) starts a fresh process on the same conversation instead of failing with "Resource not found". A turn that was cut off (the app quit, or the process died) reads "Stopped after …" with a neutral "Stopped before it finished. Send a message to continue." instead of an unexplained "1 failed", and the resumed process keeps the model and permission mode you had picked.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

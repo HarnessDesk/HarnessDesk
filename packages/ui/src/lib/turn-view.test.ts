@@ -186,7 +186,7 @@ describe('describeTurnWork', () => {
 
   test('a turn cut off by a quit reads as stopped, and its pending step is not counted as a failure', () => {
     const work = [item('command', 'c1', { status: 'failed', actions: [{ type: 'unknown', command: 'sleep 60' }] })]
-    const cut = done(work, { status: 'failed', error: { message: 'Stopped when HarnessDesk quit.', code: 'interrupted' } })
+    const cut = done(work, { status: 'failed', error: { message: 'Stopped before it finished.', code: 'interrupted' } })
     const described = describeTurnWork(cut, work, started)
     expect(described.head).toBe('Stopped after 25s')
     expect(described.failed).toBe(0)

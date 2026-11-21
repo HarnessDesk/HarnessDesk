@@ -765,9 +765,11 @@ conversation. If the agent's process is killed mid-turn the turn reads **Claude
 Code stopped unexpectedly, so this turn did not finish. Send a message to
 continue in this conversation.** with **Try again**, its background tasks stop
 reading as running, and the next message starts a fresh process on the same
-history. A turn that was cut off when the app quit is headed **Stopped after …**
-(not red, no failed count) with **Stopped when HarnessDesk quit, before it
-finished. Send a message to continue.**
+history. A turn that was cut off (the app quit, or the process died) is headed
+**Stopped after …** with no failed count, and its reason, **Stopped before it
+finished. Send a message to continue.**, is a neutral notice with an info icon
+rather than the red failure card. It offers no button: the next message is the
+way on.
 
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository

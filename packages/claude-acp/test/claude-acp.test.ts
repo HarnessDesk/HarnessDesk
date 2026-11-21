@@ -29,10 +29,11 @@ const BRIDGE = fileURLToPath(new URL('../src/main.js', import.meta.url))
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 const WORKDIR = scratch('claude-acp-')
 
-const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger']): AcpRuntime =>
+const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger'], config: Partial<AcpAgentConfig> = { replayShowsCutOff: true }): AcpRuntime =>
   new AcpRuntime({
     id: 'claude-code',
     name: 'Claude Code',
+    ...config,
     command: process.execPath,
     args: [BRIDGE],
     ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : {}),
@@ -1992,7 +1993,102 @@ test('a turn cut off by a quit reads as stopped, not failed, when the conversati
   const turns = (await runtime.readSession(session.id)).turns
   assert.equal(turns.at(-1)?.status, 'failed')
   assert.equal(turns.at(-1)?.error?.code, 'interrupted')
-  assert.match(turns.at(-1)?.error?.message ?? '', /Stopped when HarnessDesk quit/)
+  assert.match(turns.at(-1)?.error?.message ?? '', /Stopped before it finished/)
   const call = turns.at(-1)!.items.find(item => item.type === 'toolCall')
   assert.ok(call && 'status' in call && call.status !== 'inProgress', 'the cut-off step is not left spinning')
+})
+
+const reopenedTurns = async (t: import('node:test').TestContext, id: string, entries: Record<string, unknown>[], config?: Partial<AcpAgentConfig>) => {
+  const dir = scratch('claude-config-')
+  storedSession(dir, id, WORKDIR, entries)
+  const runtime = make({ CLAUDE_CONFIG_DIR: dir }, undefined, undefined, config)
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  return (await runtime.readSession(session.id)).turns
+}
+
+const pendingTool = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_pending', name: 'Bash', input: { command: 'sleep 60' } }] } }
+
+test('a pending step the agent went on past is not a cut-off turn', async t => {
+  const turns = await reopenedTurns(t, '6c3d4e5f-7081-4c92-8db3-2e4f5a6b7c83', [
+    said('run the loop'),
+    pendingTool,
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'It finished.' }] } },
+  ])
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('an agent that does not vouch for its replay never has a turn called cut off', async t => {
+  const turns = await reopenedTurns(t, '7d4e5f60-8192-4da3-9ec4-3f5a6b7c8d94', [said('run the long loop'), pendingTool], {})
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('a switched model survives the process dying, and the next send runs on it', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  await session.setOption('model', 'sonnet')
+  assert.match(await ask(runtime, session, 'on sonnet', tape), /model=sonnet/)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  const answer = await ask(runtime, session, 'still on sonnet?', tape)
+  assert.match(answer, /resumed=/)
+  assert.match(answer, /model=sonnet/)
+})
+
+const deadSession = async (t: import('node:test').TestContext) => {
+  const id = 'revive-concurrent'
+  const modelOption = (value: string) => ({
+    id: 'model', name: 'Model', category: 'model', type: 'select' as const,
+    currentValue: value, options: ['default', 'sonnet'].map(model => ({ value: model, name: model })),
+  })
+  const calls = { resumed: 0, prompts: 0, modes: [] as string[], models: [] as string[] }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
+    const configOptions = [modelOption('sonnet')]
+    this.sessions[id] = { configOptions, modes: { currentModeId: 'plan' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'closeSession', async function (this: ClaudeAcpAgent) { delete this.sessions[id]; return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
+    calls.resumed += 1
+    await gate
+    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: 'default' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions: [modelOption('default')] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionConfigOption', async function (this: ClaudeAcpAgent, { value }: { value: string }) { calls.models.push(value); return { configOptions: [modelOption(value)] } })
+  t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
+  const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-revive-state-'), log: () => {} })
+  await agent.newSession({ cwd: WORKDIR, mcpServers: [] })
+  await agent.prompt({ sessionId: id, prompt: [] })
+  delete agent.sessions[id] // the process died and the agent below dropped the session
+  return { agent, id, calls, release }
+}
+
+test('sends that find the process gone wait on one resume', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  const first = agent.prompt({ sessionId: id, prompt: [] })
+  const second = agent.prompt({ sessionId: id, prompt: [] })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  release()
+  await Promise.all([first, second])
+  assert.equal(calls.resumed, 1)
+  assert.equal(calls.prompts, 3, 'the first send and both after the resume')
+})
+
+test('a resumed process gets back the model and permission mode the person had chosen', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.deepEqual(calls.models, ['sonnet'])
+  assert.deepEqual(calls.modes, ['plan'])
 })

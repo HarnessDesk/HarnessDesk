@@ -6388,10 +6388,16 @@ gone and resumes a fresh process from the saved history before sending, with the
 controls the conversation had; the dying turn says "Claude Code stopped
 unexpectedly… Send a message to continue" instead of the underlying agent's
 "Internal error… start a new session", and the dead turn's Background tasks list
-is cleared. The shared ACP adapter marks a replayed history that ends on a step
-with no result as a cut-off turn (`error.code: 'interrupted'`, "Stopped when
-HarnessDesk quit, before it finished. Send a message to continue."), and the
-transcript heads it "Stopped after …" without counting the pending step as a
-failure. A person never makes a new chat to recover. Orphaned child shells of a
+is cleared. The shared ACP adapter marks a replayed history whose last item is a step
+with no result, and nothing after it, as a cut-off turn (`error.code:
+'interrupted'`, "Stopped before it finished. Send a message to continue."), but
+only for an agent whose config sets `replayShowsCutOff` — the Claude bridge
+replays its whole record in order; an agent with a lossy or reordered replay
+could end on a step that did finish, so it is never called cut off. The
+transcript heads such a turn "Stopped after …" without counting the pending step
+as a failure, and draws its reason as a neutral notice, not the red failure
+card. A resume puts back the model and permission mode the person had chosen
+(through one helper shared with a reconfigure), and sends that arrive while a
+resume runs wait on that one resume. A person never makes a new chat to recover. Orphaned child shells of a
 killed process are not reaped here: nothing names their pids once the process is
 gone.
