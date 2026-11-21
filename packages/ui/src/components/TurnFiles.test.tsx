@@ -26,8 +26,10 @@ import { TurnFiles } from './TurnFiles'
 
 let container: HTMLDivElement
 let root: Root
+let gitStatus: unknown = null
 
 beforeEach(() => {
+  gitStatus = null
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -59,7 +61,7 @@ const rig = async (
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     getSnapshot: () => snapshot,
     revertTurn,
-    transport: { request: vi.fn(async () => ({ sha: committed })) },
+    transport: { request: vi.fn(async (method: string) => method === 'git/status' ? gitStatus : { sha: committed }) },
     redoTurn: vi.fn(async () => redoAnswers.shift() ?? { done: true, unrecoverable: false, partial: false }),
     setDetailsTab: vi.fn(),
     openFile: vi.fn(),
@@ -383,4 +385,42 @@ it('marks an ambiguous reported name unknown without counting it as outside', as
   expect(container.textContent).toContain('Edited 2 files')
   expect(container.textContent).toContain('Location unknown')
   expect(container.textContent).not.toContain('outside')
+})
+
+const THREE_EDITS: readonly FileChange[] = [
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n' },
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 2\n+const a = 3\n' },
+  { path: '/work/storefront/src/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 3\n+const a = 4\n' },
+]
+const SHELL_TURN: Turn = {
+  id: turnId('t2'), status: 'completed', diff: null,
+  items: [{ id: 'c1' as never, type: 'command', command: "cat > scripts/seed.sh <<'EOF'\necho a\nEOF", cwd: '/work/storefront', origin: 'agent', status: 'completed', actions: [], output: '', exitCode: 0, durationMs: 10 }],
+}
+
+it('shows the net change of a file edited three times, not the sum (#2297)', async () => {
+  await rig([], THREE_EDITS)
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+1−1')
+})
+
+it('says so when a shell command changed files the card does not list, and what Undo covers (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [
+    { path: 'src/cart.ts', status: 'modified', staged: false },
+    { path: 'scripts/seed.sh', status: 'untracked', staged: false },
+  ] }
+  await rig([], THREE_EDITS, SHELL_TURN)
+  expect(container.textContent).toContain('1 more file changed in the working tree')
+  expect(container.textContent).toContain('Undo puts back only the edits listed here')
+})
+
+it('stays quiet when the tree is dirty but no command in the turn could have written it', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [{ path: 'notes.md', status: 'modified', staged: false }] }
+  await rig([], THREE_EDITS)
+  expect(container.textContent).not.toContain('working tree')
+})
+
+it('lists a file a shell command wrote when the turn carries its own diff, and needs no note', async () => {
+  const diff = 'diff --git a/scripts/seed.sh b/scripts/seed.sh\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed.sh\n@@ -0,0 +1,2 @@\n+echo a\n+echo b\n'
+  await rig([], THREE_EDITS, { ...SHELL_TURN, diff })
+  expect(container.textContent).toContain('Edited 2 files')
+  expect(container.textContent).not.toContain('working tree')
 })

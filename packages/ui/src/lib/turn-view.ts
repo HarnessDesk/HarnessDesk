@@ -2,7 +2,7 @@ import { unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, FileChange, ItemStatus, Turn } from '@harnessdesk/protocol'
 
 import { elapsedSince, instant } from './clock'
-import { countFileChange } from '../editor'
+import { changeLines, countChanges, splitByFile } from '../editor'
 import { readToolResult } from './tool-result'
 import { planOf } from './todos'
 import { describedTitle, editedPathOf, isDescribed, isSilentReasoning, toolCallVerb } from './group-items'
@@ -154,28 +154,102 @@ export interface FileTotal {
   readonly removed: number
 }
 
-export const totalsByFile = (changes: readonly FileChange[]): FileTotal[] => {
-  const byPath = new Map<string, FileTotal & { readonly first: FileChange['kind']['type'] }>()
-  for (const change of changes) {
-    /* By the rule the file view draws with (`countFileChange`), so these
-       totals and the badge on the change itself agree. This counted an added
-       or deleted file's non-empty lines, so a blank line in one was drawn
-       and not counted (review, round 2). */
-    const { added, removed } = countFileChange(change)
-    const previous = byPath.get(change.path)
-    byPath.set(change.path, {
-      path: change.path,
-      kind: change.kind.type,
-      first: previous?.first ?? change.kind.type,
-      added: (previous?.added ?? 0) + added,
-      removed: (previous?.removed ?? 0) + removed,
-    })
+/** Net `+N −M` over every edit to one file, in order. See `totalsByFile`. */
+class NetCount {
+  added = 0
+  removed = 0
+  seen = 0
+  readonly #added = new Map<string, number>()
+  readonly #removed = new Map<string, number>()
+
+  /* A line the agent added and a later edit took out again is no change, and
+     one it took out and a later edit wrote back is none either. Only lines
+     with some text are matched in that second direction: a `}` or a blank
+     line removed here and added there is a move, which git counts. */
+  take(change: FileChange): void {
+    const { added, removed } = changeLines(change)
+    this.seen += added.length + removed.length
+    for (const text of removed) {
+      const held = this.#added.get(text) ?? 0
+      if (held > 0) {
+        this.#added.set(text, held - 1)
+        this.added -= 1
+      } else {
+        this.#removed.set(text, (this.#removed.get(text) ?? 0) + 1)
+        this.removed += 1
+      }
+    }
+    for (const text of added) {
+      const held = this.#removed.get(text) ?? 0
+      if (held > 0 && text.trim().length > 2) {
+        this.#removed.set(text, held - 1)
+        this.removed -= 1
+      } else {
+        this.#added.set(text, (this.#added.get(text) ?? 0) + 1)
+        this.added += 1
+      }
+    }
   }
-  // A scratch file made and removed in the same turn left nothing behind.
-  return [...byPath.values()]
-    .filter((file) => !(file.first === 'add' && file.kind === 'delete'))
-    .map(({ first: _first, ...file }) => file)
 }
+
+/**
+ * One row per file the turn changed, with the turn's *net* change in it.
+ *
+ * The turn's own aggregated diff (`turn.diff`, which Review's "This turn"
+ * reads too) is the first source: its per-file counts are the same numbers
+ * Review shows, and a file in it that no edit item reported — one a shell
+ * command wrote — gets its row here as well. Without one, the counts come
+ * from the agent's edits, cancelling the lines a later edit took out again,
+ * so a file edited three times is not three times its change (#2297).
+ */
+export const totalsByFile = (
+  changes: readonly FileChange[],
+  turnDiff: string | null | undefined = null,
+  root: string | null = null,
+): FileTotal[] => {
+  const byPath = new Map<string, { first: FileChange['kind']['type']; kind: FileChange['kind']['type']; net: NetCount }>()
+  for (const change of changes) {
+    const held = byPath.get(change.path) ?? { first: change.kind.type, kind: change.kind.type, net: new NetCount() }
+    held.kind = change.kind.type
+    held.net.take(change)
+    byPath.set(change.path, held)
+  }
+  const rows: FileTotal[] = []
+  for (const [path, { first, kind, net }] of byPath) {
+    // A scratch file made and removed in the same turn left nothing behind.
+    if (first === 'add' && kind === 'delete') continue
+    // Edited and edited back: nothing changed, which git would not list.
+    if (kind === 'update' && net.seen > 0 && net.added === 0 && net.removed === 0) continue
+    rows.push({ path, kind, added: net.added, removed: net.removed })
+  }
+  const aggregate = turnDiff && turnDiff.trim().length > 0 ? splitByFile(turnDiff).filter((file) => file.path) : []
+  if (aggregate.length === 0) return rows
+  const matches = (path: string, relative: string): boolean => path === relative || path.endsWith(`/${relative}`)
+  const covered = new Set<string>()
+  const merged = rows.map((row) => {
+    const file = aggregate.find((entry) => matches(row.path, entry.path))
+    if (!file) return row
+    covered.add(file.path)
+    return { ...row, ...countChanges(file.diff) }
+  })
+  for (const file of aggregate) {
+    if (covered.has(file.path)) continue
+    const kind = /^new file mode /m.test(file.diff) ? 'add' : /^deleted file mode /m.test(file.diff) ? 'delete' : 'update'
+    const path = root && !file.path.startsWith('/') ? `${root.replace(/\/$/, '')}/${file.path}` : file.path
+    merged.push({ path, kind, ...countChanges(file.diff) })
+  }
+  return merged
+}
+
+/**
+ * Whether a command in the turn looks like it writes files: a redirect that
+ * is not to a descriptor or `/dev/null`, a heredoc, `tee`, `sed -i`, or a
+ * move, copy, remove or touch. The turn's edit items do not see these.
+ */
+const WRITING_COMMAND = /(?:^|[^<>&|\d-])>>?(?!&)\s*(?!\/dev\/null)[^\s&|>]|<<-?\s*['"]?\w|\btee\b|\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i|\b(?:mv|cp|rm|touch)\s/
+
+export const turnRanWritingCommand = (turn: Turn): boolean =>
+  turn.items.some((item) => item.type === 'command' && WRITING_COMMAND.test(unwrapGitCommand(item.command)))
 
 /** What the agent is doing right now, for the live line under "Working for". */
 export const liveActivity = (work: readonly AgentItem[]): string | null => {

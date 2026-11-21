@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { splitSessionKey, type FileChange, type Turn } from '@harnessdesk/protocol'
 
 import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
-import { totalsByFile } from '../lib/turn-view'
+import { totalsByFile, turnRanWritingCommand } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'
 import { closedTurnFilesKey } from '../state/snapshot'
 import { Button, Card, ChangeStats, Chip, CodeText, IconTile, MiddleTruncate, Separator, Text } from '../design'
@@ -69,6 +69,21 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     window.addEventListener('focus', read)
     return () => { live = false; window.removeEventListener('focus', read) }
   }, [store, key, turn, root, workspaces, sessionState])
+  /* Files the working tree differs in that this card does not list. Asked of
+     Git only when the turn has no diff of its own to list them from, and only
+     worth saying when a shell command in the turn could have written them: a
+     tree that was dirty before the turn is not this turn's work (#2298). */
+  const hasTurnDiff = (turn.diff ?? '').trim().length > 0
+  const ranWriting = useMemo(() => turnRanWritingCommand(turn), [turn])
+  const [tree, setTree] = useState<readonly string[] | null>(null)
+  useEffect(() => {
+    if (!key || turn.status === 'inProgress' || hasTurnDiff || !ranWriting) { setTree(null); return }
+    let live = true
+    store.transport.request('git/status', { root })
+      .then((status) => { if (live) setTree(status ? status.files.map((file) => file.path) : null) })
+      .catch(() => { if (live) setTree(null) })
+    return () => { live = false }
+  }, [store, key, turn.status, root, hasTurnDiff, ranWriting, workspaces, sessionState])
   const [busy, setBusy] = useState(false)
   const [reverted, setReverted] = useState(false)
   const [stoppedPartway, setStoppedPartway] = useState(false)
@@ -76,7 +91,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   // Offered only once the host has refused for this reason; never up front,
   // because most turns have nothing unrecoverable in them.
   const [partly, setPartly] = useState(false)
-  const files = useMemo(() => totalsByFile(changes), [changes])
+  const files = useMemo(() => totalsByFile(changes, turn.diff, root), [changes, turn.diff, root])
   if (files.length === 0 || closed) return null
 
   const added = files.reduce((sum, file) => sum + file.added, 0)
@@ -90,6 +105,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     const location = locationForFile(path)
     return location === 'inside' ? null : <Chip tone="neutral" size="sm" title={location === 'outside' ? 'Reported path is outside the known open workspace and conversation roots.' : 'The reported path cannot be located against the known open roots.'}>{location === 'outside' ? 'Outside' : 'Location unknown'}</Chip>
   }
+  const uncovered = (tree ?? []).filter((path) => !files.some((file) => file.path === path || file.path.endsWith(`/${path}`) || path.endsWith(`/${file.path}`)))
   const one = files.length === 1 ? files[0] : undefined
   const shown = one ? [] : expanded ? files : files.slice(0, 3)
   const remaining = one ? 0 : files.length - shown.length
@@ -203,6 +219,11 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
           </Button>
         </span>
       </div>
+      {uncovered.length > 0 && !committed && (
+        <Text as="p" role="meta" ink="muted" className={styles.files}>
+          {uncovered.length} more {uncovered.length === 1 ? 'file' : 'files'} changed in the working tree, likely by shell commands. Undo puts back only the edits listed here; Review shows the rest.
+        </Text>
+      )}
       {!one && <Separator className={styles.rule} />}
       {!one && (
         <ul className={styles.files}>

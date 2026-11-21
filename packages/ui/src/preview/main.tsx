@@ -150,6 +150,7 @@ import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
 import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
+import { EndCardFrames } from './frames-end-card'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
 import { ComposerSlotsFrames } from './frames-composer-slots'
@@ -1462,6 +1463,8 @@ createRoot(container).render(
           ? <CarryOnFrames />
           : new URLSearchParams(window.location.search).has('turn-errors')
           ? <TurnErrorFrames />
+          : new URLSearchParams(window.location.search).has('end-card')
+          ? <EndCardFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')

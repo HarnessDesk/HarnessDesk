@@ -12,6 +12,7 @@ import {
   liveActivity,
   splitTurn,
   totalsByFile,
+  turnRanWritingCommand,
 } from './turn-view'
 import { describeGroup } from './group-items'
 
@@ -104,6 +105,42 @@ describe('totalsByFile', () => {
     ).toEqual([
       { path: '/p/new.txt', kind: 'add', added: 3, removed: 0 },
       { path: '/p/gone.txt', kind: 'delete', added: 0, removed: 3 },
+    ])
+  })
+
+  test("a file edited three times shows the turn's net change, not the sum (#2297)", () => {
+    const totals = totalsByFile([
+      { path: '/p/cart.test.js', kind: { type: 'add' }, diff: 'one\ntwo\nthree\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-two\n+second draft\n three\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-second draft\n+final version\n three\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/cart.test.js', kind: 'update', added: 3, removed: 0 }])
+  })
+
+  test('an edit taken back leaves no row; lines the agent wrote once count once', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 1\n' },
+    ])).toEqual([])
+    expect(totalsByFile([
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 3\n' },
+    ])).toEqual([{ path: '/p/b.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+
+  test("the turn's own diff, when it has one, gives the counts and the files edits missed (#2297, #2298)", () => {
+    const turnDiff = [
+      'diff --git a/src/cart.js b/src/cart.js', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1 +1,2 @@', ' keep', '+added',
+      'diff --git a/scripts/seed.sh b/scripts/seed.sh', 'new file mode 100644', '--- /dev/null', '+++ b/scripts/seed.sh', '@@ -0,0 +1,2 @@', '+echo a', '+echo b',
+    ].join('\n')
+    const totals = totalsByFile(
+      [{ path: '/p/src/cart.js', kind: { type: 'update' }, diff: '@@ -1 +1,9 @@\n keep\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n' }],
+      turnDiff,
+      '/p',
+    )
+    expect(totals).toEqual([
+      { path: '/p/src/cart.js', kind: 'update', added: 1, removed: 0 },
+      { path: '/p/scripts/seed.sh', kind: 'add', added: 2, removed: 0 },
     ])
   })
 
@@ -504,5 +541,19 @@ describe('carry-on markers', () => {
     expect(carryOnAtBoundary(undefined, opens)).toBe(true)
     // A closing marker in this turn does not stand at its top boundary.
     expect(carryOnAtBoundary(plain, closes)).toBe(false)
+  })
+})
+
+describe('turnRanWritingCommand', () => {
+  const turnWith = (command: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command })],
+  }) as never
+  test('sees heredocs, redirects, tee and sed -i, and not reads', () => {
+    for (const command of ["cat > src/a.js <<'EOF'\nx\nEOF", 'echo hi >> notes.md', 'printf x | tee out.txt', 'sed -i "" s/a/b/ f.ts', 'mv a b']) {
+      expect(turnRanWritingCommand(turnWith(command))).toBe(true)
+    }
+    for (const command of ['pnpm test 2>&1', 'ls > /dev/null', 'git status --short', 'cat src/a.js']) {
+      expect(turnRanWritingCommand(turnWith(command))).toBe(false)
+    }
   })
 })
