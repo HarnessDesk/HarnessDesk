@@ -384,9 +384,74 @@ describe('describeTurnWork', () => {
     ]
     const line = describeTurnWork(done(work), work, started)
     expect(line.informative).toBe(true)
+    expect(line.stands).toBe(true)
     expect(line.receipt).toBe(
       'Read the limiter and its refill arithmetic · Measure the refill rate over one millisecond · read 2 files',
     )
+  })
+
+  describe('a long described turn', () => {
+    const shell = (id: string, description: string, extra: Record<string, unknown> = {}): AgentItem =>
+      item('toolCall', id, { tool: 'Bash', args: { command: 'x', description }, status: 'completed', ...extra })
+    const sentences = [
+      'Run the tests',
+      'Check the cart module',
+      'Read the total rule',
+      'Run the tests again',
+      'Run only the cart tests',
+      'Run the whole suite',
+    ]
+    const build = (count: number): AgentItem[] => [
+      ...sentences.slice(0, count).map((sentence, index) => shell(`s${index}`, sentence)),
+      item('toolCall', 'r1', { tool: 'Read', args: { file_path: '/shop/src/cart.js' }, status: 'completed' }),
+      item('toolCall', 'e1', { tool: 'Edit', args: { file_path: '/shop/src/cart.js', old_string: 'a', new_string: 'b' }, status: 'completed' }),
+    ]
+
+    test('folds once finished, and its receipt is the count of everything rather than every sentence', () => {
+      const work = build(6)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.informative).toBe(true)
+      expect(line.stands).toBe(false)
+      // Every step counted by what it did, the described ones included; no
+      // sentence on the line — they are one click away, in the rows.
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
+      expect(line.receipt).not.toContain('Run the tests')
+    })
+
+    test('a few sentences still stand: three stand, a fourth folds', () => {
+      const three = build(3)
+      const four = build(4)
+      expect(describeTurnWork(done(three), three, started).stands).toBe(true)
+      expect(describeTurnWork(done(four), four, started).stands).toBe(false)
+    })
+
+    test('two described steps stand, and read back as their sentences', () => {
+      const work = build(2)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(true)
+      expect(line.receipt).toBe('Run the tests · Check the cart module · edited 1 file, read 1 file')
+    })
+
+    test('a running one does not decide a posture: its live steps are the component’s to show', () => {
+      const work = build(6)
+      const line = describeTurnWork(turn(work, { status: 'inProgress', startedAt: started }), work, started + 18_000)
+      expect(line.stands).toBe(false)
+      expect(line.informative).toBe(true)
+      expect(line.receipt).toBe('')
+    })
+
+    test('failed and declined counts survive the fold', () => {
+      const work = [
+        ...build(5),
+        shell('f1', 'Run the tests once more', { result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
+        shell('d1', 'Delete the build folder', { status: 'declined' }),
+      ]
+      const line = describeTurnWork(done(work, { status: 'failed' }), work, started)
+      expect(line.stands).toBe(false)
+      expect(line.failed).toBe(1)
+      expect(line.declined).toBe(1)
+      expect(line.trouble).toBe(true)
+    })
   })
 
   test('a turn of templated steps is not informative, and its tool calls count by what they did', () => {

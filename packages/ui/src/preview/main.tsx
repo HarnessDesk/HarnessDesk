@@ -152,6 +152,7 @@ import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
+import { FoldLongTurnFrames } from './frames-fold-long-turns'
 import { ComposerSlotsFrames } from './frames-composer-slots'
 import { CjkSpecimen } from './cjk-specimen'
 import { BRIEF_SCENES, FlowBriefDialog, type BriefScene } from './flow-brief-content'
@@ -1462,6 +1463,8 @@ createRoot(container).render(
           ? <CarryOnFrames />
           : new URLSearchParams(window.location.search).has('turn-errors')
           ? <TurnErrorFrames />
+          : new URLSearchParams(window.location.search).has('fold-long-turns')
+          ? <FoldLongTurnFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')

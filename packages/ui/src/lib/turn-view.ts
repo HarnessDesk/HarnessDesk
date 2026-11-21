@@ -5,7 +5,7 @@ import { elapsedSince, instant } from './clock'
 import { countFileChange } from '../editor'
 import { readToolResult } from './tool-result'
 import { planOf } from './todos'
-import { describedTitle, editedPathOf, isDescribed, isSilentReasoning, toolCallVerb } from './group-items'
+import { GROUP_THRESHOLD, describedTitle, editedPathOf, isDescribed, isSilentReasoning, toolCallVerb } from './group-items'
 
 /**
  * A turn, as the transcript lays it out: the prompt, the work, the answer.
@@ -15,6 +15,13 @@ import { describedTitle, editedPathOf, isDescribed, isSilentReasoning, toolCallV
  * folds the work under "Worked for 1m 14s" and leaves the answer standing,
  * which is the shape a person reading back actually wants. This is the split
  * — pure, so it can be tested without a DOM.
+ *
+ * And the fold's one line (`describeTurnWork`), which also decides whether a
+ * finished turn's work reads back standing or folded. It folds by
+ * information: steps the app could only template fold to a count, and so
+ * does a turn of more than a few steps the agent described in its own words,
+ * because past a few a list of sentences stops being read. One to a few
+ * sentences stand, because there the sentences are the record.
  */
 
 export interface TurnView {
@@ -245,10 +252,11 @@ export interface TurnWorkLine {
   /** "Working for 18s" · "Worked for 25s" · "Stopped after 12s". */
   readonly head: string
   /**
-   * What it amounted to. The agent's own sentences where it wrote them —
+   * What it amounted to. For a turn that stands, the agent's own sentences —
    * "Read the limiter · Find every caller of take" — then a count of the
-   * steps it did not describe: "read 2 files". Empty when there is nothing
-   * to say.
+   * steps it did not describe: "read 2 files". For a turn that folds, the
+   * count of everything, described steps included: "ran 12 commands, edited
+   * 4 files". Empty when there is nothing to say.
    */
   readonly receipt: string
   /** Something went wrong: the head keeps its warning posture while folded. */
@@ -257,14 +265,31 @@ export interface TurnWorkLine {
   readonly failed: number
   /** Declined steps, kept separate because refusal is not failure. */
   readonly declined: number
-  /**
-   * The work carries steps the agent described in its own words, so it reads
-   * back standing rather than folded: the sentences are the record, and a
-   * fold would hide exactly the half a reader scrolls back for. A turn of
-   * templated steps — every Codex turn — still folds to its count.
-   */
+  /** The work carries at least one step the agent described in its own words. */
   readonly informative: boolean
+  /**
+   * The finished turn reads back standing rather than folded: it has a few
+   * described steps and no more (`STANDING_SENTENCES`), and those sentences
+   * are its record. A turn of templated steps folds to its count, and so does
+   * a turn of more sentences than that — past a few, a list of sentences is
+   * scrolled past rather than read, and the count says it in one line.
+   * Always false while the turn runs: the live posture is the component's.
+   */
+  readonly stands: boolean
 }
+
+/**
+ * How many described steps a finished turn may have and still stand open.
+ *
+ * The transcript's own small number (`GROUP_THRESHOLD`), read one step
+ * later: three templated labels already say less than a count of them, but
+ * three sentences are still read at a glance, as one short paragraph. A
+ * fourth makes it a list, and a list of "Run the tests", "Check the cart
+ * module", "Run the tests again" between a question and its answer is what a
+ * reader scrolls past. Reusing the number keeps the rule one the transcript
+ * already has rather than a second constant to tune.
+ */
+export const STANDING_SENTENCES = GROUP_THRESHOLD
 
 const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`
@@ -429,25 +454,29 @@ export const describeTurnWork = (
 
   // While it runs the live line already says what is happening; a count that
   // changes every second under it is noise, not information.
-  if (running) return { head, receipt: '', trouble: false, failed: 0, declined: 0, informative }
+  if (running) return { head, receipt: '', trouble: false, failed: 0, declined: 0, informative, stands: false }
 
-  // The sentences first, as the agent wrote them; then the count of what it
-  // did not describe. Codex folds a two-minute turn to "Worked for 2m 04s"
-  // and throws away what it did; Claude's app keeps every sentence on
-  // screen. This line is the folded case's answer to both: what a person
-  // scrolling back is looking for, on the one line that stands for the turn.
-  const rest = work.filter((item) => !isDescribed(item))
-  // Checked against the whole turn, not `rest`: a plan tool call is already
-  // described and filtered out of it, and asking `rest` would have found no
-  // tool call there either way and said the plan twice.
+  // A few sentences stand, and are their own receipt; more than a few fold,
+  // and the count of everything is.
+  const stands = informative && said.length <= STANDING_SENTENCES
+  // Checked against the whole turn, not what is counted: a plan tool call is
+  // already described and filtered out of a standing turn's count, and
+  // asking that remainder would have found no tool call there either way
+  // and said the plan twice.
   const planWithNoToolCall =
     (turn.plan?.length ?? 0) > 0 && !work.some((item) => item.type === 'toolCall' && planOf(item.args) !== null)
-  const counted = tally(rest, planWithNoToolCall)
-  const parts = [...(said.length > 0 ? [said.join(' · ')] : []), ...(counted.length > 0 ? [counted.join(', ')] : [])]
+  // Standing: the sentences first, as the agent wrote them, then the count of
+  // what it did not describe — what a person scrolling back is looking for,
+  // on the one line that stands for the turn when it is closed by hand.
+  // Folded: every step counted by what it did, the sentences one click away
+  // in the rows. Twelve sentences joined on one line would be the busy list
+  // again, cut off at the window's edge.
+  const counted = tally(stands ? work.filter((item) => !isDescribed(item)) : work, planWithNoToolCall)
+  const parts = [...(stands ? [said.join(' · ')] : []), ...(counted.length > 0 ? [counted.join(', ')] : [])]
   // An interrupted turn is asked one question above all others, and the items
   // answer it: nothing was written, or these files were.
   if (turn.status === 'interrupted' && parts.length === 0) {
-    return { head, receipt: 'nothing was written', trouble, informative, ...hurt }
+    return { head, receipt: 'nothing was written', trouble, informative, stands, ...hurt }
   }
-  return { head, receipt: parts.join(' · '), trouble, informative, ...hurt }
+  return { head, receipt: parts.join(' · '), trouble, informative, stands, ...hurt }
 }

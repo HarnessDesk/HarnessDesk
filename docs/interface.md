@@ -878,10 +878,17 @@ by what their labels carry:
   Codex's own app folds it.
 - A step the agent *described in its own words* — Claude Code's shell tool asks
   for a sentence on every call: "Find every caller of Limiter.take" — stands in
-  the flow, one line in the text face with a verb glyph, never batched, and a
-  turn that has them reads back open: the sentences are the record of a research
-  turn, and a fold would hide what the reader came for. Closed by hand, such a
-  turn's fold reads the sentences back as its receipt rather than a tally.
+  the flow, one line in the text face with a verb glyph, never batched. A
+  finished turn with one to three of them reads back open: there the sentences
+  are the record, and a fold would hide what the reader came for. Closed by
+  hand, such a turn's fold reads the sentences back as its receipt rather than
+  a tally.
+- A finished turn with *more* than three described steps folds like a templated
+  one, to a count of everything it did: "Worked for 2m 14s · edited 2 files, ran
+  7 commands, read 2 files · 1 failed ›". Past a few, a list of sentences between
+  the question and the answer is scrolled past rather than read. Opening the
+  fold shows every sentence exactly as a standing turn draws them. A running
+  turn always shows its steps.
 
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and

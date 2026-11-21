@@ -18,6 +18,13 @@ import { planOf } from './todos'
  * is what a transcript does to labels that carry nothing — "Ran a command"
  * seven times is noise — and a sentence is not that. It stands in the flow,
  * and only the templated steps around it fold into a count.
+ *
+ * That is the rule inside a turn's work. Whether the work shows at all once
+ * the turn is over is the turn's fold (`describeTurnWork` in `turn-view.ts`),
+ * and it uses the same number: a finished turn of more than
+ * `GROUP_THRESHOLD` described steps folds to its count, because past a few a
+ * list of sentences stops being read. Opened, its sentences stand exactly as
+ * they do here.
  */
 
 /**
@@ -44,7 +51,12 @@ const STEP_TYPES = new Set<AgentItem['type']>([
   'image',
 ])
 
-/** Below this, a group costs more than it saves. */
+/**
+ * Below this, a group costs more than it saves. Also how many described
+ * steps a finished turn may have and still stand open (`STANDING_SENTENCES`
+ * in `turn-view.ts`): one number for where a list starts to cost more than a
+ * count.
+ */
 export const GROUP_THRESHOLD = 3
 
 /**

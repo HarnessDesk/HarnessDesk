@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, itemId, approvalId, turnId, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
@@ -326,4 +326,64 @@ it('keeps a successful attempt neutral when one of its commands failed', () => {
   expect(fold.querySelector('[data-tone="danger"], [data-tone="warning"]')).toBeNull()
   act(() => fold.click())
   expect(container.textContent).toContain('failed')
+})
+
+describe('a turn of described steps', () => {
+  const shell = (id: string, description: string, extra: Record<string, unknown> = {}): AgentItem =>
+    ({ id, type: 'toolCall', tool: 'Bash', source: { kind: 'builtin' }, status: 'completed', args: { command: 'npm test', description }, ...extra }) as unknown as AgentItem
+  const sentences = ['Run the tests', 'Check the cart module', 'Read the total rule', 'Run the tests again', 'Run only the cart tests', 'Run the whole suite']
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const draw = (turn: Turn) =>
+    act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/shop" /></StoreProvider>))
+  const fold = () => container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
+  const long = (): Turn => ({ id: turnId('long'), status: 'completed', durationMs: 74_000, items: sentences.map((sentence, index) => shell(`s${index}`, sentence)) })
+
+  it('folds a long finished one to a tally, and opening it shows every sentence', () => {
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(fold()?.textContent).toContain('Worked for 1m 14s')
+    expect(fold()?.textContent).toContain('· ran 6 commands')
+    // Folded, no sentence is on screen: not as rows, not joined on the line.
+    for (const sentence of sentences) expect(container.textContent).not.toContain(sentence)
+
+    act(() => fold()?.click())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences) expect(container.textContent).toContain(sentence)
+    // Open, the rows say it; the receipt does not repeat them above.
+    expect(fold()?.textContent).not.toContain('ran 6 commands')
+
+    // The choice is remembered across a redraw of the same turn.
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    act(() => fold()?.click())
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets a short finished one stand, one line per sentence', () => {
+    const turn: Turn = { id: turnId('short'), status: 'completed', durationMs: 9_000, items: [shell('a', 'Run the cart tests'), shell('b', 'Read the failing case')] }
+    draw(turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('Run the cart tests')
+    expect(container.textContent).toContain('Read the failing case')
+  })
+
+  it('shows a long running one step by step', () => {
+    const items = sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {}))
+    draw({ id: turnId('running'), status: 'inProgress', startedAt: Date.now() - 20_000, items } as Turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences.slice(0, -1)) expect(container.textContent).toContain(sentence)
+  })
+
+  it('keeps the failed count on a long one folded', () => {
+    const items = [
+      ...sentences.map((sentence, index) => shell(`s${index}`, sentence)),
+      shell('f', 'Run the tests once more', { result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
+    ]
+    draw({ id: turnId('failing'), status: 'completed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+    expect(fold()?.textContent).toContain('· 1 failed')
+    expect(container.textContent).not.toContain('Run the tests once more')
+  })
 })
