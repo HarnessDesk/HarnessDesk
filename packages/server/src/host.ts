@@ -4267,6 +4267,8 @@ export class Host {
       if (enabled) this.#mobileService ??= await startPhoneLink(this, this.#logger,
         { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
       else { await this.#mobileService?.close(); this.#mobileService = null }
+      // The account's phone list is polled only while Mobile is on: each poll reads the account database.
+      this.#harnessDeskAccount.watchPhones(enabled)
       return
     }
     if (!enabled) {

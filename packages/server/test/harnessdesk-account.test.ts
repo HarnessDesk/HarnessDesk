@@ -26,7 +26,7 @@ async function until(condition: () => Promise<boolean> | boolean) {
 }
 const account = { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null }
 const deviceId = 'A'.repeat(22)
-async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?: string; plain?: boolean; pictureUrl?: string; readPicture?: (url: string) => Promise<string | undefined>; relayToken?: string | null } = {}) {
+async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?: string; plain?: boolean; pictureUrl?: string; readPicture?: (url: string) => Promise<string | undefined>; relayToken?: string | null; watchPhones?: boolean } = {}) {
   await mkdir('scratch/desktop-sign-in', { recursive: true })
   const dir = await mkdtemp('scratch/desktop-sign-in/account-test-')
   directories.push(dir)
@@ -90,6 +90,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     throw new Error('unexpected fake route')
   }
   const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now, setTimer: (fn: () => Promise<void>) => { timers.push(fn); return fn }, clearTimer: () => {} })
+  if (options.watchPhones !== false) service.watchPhones(true)
   return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => faults.delete('/v1' + path), loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline') => faults.set('/v1' + path, status), wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
@@ -111,6 +112,23 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(persisted.includes('fake-desk-session'), false); assert.equal(persisted.includes('jane@example.com'), false)
   assert.equal(JSON.stringify(signedIn).includes('fake-desk-session'), false)
   assert.ok(r.changes.length >= 2); r.service.close()
+})
+test('an open desk polls its phone list only while Mobile is on', async () => {
+  const r = await rig({ watchPhones: false })
+  try {
+    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    assert.equal((await r.service.status()).status, 'signedIn')
+    assert.equal(r.timers.length, 0, 'with Mobile off, sign-in schedules no account poll')
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    assert.equal(reads(), 1)
+    r.service.watchPhones(true)
+    assert.equal(r.timers.length, 1, 'turning Mobile on starts the poll')
+    await r.timers.shift()!(); assert.equal(reads(), 2)
+    assert.equal(r.timers.length, 1, 'the poll keeps itself going while Mobile is on')
+    r.service.watchPhones(false)
+    await r.timers.shift()!(); assert.equal(reads(), 3)
+    assert.equal(r.timers.length, 0, 'after Mobile is turned off, the next check is the last')
+  } finally { r.service.close() }
 })
 test('cancel fences a late approved poll and revokes the approved desk', async () => {
   const r = await rig(); await r.service.signIn(); r.approve()

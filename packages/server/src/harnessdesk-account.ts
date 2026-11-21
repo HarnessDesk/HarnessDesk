@@ -110,6 +110,7 @@ export class HarnessDeskAccount {
   #pending: Pending | undefined
   #snapshot: HarnessDeskAccountStatus
   #timer: unknown
+  #watchPhones = false
   #generation = 0
   #closed = false
   #writes: Promise<void> = Promise.resolve()
@@ -251,6 +252,15 @@ export class HarnessDeskAccount {
     this.#emit(this.#signedOut(this.#storageBlocked))
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }
+  /** Keeps an open desk's phone list current, once a minute, while Mobile is on. Turning it off lets the next check be the last. */
+  watchPhones(on: boolean) {
+    if (this.#watchPhones === on) return
+    this.#watchPhones = on
+    if (on && !this.#closed && this.#secrets?.session && this.#timer === undefined) {
+      const generation = this.#generation
+      this.#schedule(() => this.#refreshQuietly(generation), 1)
+    }
+  }
   #serialize<T>(fn: () => Promise<T>, remote = true): Promise<T> {
     const next = this.#mutations.catch(() => {}).then(async () => {
       if (this.#closed) throw new Error('This desk is closing.')
@@ -377,8 +387,10 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return
       this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
-      // Poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
-      this.#schedule(async () => {
+      // While Mobile is on, poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
+      // Each poll reads the account database, so with Mobile off the desk reads it only at start and sign-in, and renews its
+      // session when something uses it.
+      if (this.#watchPhones) this.#schedule(async () => {
         if (!this.#current(generation)) return
         try { await this.#refresh(generation) }
         catch { if (this.#current(generation) && this.#secrets?.session) this.#schedule(() => this.#refreshQuietly(generation), 30) }
