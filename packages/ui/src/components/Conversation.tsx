@@ -175,7 +175,12 @@ const ConversationEmpty = ({
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
   const installed = useInstalledAgents(store, snapshot.runtimes)
+  /* The answer can land seconds after first paint, so the strip takes no
+     height of its own: it hangs in the pane's bottom padding, and the words
+     above it stay where they were drawn. */
   const installedOffer = installed.offers.length > 0 ? (
+    <div className="relative -mt-2.5 h-0 w-full">
+    <div className="absolute inset-x-0 top-2.5 flex justify-center">
     <InlineParts role="group" aria-label="Installed on this Mac">
       <Text as="span" role="meta">Installed on this Mac</Text>
       {installed.offers.map(template => (
@@ -186,6 +191,8 @@ const ConversationEmpty = ({
         </Button></InlineParts>
       ))}
     </InlineParts>
+    </div>
+    </div>
   ) : null
 
   if (session && unavailableSessionMessage) {

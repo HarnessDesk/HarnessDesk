@@ -10,36 +10,51 @@ export interface InstalledOffer {
 }
 
 interface Scan {
-  readonly templates: Promise<readonly AgentTemplateInfo[]>
-  readonly registry: Promise<readonly AcpRegistryAgentInfo[]>
+  templates?: Promise<readonly AgentTemplateInfo[] | null>
+  registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
   readonly added: Set<string>
 }
 
-/** The answer, or `fallback` when the host errs or misses the deadline. */
-const within = <T,>(ask: () => Promise<T>, fallback: T): Promise<T> =>
-  new Promise<T>(resolve => {
-    const deadline = setTimeout(() => resolve(fallback), 8_000)
+/** The answer, or null when the host errs or misses the deadline. */
+const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
+  new Promise<T | null>(resolve => {
+    const deadline = setTimeout(() => resolve(null), 8_000)
     void Promise.resolve().then(ask).then(
-      value => { clearTimeout(deadline); resolve(value ?? fallback) },
-      () => { clearTimeout(deadline); resolve(fallback) },
+      value => { clearTimeout(deadline); resolve(value ?? null) },
+      () => { clearTimeout(deadline); resolve(null) },
     )
   })
 
-/** One background scan per window store, including StrictMode and pane remounts. */
+/**
+ * One background scan per window store, including StrictMode and pane
+ * remounts. Only a real answer is kept: a timeout or an unreadable registry
+ * leaves the slot empty, so the next draft asks again instead of staying
+ * blind until the window reloads.
+ */
 const scans = new WeakMap<AppStore, Scan>()
-const scan = (store: AppStore): Scan => {
+const scan = (store: AppStore) => {
   let entry = scans.get(store)
   if (!entry) {
-    entry = {
-      templates: within(() => store.agentCatalog(), []),
-      // The host judges what is on this machine; the renderer only reads the
-      // answer, so a registry agent on PATH arrives as `installed`.
-      registry: within(async () => (await store.acpRegistry()).agents, []),
-      added: new Set(),
-    }
+    entry = { added: new Set() }
     scans.set(store, entry)
   }
-  return entry
+  const held = entry
+  if (!held.templates) {
+    const asked = within(() => store.agentCatalog())
+    held.templates = asked
+    void asked.then(answer => { if (answer === null && held.templates === asked) held.templates = undefined })
+  }
+  if (!held.registry) {
+    // The host judges what is on this machine; the renderer only reads the
+    // answer, so a registry agent on PATH arrives as `installed`.
+    const asked = within(async () => {
+      const catalog = await store.acpRegistry()
+      return catalog.unavailable ? null : catalog.agents
+    })
+    held.registry = asked
+    void asked.then(answer => { if (answer === null && held.registry === asked) held.registry = undefined })
+  }
+  return { templates: held.templates, registry: held.registry, added: held.added }
 }
 
 /**
@@ -59,10 +74,10 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     let cancelled = false
     const entry = scan(store)
     void entry.templates.then(loaded => {
-      if (!cancelled && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+      if (!cancelled && loaded && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled && loaded && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
   }, [store])
@@ -74,7 +89,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     ...registry
       .filter(agent => agent.installed && !agent.registered
         && !runtimes.some(runtime => runtime.id === agent.id)
-        && !templates.some(template => template.key === agent.id))
+        && !fromTemplates.some(template => template.key === agent.id))
       .map(agent => ({ key: agent.id, name: agent.name, source: 'registry' as const })),
   ]
 
@@ -86,7 +101,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       const source = offers.find(offer => offer.key === key)?.source
       const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
-        scan(store).added.add(key)
+        scans.get(store)?.added.add(key)
         if (mounted.current) {
           setTemplates(current => current.filter(template => template.key !== key))
           setRegistry(current => current.filter(agent => agent.id !== key))

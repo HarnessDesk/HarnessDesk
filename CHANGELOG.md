@@ -7,7 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, and a failed registry read in Add a runtime now has Try again in place.
+- **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
+
+- **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
 
