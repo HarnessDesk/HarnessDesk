@@ -97,9 +97,20 @@ export interface UserInputApproval extends ApprovalBase {
     readonly question: string
     readonly header?: string
     readonly multiSelect: boolean
+    /** The agent's choices. Empty only for a question answered by typing (`text`). */
     readonly options: readonly QuestionOption[]
+    /**
+     * The agent accepts a typed answer: instead of a choice for a single
+     * answer, beside the choices for several, or alone when there are no
+     * choices. Absent means choices only, which is what every client before
+     * this field knew how to answer.
+     */
+    readonly text?: true
   }[]
 }
+
+/** The longest typed answer the host passes to an agent, in UTF-16 code units. */
+export const TYPED_ANSWER_MAX = 10_000
 
 /** An MCP server requesting structured input via the elicitation protocol. */
 export interface ElicitationApproval extends ApprovalBase {
@@ -140,7 +151,13 @@ export interface ApprovalOption {
 
 export type ApprovalDecision =
   | { readonly type: 'option'; readonly optionId: string }
-  | { readonly type: 'answers'; readonly answers: Readonly<Record<string, readonly string[]>> }
+  | {
+      readonly type: 'answers'
+      /** Chosen option ids, by question id. */
+      readonly answers: Readonly<Record<string, readonly string[]>>
+      /** Typed answers, by question id, only for questions that accept one (`text`). Never an empty string. */
+      readonly text?: Readonly<Record<string, string>>
+    }
   | { readonly type: 'content'; readonly value: unknown }
   | { readonly type: 'cancel' }
 

@@ -2,7 +2,7 @@ import { LEAD_STAGES } from './lead-stage.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
-import type { ApprovalDecision } from './approval.js'
+import { TYPED_ANSWER_MAX, type ApprovalDecision } from './approval.js'
 import type { FindingDecisionAction, FindingPublishAction } from './findings.js'
 import { lanePreferences } from './goal.js'
 import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
@@ -152,6 +152,30 @@ const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
         throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
       })()
 
+/** More typed answers than this in one decision is not a card a person filled in. */
+const TYPED_ANSWERS_MAX = 64
+
+/**
+ * Typed answers, keyed by question id: strings only, each within
+ * `TYPED_ANSWER_MAX`, and at most `TYPED_ANSWERS_MAX` of them. A blank one is
+ * no answer and is dropped, so an adapter never hands an agent an empty
+ * string as if it had been typed. Whether each id names a question that takes
+ * a typed answer is the host's to check, against the question it holds.
+ */
+const typedAnswers: Validator<Record<string, string>> = (value, path = '') => {
+  const source = isObject(value, path)
+  const entries = Object.entries(source)
+  if (entries.length > TYPED_ANSWERS_MAX) throw new ValidationError(path, `expected at most ${TYPED_ANSWERS_MAX} typed answers, got ${entries.length}`)
+  const out: Record<string, string> = {}
+  for (const [key, entry] of entries) {
+    if (key === '') throw new ValidationError(path, 'expected a question id')
+    const text = isString(entry, `${path}.${key}`)
+    if (text.length > TYPED_ANSWER_MAX) throw new ValidationError(`${path}.${key}`, `expected at most ${TYPED_ANSWER_MAX} characters, got ${text.length}`)
+    if (text.trim() !== '') out[key] = text
+  }
+  return out
+}
+
 export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnion('type', {
   option: shape({ type: literalUnion('option'), optionId: isString }) as Validator<ApprovalDecision>,
   answers: shape({
@@ -164,6 +188,7 @@ export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnio
       }
       return out
     }) as Validator<Record<string, string[]>>,
+    text: optional(typedAnswers),
   }) as Validator<ApprovalDecision>,
   content: shape({
     type: literalUnion('content'),

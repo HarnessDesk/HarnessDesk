@@ -470,7 +470,7 @@ const runPrompt = async (id, params) => {
       return reply(id, { stopReason: 'end_turn' })
     }
     const requestedSchema = text.includes('unshowable')
-      ? { type: 'object', properties: { name: { type: 'string', title: 'Name' } }, required: ['name'] }
+      ? { type: 'object', properties: { count: { type: 'integer', title: 'How many?' } }, required: ['count'] }
       : {
           type: 'object',
           properties: {

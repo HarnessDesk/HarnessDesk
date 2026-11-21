@@ -228,6 +228,7 @@ export class ApprovalRouter {
         return toUserInputResponse(
           entry.approval as Extract<Approval, { type: 'userInput' }>,
           decision.answers,
+          decision.text,
         )
       }
 

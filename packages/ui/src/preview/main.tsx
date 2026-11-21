@@ -150,6 +150,7 @@ import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
 import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
+import { TypedAnswerFrames } from './frames-typed-answers'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
 import { ComposerSlotsFrames } from './frames-composer-slots'
@@ -1464,6 +1465,8 @@ createRoot(container).render(
           ? <TurnErrorFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
+          : new URLSearchParams(window.location.search).has('typed-answers')
+          ? <TypedAnswerFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')
           ? <SubagentFlowFrames />
           : new URLSearchParams(window.location.search).has('cli-install')

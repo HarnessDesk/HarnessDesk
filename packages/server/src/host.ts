@@ -14097,14 +14097,16 @@ const approvalKey = (runtime: string, sessionId: string, approvalId: string): st
  * choice by the label the agent offered, anything typed as it was typed.
  * Null when nothing was chosen.
  */
-const questionWords = (
+export const questionWords = (
   approval: Extract<Approval, { type: 'userInput' }>,
   decision: Extract<ApprovalDecision, { type: 'answers' }>,
 ): { readonly question: string; readonly answer: string } | null => {
   const asked = approval.questions.map((one) => {
     const chosen = (decision.answers[one.id] ?? []).map((value) => value.trim()).filter(Boolean)
       .map((value) => one.options.find((option) => option.id === value)?.label ?? value)
-    return { question: one.question, answer: chosen.join(', ') }
+    // A typed answer, after any chosen, only where the question took one.
+    const typed = one.text ? decision.text?.[one.id]?.trim() : undefined
+    return { question: one.question, answer: [...chosen, ...(typed ? [typed] : [])].join(', ') }
   })
   if (asked.every((one) => one.answer === '')) return null
   return {

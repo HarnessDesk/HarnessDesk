@@ -358,8 +358,7 @@ export const mapUserInputApproval = (
       id: question.id,
       question: question.question,
       header: question.header,
-      // Codex's question shape has no multi-select flag today; a free-text
-      // question is signalled by `isOther` with no options.
+      // Codex's question shape has no multi-select flag today.
       multiSelect: false,
       options: (question.options ?? []).map(
         (option, index): QuestionOption => ({
@@ -368,6 +367,11 @@ export const mapUserInputApproval = (
           description: option.description,
         }),
       ),
+      // `isOther` accepts a typed answer: beside the choices, or alone when
+      // there are none. A secret is never typed into the card, where it would
+      // be shown and kept like any other answer, so a secret question stays
+      // choices only.
+      ...(question.isOther && !question.isSecret ? { text: true as const } : {}),
     })),
   },
   raw: new Map(),
@@ -408,6 +412,7 @@ export const mapElicitationApproval = (
 export const toUserInputResponse = (
   approval: Extract<Approval, { type: 'userInput' }>,
   answers: Readonly<Record<string, readonly string[]>>,
+  text: Readonly<Record<string, string>> = {},
 ): CodexProtocol.v2.ToolRequestUserInputResponse => {
   const out: Record<string, unknown> = {}
   for (const question of approval.questions) {
@@ -417,7 +422,10 @@ export const toUserInputResponse = (
       const option = question.options.find((candidate) => candidate.id === optionId)
       return option?.label ?? optionId
     })
-    out[question.id] = { answers: labels }
+    // A typed answer is one more answer, after any chosen: Codex reads the
+    // list as the person's answers, in order. Only a question that takes one.
+    const typed = question.text ? text[question.id]?.trim() : undefined
+    out[question.id] = { answers: typed ? [...labels, typed] : labels }
   }
   return { answers: out } as CodexProtocol.v2.ToolRequestUserInputResponse
 }

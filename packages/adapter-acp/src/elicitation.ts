@@ -11,11 +11,15 @@
  * person was never asked.
  *
  * A field with choices becomes a question on the card. A yes-or-no field
- * becomes a question with those two answers. An optional field the card
- * cannot fill (free text, a number) is left out; the agent receives no value
- * for it, as it would if the person left it blank. A required one makes the
- * whole form unanswerable here, and the caller withdraws it rather than
- * showing half a form.
+ * becomes a question with those two answers. An optional free-text field
+ * right after a field with choices is that question's typed answer, as both
+ * agents mean it: for one answer the typed text replaces the choice, for
+ * several it is added to them (the agent does the merging). Any other
+ * free-text field is a question of its own, answered only by typing. An
+ * optional field the card cannot fill (a number) is left out; the agent
+ * receives no value for it, as it would if the person left it blank. A
+ * required one makes the whole form unanswerable here, and the caller
+ * withdraws it rather than showing half a form.
  *
  * Pure: no connection, no session.
  *
@@ -33,6 +37,13 @@ export interface ElicitedQuestion {
   readonly required: boolean
   readonly question: string
   readonly header?: string
+  /**
+   * The question takes a typed answer. It goes into `textKey`, the free-text
+   * field paired with this one, or, for a question that is only free text
+   * (no options), into `key` itself.
+   */
+  readonly text: boolean
+  readonly textKey?: string
   readonly options: readonly {
     readonly id: string
     readonly label: string
@@ -70,10 +81,15 @@ const choicesOf = (schema: Record<string, unknown>): { label: string; descriptio
   return null
 }
 
+/** A string field with nothing to choose from: free text. */
+const isFreeText = (field: Record<string, unknown> | null | undefined): boolean =>
+  field !== null && field !== undefined && field['type'] === 'string' &&
+  !Array.isArray(field['oneOf']) && !Array.isArray(field['anyOf']) && !Array.isArray(field['enum'])
+
 /**
  * The questions a form asks, in its own field order, or `null` when the form
  * cannot be answered on the card: not a form, no question in it, or a
- * required field that has no choices.
+ * required field that is neither choices nor text.
  */
 export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuestion[] | null => {
   if (request.mode !== undefined && request.mode !== 'form') return null
@@ -85,7 +101,8 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
   const fields = Object.entries(properties).map(([key, raw]) => ({ key, field: record(raw) }))
   const parsed: Omit<ElicitedQuestion, 'question' | 'header'>[] = []
   const labels: { title?: string; description?: string }[] = []
-  for (const { key, field } of fields) {
+  for (let index = 0; index < fields.length; index++) {
+    const { key, field } = fields[index]!
     if (!field) return null
     const type = field['type']
     const items = record(field['items'])
@@ -96,15 +113,26 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
         : type === 'string' || type === undefined
           ? choicesOf(field)
           : null
-    if (!choices) {
+    // Free text on its own: a question answered only by typing.
+    const typedOnly = choices === null && isFreeText(field)
+    if (choices === null && !typedOnly) {
       if (required.has(key)) return null
       continue
     }
+    // Choices followed by an optional free-text field: the agent's "Other",
+    // one question with a typed answer beside its choices. A yes-or-no
+    // field is never followed by one, so what follows it stands alone.
+    const next = fields[index + 1]
+    const paired = choices !== null && type !== 'boolean' && next !== undefined &&
+      !required.has(next.key) && isFreeText(next.field)
+    if (paired) index++
     parsed.push({
       key,
       multiSelect: type === 'array',
       required: required.has(key),
-      options: choices.map((choice, index) => ({ ...choice, id: String(index) })),
+      text: typedOnly || paired,
+      ...(paired ? { textKey: next.key } : {}),
+      options: (choices ?? []).map((choice, at) => ({ ...choice, id: String(at) })),
     })
     const title = text(field['title'])
     const description = text(field['description'])
@@ -122,26 +150,33 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
 }
 
 /**
- * The person's answers, as the form's content. Nothing chosen, or a required
- * question left open, is a decline: the agent is told the person did not
- * answer, and goes on.
+ * The person's answers, as the form's content: the chosen values under each
+ * question's key, and a typed answer under its free-text field (`textKey`),
+ * or under the question's own key when it is only text. Nothing chosen or
+ * typed, or a required question left open, is a decline: the agent is told
+ * the person did not answer, and goes on.
  */
 export const elicitationResponse = (
   questions: readonly ElicitedQuestion[],
   answers: Readonly<Record<string, readonly string[]>>,
+  typed: Readonly<Record<string, string>> = {},
 ): AcpElicitationResponse => {
   const content: Record<string, string | boolean | readonly string[]> = {}
   for (const question of questions) {
     const chosen = (answers[question.key] ?? [])
       .map((id) => question.options.find((option) => option.id === id))
       .filter((option): option is ElicitedQuestion['options'][number] => option !== undefined)
-    if (chosen.length === 0) {
+    const own = question.text ? text(typed[question.key]) : undefined
+    if (chosen.length === 0 && own === undefined) {
       if (question.required) return { action: 'decline' }
       continue
     }
-    content[question.key] = question.multiSelect
-      ? chosen.map((option) => String(option.value))
-      : chosen[0]!.value
+    if (chosen.length > 0) {
+      content[question.key] = question.multiSelect
+        ? chosen.map((option) => String(option.value))
+        : chosen[0]!.value
+    }
+    if (own !== undefined) content[question.textKey ?? question.key] = own
   }
   return Object.keys(content).length === 0 ? { action: 'decline' } : { action: 'accept', content }
 }

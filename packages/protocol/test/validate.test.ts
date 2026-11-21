@@ -12,6 +12,7 @@ import {
   parseClientMessage,
   shape,
   tryParse,
+  type ApprovalDecision,
 } from '../src/index.js'
 
 test('shape validates listed keys and passes unknown ones through', () => {
@@ -132,6 +133,27 @@ test('approval decisions validate their branch', () => {
         params: { runtime: 'r', sessionId: 's', approvalId: 'a', decision: { type: 'nope' } },
       }),
     /unknown type/,
+  )
+})
+
+test('a typed answer travels beside the chosen ones: strings only, bounded, blanks dropped', () => {
+  const respond = (decision: unknown) => (parseClientMessage({
+    id: 4,
+    method: 'approval/respond',
+    params: { runtime: 'r', sessionId: 's', approvalId: 'a', decision },
+  }).params as { decision: ApprovalDecision }).decision
+  const decision = respond({ type: 'answers', answers: { q0: [] }, text: { q0: 'Use the staging bucket', q1: '   ' } })
+  assert.deepEqual(decision.type === 'answers' ? decision.text : null, { q0: 'Use the staging bucket' })
+  // Without it, as every older client sends, the decision is what it always was.
+  const plain = respond({ type: 'answers', answers: { q0: ['1'] } })
+  assert.equal(plain.type === 'answers' ? plain.text : 'missing', undefined)
+  assert.throws(() => respond({ type: 'answers', answers: {}, text: { q0: 3 } }), /expected string/)
+  assert.throws(() => respond({ type: 'answers', answers: {}, text: ['typed'] }), ValidationError)
+  assert.throws(() => respond({ type: 'answers', answers: {}, text: { q0: 'x'.repeat(10_001) } }), /at most 10000 characters/)
+  assert.throws(() => respond({ type: 'answers', answers: {}, text: { '': 'typed' } }), /question id/)
+  assert.throws(
+    () => respond({ type: 'answers', answers: {}, text: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`q${index}`, 'typed'])) }),
+    /at most 64 typed answers/,
   )
 })
 

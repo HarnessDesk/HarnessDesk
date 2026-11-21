@@ -6343,6 +6343,7 @@ class AcpSession implements AgentSession {
           label: option.label,
           ...(option.description ? { description: option.description } : {}),
         })),
+        ...(question.text ? { text: true as const } : {}),
       })),
     }
     return new Promise((resolve) => {
@@ -6352,7 +6353,7 @@ class AcpSession implements AgentSession {
       // instead, and for an unattended Seat's question past its wait; in
       // each the agent must stop asking, not read "skipped" and go on.
       this.#pendingPermissions.set(id, (decision) => resolve(
-        decision?.type === 'answers' ? elicitationResponse(questions, decision.answers) : { action: 'cancel' },
+        decision?.type === 'answers' ? elicitationResponse(questions, decision.answers, decision.text) : { action: 'cancel' },
       ))
       this.#host.emit({ type: 'approval/requested', approval })
     })

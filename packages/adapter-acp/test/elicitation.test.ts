@@ -18,6 +18,9 @@ test('the Claude bridge’s one question takes its sentence from the message and
   })
   assert.deepEqual(questions?.map((question) => [question.key, question.question, question.header]), [['question_0', 'Which library should we use?', 'Library']])
   assert.deepEqual(elicitationResponse(questions!, { question_0: ['1'] }), { action: 'accept', content: { question_0: 'dayjs' } })
+  // Its "Other" is the question's typed answer, sent back in the field the bridge reads.
+  assert.equal(questions?.[0]?.textKey, 'question_0_custom')
+  assert.deepEqual(elicitationResponse(questions!, {}, { question_0: 'luxon' }), { action: 'accept', content: { question_0_custom: 'luxon' } })
 })
 
 test('several questions each keep their own sentence, and the shared message is not one', () => {
@@ -44,10 +47,11 @@ test('a plain enum names its choices from enumNames', () => {
 })
 
 test('a form the card cannot answer is refused whole', () => {
-  // A required field with no choices.
-  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } }), null)
-  // Only optional free text: no question left to ask.
-  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { note: { type: 'string' } } } }), null)
+  // A required field that is neither choices nor text.
+  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { count: { type: 'number' } }, required: ['count'] } }), null)
+  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { count: { type: 'integer' }, note: { type: 'string' } }, required: ['count'] } }), null)
+  // Only an optional number: no question left to ask.
+  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { count: { type: 'number' } } } }), null)
   // A page to visit is not a form.
   assert.equal(elicitedQuestions({ mode: 'url', requestedSchema: { type: 'object', properties: { a: { type: 'boolean' } } } }), null)
   // Not a schema at all.
@@ -67,4 +71,74 @@ test('an unanswered required question, or no answer at all, declines', () => {
   assert.deepEqual(elicitationResponse(questions, { a: ['0'] }), { action: 'accept', content: { a: 'x' } })
   // An id the card never offered is no answer.
   assert.deepEqual(elicitationResponse(questions, { a: ['9'] }), { action: 'decline' })
+})
+
+test('the free-text field after a choice is that question’s typed answer, not a question of its own', () => {
+  const questions = elicitedQuestions({
+    message: 'Please answer the following questions.',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        q0: { type: 'string', title: 'Quantity', description: 'What should minus do at 1?', oneOf: [{ const: 'keep', title: 'Stop at 1' }, { const: 'remove', title: 'Remove' }] },
+        q0_custom: { type: 'string', title: 'Quantity (other)', description: 'Type your own answer' },
+        q1: { type: 'array', title: 'Checks', description: 'Which checks?', items: { anyOf: [{ const: 'unit' }, { const: 'browser' }] } },
+        q1_custom: { type: 'string', title: 'Checks (other)', description: 'Add your own answer' },
+        q2: { type: 'string', oneOf: [{ const: 'a' }] },
+      },
+    },
+  })!
+  assert.deepEqual(
+    questions.map((question) => [question.key, question.text, question.textKey, question.options.length]),
+    [['q0', true, 'q0_custom', 2], ['q1', true, 'q1_custom', 2], ['q2', false, undefined, 1]],
+  )
+  // One answer: typed instead of a choice, it goes in the free-text field and
+  // the agent reads it as the answer.
+  assert.deepEqual(elicitationResponse(questions, {}, { q0: 'Ask every time' }), { action: 'accept', content: { q0_custom: 'Ask every time' } })
+  // Several: the typed answer travels beside the chosen ones, and the agent adds it to them.
+  assert.deepEqual(
+    elicitationResponse(questions, { q1: ['0'] }, { q1: '  Lint  ' }),
+    { action: 'accept', content: { q1: ['unit'], q1_custom: 'Lint' } },
+  )
+  // Typed text for a question that takes none, or blank text, is no answer.
+  assert.deepEqual(elicitationResponse(questions, {}, { q2: 'typed', q0: '   ' }), { action: 'decline' })
+})
+
+test('a free-text field that follows no choice is a question answered by typing, required if the form says so', () => {
+  const questions = elicitedQuestions({
+    message: 'Name the release',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean', title: 'Ship it?' },
+        note: { type: 'string', title: 'Note', description: 'Anything to add?' },
+        name: { type: 'string', title: 'Name', description: 'What should it be called?', minLength: 1 },
+        count: { type: 'number', title: 'Count' },
+      },
+      required: ['name'],
+    },
+  })!
+  // A yes-or-no is not followed by an "Other": the field after it stands
+  // alone. The optional number is left out.
+  assert.deepEqual(
+    questions.map((question) => [question.key, question.question, question.text, question.required, question.options.length]),
+    [['ok', 'Ship it?', false, false, 2], ['note', 'Anything to add?', true, false, 0], ['name', 'What should it be called?', true, true, 0]],
+  )
+  assert.deepEqual(elicitationResponse(questions, { ok: ['0'] }, { note: 'Jane Doe signs off' }), { action: 'decline' })
+  assert.deepEqual(
+    elicitationResponse(questions, { ok: ['0'] }, { name: 'Spring', note: 'Jane Doe signs off' }),
+    { action: 'accept', content: { ok: true, note: 'Jane Doe signs off', name: 'Spring' } },
+  )
+  // A required free-text field is a question here now: the form is shown, not withdrawn.
+  assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } })?.[0]?.text, true)
+})
+
+test('a required free-text field is never taken as another question’s "Other"', () => {
+  const questions = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: { pick: { type: 'string', oneOf: [{ const: 'a' }] }, reason: { type: 'string', description: 'Why?' } },
+      required: ['reason'],
+    },
+  })!
+  assert.deepEqual(questions.map((question) => [question.key, question.textKey]), [['pick', undefined], ['reason', undefined]])
 })
