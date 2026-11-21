@@ -12,14 +12,15 @@
  *
  * A field with choices becomes a question on the card. A yes-or-no field
  * becomes a question with those two answers. An optional free-text field
- * right after a field with choices is that question's typed answer, as both
- * agents mean it: for one answer the typed text replaces the choice, for
- * several it is added to them (the agent does the merging). Any other
- * free-text field is a question of its own, answered only by typing. An
- * optional field the card cannot fill (a number) is left out; the agent
- * receives no value for it, as it would if the person left it blank. A
- * required one makes the whole form unanswerable here, and the caller
- * withdraws it rather than showing half a form.
+ * right after an optional field with choices, named as its "Other" (or after
+ * choices that include one), is that question's typed answer, as both agents
+ * mean it: for one answer the typed text replaces the choice, for several it
+ * is added to them (the agent does the merging). Any other free-text field
+ * is a question of its own, answered only by typing. An optional field the
+ * card cannot fill (a number, a secret) is left out; the agent receives no
+ * value for it, as it would if the person left it blank. A required one
+ * makes the whole form unanswerable here, and the caller withdraws it rather
+ * than showing half a form.
  *
  * Pure: no connection, no session.
  *
@@ -81,10 +82,33 @@ const choicesOf = (schema: Record<string, unknown>): { label: string; descriptio
   return null
 }
 
+/**
+ * A field whose value is a secret (a password, or one the schema marks as
+ * write-only). The card's field would show what is typed, and the answer
+ * would be written into the transcript, so the card never fills one.
+ */
+const isSecret = (field: Record<string, unknown>): boolean =>
+  field['format'] === 'password' || field['writeOnly'] === true
+
 /** A string field with nothing to choose from: free text. */
 const isFreeText = (field: Record<string, unknown> | null | undefined): boolean =>
-  field !== null && field !== undefined && field['type'] === 'string' &&
+  field !== null && field !== undefined && field['type'] === 'string' && !isSecret(field) &&
   !Array.isArray(field['oneOf']) && !Array.isArray(field['anyOf']) && !Array.isArray(field['enum'])
+
+/** Words that mark a field or a choice as "something else": the agent's own "Other". */
+const OTHER_WORDS = new Set(['other', 'others', 'custom', 'own', 'specify', 'specified'])
+const saysOther = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some((word) => OTHER_WORDS.has(word))
+
+/**
+ * Whether a free-text field is the "Other" of the choice field before it:
+ * its key or title says so ("q0_other", "question_0_custom", "Please
+ * specify"), or one of the choices is itself an "Other". Anything else (a
+ * comment beside a severity, say) is a question of its own.
+ */
+const isOtherOf = (choices: readonly { readonly label: string; readonly value: Value }[], key: string, field: Record<string, unknown>): boolean =>
+  saysOther(key) || saysOther(field['title']) || choices.some((choice) => saysOther(choice.label) || saysOther(choice.value))
 
 /**
  * The questions a form asks, in its own field order, or `null` when the form
@@ -104,6 +128,11 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
   for (let index = 0; index < fields.length; index++) {
     const { key, field } = fields[index]!
     if (!field) return null
+    // A secret is never asked on the card: required, the form cannot be answered here; optional, it is left out.
+    if (isSecret(field)) {
+      if (required.has(key)) return null
+      continue
+    }
     const type = field['type']
     const items = record(field['items'])
     const choices = type === 'boolean'
@@ -119,12 +148,16 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
       if (required.has(key)) return null
       continue
     }
-    // Choices followed by an optional free-text field: the agent's "Other",
-    // one question with a typed answer beside its choices. A yes-or-no
-    // field is never followed by one, so what follows it stands alone.
+    /* Optional choices followed by an optional free-text field that reads as
+       their "Other": one question with a typed answer beside its choices.
+       Never a required choice field: a typed answer alone would leave its
+       key out of the content and break the agent's own schema. A yes-or-no
+       field is never followed by one, so what follows it stands alone. This
+       is an assumption about how agents build forms, read from the ones
+       they send; a text field that does not fit it is asked on its own. */
     const next = fields[index + 1]
-    const paired = choices !== null && type !== 'boolean' && next !== undefined &&
-      !required.has(next.key) && isFreeText(next.field)
+    const paired = choices !== null && type !== 'boolean' && !required.has(key) && next !== undefined &&
+      next.field !== null && !required.has(next.key) && isFreeText(next.field) && isOtherOf(choices, next.key, next.field)
     if (paired) index++
     parsed.push({
       key,

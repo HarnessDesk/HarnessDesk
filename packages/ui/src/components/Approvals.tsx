@@ -149,6 +149,12 @@ const PermissionBody = ({ approval, hideSummary = false }: {
  * field for a typed answer under them. For a single answer, typing and
  * choosing replace each other (the parent clears one as the other is set);
  * for several, the typed answer is one more beside the chosen.
+ *
+ * Enter in a field sends the card when it holds only that one question, and
+ * something is typed; with several questions, Enter would send the others
+ * unanswered, so it does nothing. Escape in a field with words in it only
+ * leaves the field, so a slip of the key never throws the words away: a
+ * second Escape, or one in an empty field, dismisses as anywhere else.
  */
 const UserInputBody = ({
   approval,
@@ -156,12 +162,14 @@ const UserInputBody = ({
   typed,
   onAnswer,
   onType,
+  onSend,
 }: {
   approval: Extract<Approval, { type: 'userInput' }>
   answers: Record<string, string[]>
   typed: Record<string, string>
   onAnswer: (questionId: string, optionId: string) => void
   onType: (questionId: string, text: string) => void
+  onSend: () => void
 }) => (
   <>
     {approval.questions.map((question) => (
@@ -186,12 +194,25 @@ const UserInputBody = ({
           {question.text && (
             <Input
               data-slot="approval-typed-answer"
-              aria-label={question.question}
+              aria-label={`${question.question} — ${question.options.length > 0 ? 'your own answer' : 'your answer'}`}
               placeholder={question.options.length > 0 ? 'Type your own answer' : 'Type your answer'}
               maxLength={TYPED_ANSWER_MAX}
               spellCheck
               value={typed[question.id] ?? ''}
               onChange={(event) => onType(question.id, event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                const field = event.currentTarget
+                if (event.key === 'Escape' && field.value !== '') {
+                  event.preventDefault()
+                  field.blur()
+                  // Back to the card, so the next Escape is the card's.
+                  field.closest<HTMLElement>('[role="dialog"]')?.focus()
+                } else if (event.key === 'Enter' && approval.questions.length === 1 && field.value.trim() !== '') {
+                  event.preventDefault()
+                  onSend()
+                }
+              }}
             />
           )}
         </div>
@@ -410,6 +431,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
                 // One answer: typing replaces the choice.
                 if (!question?.multiSelect && text.trim() !== '') setAnswers(({ [questionId]: _, ...rest }) => rest)
               }}
+              onSend={() => { const send = options.find((option) => option.intent !== 'cancel'); if (send) choose(send) }}
             />
           )}
           {approval.type === 'elicitation' && (

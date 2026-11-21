@@ -965,7 +965,10 @@ field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
 after the chosen ones. A blank field sends nothing. Number keys answer the
-card only from outside a field, so digits typed into one stay text.
+card only from outside a field, so digits typed into one stay text. Enter in
+the field sends a card of one question once something is typed, and does
+nothing on a card of several. Escape in a field with words in it leaves the
+field and keeps the words; the next Escape dismisses the card.
 
 ### Git writes and the Git record
 

@@ -1714,7 +1714,7 @@ const RoomLiveLine = ({
           variant="link"
           size="inline"
           disabled={!kept.canContinue}
-          title={kept.refusal ?? `Sends “${kept.answer}” to the Seat for card #${kept.card} again.`}
+          title={kept.refusal ?? `Sends “${sanitizeText(kept.answer)}” to the Seat for card #${kept.card} again.`}
           onClick={() => void store.continueFlowAnswer(flowExecution.id)}
         >
           Continue with this answer

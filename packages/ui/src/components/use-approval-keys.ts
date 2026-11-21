@@ -6,8 +6,9 @@ const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=
 /**
  * Approval keys are scoped to the visible surface and never consume typing or
  * a spent key. A number typed into the card's own field (a typed answer) is
- * part of that answer, in either placement; Escape there still dismisses the
- * overlay, as it does from anywhere in it.
+ * part of that answer, in either placement. Escape in the overlay dismisses
+ * from anywhere in it, an empty field included; a field with words in it
+ * takes the first Escape itself (it prevents the key) and only gives up focus.
  */
 export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: boolean, docked: boolean,
   actions: readonly { readonly shortcut: number; readonly onSelect: () => void; readonly disabled?: boolean }[],

@@ -350,8 +350,8 @@ const typeInto = (field: HTMLInputElement, value: string) => {
 it('offers a field for a typed answer only where the agent takes one, worded for whether there are choices', () => {
   mount(typedQuestion(false))
   expect(fields().map((field) => [field.getAttribute('aria-label'), field.placeholder])).toEqual([
-    ['Which environment?', 'Type your own answer'],
-    ['What should the branch be called?', 'Type your answer'],
+    ['Which environment? — your own answer', 'Type your own answer'],
+    ['What should the branch be called? — your answer', 'Type your answer'],
   ])
 })
 
@@ -402,7 +402,7 @@ it('leaves out a blank typed answer, so Send without typing is what it always wa
   expect(store.respondToApproval.mock.calls[0]![2]).not.toHaveProperty('text')
 })
 
-it('a digit or Enter typed into the field is part of the answer, never a shortcut', () => {
+it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', () => {
   const store = mount(typedQuestion(false))
   const field = fields()[1]!
   act(() => field.focus())
@@ -419,4 +419,48 @@ it('a digit or Enter typed into the field is part of the answer, never a shortcu
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
   expect(store.respondToApproval).toHaveBeenCalledOnce()
+})
+
+const oneTyped = (): Approval => {
+  const asked = typedQuestion(false) as Extract<Approval, { type: 'userInput' }>
+  return { ...asked, questions: [asked.questions[1]!] } as Approval
+}
+const press = (target: EventTarget, key: string) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  act(() => { target.dispatchEvent(event) })
+  return event
+}
+
+it('Enter in the field sends a card of one question, once something is typed', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  expect(press(field, 'Enter').defaultPrevented).toBe(false)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  typeInto(field, ' jane/typed ')
+  expect(press(field, 'Enter').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', {
+    type: 'answers', answers: {}, text: { name: 'jane/typed' },
+  })
+})
+
+it('Escape in a field with words in it only leaves the field; the next Escape dismisses', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  typeInto(field, 'jane/typed')
+  expect(press(field, 'Escape').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  expect(document.activeElement).not.toBe(field)
+  expect(field.value).toBe('jane/typed')
+  press(document.activeElement ?? document.body, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('Escape in an empty field dismisses at once', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  press(field, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
 })

@@ -142,3 +142,85 @@ test('a required free-text field is never taken as another question’s "Other"'
   })!
   assert.deepEqual(questions.map((question) => [question.key, question.textKey]), [['pick', undefined], ['reason', undefined]])
 })
+
+test('a required choice is never paired: its "Other" is a question of its own, so a typed answer never leaves the required key out', () => {
+  const questions = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        pick: { type: 'string', title: 'Region', description: 'Which region?', oneOf: [{ const: 'eu', title: 'Europe' }, { const: 'us', title: 'Americas' }] },
+        pick_other: { type: 'string', title: 'Other', description: 'Somewhere else?' },
+      },
+      required: ['pick'],
+    },
+  })!
+  assert.deepEqual(
+    questions.map((question) => [question.key, question.question, question.required, question.text, question.textKey]),
+    [['pick', 'Which region?', true, false, undefined], ['pick_other', 'Somewhere else?', false, true, undefined]],
+  )
+  // Typed alone, the required choice is still unanswered: a decline, never an accept that breaks the schema.
+  assert.deepEqual(elicitationResponse(questions, {}, { pick: 'Antarctica', pick_other: 'Antarctica' }), { action: 'decline' })
+  assert.deepEqual(
+    elicitationResponse(questions, { pick: ['0'] }, { pick_other: 'and Asia' }),
+    { action: 'accept', content: { pick: 'eu', pick_other: 'and Asia' } },
+  )
+})
+
+test('a text field is the choice’s "Other" only when it reads as one; any other is a question of its own, with its own words', () => {
+  const comment = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        severity: { type: 'string', title: 'Severity', enum: ['low', 'high'] },
+        comment: { type: 'string', title: 'Comment', description: 'Anything to add?' },
+      },
+    },
+  })!
+  assert.deepEqual(
+    comment.map((question) => [question.key, question.question, question.header, question.text, question.textKey]),
+    [['severity', 'Severity', undefined, false, undefined], ['comment', 'Anything to add?', 'Comment', true, undefined]],
+  )
+  assert.deepEqual(
+    elicitationResponse(comment, { severity: ['1'] }, { comment: 'Jane Doe saw it twice' }),
+    { action: 'accept', content: { severity: 'high', comment: 'Jane Doe saw it twice' } },
+  )
+  // Choices that include an "Other" claim the text field after them, whatever it is called.
+  const offered = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        size: { type: 'string', enum: ['small', 'large', 'other'] },
+        details: { type: 'string', title: 'Details' },
+      },
+    },
+  })!
+  assert.deepEqual(offered.map((question) => [question.key, question.textKey]), [['size', 'details']])
+  // So does a field whose title asks the person to specify.
+  const specify = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: { size: { type: 'string', enum: ['small', 'large'] }, extra: { type: 'string', title: 'Please specify' } },
+    },
+  })!
+  assert.deepEqual(specify.map((question) => [question.key, question.textKey]), [['size', 'extra']])
+})
+
+test('a secret field is never asked on the card: an optional one is left out, a required one withdraws the form', () => {
+  const questions = elicitedQuestions({
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        pick: { type: 'string', oneOf: [{ const: 'a', title: 'A' }] },
+        pick_other: { type: 'string', title: 'Other', format: 'password' },
+        token: { type: 'string', title: 'Token', writeOnly: true },
+        name: { type: 'string', title: 'Name' },
+      },
+    },
+  })!
+  assert.deepEqual(questions.map((question) => [question.key, question.text, question.textKey]), [['pick', false, undefined], ['name', true, undefined]])
+  // Nothing typed for a secret reaches the agent, even under its key.
+  assert.deepEqual(elicitationResponse(questions, { pick: ['0'] }, { pick_other: 'typed-secret', token: 'typed-secret' }), { action: 'accept', content: { pick: 'a' } })
+  for (const secret of [{ type: 'string', format: 'password' }, { type: 'string', writeOnly: true }]) {
+    assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { name: { type: 'string' }, secret }, required: ['secret'] } }), null)
+  }
+})

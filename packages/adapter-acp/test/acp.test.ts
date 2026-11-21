@@ -2935,12 +2935,14 @@ test('a form the agent sends is the question card, and the answers go back as th
     const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
     assert.equal(approval.type, 'userInput')
     if (approval.type !== 'userInput') return
-    // One question per field with choices; the free-text companion is not
-    // one, but says that its question takes a typed answer.
+    // One question per field with choices. q0 is required, so its "Other"
+    // is not folded into it (a typed answer alone would leave q0 out of the
+    // content): it is a question of its own, answered by typing.
     assert.deepEqual(
       approval.questions.map((question) => [question.id, question.question, question.header, question.multiSelect, question.text]),
       [
-        ['q0', 'What should minus do at quantity 1?', 'Quantity', false, true],
+        ['q0', 'What should minus do at quantity 1?', 'Quantity', false, undefined],
+        ['q0_other', 'Type your own answer', 'Quantity (other)', false, true],
         ['q1', 'Which checks should run?', 'Checks', true, undefined],
         ['q2', 'Commit when done?', undefined, false, undefined],
       ],
@@ -2949,7 +2951,7 @@ test('a form the agent sends is the question card, and the answers go back as th
       approval.questions[0]?.options.map((option) => [option.label, option.description]),
       [['Stop at 1', 'Remove stays the only way out.'], ['Remove the line', undefined]],
     )
-    assert.deepEqual(approval.questions[2]?.options.map((option) => option.label), ['Yes', 'No'])
+    assert.deepEqual(approval.questions[3]?.options.map((option) => option.label), ['Yes', 'No'])
     await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'], q1: ['0', '1'], q2: ['0'] } })
     const completed = await tape.until((event) => event.type === 'turn/completed')
     const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
@@ -2973,14 +2975,14 @@ test('a typed answer to a form question goes back in its free-text field', async
     await session.send([{ type: 'text', text: 'ask by form' }])
     const requested = await tape.until((event) => event.type === 'approval/requested')
     const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
-    // Typed instead of a choice for q0; typed for q1, which takes none, is dropped.
-    await session.respondToApproval(approval.id, { type: 'answers', answers: { q2: ['1'] }, text: { q0: 'Ask Jane Doe first', q1: 'typed anyway' } })
+    // Typed for q0's "Other" beside the required choice; typed for q1, which takes none, is dropped.
+    await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'], q2: ['1'] }, text: { q0_other: 'Ask Jane Doe first', q1: 'typed anyway' } })
     const completed = await tape.until((event) => event.type === 'turn/completed')
     const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
     const said = turn.items.find((item) => item.type === 'assistantMessage')
     assert.ok(
       said && said.type === 'assistantMessage' &&
-        said.text.includes('form {"action":"accept","content":{"q0_other":"Ask Jane Doe first","q2":false}}'),
+        said.text.includes('form {"action":"accept","content":{"q0":"remove","q0_other":"Ask Jane Doe first","q2":false}}'),
       said && said.type === 'assistantMessage' ? said.text : 'no answer',
     )
   } finally {
