@@ -670,8 +670,8 @@ export const ModelControl = () => {
           /* Narrow, the words go to the hover text — and so, with nothing else
              to name the trigger, to its accessible name. */
           title={
-            folded ? `${[name, unavailable && 'Unavailable', effort, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
-              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, effort] : []), ...statuses].filter(Boolean).join(' · ')
+            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
+              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort] : []), ...statuses].filter(Boolean).join(' · ')
           }
           drop="up"
           label={

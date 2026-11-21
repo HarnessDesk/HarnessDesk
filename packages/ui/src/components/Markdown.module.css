@@ -373,7 +373,7 @@
    rather than reading as a ladder of letters. */
 .markdown :is(th, td),
 .markdown :is(th, td) :is(code, a) {
-  overflow-wrap: break-word; /* desk: anywhere → break-word, so a narrow column keeps its words whole (#2295) */
+  overflow-wrap: break-word; /* desk: anywhere → break-word (#2295) */
 }
 
 .markdown th {

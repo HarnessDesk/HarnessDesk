@@ -104,7 +104,8 @@ export const withoutSharedProvider = (option: SelectOption): { option: SelectOpt
     if (!match || (provider !== null && match[1] !== provider)) return { option, provider: null }
     provider = match[1] ?? null
   }
-  if (provider === null) return { option, provider: null }
+  // One row under a heading says nothing the row did not.
+  if (provider === null || option.choices.length < 2) return { option, provider: null }
   const prefix = `${provider}/`
   return {
     option: { ...option, choices: option.choices.map((choice) => ({ ...choice, label: choice.label.slice(prefix.length) })) },

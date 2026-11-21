@@ -328,5 +328,5 @@ it('says a provider every model shares once, and leaves a default level off the 
   click(trigger)
   const rows = [...document.querySelectorAll('[role="menuitemradio"]')].map((row) => (row.textContent ?? '').trim())
   expect(rows).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])
-  expect(document.body.textContent).toContain('go')
+  expect([...document.querySelectorAll('[data-menu-group]')].map((label) => label.textContent)).toContain('go')
 })

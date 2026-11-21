@@ -107,6 +107,7 @@ describe('withoutSharedProvider', () => {
     expect(withoutSharedProvider(models('go/Kimi', 'zen/Kimi')).provider).toBeNull()
     expect(withoutSharedProvider(models('go/Kimi', 'Sonnet')).provider).toBeNull()
     expect(withoutSharedProvider(models('Default (recommended)', 'Opus')).provider).toBeNull()
+    expect(withoutSharedProvider(models('go/Kimi')).provider).toBeNull()
   })
 })
 

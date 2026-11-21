@@ -792,10 +792,12 @@ const BrowserPaneContent = () => {
   const profileRuntime = profileOwner
     ? snapshot.runtimes.find((entry) => entry.id === profileOwner.runtime) ?? null
     : null
+  /* A profile tab is only ever driven by its owner, so the owner's capability
+     is the one that counts, even while another conversation is selected. */
   const drivingRuntime =
     driving?.info ??
-    activeRuntime ??
     profileRuntime ??
+    activeRuntime ??
     snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime) ??
     null
   const canDrive = drivingRuntime?.capabilities.pluginTools ?? false

@@ -365,6 +365,27 @@ describe('BrowserPane', () => {
     expect(container.textContent).not.toContain('OpenAI Codex')
   })
 
+  /* Another conversation selected beside a tab whose profile is not its own:
+     the owner is the only agent that can drive that tab, so the mark and the
+     capability check both answer with the owner, never one of each. */
+  it('answers with the profile’s owner while another conversation is selected', () => {
+    const base = storeOf()
+    const key = 'codex:s1' as unknown as SessionKey
+    const snapshot = {
+      ...base.store.getSnapshot(),
+      activeSessionKey: key,
+      sessions: new Map([[key, { id: 's1', runtime: 'codex', turns: [] } as unknown as Session]]),
+      runtimes: [
+        { id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: false } },
+        { id: 'opencode', presentation: { name: 'OpenCode' }, capabilities: { pluginTools: true } },
+      ] as unknown as AppSnapshot['runtimes'],
+    }
+    const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
+    mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
+    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('cannot receive browser tools')
+  })
+
   /**
    * Two members of one room, both mid-call, and no conversation in the middle.
    *
