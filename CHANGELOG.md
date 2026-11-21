@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Conversations take the name their agent gives them.** An agent that names a conversation after its first reply, without announcing it, now has that name shown in the sidebar instead of the first prompt; a name you gave is never replaced.
+
+- **Reading model options leaves fewer sessions in an agent's history.** The draft session used for option reads is reopened rather than created again, and removed from the agent's history where the agent can delete one.
+
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
 
 - **Repair an incomplete installation.** If the installed app is missing its interface, it offers Downloads and keeps update checks available instead of asking for a source build.

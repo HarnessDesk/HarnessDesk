@@ -806,7 +806,7 @@ const runPrompt = async (id, params) => {
     // Named the way an agent names a conversation — its own summary, not the
     // words the user typed. What the client shows must be this.
     const named = text.replace(/<context[^>]*>[\s\S]*?<\/context>/g, '').trim().slice(0, 40)
-    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
+    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: process.env.FAKE_ACP_PLACEHOLDER_TITLE ? `Session ${state.id}` : `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
     // Stored the way Claude Code stores it: one entry per content block —
     // text as text, an image as the block itself, bytes and all.
     entry.turns.push(
@@ -815,6 +815,16 @@ const runPrompt = async (id, params) => {
         .map((block) => (block.type === 'text' ? block.text : block)),
     )
     entry.updatedAt = new Date().toISOString()
+    // FAKE_ACP_LATE_TITLE=<name> plays an agent that names a conversation
+    // after its turn and never says so: the listing has no title while the
+    // turn runs, then carries <name>, with no `session_info_update`.
+    if (process.env.FAKE_ACP_LATE_TITLE) {
+      entry.title = ''
+      setTimeout(() => {
+        const later = readStore()
+        if (later[state.id]) { later[state.id].title = process.env.FAKE_ACP_LATE_TITLE; writeStore(later) }
+      }, 10)
+    }
     store[state.id] = entry
     writeStore(store)
   }
@@ -1590,6 +1600,8 @@ const handlers = {
     }
     const rows = Object.values(readStore())
       .filter((entry) => !UNLISTED.has(entry.sessionId))
+      // FAKE_ACP_LIST_BY_CWD=1 plays an agent that lists only the folder it is asked about.
+      .filter((entry) => process.env.FAKE_ACP_LIST_BY_CWD !== '1' || !params?.cwd || entry.cwd === params.cwd)
       .map((entry) => ({
         sessionId: entry.sessionId,
         cwd: entry.cwd,
