@@ -41,7 +41,7 @@ test('Dashboard keeps a three-hour-old reading unverified when its validity is f
     mountDashboardD10(container, { staleAfterMs: 5 * 60_000 })
   })
   const remaining = page.locator('[data-page-destination="dashboard"]:visible').getByRole('region', { name: 'What is left', exact: true })
-  await expect(remaining).toContainText('Currentness unverified')
+  await expect(remaining).toContainText('Usage not current')
   await expect(remaining).toContainText('11%')
   await expect(remaining).toContainText('89%')
   await expect(remaining).not.toContainText(/Lasts to its|Runs out ~/)

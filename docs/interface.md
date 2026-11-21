@@ -1061,7 +1061,7 @@ below that line. A runtime that has completed a turn is past that: a reply
 came back, so it reads **Ready** everywhere, whether or not its account or plan
 reading has answered, and its account is not called Unverified. When only its
 usage figures are old, the account row says **Usage not current** and shows no
-reset or limit from them; a limit read from an old figure is never drawn as
+reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
 current. An agent the desk told to use a stored key is not unchecked
 once that key is removed: it reads as needing a sign-in again, and the desk
 presses none of its other ways in for it. A runtime whose program or required

@@ -421,7 +421,7 @@ describe('the agent page in Settings › Runtimes', () => {
     const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 60, windowMinutes: 300, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
     await mount([reading], null, {}, true, null)
     const usage = container.querySelector('[aria-label="Usage by account"]')
-    expect(usage?.textContent).toContain('Unverified')
+    expect(usage?.textContent).toContain('Not current')
     expect(usage?.textContent).toContain('40%')
     expect(usage?.textContent).not.toContain('Runs out')
   })

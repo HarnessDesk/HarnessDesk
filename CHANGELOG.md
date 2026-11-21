@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current".
+- **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified".
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
