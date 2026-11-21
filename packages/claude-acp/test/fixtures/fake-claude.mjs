@@ -642,6 +642,8 @@ rl.on('line', (line) => {
       reply(`shell-head-start=${process.env.CLAUDE_CODE_DISABLE_SHELL_HEAD_START ?? 'unset'}`)
       return
     }
+    // The CLI process is killed from outside while a turn runs.
+    if (text === 'bridge die mid turn') { setTimeout(() => process.kill(process.pid, 'SIGKILL'), 50); return }
     if (text === 'bridge wait for steer') { narrate('waiting for direction'); return }
     if (text.startsWith('git-steer-run ')) {
       const request = JSON.parse(text.slice('git-steer-run '.length)), quote = value => "'" + value.replaceAll("'", "'\\''") + "'"

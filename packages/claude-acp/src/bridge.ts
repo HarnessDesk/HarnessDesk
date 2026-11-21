@@ -808,6 +808,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #optionChanges = new Map<string, Promise<unknown>>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
   readonly #tasks = new Map<string, TaskRegistry>()
+  readonly #creation = new Map<string, NonNullable<ClaudeAcpAgent['sessions'][string]['creationParams']>>()
   readonly #delegations = new Map<string, DelegationRegistry>()
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
@@ -1141,6 +1142,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       await this.resumeSession(stored.resumeBeforePrompt)
       stored = this.#controls.get(params.sessionId)
     }
+    // The CLI process under this conversation died on an earlier turn (the
+    // underlying agent evicts the session, or leaves its stream closed). The
+    // conversation is not dead: its history is on disk, so a new process is
+    // resumed from it and the message goes to that.
+    const live = this.sessions[params.sessionId]
+    if (live?.creationParams) this.#creation.set(params.sessionId, live.creationParams)
+    if (stored && (!live || live.queryClosed)) {
+      await this.#revive(params.sessionId, stored)
+      stored = this.#controls.get(params.sessionId)
+    }
     if (stored && !stored.prompted) {
       for (const command of commandsFor(stored.values, stored.spawned)) {
         await super.prompt({ sessionId: params.sessionId, prompt: [{ type: 'text', text: command }] })
@@ -1148,7 +1159,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       stored.spawned = { ...stored.values }
       stored.prompted = true
     }
-    const response = await super.prompt(params)
+    let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
+    try {
+      response = await super.prompt(params)
+    } catch (error) {
+      throw this.#explainProcessDeath(params.sessionId, error)
+    }
     if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
       await this.#serializeOptions(params.sessionId, async () => {
         if (stored.values[OUTPUT_STYLE_OPTION_ID] === stored.spawned[OUTPUT_STYLE_OPTION_ID]) return
@@ -1285,6 +1301,41 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     poll(0)
   }
+  /**
+   * A turn that ended because the CLI process was killed or crashed says so
+   * in one line, and what happens next, instead of the underlying agent's
+   * "Internal error ... start a new session". The turn's background work died
+   * with its process, so the list that still read "running" is cleared.
+   */
+  #explainProcessDeath(sessionId: string, error: unknown): unknown {
+    const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
+    if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
+    const live = this.sessions[sessionId]
+    if (live && !live.queryClosed) return error
+    this.#tasks.set(sessionId, new TaskRegistry())
+    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
+  }
+
+  /** A fresh CLI process for a conversation whose last one is gone, resumed from its saved history. */
+  async #revive(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    const creation = this.#creation.get(sessionId)
+    if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+    this.#tasks.set(sessionId, new TaskRegistry())
+    const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
+    const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
+    await super.resumeSession({
+      sessionId,
+      cwd: stored.cwd ?? creation?.cwd,
+      ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
+      _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
+    })
+    await this.#forceReadPermissionMode(sessionId, stored.values)
+    stored.spawned = { ...stored.values }
+    stored.styles = await optionStyles(this, sessionId)
+    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+  }
+
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
     const session = this.sessions[sessionId]
     if (!session) throw RequestError.invalidParams(`Session not found: ${sessionId}`)

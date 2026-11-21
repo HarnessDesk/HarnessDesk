@@ -1956,3 +1956,43 @@ test('a reopened conversation interrupted before a Lead message reads once, with
     await runtime.dispose()
   }
 })
+
+test('a conversation whose CLI process died mid-turn says why and starts a fresh process on the next send', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  const done = await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  assert.ok(done.type === 'turn/completed')
+  assert.equal(done.turn.status, 'failed')
+  const message = done.turn.error?.message ?? ''
+  assert.match(message, /Claude Code stopped/)
+  assert.doesNotMatch(message, /new session|Internal error/i)
+  const answer = await ask(runtime, session, 'still there?', tape)
+  assert.match(answer, /resumed=/, 'the next send resumed the same conversation in a new process')
+})
+
+test('a turn cut off by a quit reads as stopped, not failed, when the conversation is reopened', async t => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4b81-9ca2-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('run the long loop'),
+    {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_cut_off', name: 'Bash', input: { command: 'sleep 60' } }] },
+    },
+  ])
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  const turns = (await runtime.readSession(session.id)).turns
+  assert.equal(turns.at(-1)?.status, 'failed')
+  assert.equal(turns.at(-1)?.error?.code, 'interrupted')
+  assert.match(turns.at(-1)?.error?.message ?? '', /Stopped when HarnessDesk quit/)
+  const call = turns.at(-1)!.items.find(item => item.type === 'toolCall')
+  assert.ok(call && 'status' in call && call.status !== 'inProgress', 'the cut-off step is not left spinning')
+})

@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A conversation survives its agent process dying, and a turn cut off by quitting says so.** When Claude Code's process is killed mid-turn the turn ends with one line saying it stopped, Background tasks no longer read "1 running", and the next message (or Try again) starts a fresh process on the same conversation instead of failing with "Resource not found". A turn that was cut off when the app quit reads "Stopped after …" with "Stopped when HarnessDesk quit, before it finished. Send a message to continue." instead of an unexplained "1 failed".
+
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.

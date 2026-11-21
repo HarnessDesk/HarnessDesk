@@ -760,6 +760,15 @@ Ordinary conversation actions, file approvals, task tooltips and system notifica
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
 
+A turn the agent did not finish says why in one line and never ends the
+conversation. If the agent's process is killed mid-turn the turn reads **Claude
+Code stopped unexpectedly, so this turn did not finish. Send a message to
+continue in this conversation.** with **Try again**, its background tasks stop
+reading as running, and the next message starts a fresh process on the same
+history. A turn that was cut off when the app quit is headed **Stopped after …**
+(not red, no failed count) with **Stopped when HarnessDesk quit, before it
+finished. Send a message to continue.**
+
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository
 is closed. Workspace-scoped Agents, Plugins and New Team follow that folder.

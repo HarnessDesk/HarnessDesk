@@ -5026,12 +5026,27 @@ class AcpSession implements AgentSession {
       // History keeps no stop reason, so replayed children read as completed.
       this.#finishToolDelegations(open, 'end_turn')
       this.#currentTurn = null
-      this.#turns.push({
-        id: open.id,
-        items: [...open.items],
-        status: 'completed',
-        startedAt: open.startedAt,
-      })
+      // A history that ends on a step with no result is a turn cut off, by the
+      // app quitting or the process dying, not one that finished: said so in
+      // one line, the way a failed turn is, with the step no longer pending.
+      const cutOff = open.items.some((item) => 'status' in item && item.status === 'inProgress' && (item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'))
+      const items = cutOff
+        ? open.items.map((item): AgentItem => (item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent') && item.status === 'inProgress' ? { ...item, status: 'failed' } : item)
+        : [...open.items]
+      this.#turns.push(cutOff
+        ? {
+            id: open.id,
+            items,
+            status: 'failed',
+            error: { message: CUT_OFF_MESSAGE, code: 'interrupted' },
+            startedAt: open.startedAt,
+          }
+        : {
+            id: open.id,
+            items,
+            status: 'completed',
+            startedAt: open.startedAt,
+          })
     }
     // History says what ran then, not what runs now: the live session's next
     // list says that (one that arrived before this point was dropped with
@@ -6446,6 +6461,9 @@ class AcpSession implements AgentSession {
     })
   }
 }
+
+/** What a replayed turn that ends mid-step says: it was cut off, and a message carries on. */
+const CUT_OFF_MESSAGE = 'Stopped when HarnessDesk quit, before it finished. Send a message to continue.'
 
 /** `acceptDelegations`' stand-in index for the turn in flight. */
 const OPEN_TURN = -1
