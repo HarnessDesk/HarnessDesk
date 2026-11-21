@@ -64,7 +64,7 @@ import {
   Dot, Dialog, Field, FormStack, Input, ActionError,
   ConfirmDialog,
   ComposerDock, ConversationShell, ConversationThread, ConversationDock,
-  ConversationEmptyState,
+  ConversationEmptyState, ConversationEmptyAside,
   InlineParts,
   Menu,
   MenuItem,
@@ -179,8 +179,7 @@ const ConversationEmpty = ({
      height of its own: it hangs in the pane's bottom padding, and the words
      above it stay where they were drawn. */
   const installedOffer = installed.offers.length > 0 ? (
-    <div className="relative -mt-2.5 h-0 w-full">
-    <div className="absolute inset-x-0 top-2.5 flex justify-center">
+    <ConversationEmptyAside>
     <InlineParts role="group" aria-label="Installed on this Mac">
       <Text as="span" role="meta">Installed on this Mac</Text>
       {installed.offers.map(template => (
@@ -191,8 +190,7 @@ const ConversationEmpty = ({
         </Button></InlineParts>
       ))}
     </InlineParts>
-    </div>
-    </div>
+    </ConversationEmptyAside>
   ) : null
 
   if (session && unavailableSessionMessage) {
