@@ -6374,3 +6374,26 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+## An ACP agent asks through a form, drawn as the question card — 2026-11-21
+
+ACP's way for an agent to ask the person something is `elicitation/create` in
+form mode: a flat schema whose fields are the questions. The client has to
+advertise `elicitation.form` first. Without it, OpenCode's question tool
+answers its own questions and the Claude bridge disables `AskUserQuestion`,
+so an ACP agent here could never ask. The client now advertises form mode.
+
+A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
+several answers) becomes one question on the card every runtime's questions
+already use; a yes-or-no field becomes a question with those two answers. The
+answers go back as the form's content. An optional field the card cannot fill,
+such as the free-text "Other" both agents add, is left out. A form with a
+required field the card cannot fill is declined whole, with a notice in the
+transcript, so the agent goes on rather than waiting for an answer nobody was
+shown. Dismissing the card is a decline, which both agents read as "no answer"
+and continue; only the agent exiting or the conversation closing cancels.
+
+Rejected: drawing the schema as a generic form (the `elicitation` approval).
+It shows the schema rather than the question, and both agents send one
+question per field, which the card already draws well. URL mode, which sends
+the person to a page, is not offered.

@@ -2924,6 +2924,83 @@ test('a question carried as a permission request is a question, and the answer r
   }
 })
 
+test('a form the agent sends is the question card, and the answers go back as the form', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    assert.equal(approval.type, 'userInput')
+    if (approval.type !== 'userInput') return
+    // One question per field with choices; the free-text companion is not one.
+    assert.deepEqual(
+      approval.questions.map((question) => [question.id, question.question, question.header, question.multiSelect]),
+      [
+        ['q0', 'What should minus do at quantity 1?', 'Quantity', false],
+        ['q1', 'Which checks should run?', 'Checks', true],
+        ['q2', 'Commit when done?', undefined, false],
+      ],
+    )
+    assert.deepEqual(
+      approval.questions[0]?.options.map((option) => [option.label, option.description]),
+      [['Stop at 1', 'Remove stays the only way out.'], ['Remove the line', undefined]],
+    )
+    assert.deepEqual(approval.questions[2]?.options.map((option) => option.label), ['Yes', 'No'])
+    await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'], q1: ['0', '1'], q2: ['0'] } })
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(
+      said && said.type === 'assistantMessage' &&
+        said.text.includes('form {"action":"accept","content":{"q0":"remove","q1":["unit","browser"],"q2":true}}'),
+      said && said.type === 'assistantMessage' ? said.text : 'no answer',
+    )
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('dismissing a form question declines it, and the turn goes on', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    await session.respondToApproval(approval.id, { type: 'cancel' })
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a form the card cannot draw is declined with a notice, never left waiting', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask an unshowable form' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(tape.events.some((event) => event.type === 'approval/requested'), false)
+    const notice = turn.items.find((item) => item.type === 'notice')
+    assert.ok(notice && notice.type === 'notice' && notice.text.includes('cannot show'), JSON.stringify(turn.items))
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a user-role chunk the agent marks as a notice is a notice on the live turn, never the person', async () => {
   const runtime = make()
   await runtime.start()

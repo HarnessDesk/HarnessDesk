@@ -114,6 +114,8 @@ const fail = (id, message, data) =>
 const notify = (method, params) => send({ jsonrpc: '2.0', method, params })
 
 let nextOutgoingId = 1000
+/** What the client said it can do, read by the scenarios that depend on it. */
+let clientCapabilities = {}
 const pendingOutgoing = new Map()
 const request = (method, params) =>
   new Promise((resolve, reject) => {
@@ -456,6 +458,51 @@ const runPrompt = async (id, params) => {
       sessionUpdate: 'agent_thought_chunk',
       content: { type: 'text', text: 'pondering quietly' },
     })
+  }
+
+  if (text.includes('ask by form') || text.includes('ask an unshowable form')) {
+    // What OpenCode's question tool sends when the client can show a form:
+    // one field per question, a titled `oneOf` (or an array of titled
+    // `anyOf` items for several answers), each with an optional free-text
+    // companion. Without the capability it answers itself, as OpenCode does.
+    if (!clientCapabilities.elicitation?.form) {
+      say('nobody to ask; picking myself.')
+      return reply(id, { stopReason: 'end_turn' })
+    }
+    const requestedSchema = text.includes('unshowable')
+      ? { type: 'object', properties: { name: { type: 'string', title: 'Name' } }, required: ['name'] }
+      : {
+          type: 'object',
+          properties: {
+            q0: {
+              type: 'string',
+              title: 'Quantity',
+              description: 'What should minus do at quantity 1?',
+              oneOf: [
+                { const: 'keep', title: 'Stop at 1', description: 'Remove stays the only way out.' },
+                { const: 'remove', title: 'Remove the line' },
+              ],
+            },
+            q0_other: { type: 'string', title: 'Quantity (other)', description: 'Type your own answer' },
+            q1: {
+              type: 'array',
+              title: 'Checks',
+              description: 'Which checks should run?',
+              items: { anyOf: [{ const: 'unit', title: 'Unit tests' }, { const: 'browser', title: 'Browser' }] },
+            },
+            q2: { type: 'boolean', title: 'Commit when done?' },
+          },
+          required: ['q0'],
+        }
+    const response = await request('elicitation/create', {
+      mode: 'form',
+      sessionId: state.id,
+      toolCallId: 'ask-form-1',
+      message: 'Questions',
+      requestedSchema,
+    })
+    say(`form ${JSON.stringify(response)}.`)
+    return reply(id, { stopReason: 'end_turn' })
   }
 
   if (text.includes('ask me')) {
@@ -1155,6 +1202,7 @@ const handlers = {
     // The refusals from the agent's side: a client that offers fs or terminal is a
     // client this fake refuses, so the declines can never quietly regress.
     const caps = params?.clientCapabilities ?? {}
+    clientCapabilities = caps
     if (caps.fs?.readTextFile || caps.fs?.writeTextFile || caps.terminal) {
       return fail(id, 'this fake refuses clients that offer fs or terminal capabilities')
     }
