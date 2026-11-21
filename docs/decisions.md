@@ -6374,3 +6374,8 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+
+## A review quote returns the keyboard with the conversation
+
+"Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. Selecting the captured work now also hands the focus back to the main area, as a click in the conversation does. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.

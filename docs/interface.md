@@ -83,6 +83,10 @@ access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
+**Revise this hunk…** on the review page returns to the conversation, puts the
+quoted hunk into its message box and leaves the cursor there, even when the
+review was opened from a docked Changes panel.
+
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
 both sides. Line numbers, file paths and `+N −N` counts remain visible.

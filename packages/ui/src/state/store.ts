@@ -2747,10 +2747,16 @@ export class AppStore {
     const session = view.kind === 'conversation' && view.session ? this.#snapshot.sessions.get(view.session) : null
     this.openDestination({ kind: 'changes-review', root: session?.cwd ?? this.#snapshot.workspace?.path ?? null, returnTo: view })
   }
-  /** Select already mounted work for a review quote, without resuming or sending. */
+  /**
+   * Select already mounted work for a review quote, without resuming or sending.
+   * The keyboard comes back with it: a review opened from a docked panel left
+   * that panel holding the focus, and the composer takes a hand-over only
+   * while its own pane has it.
+   */
   selectWork(view: WorkView): boolean {
     if (view.kind === 'conversation' && view.session && !this.#snapshot.sessions.has(view.session)) return false
     this.#selectWork(view)
+    this.focusView(null)
     return true
   }
   #selectWork(request: WorkView): void {
