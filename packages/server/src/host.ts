@@ -4264,11 +4264,13 @@ export class Host {
   async #setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     if (this.#disposed) throw new Error('The desk is closing.')
     if (feature === 'mobile') {
-      if (enabled) this.#mobileService ??= await startPhoneLink(this, this.#logger,
-        { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
-      else { await this.#mobileService?.close(); this.#mobileService = null }
       // The account's phone list is polled only while Mobile is on: each poll reads the account database.
-      this.#harnessDeskAccount.watchPhones(enabled)
+      // Off goes first, so a phone link that fails to close cannot leave the poll running.
+      if (enabled) {
+        this.#mobileService ??= await startPhoneLink(this, this.#logger,
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+        this.#harnessDeskAccount.watchPhones(true)
+      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
       return
     }
     if (!enabled) {
