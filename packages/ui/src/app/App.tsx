@@ -324,7 +324,7 @@ export const App = () => {
     const bridge = desktop()
     const offShow = bridge?.onBrowserShow?.(({ url, profile }) =>
       store.openBrowser(url === 'about:blank' ? undefined : url, { profile, driven: true })) ?? (() => {})
-    const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile)) ?? (() => {})
+    const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile, { agent: true })) ?? (() => {})
     const offFocus = bridge?.onBrowserFocus?.(({ profile, request }) => {
       store.focusDrivenBrowserTab(profile)
       requestAnimationFrame(() => requestAnimationFrame(() => bridge.browserFocused?.(request)))

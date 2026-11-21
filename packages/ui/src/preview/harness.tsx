@@ -941,6 +941,9 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
 
 /** The smallest store the mounted screens call. */
 class PreviewStore {
+  /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
+  readonly hasClosedBrowserTabs = false
+
   /** Preview fixtures share the renderer's explicit synthetic clock. */
   hostTime(): { lowerMs: number; upperMs: number } {
     const now = Date.now()

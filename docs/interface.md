@@ -1926,6 +1926,12 @@ and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
 other conversations' pages alone.
 
+An empty Browser pane is never the resting state. An agent closing its browser
+closes a pane the agent opened, panel included, and leaves a pane the person
+opened or used (a tab, an address, the globe) as they left it. Closing the last
+tab closes the panel too. A blank page offers **Reopen closed page** when one
+was closed, else **Enter an address**, which puts the caret in the address bar.
+
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail
 toggle brings back its Seats. The same compact Seat rows keep name, model,

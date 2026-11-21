@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The Browser pane no longer stays open empty.** When an agent closes its browser, the pane it opened closes with it; one you opened or used stays as you left it, and a blank page offers to reopen your last closed page or to enter an address. Closing the last tab also closes the panel instead of leaving it drawn.
+
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
 
 - **Repair an incomplete installation.** If the installed app is missing its interface, it offers Downloads and keeps update checks available instead of asking for a source build.
