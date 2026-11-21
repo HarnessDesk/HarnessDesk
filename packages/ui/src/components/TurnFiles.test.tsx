@@ -408,19 +408,26 @@ it('says so when a shell command changed files the card does not list, and what 
     { path: 'scripts/seed.sh', status: 'untracked', staged: false },
   ] }
   await rig([], THREE_EDITS, SHELL_TURN)
-  expect(container.textContent).toContain('1 more file changed in the working tree')
+  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
   expect(container.textContent).toContain('Undo puts back only the edits listed here')
+})
+
+it('does not charge earlier dirty files to a turn whose command wrote elsewhere (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'].map((path) => ({ path, status: 'modified', staged: false })) }
+  const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'rm tmp.log' } as never] }
+  await rig([], THREE_EDITS, turn)
+  expect(container.textContent).not.toContain('shell commands')
 })
 
 it('stays quiet when the tree is dirty but no command in the turn could have written it', async () => {
   gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [{ path: 'notes.md', status: 'modified', staged: false }] }
   await rig([], THREE_EDITS)
-  expect(container.textContent).not.toContain('working tree')
+  expect(container.textContent).not.toContain('shell commands')
 })
 
 it('lists a file a shell command wrote when the turn carries its own diff, and needs no note', async () => {
   const diff = 'diff --git a/scripts/seed.sh b/scripts/seed.sh\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed.sh\n@@ -0,0 +1,2 @@\n+echo a\n+echo b\n'
   await rig([], THREE_EDITS, { ...SHELL_TURN, diff })
   expect(container.textContent).toContain('Edited 2 files')
-  expect(container.textContent).not.toContain('working tree')
+  expect(container.textContent).not.toContain('shell commands')
 })

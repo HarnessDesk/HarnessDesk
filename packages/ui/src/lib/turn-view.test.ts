@@ -12,7 +12,7 @@ import {
   liveActivity,
   splitTurn,
   totalsByFile,
-  turnRanWritingCommand,
+  shellWrittenPaths,
 } from './turn-view'
 import { describeGroup } from './group-items'
 
@@ -544,16 +544,50 @@ describe('carry-on markers', () => {
   })
 })
 
-describe('turnRanWritingCommand', () => {
+describe('shellWrittenPaths', () => {
   const turnWith = (command: string) => ({
     id: 't', status: 'completed', items: [item('command', 'c', { command })],
   }) as never
-  test('sees heredocs, redirects, tee and sed -i, and not reads', () => {
-    for (const command of ["cat > src/a.js <<'EOF'\nx\nEOF", 'echo hi >> notes.md', 'printf x | tee out.txt', 'sed -i "" s/a/b/ f.ts', 'mv a b']) {
-      expect(turnRanWritingCommand(turnWith(command))).toBe(true)
-    }
-    for (const command of ['pnpm test 2>&1', 'ls > /dev/null', 'git status --short', 'cat src/a.js']) {
-      expect(turnRanWritingCommand(turnWith(command))).toBe(false)
-    }
+  const dirty = ['src/a.js', 'out.txt', 'notes.md', 'old.ts']
+  test('counts only dirty paths a writing command names, not the rest of the tree', () => {
+    expect(shellWrittenPaths(turnWith("cat > src/a.js <<'EOF'\nx\nEOF"), dirty)).toEqual(['src/a.js'])
+    expect(shellWrittenPaths(turnWith('pnpm test > out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('printf x &> ./out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('git checkout -- old.ts'), dirty)).toEqual(['old.ts'])
+    expect(shellWrittenPaths(turnWith('sed -i "" s/a/b/ src/a.js'), dirty)).toEqual(['src/a.js'])
+  })
+  test('a command that writes elsewhere charges the turn with none of the earlier dirt', () => {
+    expect(shellWrittenPaths(turnWith('rm tmp.log'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('pnpm test > /tmp/log.txt'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('ls > /dev/null'), dirty)).toEqual([])
+  })
+  test('reads and a path that only ends like a dirty one are not writes', () => {
+    expect(shellWrittenPaths(turnWith('cat src/a.js'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('cat > lib/src/a.js'), dirty)).toEqual([])
+  })
+})
+
+describe('totalsByFile, other turn-diff shapes', () => {
+  const diffOf = (...parts: string[]) => parts.join('\n')
+  test('a rename is one row, and a suffix collision is not a match', () => {
+    const turnDiff = diffOf(
+      'diff --git a/src/old.ts b/src/new.ts', 'similarity index 90%', 'rename from src/old.ts', 'rename to src/new.ts', '--- a/src/old.ts', '+++ b/src/new.ts', '@@ -1 +1 @@', '-a', '+b',
+      'diff --git a/b/a/index.ts b/b/a/index.ts', '--- a/b/a/index.ts', '+++ b/b/a/index.ts', '@@ -1 +1 @@', '-x', '+y',
+    )
+    const totals = totalsByFile([
+      { path: '/p/src/old.ts', kind: { type: 'update', movePath: '/p/src/new.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+      { path: '/p/a/index.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-q\n+r\n' },
+    ], turnDiff, '/p')
+    expect(totals.map((row) => row.path)).toEqual(['/p/src/old.ts', '/p/a/index.ts', '/p/b/a/index.ts'])
+  })
+  test('a binary file has no counts', () => {
+    const turnDiff = diffOf('diff --git a/logo.png b/logo.png', 'index 1..2 100644', 'Binary files a/logo.png and b/logo.png differ')
+    expect(totalsByFile([], turnDiff, '/p')).toEqual([{ path: '/p/logo.png', kind: 'update', added: 0, removed: 0, binary: true }])
+  })
+  test('CRLF and LF edits of one line net out', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\r\n-const a = 1\r\n+const a = 2\r\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 2\n+const a = 1\n' },
+    ])).toEqual([])
   })
 })

@@ -152,6 +152,8 @@ export interface FileTotal {
   readonly kind: FileChange['kind']['type']
   readonly added: number
   readonly removed: number
+  /** A binary file has no line counts to show. */
+  readonly binary?: true
 }
 
 /** Net `+N −M` over every edit to one file, in order. See `totalsByFile`. */
@@ -207,49 +209,94 @@ export const totalsByFile = (
   turnDiff: string | null | undefined = null,
   root: string | null = null,
 ): FileTotal[] => {
-  const byPath = new Map<string, { first: FileChange['kind']['type']; kind: FileChange['kind']['type']; net: NetCount }>()
+  const byPath = new Map<string, { first: FileChange['kind']['type']; kind: FileChange['kind']['type']; moved: string | null; net: NetCount }>()
   for (const change of changes) {
-    const held = byPath.get(change.path) ?? { first: change.kind.type, kind: change.kind.type, net: new NetCount() }
+    const held = byPath.get(change.path) ?? { first: change.kind.type, kind: change.kind.type, moved: null, net: new NetCount() }
     held.kind = change.kind.type
+    if (change.kind.type === 'update' && change.kind.movePath) held.moved = change.kind.movePath
     held.net.take(change)
     byPath.set(change.path, held)
   }
-  const rows: FileTotal[] = []
-  for (const [path, { first, kind, net }] of byPath) {
+  type Row = FileTotal & { readonly moved: string | null }
+  const rows: Row[] = []
+  for (const [path, { first, kind, moved, net }] of byPath) {
     // A scratch file made and removed in the same turn left nothing behind.
     if (first === 'add' && kind === 'delete') continue
     // Edited and edited back: nothing changed, which git would not list.
-    if (kind === 'update' && net.seen > 0 && net.added === 0 && net.removed === 0) continue
-    rows.push({ path, kind, added: net.added, removed: net.removed })
+    if (kind === 'update' && net.seen > 0 && net.added === 0 && net.removed === 0 && !moved) continue
+    rows.push({ path, kind, moved, added: net.added, removed: net.removed })
   }
+  const plain = ({ moved: _moved, ...row }: Row): FileTotal => row
   const aggregate = turnDiff && turnDiff.trim().length > 0 ? splitByFile(turnDiff).filter((file) => file.path) : []
-  if (aggregate.length === 0) return rows
-  const matches = (path: string, relative: string): boolean => path === relative || path.endsWith(`/${relative}`)
-  const covered = new Set<string>()
-  const merged = rows.map((row) => {
-    const file = aggregate.find((entry) => matches(row.path, entry.path))
-    if (!file) return row
-    covered.add(file.path)
-    return { ...row, ...countChanges(file.diff) }
-  })
-  for (const file of aggregate) {
-    if (covered.has(file.path)) continue
-    const kind = /^new file mode /m.test(file.diff) ? 'add' : /^deleted file mode /m.test(file.diff) ? 'delete' : 'update'
-    const path = root && !file.path.startsWith('/') ? `${root.replace(/\/$/, '')}/${file.path}` : file.path
-    merged.push({ path, kind, ...countChanges(file.diff) })
+  if (aggregate.length === 0) return rows.map(plain)
+  /* Paths are compared as root-joined absolute paths, never by suffix: the
+     aggregate names files relative to the repository, and `a/index.ts` is not
+     `b/a/index.ts`. A rename is one file under two names, so a row matches the
+     entry that names either of its ends. */
+  const absolute = (path: string): string => (root && !path.startsWith('/') ? `${root.replace(/\/$/, '')}/${path}` : path)
+  const ends = (file: { path: string; diff: string }): string[] => {
+    const from = /^rename from (.+)$/m.exec(file.diff)?.[1]
+    return [file.path, ...(from ? [from] : [])].map(absolute)
   }
+  const covered = new Set<number>()
+  const merged: FileTotal[] = rows.map((row) => {
+    const mine = [row.path, ...(row.moved ? [row.moved] : [])].map(absolute)
+    const at = aggregate.findIndex((entry) => ends(entry).some((end) => mine.includes(end)))
+    if (at < 0) return plain(row)
+    covered.add(at)
+    return plain({ ...row, ...countOf(aggregate[at]!.diff) })
+  })
+  aggregate.forEach((file, at) => {
+    if (covered.has(at)) return
+    const kind = /^new file mode /m.test(file.diff) ? 'add' : /^deleted file mode /m.test(file.diff) ? 'delete' : 'update'
+    merged.push({ path: absolute(file.path), kind, ...countOf(file.diff) })
+  })
   return merged
 }
 
-/**
- * Whether a command in the turn looks like it writes files: a redirect that
- * is not to a descriptor or `/dev/null`, a heredoc, `tee`, `sed -i`, or a
- * move, copy, remove or touch. The turn's edit items do not see these.
- */
-const WRITING_COMMAND = /(?:^|[^<>&|\d-])>>?(?!&)\s*(?!\/dev\/null)[^\s&|>]|<<-?\s*['"]?\w|\btee\b|\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i|\b(?:mv|cp|rm|touch)\s/
+const BINARY = /^(?:Binary files .* differ|GIT binary patch)$/m
+const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
+  BINARY.test(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
 
-export const turnRanWritingCommand = (turn: Turn): boolean =>
-  turn.items.some((item) => item.type === 'command' && WRITING_COMMAND.test(unwrapGitCommand(item.command)))
+/**
+ * A command that can write files: a redirect that is not to a descriptor,
+ * `/dev/null` or a temporary directory (`>`, `>>`, `&>`), `tee`, `sed -i`, a
+ * move, copy, remove or touch, or a checkout, restore, apply, reset, stash or
+ * clean of the tree. This only says a command is *able* to; which files it
+ * changed is decided by what the command names (`shellWrittenPaths`).
+ */
+const WRITING_COMMAND = new RegExp([
+  String.raw`(?:^|[^<>&|\d-])&?>>?(?!&)\s*(?!/dev/null|/tmp/|/var/|/private/)[^\s&|>]`,
+  String.raw`\btee\s+(?:-a\s+)?(?!/dev/null|/tmp/)[^\s|]`,
+  String.raw`\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i`,
+  String.raw`\b(?:mv|cp|rm|touch)\s`,
+  String.raw`\bgit\s+(?:checkout|restore|apply|reset|stash|clean)\b`,
+].join('|'))
+
+/**
+ * Which of the working tree's changed paths this turn's own shell commands
+ * name. The renderer has no snapshot of what was already dirty when the turn
+ * began, so a count of "everything dirty" would charge the person's earlier
+ * work, and the previous turn's, to this one. A path written out in a command
+ * that can write is evidence that is this turn's. Build output and files a
+ * script writes by itself are not named, and are not counted.
+ */
+export const shellWrittenPaths = (turn: Turn, dirty: readonly string[]): string[] => {
+  const texts = turn.items
+    .flatMap((item) => (item.type === 'command' ? [unwrapGitCommand(item.command)] : []))
+    .filter((text) => WRITING_COMMAND.test(text))
+    .map((text) => text.replace(/(^|[\s'"=:>])\.\//g, '$1'))
+  if (texts.length === 0) return []
+  const named = (text: string, path: string): boolean => {
+    for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) {
+      const before = text[at - 1]
+      const after = text[at + path.length]
+      if ((before === undefined || /[\s'"=:>]/.test(before)) && (after === undefined || /[\s'";|&)]/.test(after))) return true
+    }
+    return false
+  }
+  return dirty.filter((path) => texts.some((text) => named(text, path)))
+}
 
 /** What the agent is doing right now, for the live line under "Working for". */
 export const liveActivity = (work: readonly AgentItem[]): string | null => {
