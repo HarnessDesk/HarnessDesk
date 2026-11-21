@@ -130,6 +130,18 @@ test('an open desk polls its phone list only while Mobile is on', async () => {
     assert.equal(r.timers.length, 0, 'after Mobile is turned off, the next check is the last')
   } finally { r.service.close() }
 })
+test('a check that fails after Mobile is turned off does not keep retrying', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    assert.equal(r.timers.length, 1)
+    r.service.watchPhones(false)
+    r.fault('/desk/account', 'offline')
+    await r.timers.shift()!()
+    assert.equal(r.timers.length, 0, 'the failed last check schedules no retry')
+    assert.equal((await r.service.status()).status, 'signedIn')
+  } finally { r.service.close() }
+})
 test('cancel fences a late approved poll and revokes the approved desk', async () => {
   const r = await rig(); await r.service.signIn(); r.approve()
   const release = r.holdPoll(); const polling = r.timers.shift()!(); const cancelling = r.service.cancel(); release(); await cancelling; await polling
