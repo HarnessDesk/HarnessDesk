@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Findings left open by an approve go back to the writer.** In Write and review, a reviewer's approve that still lists open findings sends the writer back once to answer them, with a re-review before the handoff. The handoff card says how many findings are still open, and a finding you declined is not counted.
 - **A security finding is never quietly dropped by a review.** A regression or security finding a reviewer marks as not blocking now stops the run for you to admit or decline in Findings, instead of passing to the approval card unseen.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".

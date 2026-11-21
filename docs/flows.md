@@ -284,6 +284,19 @@ That is enough for every loop this has needed, and resisting a general rule
 engine is what keeps "can this rule ever fire?" and "does this loop have an
 exit?" exactly answerable.
 
+
+A v2 Flow's rule has one more condition, about the findings ledger rather than
+the answers: `when: { every: [approve], findings: open }` is met when the
+round that just finished raised findings that are still open and that no
+person declined. It is how an approve that still lists findings goes back to
+the writer. Three limits keep it from becoming a loop: a rule that names it
+fires at most once in a run; it is passed over when the run's round budget
+cannot hold the repair, its re-review and the handoff after it; and a
+declined exception does not count. When it is passed over, the next rule
+fires as it would have, and a card may say how many findings are open with
+`{{findings.open}}`, so nothing is dropped without being counted. The
+writer reads what it was sent back for with `list_findings`.
+
 ### The brief input
 
 A Flow that declares an input named `brief` gets a **Brief** text area in the

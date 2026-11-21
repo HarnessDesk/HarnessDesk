@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { findingsRig, type FindingsRig } from './fixtures/findings-rig.js'
+
+/*
+ * `when: { findings: open }` on the real flow engine and findings plane: a
+ * reviewer that approves while findings it raised are still open sends the
+ * writer back once; a person's declined exception is not the writer's to
+ * answer; and a spent budget goes to the handoff, which says how many are
+ * still open.
+ */
+
+const FLOW = (budget = 10): string => `
+version: 2
+name: Write and review
+roles:
+  fixer: { kind: agent, uses: implementer, grant: edit, independentOf: [] }
+  reviewer: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [] }
+  referee: { kind: person, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: fixer, title: "Fix it" }
+rules:
+  - { id: to-review, on: fixer, then: { role: reviewer, title: "Review the fix" } }
+  - { id: again, on: reviewer, when: { any: [request-changes] }, then: { role: fixer, title: "Repair the findings" } }
+  - { id: fix-open-findings, on: reviewer, when: { every: [approve], findings: open }, then: { role: fixer, title: "Answer the open findings" } }
+  - { id: hand, on: reviewer, when: { every: [approve] }, then: { role: referee, title: "Hand over, open {{findings.open}}" } }
+messaging: board-only
+wait: 240
+budget: { rounds: ${budget}, without-progress: 5 }
+`
+
+const rig = (t: { after(fn: () => Promise<void>): void }, budget?: number): Promise<FindingsRig> =>
+  findingsRig(t, { reviewers: ['code-reviewer'], flow: FLOW(budget) })
+
+/** The open reviewer card's own Seat reviews the committed work: raises what it was given, then approves. */
+const review = async (
+  f: FindingsRig,
+  raises: readonly { readonly request: string; readonly category: 'ordinary' | 'security'; readonly blocking: boolean }[],
+  verdict: 'approve' | 'request-changes' = 'approve',
+): Promise<string[]> => {
+  const card = f.cards('reviewer').find((one) => one.state === 'claimed')!
+  const holder = [...f.rig.seats.values()].find((seat) => seat.session.sessionId === card.claim?.sessionId)!
+  const candidate = await f.candidate(card.id, String(holder.id))
+  const ids: string[] = []
+  for (const one of raises) {
+    const made = await f.plane.raise({ intent: card.id, candidate: candidate.id, request: one.request, title: one.request, body: `Body of ${one.request}`, category: one.category, blocking: one.blocking }, f.scope(String(holder.id)))
+    ids.push(made.id)
+  }
+  await f.finishReviews(verdict)
+  return ids
+}
+
+/** The stop a person answers by deciding the exception is still there; Another round lets the run go on past it. */
+const goOn = async (f: FindingsRig): Promise<void> => {
+  const view = await f.plane.runView(f.run)
+  await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'another-round' }, reason: 'decided' })
+  await f.rig.flows.flush()
+}
+
+const titles =(f: FindingsRig, role: string): string[] => f.cards(role).map((card) => card.title)
+
+test('an approve that leaves open findings sends the writer back before the handoff', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  await review(f, [{ request: 'nit', category: 'ordinary', blocking: false }])
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
+  assert.equal(f.cards('referee').length, 0, 'the person is not asked yet')
+})
+
+test('an approve with nothing open goes straight to the handoff', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  await review(f, [])
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it'])
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 0'])
+})
+
+test('the writer is sent back once: a second approve with the finding still open goes to the person, who is told how many', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  await review(f, [{ request: 'nit', category: 'ordinary', blocking: false }])
+  await f.finishFixer()
+  await review(f, [{ request: 'another', category: 'ordinary', blocking: false }])
+  assert.equal(f.cards('fixer').length, 2, 'no third writer round')
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 2'])
+})
+
+test('a spent budget goes to the person with the open count, and nothing is dropped', async (t) => {
+  const f = await rig(t, 3)
+  await f.finishFixer()
+  await review(f, [{ request: 'nit', category: 'ordinary', blocking: false }])
+  assert.equal(f.cards('fixer').length, 1, 'a budget of 3 cannot hold a repair, its review and the handoff')
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 1'])
+})
+
+test('a request for changes still outranks it', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  await review(f, [{ request: 'bug', category: 'ordinary', blocking: true }], 'request-changes')
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Repair the findings'])
+})
+
+test('a security finding the person declined does not send the writer back', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  const [security] = await review(f, [{ request: 'xss', category: 'security', blocking: false }])
+  assert.ok(f.rig.executions.stored(f.run)!.findings!.stopped, 'the run waits for a person to decide the security finding')
+  assert.equal(f.cards('fixer').length, 1, 'nothing is sent to the writer before the person decides')
+  const view = await f.plane.runView(f.run)
+  assert.deepEqual(view.pendingExceptions, [security])
+  await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'decline-exceptions', findings: [security!] }, reason: 'not exploitable here' })
+  await goOn(f)
+  assert.equal(f.cards('fixer').length, 1, 'a declined finding is not the writer’s to answer')
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 0'])
+})
+
+test('a security finding the person admitted goes to the writer', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  const [security] = await review(f, [{ request: 'xss', category: 'security', blocking: false }])
+  const view = await f.plane.runView(f.run)
+  await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'admit-exceptions', findings: [security!] }, reason: 'real' })
+  await goOn(f)
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
+})

@@ -1166,8 +1166,21 @@ export class FindingsPlane {
       const cwd = ledger.records.find((record) => record.fact.kind === 'finding' && record.fact.id === view.id && record.finding?.event.kind === 'raise')?.checkout?.cwd
       if (cwd) byCheckout[cwd] = (byCheckout[cwd] ?? 0) + 1
     }
+    // Open and not turned away: a regression or security claim in a closed review that is neither in the baseline,
+    // admitted nor waiting was declined by a person, and a declined finding is not the writer's to answer.
+    const pendingIds = pendingOf(snapshot.findings.series)
+    const reviewed = (round: number): boolean => snapshot.findings!.series.some((one) => one.reviewRounds.includes(round))
+    const openByRound: Record<number, number> = {}
+    let open = 0
+    for (const view of owned) {
+      if (view.origin.run !== run || (isResolved(view) && view.problem === null) || inactive.has(view.id)) continue
+      const declined = view.category !== 'ordinary' && view.problem === null && reviewed(view.origin.round) && !admitted.has(view.id) && !pendingIds.has(view.id)
+      if (declined) continue
+      open += 1
+      openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
+    }
     return {
-      blockers: active.length, byCheckout,
+      blockers: active.length, byCheckout, open, openByRound,
       pending: snapshot.findings.series.some((one) => one.pending.length > 0) || snapshot.pendingFindings > 0,
       unreadable: ledger.unreadable > 0,
     }

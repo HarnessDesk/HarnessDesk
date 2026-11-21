@@ -52,7 +52,7 @@ import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
   evidenceValues, namesEvidence, readyGuard, renderCardTemplate, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
-  PERSON_REVIEWER_ID,
+  PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP } from './findings/rounds.js'
 import { handedCheckout, writes } from './flow-handed.js'
@@ -740,7 +740,7 @@ export const decide = async (
       ? guardHolds({ ...(rule.when.every?.length ? { every: rule.when.every } : {}), ...(rule.when.any?.length ? { any: rule.when.any } : {}) }, outcomes)
       : outcomes.length > 0
     if (!answers) continue
-    if (!rule.when?.evidence?.length) return { kind: 'fire', rule, evidence: [] }
+    if (!rule.when?.evidence?.length && !rule.when?.findings) return { kind: 'fire', rule, evidence: [] }
     const found = await evidence(rule)
     if (found.state === 'matched') return { kind: 'fire', rule, evidence: found.evidence }
     if (found.state === 'waiting') return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}) }
@@ -1988,6 +1988,11 @@ export class FlowExecutions {
 
   /** One rule's evidence guard, read fresh. */
   async #guard(run: StoredFlowExecution, round: FlowRoundState, rule: FlowPolicyRule): Promise<RuleEvidence> {
+    if (rule.when?.findings) {
+      const asked = await this.#openFindingsGuard(run, round, rule)
+      if (asked.state !== 'matched' || !rule.when.evidence?.length) return asked
+    }
+    if (!rule.when?.evidence?.length) return { state: 'matched', evidence: [] }
     if (!this.#facts) return { state: 'waiting' }
     // A ready rule of a run with findings bookkeeping also waits on its open admitted blockers.
     const findings = run.findings && this.#findingsGate ? await this.#findingsGate(run.id) : undefined
@@ -1998,6 +2003,24 @@ export class FlowExecutions {
     const result = readyGuard(evidence, await this.#evidenceContext(run, round, await this.#facts(run.goal)), findings)
     if (result.state === 'matched') return { state: 'matched', evidence: result.evidence }
     return result.reason ? { state: result.state, reason: result.reason } : { state: result.state }
+  }
+
+  /**
+   * `when: { findings: open }`: the finished round raised findings that are still open, so the writer answers
+   * them once. It never fires twice in a run, and not when the budget could not hold the repair, its
+   * re-review and the handoff; the run then goes on to the next rule, whose card says how many are open.
+   */
+  async #openFindingsGuard(run: StoredFlowExecution, round: FlowRoundState, rule: FlowPolicyRule): Promise<RuleEvidence> {
+    if (!run.findings || !this.#findingsGate) return { state: 'no-match' }
+    const gate = await this.#findingsGate(run.id)
+    if (gate === null || gate.unreadable) return { state: 'waiting', reason: WAITING_LEDGER }
+    if ((gate.openByRound?.[round.n] ?? 0) === 0) return { state: 'no-match' }
+    if (run.rounds.some((one) => one.cause.startsWith('after:') && one.cause.endsWith(`:${rule.id}`))) {
+      return { state: 'no-match', reason: 'its one repair round was already used' }
+    }
+    // The repair, its re-review and the handoff each close a round after this one.
+    if (round.n + 3 > run.findings.budget.rounds) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
+    return { state: 'matched', evidence: [] }
   }
 
   /** Whether this card's Seat is there to review (`reviewsIn`) — `complete_claim` alone cannot finish it then. */
@@ -3543,6 +3566,11 @@ export class FlowExecutions {
     }
     const board = this.#team.stateFor(run.goal)
     const before = run.rounds.find((one) => one.n === round.n - 1)
+    /* `{{findings.open}}`: how many findings are still open, read once for the round's cards. */
+    const namesOpen = /\{\{\s*findings\.open\s*\}\}/
+    const openFindings = namesOpen.test(then.title) || namesOpen.test(then.detail ?? '')
+      ? (run.findings && this.#findingsGate ? (await this.#findingsGate(id))?.open ?? 0 : 0)
+      : null
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round
        stops here, rather than handing every card the same paths. */
@@ -3576,10 +3604,13 @@ export class FlowExecutions {
        of those waits is honoured here, before the first card exists. */
     if (this.#stopRequests.has(id) || (run.lead && !heldRepair && !await this.#mayDispatch(id))) throw new StopPending()
     for (let index = 0; index < width; index += 1) {
-      const vars = cardVars({
-        flow: policy.name, run: id, room: board.name, repo: board.root, role: role.id, round: round.n, n: index + 1, count: width,
-        ...(before ? { from: before.role, answered: before.cards.length } : {}), vars: run.vars,
-      })
+      const vars = {
+        ...cardVars({
+          flow: policy.name, run: id, room: board.name, repo: board.root, role: role.id, round: round.n, n: index + 1, count: width,
+          ...(before ? { from: before.role, answered: before.cards.length } : {}), vars: run.vars,
+        }),
+        ...(openFindings === null ? {} : { 'findings.open': String(openFindings) }),
+      }
       const answers = role.kind === 'agent' ? roleAnswers(policy, role.id, bindings[index]!.agent.answers) : role.kind === 'person' ? role.outcomes : []
       const title = render(then.title, vars as Record<string, string>)
       // Keep stored recipe bytes stable; the current host brief gives checks
