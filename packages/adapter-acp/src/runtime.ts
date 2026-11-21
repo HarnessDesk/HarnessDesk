@@ -6309,9 +6309,9 @@ class AcpSession implements AgentSession {
 
   /**
    * `elicitation/create`: the agent asks the person, and the card asks for
-   * it. A form the card cannot draw is declined, with a line in the
-   * transcript saying so, so the agent goes on without an answer instead of
-   * waiting for one nobody was shown.
+   * it. A form the card cannot draw is cancelled at once, with a line in the
+   * transcript saying so: nobody was shown it, so nobody declined it, and
+   * the agent must not wait for an answer.
    */
   requestElicitation(request: AcpElicitationRequest): Promise<AcpElicitationResponse> {
     if (this.#reopenPhase) return Promise.resolve({ action: 'cancel' })
@@ -6319,10 +6319,10 @@ class AcpSession implements AgentSession {
     if (!questions) {
       this.applyUpdate({
         sessionUpdate: 'user_message_chunk',
-        content: { type: 'text', text: `${this.#host.agentName} asked for something this app cannot show, so it was told there was no answer.` },
+        content: { type: 'text', text: `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.` },
         _meta: { harnessdesk: { notice: true } },
       })
-      return Promise.resolve({ action: 'decline' })
+      return Promise.resolve({ action: 'cancel' })
     }
     const id = approvalId(`acp-ask-${request.toolCallId ?? 'form'}-${Date.now().toString(36)}-${++this.#counter}`)
     const approval: Approval = {
@@ -6346,12 +6346,13 @@ class AcpSession implements AgentSession {
       })),
     }
     return new Promise((resolve) => {
+      // Anything but answers is a cancel. The host sends a cancel for the
+      // card's dismissal (Esc on the agent's own question does the same),
+      // for a stop or an interrupt, for a question answered in words
+      // instead, and for an unattended Seat's question past its wait; in
+      // each the agent must stop asking, not read "skipped" and go on.
       this.#pendingPermissions.set(id, (decision) => resolve(
-        decision?.type === 'answers'
-          ? elicitationResponse(questions, decision.answers)
-          // The card's own dismissal is the person declining; anything
-          // else (the agent exited, the conversation closed) is a cancel.
-          : decision?.type === 'cancel' ? { action: 'decline' } : { action: 'cancel' },
+        decision?.type === 'answers' ? elicitationResponse(questions, decision.answers) : { action: 'cancel' },
       ))
       this.#host.emit({ type: 'approval/requested', approval })
     })

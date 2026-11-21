@@ -14,7 +14,7 @@
  * becomes a question with those two answers. An optional field the card
  * cannot fill (free text, a number) is left out; the agent receives no value
  * for it, as it would if the person left it blank. A required one makes the
- * whole form unanswerable here, and the caller declines it rather than
+ * whole form unanswerable here, and the caller withdraws it rather than
  * showing half a form.
  *
  * Pure: no connection, no session.

@@ -2963,7 +2963,7 @@ test('a form the agent sends is the question card, and the answers go back as th
   }
 })
 
-test('dismissing a form question declines it, and the turn goes on', async () => {
+test('dismissing a form question cancels it, as Esc does in the agent’s own terminal', async () => {
   const runtime = make()
   await runtime.start()
   const tape = record(runtime)
@@ -2976,13 +2976,13 @@ test('dismissing a form question declines it, and the turn goes on', async () =>
     const completed = await tape.until((event) => event.type === 'turn/completed')
     const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
     const said = turn.items.find((item) => item.type === 'assistantMessage')
-    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'))
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'))
   } finally {
     await runtime.dispose()
   }
 })
 
-test('a form the card cannot draw is declined with a notice, never left waiting', async () => {
+test('a form the card cannot draw is withdrawn with a notice, never left waiting', async () => {
   const runtime = make()
   await runtime.start()
   const tape = record(runtime)
@@ -2995,7 +2995,7 @@ test('a form the card cannot draw is declined with a notice, never left waiting'
     const notice = turn.items.find((item) => item.type === 'notice')
     assert.ok(notice && notice.type === 'notice' && notice.text.includes('cannot show'), JSON.stringify(turn.items))
     const said = turn.items.find((item) => item.type === 'assistantMessage')
-    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'))
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'))
   } finally {
     await runtime.dispose()
   }

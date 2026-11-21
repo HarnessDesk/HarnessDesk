@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **OpenCode and Claude Code can ask you questions.** A question from either agent opens the question card, with its choices and several questions at once; your answers go back to the agent. Dismissing the card tells the agent you did not answer, and it carries on.
+- **OpenCode and Claude Code can ask you questions.** A question from either agent opens the question card, with its choices and several questions at once; your answers go back to the agent. Dismissing the card withdraws the question, as Esc does in the agent's own terminal. Typing your own answer is not offered yet.
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
 

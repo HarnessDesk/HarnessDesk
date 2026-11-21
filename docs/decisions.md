@@ -6388,10 +6388,14 @@ several answers) becomes one question on the card every runtime's questions
 already use; a yes-or-no field becomes a question with those two answers. The
 answers go back as the form's content. An optional field the card cannot fill,
 such as the free-text "Other" both agents add, is left out. A form with a
-required field the card cannot fill is declined whole, with a notice in the
-transcript, so the agent goes on rather than waiting for an answer nobody was
-shown. Dismissing the card is a decline, which both agents read as "no answer"
-and continue; only the agent exiting or the conversation closing cancels.
+required field the card cannot fill is withdrawn whole (a cancel), with a
+notice in the transcript: nobody was shown it, so nobody declined it. Sending
+the card with nothing chosen is a decline, "no answer". Every other way a
+question ends is a cancel: dismissing the card, as Esc does in the agent's own
+terminal; a stop or interrupt; a question answered in words instead; and an
+unattended Seat's question past its wait, where the host stops the run and
+never answers on anyone's behalf. A decline there would let the agent read
+"skipped" and carry on.
 
 Rejected: drawing the schema as a generic form (the `elicitation` approval).
 It shows the schema rather than the question, and both agents send one
