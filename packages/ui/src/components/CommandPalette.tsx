@@ -25,7 +25,7 @@ import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
-import { projectNamer } from '../lib/projects'
+import { projectNamer, seatProjectsOf } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
 import { availableCommands } from '../state/commands'
 import { useSnapshot, useStore } from '../state/context'
@@ -595,7 +595,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       const indexed = summary.repo ? undefined : indexedBy.get(`${summary.runtime}-${summary.id}`)
       return indexed?.repo ? { ...summary, repo: indexed.repo } : summary
     })
-    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity })
+    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity, seatProjects: seatProjectsOf(snapshot.goals) })
 
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime

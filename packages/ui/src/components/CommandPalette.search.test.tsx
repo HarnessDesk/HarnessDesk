@@ -273,3 +273,22 @@ it('names a content-only hit and a clone worktree after the project the sidebar 
   expect(option?.textContent).not.toContain('session-0f9e8d7c')
   expect(option?.textContent).not.toContain('shop-team-plan')
 })
+
+it('names a Team Seat by its project while its repository has not arrived (#2357)', async () => {
+  const lane = '/state/teams/shop-1a2b/lane-0f9e8d7c'
+  const seatSession = { ...LISTED_ACP, id: sessionId('seat-1'), runtime: runtimeId('codex'), title: 'Seat conversation', cwd: lane } as SessionSummary
+  const goals = new Map([['g', { members: [{ session: { runtime: runtimeId('codex'), sessionId: sessionId('seat-1') }, checkout: { project: '/repo/shop' } }] }]])
+  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [seatSession], goals } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
+    loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
+  const host = { close: () => {}, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => {
+    root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>)
+  })
+  type('Seat conversation')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  const option = [...document.body.querySelectorAll('[aria-label="Command palette"] [role="option"]')].find(node => node.textContent?.includes('Seat conversation'))
+  expect(option?.textContent).toContain('shop')
+  expect(option?.textContent).not.toContain('lane-')
+})

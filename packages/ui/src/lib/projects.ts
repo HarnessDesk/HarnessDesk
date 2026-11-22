@@ -223,6 +223,17 @@ const homeOf = (
   return best(plain.length > 0 ? plain : candidates) ?? ''
 }
 
+/**
+ * The project each managed Team Seat belongs to, by conversation: a seat's
+ * generated checkout names nothing a person chose, so every list that names a
+ * project passes this to `groupByProject`, the sidebar and the search alike.
+ */
+export const seatProjectsOf = (
+  goals: ReadonlyMap<unknown, { readonly members: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[] }>,
+): ReadonlyMap<SessionKey, string> =>
+  new Map([...goals.values()].flatMap((goal) => goal.members.flatMap((seat) =>
+    seat.checkout?.project ? [[sessionKey(seat.session.runtime, seat.session.sessionId), seat.checkout.project] as const] : [])))
+
 export const groupByProject = (
   history: readonly SessionSummary[],
   workspaces: readonly (string | WorkspaceEntry)[],

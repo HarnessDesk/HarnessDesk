@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RuntimeId, RuntimeInfo, SessionId, SessionSummary, WorktreeChanges } from '@harnessdesk/protocol'
 
-import { projectNamer } from '../lib/projects'
+import { projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { DeleteSession } from './DeleteSession'
@@ -91,8 +91,8 @@ export const ArchiveSection = () => {
 
   // The name the sidebar shows for the project, not the checkout git named.
   const projectOf = useMemo(
-    () => projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { identityHistory: [...snapshot.historyIdentity, ...sessions] }),
-    [sessions, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces],
+    () => projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { identityHistory: [...snapshot.historyIdentity, ...sessions], seatProjects: seatProjectsOf(snapshot.goals) }),
+    [sessions, snapshot.goals, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces],
   )
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => {
