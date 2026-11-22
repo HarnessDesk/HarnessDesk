@@ -7,7 +7,7 @@ import { DestinationPageScope } from '../panels/destination-page'
 import { TopBarProvider } from '../panels/top-bar'
 import { ChangesView } from './Details'
 import { ChangesReview } from './ChangesReview'
-import { TREE_POLL_MS } from '../lib/tree-refresh'
+import { TREE_DIFF_EVERY, TREE_POLL_MS } from '../lib/tree-refresh'
 
 /**
  * The tree changes outside an agent turn — a hand edit in the person's editor,
@@ -79,6 +79,28 @@ it('a poll with an unchanged status does not read the diff again, and a changed 
       ? { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files: [] } : answer(method))
     await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
     expect(reads(request, 'git/diff')).toBe(diffs + 1)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('a terminal rewrite of an already-modified file shows within a few polls, though the status never changes', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('+1')
+    const diffs = reads(request, 'git/diff')
+    const answer = request.getMockImplementation()!
+    // `a.ts` stays modified and unstaged; only its hunks change.
+    request.mockImplementation(async (method: string) => method === 'git/diff'
+      ? { diff: 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,3 @@\n-old\n+new\n+two\n+three' }
+      : answer(method))
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS * (TREE_DIFF_EVERY - 1)) })
+    expect(reads(request, 'git/diff')).toBe(diffs)
+    await act(async () => { await vi.advanceTimersByTimeAsync(TREE_POLL_MS) })
+    expect(reads(request, 'git/diff')).toBe(diffs + 1)
+    expect(host.textContent).toContain('+3')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 

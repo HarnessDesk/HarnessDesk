@@ -17,22 +17,36 @@ import { useStore } from '../state/context'
  */
 export const TREE_POLL_MS = 10_000
 
+/**
+ * Every this many polls the diff is read even when the status is unchanged:
+ * a formatter or `sed` in the app's own terminal rewriting a file that was
+ * already modified changes the diff and not the status, and nothing else would
+ * notice while the window stays in front.
+ */
+export const TREE_DIFF_EVERY = 3
+
 export interface TreeRefresh {
   /** Moves on every reason to look again, the interval included. */
   readonly tick: number
   /** Moves only when the window came back: an edit outside the app is likeliest then. */
   readonly back: number
+  /** Moves on every `TREE_DIFF_EVERY`th poll: time to read the diff whatever the status says. */
+  readonly sweep: number
 }
 
 export const useTreeRefresh = (active: boolean, interval = TREE_POLL_MS): TreeRefresh => {
-  const [state, setState] = useState<TreeRefresh>({ tick: 0, back: 0 })
+  const [state, setState] = useState<TreeRefresh>({ tick: 0, back: 0, sweep: 0 })
+  const polls = useRef(0)
   useEffect(() => {
     if (!active) return
     const back = (): void => {
-      if (document.visibilityState === 'visible') setState(before => ({ tick: before.tick + 1, back: before.back + 1 }))
+      if (document.visibilityState === 'visible') setState(before => ({ ...before, tick: before.tick + 1, back: before.back + 1 }))
     }
     const quiet = (): void => {
-      if (document.visibilityState === 'visible' && document.hasFocus()) setState(before => ({ ...before, tick: before.tick + 1 }))
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      polls.current += 1
+      const sweep = polls.current % TREE_DIFF_EVERY === 0
+      setState(before => ({ ...before, tick: before.tick + 1, sweep: before.sweep + (sweep ? 1 : 0) }))
     }
     window.addEventListener('focus', back)
     document.addEventListener('visibilitychange', back)
@@ -61,8 +75,9 @@ export interface WorkingTree {
  * The status and whole-tree diff of a root, read when `trigger` moves (a turn
  * ended, the view changed) and whenever the tree may have changed outside a
  * turn. Status is read first on every look; the diff follows only when the
- * status changed, or when the window just came back, because an edit to a file
- * that was already modified changes the diff and not the status. A failed read
+ * status changed, when the window just came back, or on every
+ * `TREE_DIFF_EVERY`th poll, because an edit to a file that was already
+ * modified changes the diff and not the status. A failed read
  * after a good one keeps what was shown; only a first read, or a new root,
  * clears it. `polling` is off while a turn runs: its end already re-reads.
  */
@@ -74,11 +89,11 @@ export const useWorkingTree = (
   polling = true,
 ): WorkingTree => {
   const store = useStore()
-  const { tick, back } = useTreeRefresh(enabled && root !== null && polling)
+  const { tick, back, sweep } = useTreeRefresh(enabled && root !== null && polling)
   const [git, setGit] = useState<GitStatus | null | undefined>(undefined)
   const [diff, setDiff] = useState<{ readonly staged: boolean; readonly text: string }>({ staged, text: '' })
   const last = useRef<{ root: string; status: GitStatus | null; force: string } | null>(null)
-  const force = JSON.stringify([root, staged, back, trigger])
+  const force = JSON.stringify([root, staged, back, sweep, trigger])
 
   useEffect(() => {
     if (!enabled) { if (last.current) last.current = { ...last.current, force: '' }; return }
@@ -101,7 +116,8 @@ export const useWorkingTree = (
       try {
         const result = await store.transport.request('git/diff', { root, ...(staged ? { staged: true } : {}) })
         if (cancelled) return
-        setDiff({ staged, text: result.diff })
+        const next = { staged, text: result.diff }
+        setDiff(before => keepIfSame(before, next))
         last.current = { root, status: kept, force }
       } catch {
         if (cancelled) return

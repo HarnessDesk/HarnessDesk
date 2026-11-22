@@ -2,14 +2,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TREE_POLL_MS, keepIfSame, useTreeRefresh } from './tree-refresh'
+import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, useTreeRefresh, type TreeRefresh } from './tree-refresh'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
 let root: Root
 let seen = -1
-const Probe = ({ active }: { active: boolean }) => { seen = useTreeRefresh(active).tick; return null }
+let state: TreeRefresh | null = null
+const Probe = ({ active }: { active: boolean }) => { state = useTreeRefresh(active); seen = state.tick; return null }
 const show = (visible: boolean, focused: boolean): void => {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visible ? 'visible' : 'hidden')
   vi.spyOn(document, 'hasFocus').mockReturnValue(focused)
@@ -65,6 +66,19 @@ describe('useTreeRefresh', () => {
     show(true, false)
     act(() => { vi.advanceTimersByTime(TREE_POLL_MS * 3) })
     expect(seen).toBe(1)
+  })
+
+  it('sweeps on every few polls, and not when the window comes back', () => {
+    show(true, true)
+    act(() => root.render(<Probe active />))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(state).toMatchObject({ back: 1, sweep: 0 })
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS * (TREE_DIFF_EVERY - 1)) })
+    expect(state?.sweep).toBe(0)
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS) })
+    expect(state?.sweep).toBe(1)
+    act(() => { vi.advanceTimersByTime(TREE_POLL_MS * TREE_DIFF_EVERY) })
+    expect(state?.sweep).toBe(2)
   })
 
   it('does nothing while inactive and stops listening afterwards', () => {
