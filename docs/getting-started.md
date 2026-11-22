@@ -283,16 +283,20 @@ or removes them.
 
 **Moving to a new Mac.** On the old Mac, Settings › General › Backup ›
 Export… writes one file. Install HarnessDesk on the new Mac, then choose
-Restore… and pick that file. Restoring adds what the file holds and replaces
-nothing. Sign in again afterwards: your HarnessDesk account and the agents'
-sign-ins are not in the file. Copying `~/.harnessdesk` across instead does not
+Restore… and pick that file. Restoring adds conversations, agents and work
+evidence beside what is already there, but the preferences in the file replace
+the ones on this Mac (theme, defaults, conversation folder and so on), so
+restore onto a fresh install rather than one you have set up. Sign in again
+afterwards: your HarnessDesk account and the agents' sign-ins are not in the
+file. Copying `~/.harnessdesk` across instead does not
 carry your account: its file is sealed with this Mac's keychain, and the new
 Mac cannot open it.
 
-The backup does not carry files on disk: the worktrees under
-`~/.harnessdesk/worktrees` and the folders of conversations started without a
-project (`~/.harnessdesk/chats`, or the folder chosen under Settings › General
-› Conversation folders). Commit and push any work in them, or copy those
+The backup does not carry files on disk: the worktrees in `worktrees/` under
+your HarnessDesk home (`~/.harnessdesk` unless `HARNESSDESK_HOME` names
+another) and the folders of conversations started without a project (`chats/`
+in the same home, or the folder chosen under Settings › General ›
+Conversation folders). Commit and push any work in them, or copy those
 folders across yourself, before you retire the old Mac.
 
 **Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
@@ -308,9 +312,13 @@ these to the Trash:
 - `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
   `PATH` had), if you chose Install command-line tool…
 
-Export a backup first if you might come back. Worktrees under
-`~/.harnessdesk/worktrees` can hold work that was never committed: look before
-you remove them.
+If you chose your own folder under Settings › General › Conversation folders,
+the conversation folders HarnessDesk made there stay too; look inside before
+you remove them, since they are working folders.
+
+Export a backup first if you might come back. Worktrees under `worktrees/` in
+your HarnessDesk home can hold work that was never committed: look before you
+remove them.
 
 ## Troubleshooting
 
