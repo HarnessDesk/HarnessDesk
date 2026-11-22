@@ -21,6 +21,7 @@ import {
   type AgentItem,
   type AgentRuntime,
   type CatalogRefresh,
+  type IdleRuntimeRead,
   type AgentSession,
   type Approval,
   type ApprovalDecision,
@@ -1432,6 +1433,7 @@ export class AcpRuntime implements AgentRuntime {
     // A new process refreshes the observations cached for an idle runtime.
     this.#probeOptions = null
     this.#probeOptionsAt = null
+    this.#folderOptions.clear()
     this.#catalogKnown = false
     this.#commandsKnown = false
     this.#draftValues = {}
@@ -3100,38 +3102,50 @@ export class AcpRuntime implements AgentRuntime {
     values?: Readonly<Record<string, OptionValue>>,
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) {
-      if (this.#health.state === 'idle') throw new Error(`${this.#config.name}'s session options cannot be read while idle.`)
-      this.#optionReads++
-      let probe: AcpSession | undefined
-      try {
-        const where = cwd ?? homedir()
-        // Match the initial metadata used by createSession: some bridges
-        // can only apply a dimension while spawning the agent.
-        const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', {
-          cwd: where,
-          ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
-        }, undefined, true)
-        probe = AcpSession.probe(this, opened, where)
-        this.#rememberProbe(probe.id)
-        this.#sessions.set(probe.id, probe)
-        return recommendAcpOptions(await this.#draftOptions(probe, values), this.#catalogDefault)
-      } finally {
-        try { if (probe) this.#restReadLater(probe) } finally {
-          this.#optionReads--
-          await this.#restSharedIfUnused()
-        }
+    if (request?.fresh) return recommendAcpOptions(await this.#freshSessionOptions(cwd, values), this.#catalogDefault)
+    return this.#sessionOptions(cwd, values)
+  }
+
+  /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
+  async #freshSessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    if (this.#health.state === 'idle') throw new Error(`${this.#config.name}'s session options cannot be read while idle.`)
+    this.#optionReads++
+    let probe: AcpSession | undefined
+    try {
+      const where = cwd ?? homedir()
+      // Match the initial metadata used by createSession: some bridges
+      // can only apply a dimension while spawning the agent.
+      const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', {
+        cwd: where,
+        ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
+      }, undefined, true)
+      probe = AcpSession.probe(this, opened, where)
+      this.#rememberProbe(probe.id)
+      this.#sessions.set(probe.id, probe)
+      return await this.#draftOptions(probe, values)
+    } finally {
+      try { if (probe) this.#restReadLater(probe) } finally {
+        this.#optionReads--
+        await this.#restSharedIfUnused()
       }
     }
+  }
+
+  async #sessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
     const where = cwd ?? homedir()
     // Another folder's answer is not this folder's: an agent reads its own
     // configuration per folder, and a project can start it on another model.
     const elsewhere = (at: string | null): boolean => at !== null && at !== where
-    if (this.#health.state === 'idle' && !this.#restored?.sessionOptions && cwd !== undefined && elsewhere(this.#probeOptionsAt)) {
+    // The host caches one unscoped answer, so restored defaults are the home
+    // folder's: a project read probes its own folder instead.
+    const restored = where === homedir() ? this.#restored?.sessionOptions : undefined
+    const idle = this.#health.state === 'idle'
+    const cached = restored ?? this.#folderOptions.get(where) ?? (elsewhere(this.#probeOptionsAt) ? undefined : this.#probeOptions ?? undefined)
+    if (idle && !cached && cwd !== undefined && (this.#probeOptions !== null || this.#restored?.sessionOptions)) {
       throw new Error(`${this.#config.name}'s session options for this folder cannot be read while idle.`)
     }
-    if (this.#health.state === 'idle' || this.#health.state !== 'ready' && this.#restored?.sessionOptions) {
-      let options = [...(this.#restored?.sessionOptions ?? this.#probeOptions ?? [])]
+    if (idle || this.#health.state !== 'ready' && restored) {
+      let options = [...(cached ?? [])]
       const entries = Object.entries(values ?? {}).sort(([a], [b]) => rankOptionId(a) - rankOptionId(b))
       for (const [id, value] of entries) {
         const option = findOption(options, id)
@@ -3160,7 +3174,15 @@ export class AcpRuntime implements AgentRuntime {
     // Its sticky picks are that folder's, so only the picks asked for here
     // are applied (#2323).
     if (elsewhere(this.#probe?.settings().cwd ?? (this.#opening ? this.#openingAt : this.#probeOptionsAt))) {
-      return this.defaultSessionOptions(cwd, values, { fresh: true })
+      const asked = Object.keys(values ?? {}).length > 0
+      const known = asked ? undefined : this.#folderOptions.get(where)
+      if (known) return recommendAcpOptions(known, this.#catalogDefault)
+      // A draft still opening elsewhere settles first, as a reader sharing it
+      // would have waited: the runtime is not left mid-open when this answers.
+      if (this.#opening) await this.#opening.catch(() => {})
+      const read = await this.#freshSessionOptions(cwd, values)
+      if (!asked) this.#folderOptions.set(where, read)
+      return recommendAcpOptions(read, this.#catalogDefault)
     }
     if (!values || Object.keys(values).length === 0) {
       if (this.#probeOptions && !this.#opening && !this.#probe) return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
@@ -3361,6 +3383,8 @@ export class AcpRuntime implements AgentRuntime {
    * another model than the home folder's do (#2323).
    */
   #probeOptionsAt: string | null = null
+  /** Defaults read on a one-off probe in a folder other than the shared draft's, by folder. */
+  #folderOptions = new Map<string, readonly ConfigOption[]>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
@@ -3472,7 +3496,11 @@ export class AcpRuntime implements AgentRuntime {
   historyAuthorityKnown(): boolean { return true }
 
   observations(): RuntimeObservations {
-    const options = this.#probe?.options() ?? this.#probeOptions
+    // The host keeps one unscoped answer for new-session defaults; another
+    // folder's would be handed out for home.
+    const options = (this.#probe?.settings().cwd ?? this.#probeOptionsAt ?? homedir()) === homedir()
+      ? this.#probe?.options() ?? this.#probeOptions
+      : null
     return {
       ...(this.#catalogKnown ? { models: this.#catalog } : {}),
       ...(options ? { sessionOptions: options } : {}),
@@ -3481,6 +3509,20 @@ export class AcpRuntime implements AgentRuntime {
       ...(this.launchedVersion ? { launchedVersion: this.launchedVersion } : {}),
       info: { version: this.info.version, capabilities: this.info.capabilities },
     }
+  }
+
+  /**
+   * New-session defaults are answerable while idle only for the folder a
+   * cached answer was read in: restored ones are the home folder's, and the
+   * last probe's are its own folder's. Any other folder starts the agent and
+   * probes there.
+   */
+  canReadWhileIdle(read: IdleRuntimeRead): boolean {
+    if (read.method !== 'defaultSessionOptions') return true
+    const where = read.cwd ?? homedir()
+    if (this.#folderOptions.has(where)) return true
+    if (this.#probeOptions !== null) return (this.#probeOptionsAt ?? homedir()) === where
+    return this.#restored?.sessionOptions === undefined || where === homedir()
   }
 
   restoreObservations(observations: RuntimeObservations): void {
