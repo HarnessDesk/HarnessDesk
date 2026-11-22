@@ -288,9 +288,11 @@ evidence beside what is already there, but the preferences in the file replace
 the ones on this Mac (theme, defaults, conversation folder and so on), so
 restore onto a fresh install rather than one you have set up. Sign in again
 afterwards: your HarnessDesk account and the agents' sign-ins are not in the
-file. Copying `~/.harnessdesk` across instead does not
-carry your account: its file is sealed with this Mac's keychain, and the new
-Mac cannot open it.
+file. Neither is any key HarnessDesk stored for you — a custom endpoint, a
+gateway account or a provider key — so enter each one again on the new Mac;
+the settings that use them come back, the keys do not. Copying `~/.harnessdesk`
+across instead does not carry your account either: its file is sealed with
+this Mac's keychain, and the new Mac cannot open it.
 
 The backup does not carry files on disk: the worktrees in `worktrees/` under
 your HarnessDesk home (`~/.harnessdesk` unless `HARNESSDESK_HOME` names
@@ -311,6 +313,10 @@ these to the Trash:
 - `~/Library/Preferences/app.harnessdesk.desktop.plist`
 - `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
   `PATH` had), if you chose Install command-line tool…
+
+Last, in Keychain Access, delete the **HarnessDesk Safe Storage** item from
+the login keychain: it holds the key HarnessDesk sealed its stored credentials
+with, and macOS does not remove it with the app.
 
 If you chose your own folder under Settings › General › Conversation folders,
 the conversation folders HarnessDesk made there stay too; look inside before
