@@ -160,6 +160,11 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   check()
   const restored = params.archived ? {} : await ctx.sessionWorktrees.prepare(runtime.info.id, id, check)
   check()
+  // Archive removed the worktree, and the archive listing measured its folder
+  // as gone. Measure the restored folder before the row returns, or the
+  // sidebar files it under the gone folders until something re-measures it.
+  if (restored.cwd) await ctx.sessionIndex.refreshMissingFolder(restored.cwd)
+  check()
   if (runtime.info.capabilities.archiveHistory) await runtime.archiveSession(id, params.archived)
   else await ctx.archive.set(runtime.info.id, id, params.archived)
   check()
