@@ -6422,3 +6422,6 @@ found the transcript busier than one folded to a single line.
   replaces); folding every described turn (a two-step answer loses the
   sentences that are its whole record); joining all sentences into the
   receipt (twelve sentences on one line are the same list, cut at the edge).
+## A review quote returns the keyboard with the conversation
+
+"Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. The revise action now hands the focus back to the main area after selecting the work, as a click in the conversation does; selecting work stays free of that side effect. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.

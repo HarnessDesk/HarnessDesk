@@ -11,6 +11,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
 - **Long turns read calmly.** A finished turn with more than three described steps folds to one line counting what it did (commands run, files edited and read, failures), like any other finished turn. Open it to see every step as before; short turns of one to three steps still stand open. A step you declined is no longer counted as run; it is shown as declined.
+- **"Revise this hunk…" reaches the message box.** On the review page it now puts the quoted hunk into the conversation's message box and puts the cursor there, instead of reporting that the box did not take it.
+
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
