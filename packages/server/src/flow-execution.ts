@@ -211,6 +211,8 @@ export interface FlowStartRequest {
   readonly sourcePath: string | null
   readonly attended?: boolean
   readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>>
+  /** From the preview token only: roles the person confirmed as independent at start. */
+  readonly independent?: readonly string[]
   readonly compiled: CompiledFlow
   readonly vars?: Readonly<Record<string, string>>
   readonly continues?: string | null
@@ -558,6 +560,7 @@ export const projectExecution = (run: StoredFlowExecution): FlowExecution => ({
   goal: run.goal,
   attended: run.attended ?? (run.intake === undefined),
   ...(run.overrides ? { overrides: run.overrides } : {}),
+  ...(run.independent?.length ? { independent: run.independent } : {}),
   document: run.document,
   startedAt: run.startedAt,
   ...(run.revision !== undefined ? { revision: run.revision } : {}),
@@ -2973,6 +2976,8 @@ export class FlowExecutions {
       brief: policy.inputs.some((input) => input.id === 'brief') ? vars['brief']! : null,
       endedAt: null, currentEndedAt: null, end: null, attended: request.attended !== false,
       ...(request.overrides && Object.keys(request.overrides).length ? { overrides: structuredClone(request.overrides) } : {}),
+      // The person's answer at start, so a restart never asks it again.
+      ...(request.independent?.length ? { independent: [...request.independent] } : {}),
       // Written before the first dispatch, and frozen for the life of the run.
       findings: startingFindings(policy),
       // Frozen with it: every Seat this run ever opens holds its ceiling, later and recovered rounds too.
@@ -3898,6 +3903,7 @@ export class FlowExecutions {
       // Independence is decided on providers the host knows, before and after opening.
       let candidates: readonly FlowSeat[] = binding.seats
       let writers: Set<string | null> | null = null
+      const confirmed = run.independent?.includes(round.role) === true
       if (independentOf.length > 0) {
         const priorSeats = await this.#writerSeats(run, independentOf)
         const known = new Set(priorSeats.map((one) => one.provider))
@@ -3905,10 +3911,10 @@ export class FlowExecutions {
         const offered = binding.seats.length > 0 ? binding.seats : binding.agent.prefer
         const board = this.#team.stateFor(run.goal)
         const kept: FlowSeat[] = []
-        if (!known.has(null)) {
+        if (!known.has(null) || confirmed) {
           for (const seat of offered) {
             const provider = await this.#port.providerOf(seat.runtime, board.cwd ?? board.root)
-            if (!independentProviderReason(provider, known)) kept.push(seat)
+            if (!independentProviderReason(provider, known, confirmed)) kept.push(seat)
           }
         }
         candidates = kept
@@ -3948,7 +3954,7 @@ export class FlowExecutions {
       if (record.briefDigest !== binding.digest) return fail(BRIEF_CHANGED)
       if (writers) {
         const actual = await this.#port.providerOf(record.session.runtime, record.checkout.cwd)
-        if (independentProviderReason(actual, writers)) return fail(INDEPENDENT)
+        if (independentProviderReason(actual, writers, confirmed)) return fail(INDEPENDENT)
       }
       if (isolate || base !== null) {
         const lane = this.#port.laneOf(record)
@@ -4779,7 +4785,7 @@ export class FlowExecutions {
     const provider = await this.#port.providerOf(target, seat.checkout.cwd)
     const unknown = 'its provider cannot be read, so its independence cannot be shown'
     if (role.independentOf.length > 0) {
-      const reason = independentProviderReason(provider, await this.#writers(run, role.independentOf))
+      const reason = independentProviderReason(provider, await this.#writers(run, role.independentOf), run.independent?.includes(role.id) === true)
       if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with the work this seat must be independent of' : unknown
     }
     const policy = policyOf(run)
@@ -4791,7 +4797,7 @@ export class FlowExecutions {
       for (const id of new Set(run.rounds.filter((one) => one.role === other.id).flatMap((one) => one.seats))) {
         const reviewer = this.#port.seatOf(id)
         if (!reviewer) continue
-        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]))
+        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]), run.independent?.includes(other.id) === true)
         if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with a seat that must be independent of this one' : unknown
       }
     }
@@ -4841,7 +4847,7 @@ export class FlowExecutions {
       if (!slot) return true
       const writers = new Set(slot.writers)
       for (const dependency of slot.role.independentOf) for (const one of chosen.get(dependency) ?? []) writers.add(one)
-      const allowed = slot.bindings.map((providers) => providers.filter((candidate) => !independentProviderReason(candidate, writers)))
+      const allowed = slot.bindings.map((providers) => providers.filter((candidate) => !independentProviderReason(candidate, writers, run.independent?.includes(slot.role.id) === true)))
       if (allowed.some((providers) => providers.length === 0)) return false
       const universe = [...new Set(allowed.flat())]
       if (universe.length > 16) return 'exhausted'

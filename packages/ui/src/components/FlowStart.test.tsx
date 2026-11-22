@@ -59,7 +59,7 @@ const store = (options: {
   readonly agents?: readonly AgentEntry[]
   readonly runtimes?: ReturnType<typeof emptySnapshot>['runtimes']
   readonly source: (id: string) => Promise<string> | string
-  readonly preview: (source: string) => Promise<FlowPreview> | FlowPreview
+  readonly preview: (source: string, options?: { readonly independent?: readonly string[] }) => Promise<FlowPreview> | FlowPreview
 }): AppStore =>
   ({
     subscribe: () => () => {},
@@ -68,7 +68,7 @@ const store = (options: {
     flowCatalog: vi.fn().mockResolvedValue(options.entries),
     agentsIn: vi.fn().mockResolvedValue(options.agents ?? []),
     flowSource: vi.fn((_root: string, id: string) => Promise.resolve(options.source(id))),
-    previewFlow: vi.fn((_root: string, source: string) => Promise.resolve(options.preview(source))),
+    previewFlow: vi.fn((_root: string, source: string, _vars?: unknown, previewOptions?: { readonly independent?: readonly string[] }) => Promise.resolve(options.preview(source, previewOptions))),
     modelsFor: vi.fn().mockResolvedValue([]),
   }) as unknown as AppStore
 
@@ -449,9 +449,29 @@ it('previews the recorded source and inputs without reading the current catalogu
   const change = vi.fn()
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(theStore.flowSource).not.toHaveBeenCalled()
-  expect(theStore.previewFlow).toHaveBeenCalledWith('/repo', initial.source, initial.vars, { seats: {}, attended: true })
+  expect(theStore.previewFlow).toHaveBeenCalledWith('/repo', initial.source, initial.vars, { seats: {}, attended: true, independent: [] })
   expect(container.querySelector('textarea')!.value).toBe(initial.vars.brief)
   expect(change).toHaveBeenLastCalledWith({ source: initial.source, vars: initial.vars, token: 't', seats: {}, attended: true })
+})
+
+// #2316: an unreadable provider is never independent on its own, so the dry run asks once,
+// and the answer goes with the next dry run (and its token), never with the start request.
+it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
+  const question = 'Can’t read which provider fixer uses here, so reviewer can’t be shown to be independent of it. Treat reviewer as independent of fixer?'
+  const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.' }] }
+    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
+  const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
+  const change = vi.fn()
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
+  expect(container.textContent).toContain(question)
+  expect(change).toHaveBeenLastCalledWith(null)
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Treat as independent')!
+  await act(async () => answer.click())
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
+  expect(container.textContent).not.toContain(question)
+  expect(container.textContent).toContain('You chose to treat reviewer as independent of fixer')
+  expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
 it('shows a continuation refusal rather than calling its empty preview an old-format Flow', async () => {
@@ -507,14 +527,14 @@ it('edits and resets one Seat slot while preserving every other Seat and role', 
     control.value = value; control.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await chooseSlot(0, JSON.stringify(changed))
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [changed, second] }, attended: true })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [changed, second] }, attended: true, independent: [] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ seats: { ...initial.seats, reviewer: [changed, second] } }))
   expect([...controls()[0]!.options].map(option => option.value)).toContain(JSON.stringify(first))
   await chooseSlot(1, JSON.stringify(first))
   await chooseSlot(0, '')
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [first, first] }, attended: true })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [first, first] }, attended: true, independent: [] })
   await chooseSlot(1, '')
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: initial.seats, attended: true })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: initial.seats, attended: true, independent: [] })
 })
 
 it('every candidate and effective ceiling remains visible', async () => {
@@ -586,7 +606,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'Can’t confirm that Cursor uses a different provider from fixer, so independence is checked when this step is reached.'
+  const warning = 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],
@@ -963,7 +983,7 @@ it('paragraphs reach the preview and the start choice intact as vars.brief', asy
   const { theStore, onChange } = await chooseBrief()
   const brief = 'Fix the ticket.\n\nKeep the current interface.\n\nVerify the result.'
   await editBrief(brief)
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'brief', { brief, ticket: '42' })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'brief', { brief, ticket: '42' }, { independent: [] })
   expect(onChange).toHaveBeenLastCalledWith({ source: 'brief', token: 't', vars: { brief, ticket: '42' } })
 })
 
@@ -974,7 +994,7 @@ it('a text file replaces the brief through the same vars path, including a file 
   Object.defineProperty(file, 'text', { value: async () => text })
   await attachBrief(file)
   expect(container.querySelector('textarea')?.value).toBe(text)
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'brief', { brief: text, ticket: '42' })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'brief', { brief: text, ticket: '42' }, { independent: [] })
 })
 
 it('an oversized file is refused before reading and names the cap, preserving the draft', async () => {
@@ -1075,7 +1095,7 @@ it('changing a recorded seat preference invalidates consent until that exact cho
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   await select(JSON.stringify({ runtime: 'beta' }))
   expect(change).toHaveBeenLastCalledWith(null)
-  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { fixer: [{ runtime: 'beta' }] }, attended: undefined })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { fixer: [{ runtime: 'beta' }] }, attended: undefined, independent: [] })
   await act(async () => resolve({ ...first, token: 'second' }))
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 'second', seats: { fixer: [{ runtime: 'beta' }] }, attended: undefined })
 })

@@ -356,6 +356,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   /** Which of `inputs` the shape's own layout fills from the resolved target — head, base, a pull request — rather than from a person typing. */
   const bound = compiled?.format === 'agents' ? boundInputValues(compiled.flow) : new Map<string, never>()
   const errors = (flow?.problems ?? []).filter((one) => one.level === 'error')
+  /** The dry run's one question: roles whose independence cannot be read, which the person may confirm. */
+  const asks = errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : [])
+  const confirmIndependent = (): void => {
+    for (const role of asks) store.confirmFrontDoorIndependent(role)
+    void runPreview(source, vars)
+  }
   const startable = preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
@@ -581,7 +587,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
               {initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
             </>,
           }} />}
-          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' '))}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`}>{one.text}</li>)}</ul></Banner>}
+          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <Button variant="secondary" disabled={starting} onClick={confirmIndependent}>Treat as independent</Button> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`}>{one.text}</li>)}</ul></Banner>}
         </>}
         {plainTeam && <>
           <Fieldset legend="Who does what"><Rows>{plainAgents.map(agent => <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={selectedAgents.has(agent.id)} disabled={seated.has(agent.id) || starting} aria-label={`Seat ${agentName(agent)}`} onCheckedChange={checked => {

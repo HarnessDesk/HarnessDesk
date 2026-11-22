@@ -6568,3 +6568,14 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## A start asks once when a reviewer's independence cannot be read — 2026-11-22
+
+*Issue #2316. Owner decision: 2026-11-22.* A Write and review start with a writer whose provider could not be read either refused at the dry run or, warned, let the writer work for ten minutes and then stalled at the review, which could never start. The only way through was to copy the Flow and drop `independentOf`, which gives up the guarantee for every later run.
+
+The rule stays: an unknown provider is never independent on its own. What changes is who may vouch for it. A person's dry run (New Team, Run again) now turns the unreadable case into one question per role, an error that stops the start, with **Treat as independent** beside it. Confirming re-runs the dry run with the role confirmed; the preview token carries the answer to `flow/start-goal`, and the run records it in `FlowExecution.independent`, so the step seats the reviewer, a restart does not ask again, and the record says who decided. A provider the writer is known to share is still refused, answered or not. The answer travels with the token, never with the start request, so it can only be for the exact plan the person saw.
+
+Asking is the caller's to opt into: the dialogs send `independent` on every dry run, and a call without it (a Lead's plan, a trigger, the command line) keeps the warning and the step's own check, unchanged, so no client that cannot show the question is left with a start it cannot answer.
+
+Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
+

@@ -808,3 +808,68 @@ test('a read role with no held ceiling names the missing ceiling in its dry-run 
   assert.equal(problem.at, 'roles.author.seat[0]')
   assert.match(problem.text, /Alpha cannot enforce read-only access\. Choose another agent that supports this access\./)
 })
+
+/*
+ * #2316: a person's dry run asks once, rather than refusing or deferring,
+ * when a reviewer's independence cannot be read; the answer rides the token
+ * to the run. Nothing a person was not asked in (a Lead plan, a trigger)
+ * changes: that still warns, and the step decides.
+ */
+const UNREADABLE_WRITER = `
+version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read, independentOf: [writer] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, when: { every: [done] }, then: { role: reviewer, title: Review } }
+`
+
+const unreadableWriterPort = (): FlowPreviewPort => {
+  const state = rig()
+  state.agentsRoster = [AGENT('writer'), AGENT('reviewer')]
+  return {
+    ...state.port,
+    previewAgent: async (_root, agent, _seats, grant) => ({
+      id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'asked' },
+      candidates: [{ seat: { runtime: agent === 'writer' ? 'alpha' : 'beta' }, label: agent === 'writer' ? 'Alpha' : 'Beta', runtimeName: agent, state: 'taken', reason: null, fix: null }],
+    }),
+    // The writer's provider cannot be read; the reviewer's can.
+    providerOf: async (runtime) => runtime === 'beta' ? 'anthropic' : null,
+  }
+}
+
+test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {
+  const previews = new FlowPreviews(unreadableWriterPort())
+  const asked = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  const question = asked.problems.filter((problem) => problem.confirm)
+  assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
+  assert.equal(question[0]!.level, 'error')
+  assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
+  assert.match(question[0]!.text, /Treat reviewer as independent of writer\?/)
+  assert.equal(asked.token, null, 'without an answer nothing starts')
+
+  const confirmed = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: ['reviewer'] })
+  assert.ok(confirmed.token, 'the answer lets the start go ahead')
+  assert.ok(!confirmed.problems.some((problem) => problem.level === 'error'))
+  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /You chose to treat reviewer as independent of writer/.test(problem.text)), 'the choice stays visible')
+  const redeemed = await previews.redeem(confirmed.token!, '/repo', UNREADABLE_WRITER, {})
+  assert.deepEqual(redeemed?.independent, ['reviewer'], 'the token carries the answer to the run')
+})
+
+test('a dry run nobody is asked in still only warns, and its token carries no answer', async () => {
+  const previews = new FlowPreviews(unreadableWriterPort())
+  const unasked = await previews.preview('/repo', UNREADABLE_WRITER, {})
+  assert.ok(unasked.token)
+  assert.ok(!unasked.problems.some((problem) => problem.confirm))
+  assert.ok(unasked.problems.some((problem) => problem.level === 'warning' && /checked when this step is reached/.test(problem.text)))
+  assert.deepEqual((await previews.redeem(unasked.token!, '/repo', UNREADABLE_WRITER, {}))?.independent, [])
+})
+
+test('a confirmation never lets a known shared provider through', () => {
+  assert.deepEqual(independentProviderReason('openai', new Set(['openai']), true), { kind: 'sameProvider' })
+  assert.deepEqual(independentProviderReason('openai', new Set(['openai', null]), true), { kind: 'sameProvider' })
+  assert.equal(independentProviderReason('anthropic', new Set([null]), true), null)
+  assert.equal(independentProviderReason(null, new Set(['openai']), true), null)
+})

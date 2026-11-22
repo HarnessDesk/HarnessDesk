@@ -7267,7 +7267,7 @@ export class AppStore {
    * guards and its commands verbatim. `flow/start-goal` redeems the token
    * this mints, for exactly the inputs and seating it was taken of.
    */
-  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly continues?: string }): Promise<FlowPreview> {
+  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly continues?: string; readonly independent?: readonly string[] }): Promise<FlowPreview> {
     return this.transport.request('flow/preview', { root, source, vars, ...options })
   }
 
@@ -7491,6 +7491,17 @@ export class AppStore {
     this.#patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
   }
 
+  /**
+   * The person's answer to the dry run's one question: treat `role` as
+   * independent of the work it reviews although a provider cannot be read.
+   * The next dry run carries it; ask for one after this.
+   */
+  confirmFrontDoorIndependent(role: string): void {
+    const front = this.#snapshot.frontDoor
+    if (!front || front.independent?.includes(role)) return
+    this.#patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
+  }
+
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
   closeFrontDoor(): void {
     this.#frontDoorGen += 1
@@ -7510,7 +7521,11 @@ export class AppStore {
     if (options.publish === false) return this.transport.request('authoring/start/preview', input)
     const mine = ++this.#frontDoorGen
     if (this.#snapshot.frontDoor) this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview: null } })
-    const preview = await this.transport.request('authoring/start/preview', input)
+    // A person is at the dialog to answer, so its dry run asks (#2316).
+    // Whoever asks for it — the form, the shape editor inside it — the
+    // person's answer to its one question goes with it.
+    const independent = input.independent ?? this.#snapshot.frontDoor?.independent ?? []
+    const preview = await this.transport.request('authoring/start/preview', { ...input, independent })
     if (mine === this.#frontDoorGen && this.#snapshot.frontDoor) {
       this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
     }

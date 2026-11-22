@@ -293,6 +293,13 @@ export interface FlowExecution {
   readonly version: 2
   readonly id: string
   readonly goal: string
+  /**
+   * Roles the person confirmed at start as independent of the work they
+   * review although a provider could not be read. Recorded on the run, so a
+   * restart seats them without asking again; a known shared provider is
+   * still refused.
+   */
+  readonly independent?: readonly string[]
   /** Absent on older runs: attended, except trigger-origin work. */
   readonly attended?: boolean
   readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>>

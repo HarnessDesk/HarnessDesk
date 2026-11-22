@@ -2239,6 +2239,13 @@ export interface HostMethods {
       readonly source: string
       readonly vars?: Readonly<Record<string, string>>
       readonly retry?: { readonly run: string; readonly card: number }
+      /**
+       * Sent by a client with a person there to answer: the dry run then asks
+       * once, as an error carrying `confirm`, when a role's independence cannot
+       * be read. Lists the roles the person confirmed; the token carries them to
+       * the run. Absent, nobody is asked and the step decides, as before.
+       */
+      readonly independent?: readonly string[]
     }
     result: FlowPreview
   }

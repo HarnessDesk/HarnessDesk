@@ -74,6 +74,10 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const seatCandidates = useRef(new Map<string, readonly SeatCandidate[]>())
   const [preview, setPreview] = useState<FlowPreview | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  /* The roles the person answered the dry run's one question for; every dry
+     run carries them and the token takes them to the run. Another flow or
+     another earlier Run asks again. */
+  const independent = useRef<readonly string[]>([])
   /* Bumped on every choice or edit, so a preview that lands after a newer one
      was already asked for is a stale reply rather than a late correction. */
   const sequence = useRef(0)
@@ -126,7 +130,9 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       setProblem(null)
       try {
         const options = initial ? { seats: nextSeats, attended: initial.attended, ...(continues ? { continues } : {}) } : undefined
-        const dry = options ? await store.previewFlow(root, text, nextVars, options) : await store.previewFlow(root, text, nextVars)
+        // A person is here to answer, so the dry run asks (#2316); the answer
+        // is the token's to carry, never the start request's.
+        const dry = await store.previewFlow(root, text, nextVars, { ...options, independent: independent.current })
         if (mine !== sequence.current || generation !== store.flowGeneration()) return
         if (initial) {
           for (const seat of dry.seats) {
@@ -162,6 +168,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
     if (!initial) return
     defaultSeats.current.clear()
     seatCandidates.current.clear()
+    independent.current = []
     setSeats(initial.seats)
     setPreview(null)
     setSource(initial.source)
@@ -177,6 +184,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       sequence.current += 1
       briefReading.current = false
       setId(next)
+      independent.current = []
       setPreview(null)
       setProblem(null)
       setVars({})
@@ -242,6 +250,12 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
 
   const errors = (preview?.problems ?? []).filter((one) => one.level === 'error')
   const warnings = (preview?.problems ?? []).filter((one) => one.level === 'warning')
+  /** The dry run's one question: roles whose independence cannot be read, which the person may confirm. */
+  const asks = errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : [])
+  const confirmIndependent = (): void => {
+    independent.current = [...new Set([...independent.current, ...asks])]
+    void runPreview(source, vars)
+  }
   const document = preview?.compiled.document ?? null
   // An early host refusal carries an empty legacy document, not a parsed old-format Flow.
   const legacy = document?.format === 'legacy' && document.flow.name !== ''
@@ -280,7 +294,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       )}
 
       {errors.length > 0 && !legacy && (
-        <Banner tone="danger" title="This flow will not run yet">
+        <Banner tone="danger" title="This flow will not run yet" actions={asks.length > 0 ? <Button variant="secondary" disabled={disabled} onClick={confirmIndependent}>Treat as independent</Button> : undefined}>
           <NoteList>
             {errors.map((one) => (
               <li key={`${one.at}-${one.text}`}>

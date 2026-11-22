@@ -73,7 +73,8 @@ it('previewFrontDoor calls authoring/start/preview with exactly the given input,
   const result = await store.previewFrontDoor({ context: CONTEXT, source: 'version: 2\n', vars: { branch: 'main' } })
 
   expect(result).toEqual(preview)
-  expect(spy).toHaveBeenCalledWith('authoring/start/preview', { context: CONTEXT, source: 'version: 2\n', vars: { branch: 'main' } })
+  // A person is at the dialog, so the dry run asks (#2316): nothing is confirmed yet.
+  expect(spy).toHaveBeenCalledWith('authoring/start/preview', { context: CONTEXT, source: 'version: 2\n', vars: { branch: 'main' }, independent: [] })
   expect(store.getSnapshot().frontDoor?.preview).toEqual(preview)
 })
 
@@ -134,4 +135,24 @@ it('older preview cannot reenable Start: a stale reply landing after a newer req
   await old
   expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('new-token')
   expect(spy).toHaveBeenCalledTimes(2)
+})
+
+// #2316: the person's answer to the dry run's one question goes with every later dry run of
+// this door, whoever asks for it (the form, the shape editor inside it), and reopening asks again.
+it('carries a confirmed independent role into every later dialog dry run until the door reopens', async () => {
+  store.openFrontDoor(CONTEXT)
+  const request = vi.fn().mockResolvedValue(previewOf('t'))
+  store.transport.request = request as typeof store.transport.request
+  await store.previewFrontDoor({ context: CONTEXT, source: 'a', vars: {} })
+  expect(request.mock.lastCall?.[1]).toHaveProperty('independent', [])
+  store.confirmFrontDoorIndependent('reviewer')
+  store.confirmFrontDoorIndependent('reviewer')
+  expect(store.getSnapshot().frontDoor?.independent).toEqual(['reviewer'])
+  await store.previewFrontDoor({ context: CONTEXT, source: 'b', vars: {} })
+  expect(request.mock.lastCall?.[1]).toMatchObject({ independent: ['reviewer'] })
+  await store.previewFrontDoor({ context: CONTEXT, source: 'page', vars: {} }, { publish: false })
+  expect(request.mock.lastCall?.[1]).not.toHaveProperty('independent')
+  store.openFrontDoor(CONTEXT)
+  await store.previewFrontDoor({ context: CONTEXT, source: 'c', vars: {} })
+  expect(request.mock.lastCall?.[1]).toHaveProperty('independent', [])
 })
