@@ -644,6 +644,8 @@ export type AcpPermissionOutcome =
 export interface AcpElicitationRequest {
   readonly mode?: string
   readonly sessionId?: string
+  /** A request-scoped form names the client request it belongs to instead of a session. */
+  readonly requestId?: string | number
   readonly toolCallId?: string
   readonly message?: string
   readonly requestedSchema?: unknown

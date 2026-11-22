@@ -17,7 +17,8 @@
  * mean it: for one answer the typed text replaces the choice, for several it
  * is added to them (the agent does the merging). Any other free-text field
  * is a question of its own, answered only by typing. An optional field the
- * card cannot fill (a number, a secret) is left out; the agent receives no
+ * card cannot fill (a number, a secret, several answers bounded tighter than
+ * the card can keep) is left out; the agent receives no
  * value for it, as it would if the person left it blank. A required one
  * makes the whole form unanswerable here, and the caller withdraws it rather
  * than showing half a form.
@@ -111,6 +112,21 @@ const isOtherOf = (choices: readonly { readonly label: string; readonly value: V
   saysOther(key) || saysOther(field['title']) || choices.some((choice) => saysOther(choice.label) || saysOther(choice.value))
 
 /**
+ * Several answers, as long as the card can keep the field's bounds. It lets
+ * the person pick any number, and nothing for a field left open, so a
+ * `minItems` of at most one (a required question already needs an answer)
+ * and a `maxItems` no smaller than the choices fit; anything tighter the
+ * card cannot keep, and the field is one it cannot fill.
+ */
+const boundsFit = <T>(field: Record<string, unknown>, choices: readonly T[] | null): T[] | null => {
+  if (!choices) return null
+  const min = field['minItems'], max = field['maxItems']
+  if (min !== undefined && (typeof min !== 'number' || min > 1)) return null
+  if (max !== undefined && (typeof max !== 'number' || max < choices.length)) return null
+  return [...choices]
+}
+
+/**
  * The questions a form asks, in its own field order, or `null` when the form
  * cannot be answered on the card: not a form, no question in it, or a
  * required field that is neither choices nor text.
@@ -138,7 +154,7 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
     const choices = type === 'boolean'
       ? [{ label: 'Yes', value: true as Value }, { label: 'No', value: false as Value }]
       : type === 'array' && items
-        ? choicesOf(items)
+        ? boundsFit(field, choicesOf(items))
         : type === 'string' || type === undefined
           ? choicesOf(field)
           : null

@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **OpenCode and Claude Code can ask you questions.** A question from either agent opens the question card, with its choices and several questions at once; your answers go back to the agent. Dismissing the card withdraws the question, as Esc does in the agent's own terminal.
+- **OpenCode and Claude Code can ask you questions.** A question from either agent opens the question card, with its choices and several questions at once; your answers go back to the agent. Dismissing the card withdraws the question, as Esc does in the agent's own terminal. A question asked outside any conversation, while an agent signs in or starts, is declined with a note in the Inbox.
 
 - **Type your own answer to an agent's question.** When the agent takes one, the question card has a field under its choices, or only a field when there are no choices. For a single answer, typing replaces the choice; for several, the typed answer goes after the chosen ones. Enter sends a one-question card, number keys typed into the field stay text, and Escape leaves a field without losing what you typed.
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".

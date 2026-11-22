@@ -460,6 +460,19 @@ const runPrompt = async (id, params) => {
     })
   }
 
+  if (text.includes('ask outside a session')) {
+    // A request-scoped form, as an agent sends one while signing in or being
+    // set up: it names the client request it belongs to, not a session.
+    const response = await request('elicitation/create', {
+      mode: 'form',
+      requestId: 'auth-1',
+      message: 'Which workspace should this sign-in use?',
+      requestedSchema: { type: 'object', properties: { workspace: { type: 'string', enum: ['personal', 'team'] } }, required: ['workspace'] },
+    })
+    say(`form ${JSON.stringify(response)}.`)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask by form') || text.includes('ask an unshowable form')) {
     // What OpenCode's question tool sends when the client can show a form:
     // one field per question, a titled `oneOf` (or an array of titled

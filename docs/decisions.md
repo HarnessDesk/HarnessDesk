@@ -6421,6 +6421,11 @@ with words in it only leaves the field, so a slip of the key never throws the
 words away; the next Escape dismisses. A schema's `maxLength`, `pattern` or
 `format` is not enforced on the card.
 
+An array bounded tighter than the card can keep is a field the card cannot
+fill: the card lets the person pick any number of answers, so a `minItems`
+above one or a `maxItems` below the number of choices would let it send
+content the agent's own schema refuses.
+
 A form with a required field the card cannot fill (a number, say) is
 withdrawn whole (a cancel), with a notice in the transcript: nobody was shown
 it, so nobody declined it. An optional one is left out. A question that came
@@ -6431,6 +6436,13 @@ terminal; a stop or interrupt; a question answered in words instead; and an
 unattended Seat's question past its wait, where the host stops the run and
 never answers on anyone's behalf. A decline there would let the agent read
 "skipped" and carry on.
+
+A request-scoped form, one an agent sends while signing in or being set up
+with a `requestId` in place of a session, has no conversation to put its card
+on, and no other surface here asks the person a question. It is declined
+rather than cancelled, so the agent is told plainly that no answer was given
+instead of waiting or retrying, and the Inbox gets a warning naming the agent,
+so the person knows why whatever asked went on without them.
 
 Rejected: drawing the schema as a generic form (the `elicitation` approval).
 It shows the schema rather than the question, and both agents send one

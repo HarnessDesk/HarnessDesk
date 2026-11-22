@@ -2990,6 +2990,26 @@ test('a typed answer to a form question goes back in its free-text field', async
   }
 })
 
+test('a form asked outside any conversation is declined, and the Inbox says why', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask outside a session' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(tape.events.some((event) => event.type === 'approval/requested'), false, 'no card: there is no conversation to put it on')
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'), JSON.stringify(turn.items))
+    const notice = tape.events.find((event) => event.type === 'notice')
+    assert.ok(notice && notice.type === 'notice' && notice.sessionId === undefined && notice.class === 'info' && notice.level === 'warning' &&
+      notice.message.includes('asked a question outside any conversation'), JSON.stringify(notice))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('dismissing a form question cancels it, as Esc does in the agent’s own terminal', async () => {
   const runtime = make()
   await runtime.start()
