@@ -3590,6 +3590,22 @@ export class AppStore {
     return this.transport.request('runtime/models', { runtime }).catch(() => [])
   }
 
+  /**
+   * The model a fresh conversation on this agent in `cwd` starts with when
+   * nothing names one: the agent's own configuration settles it, so it is
+   * read from the agent's new-session defaults (no composer pick applied),
+   * never from the catalogue's default, which that configuration can
+   * override (#2323). The agent's own note on the model travels with it.
+   * Null when the agent cannot say.
+   */
+  async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}) }).catch(() => null)
+    const option = options ? findOption(options, 'model') : undefined
+    return typeof option?.currentValue === 'string' && option.currentValue
+      ? { model: option.currentValue, note: option.description?.trim() || null }
+      : null
+  }
+
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
   recycleRuntime(runtime: RuntimeId) { return this.transport.request('runtime/recycle', { runtime }) }
 
