@@ -126,8 +126,8 @@ export type StoredFlowExecution = FlowExecution & {
  * before the card is set aside: the review round to open again — the one the
  * person round's own cause names — with the work it depends on and the
  * evidence it was opened on. `#decision` reads it as that person round's rule
- * only while `card` reads abandoned, so a write that never reached the board
- * leaves the person's question standing.
+ * only while `card` reads abandoned with `REVIEW_AGAIN_NOTE`, so a write
+ * that never reached the board cannot redirect a later ordinary abandonment.
  */
 export interface ReviewAgain {
   readonly card: number
@@ -2495,7 +2495,8 @@ export class FlowExecutions {
       const now = this.#get(id)
       await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: reviewed.evidence } } })
       await this.#team.intentAction(run.goal, card, 'abandon', REVIEW_AGAIN_NOTE)
-      if (this.#team.stateFor(run.goal).intents.find((one) => one.id === card)?.state !== 'abandoned') {
+      const abandoned = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
+      if (abandoned?.state !== 'abandoned' || abandoned.note !== REVIEW_AGAIN_NOTE) {
         throw new Error('The card could not be set aside, so no review was asked for. Try again.')
       }
       await this.#advance(id)
@@ -4537,7 +4538,7 @@ export class FlowExecutions {
     // A person card set aside by "Review again" fires the review it saved, never a rule of the file; any other end
     // of that card — an answer, or a write that never reached the board — is read as the Flow reads it.
     const again = run.reviewAgain?.[String(round.n)]
-    if (again && round.cards.includes(again.card) && board.intents.find((one) => one.id === again.card)?.state === 'abandoned') {
+    if (again && cards.some((card) => card?.id === again.card && card.state === 'abandoned' && card.note === REVIEW_AGAIN_NOTE)) {
       return {
         decision: { kind: 'fire', rule: { id: REVIEW_AGAIN_RULE, on: round.role, then: again.then }, evidence: again.evidence },
         completed: [...again.dependsOn],
