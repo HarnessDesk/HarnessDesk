@@ -62,6 +62,7 @@ const summary = (id: string, runtimeId: string, cwd = '/repo/app'): SessionSumma
 const mount = async (
   runtimes: readonly RuntimeInfo[],
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
+  more: Partial<AppSnapshot> = {},
 ): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore }> => {
   const request = vi.fn(async (_method: string, params: { runtimes?: string[]; runtime?: string }) => ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
@@ -72,6 +73,7 @@ const mount = async (
     status: 'open',
     activeRuntime: runtimes[0]?.id ?? null,
     runtimes: [...runtimes],
+    ...more,
   } as AppSnapshot
   const store = {
     subscribe: () => () => {},
@@ -286,4 +288,33 @@ it('shows a detached Discard refusal and requires a fresh review', async () => {
   expect(button('Discard worktree')!.disabled).toBe(true)
   expect(button('Review again')).toBeDefined()
   expect(container.textContent).toContain('Worktree kept')
+})
+
+it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
+  const codex = runtime('codex', 'OpenAI Codex', { archiveHistory: true })
+  const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
+  const row = { ...summary('w', 'codex', worktree), repo: { root: '/repo/shop-east', worktree: true } } as SessionSummary
+  await mount([codex], { codex: [row] })
+
+  expect(document.body.textContent).toContain('shop-east · last active')
+  expect(document.body.textContent).not.toContain('session-0f9e8d7c')
+  expect(document.body.querySelector(`[title="Folder: ${worktree}"]`)?.textContent).toBe('shop-east')
+  // The project's name finds it too, though its folder does not carry it.
+  type('shop-east')
+  expect(document.body.textContent).toContain('Conversation w')
+})
+
+it('names an archived worktree of a same-origin clone after the project the sidebar shows (#2357)', async () => {
+  const codex = runtime('codex', 'OpenAI Codex', { archiveHistory: true })
+  const origin = 'github.com/acme/shop'
+  const live = [
+    { ...summary('home', 'codex', '/repo/shop'), repo: { root: '/repo/shop', worktree: false, origin } },
+    { ...summary('clone', 'codex', '/repo/shop-team-plan'), repo: { root: '/repo/shop-team-plan', worktree: false, origin } },
+  ] as SessionSummary[]
+  const worktree = '/state/worktrees/shop-1a2b/session-0f9e8d7c'
+  const row = { ...summary('w', 'codex', worktree), repo: { root: '/repo/shop-team-plan', worktree: true, origin } } as SessionSummary
+  await mount([codex], { codex: [row] }, { history: live, historyIdentity: live, workspaces: [{ path: '/repo/shop', name: 'shop', lastOpenedAt: 1 }] as never })
+
+  expect(document.body.textContent).toContain('shop · last active')
+  expect(document.body.textContent).not.toContain('shop-team-plan')
 })
