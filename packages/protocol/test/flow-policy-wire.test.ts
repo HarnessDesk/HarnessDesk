@@ -29,6 +29,19 @@ test('a terminal person review step keeps its revision choice through the wire',
   assert.throws(() => request('authoring/shape/render', { policy: { ...checkPolicy({}), roles: [{ id: 'referee', kind: 'person', outcomes: ['merged'], review: 'yes' }] } }), ValidationError)
 })
 
+test('a rule may guard on open findings through the wire, and on nothing else under that name', () => {
+  const rule = (findings: unknown) => ({ ...checkPolicy({}), rules: [{ id: 'repair', on: 'verify', when: { every: ['pass'], findings }, then: { role: 'verify', title: 'Repair' } }] })
+  const parsed = request('authoring/shape/render', { policy: rule('open') }).params as HostParams<'authoring/shape/render'>
+  assert.equal(parsed.policy.rules[0]?.when?.findings, 'open')
+  for (const findings of ['closed', '', true, 1, ['open']]) {
+    assert.throws(() => request('authoring/shape/render', { policy: rule(findings) }), (error: unknown) => {
+      assert.ok(error instanceof ValidationError)
+      assert.equal(error.path, 'message.params.policy.rules[0].when.findings')
+      return true
+    })
+  }
+})
+
 test('shape summaries are optional short single lines, with refusals at their field', () => {
   const policy = checkPolicy({})
   assert.doesNotThrow(() => request('authoring/shape/render', { policy }))

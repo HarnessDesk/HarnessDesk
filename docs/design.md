@@ -1014,10 +1014,13 @@ file, ceiling, skills, servers and brief.
 **A rail's facts can be icon rows.** `SummaryList keys="icon"` draws each key
 as its `SummaryItem icon` in a 16px column, the name kept for a screen reader
 and on hover, so a rail reads as a column of values: the session rail's agent,
-ceiling, folder, branch and context, and a Team's Run. A value that cannot be
-read without its name says what it is missing ("Time not recorded", not "Not
-recorded"), and a fact that needs its name at all ("Requested ceiling", "No
-progress") stays in a keyed list — the Run's record details keep their keys.
+ceiling, folder and branch, and a Team's Run. A fact the card's head already
+says (a conversation's context fill, a Run's state) is no row, and a fact
+nothing measured (a Run's elapsed time, its seat cost) is no row either —
+never a guess and never "Not recorded" in a value column; a Run's timeline
+still says "Time not recorded" for a step it did not time. A fact that needs
+its name at all ("Requested ceiling", "No progress") stays in a keyed list —
+the Run's record details keep their keys.
 
 **A page earns the rail by registering one.** A destination page has no work
 subject, so the shell draws a rail column for it only when the page registers
@@ -1114,6 +1117,13 @@ parameter show either.
 
 A rail section head puts its chevron after the label, in fact ink. Open has no
 fill; only hover fills the head.
+The hover plate of a rail head, a card's own fold ("Details") and a small
+list row in a card (`ListRows surface="panel"`) spans the whole row and
+stands 4px inside the card's border, so the words keep 8px of air on both
+sides and stay on the 12px row edge: lighting a row never moves it, never
+paints the card's edge, and is never shorter than the row. A trailing icon
+button there (`edge="end"`, `triggerEdge="end"`) pulls its glyph onto the
+same edge as the words, so the plate's air is even at both ends.
 
 ## The rules
 
@@ -2348,8 +2358,8 @@ agents follow in a compact, vertically centred row of names and small
 secondary Add buttons beside **Installed on this Mac**. Neither the pane nor
 the sidebar explains other clients' history. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
-with a full-path title, **No usage yet**, a known branch, and a plan only when
-one exists. Unknown permission and branch prose earns no row in a draft.
+with a full-path title, a known branch, and a plan only when one exists; no
+context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.
 
 ## Composer selected values
 

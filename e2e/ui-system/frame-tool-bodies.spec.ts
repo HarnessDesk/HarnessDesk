@@ -121,12 +121,15 @@ for (const theme of ['light', 'dark'] as const) {
     const panel = page.locator('[data-frame-region="rail"]')
     await expect(panel).toBeVisible()
     const edges = await panel.evaluate(element => {
-      // The whole disclosure target starts at the row edge; its chevron follows the label text.
-      const label = element.querySelector('[data-slot="tool-section"] [data-slot="tool-section-fold"]')!
+      // The label's words stand on the row edge with the facts; its chevron follows them.
+      const fold = element.querySelector('[data-slot="tool-section"] [data-slot="tool-section-fold"]')!
+      const label = fold.querySelector('[data-slot="text"]')!
       const fact = element.querySelector('[data-slot="summary-item"] dt')!
-      return [label, fact].map(node => node.getBoundingClientRect().left - element.getBoundingClientRect().left)
+      return [label, fact, fold].map(node => node.getBoundingClientRect().left - element.getBoundingClientRect().left)
     })
-    expect(edges).toEqual(Array(2).fill(FRAME.panel.pad + 1 + FRAME.panel.cardPadX))
+    const rowEdge = FRAME.panel.pad + 1 + FRAME.panel.cardPadX
+    // The disclosure's hover plate stands 4px inside the card, 8px of air before the words (docs/design.md).
+    expect(edges).toEqual([rowEdge, rowEdge, rowEdge - 8])
   })
   test(`B7a terminal carries its actual resource id and synthetic scrollback in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })

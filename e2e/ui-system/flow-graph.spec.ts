@@ -283,7 +283,10 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(recordDetails).toHaveAttribute('aria-expanded', 'true')
       const record = runFacts.locator('[aria-label="Run record details"]')
       await expect(record).toContainText('3f9a1c')
-      const open = record.getByRole('button', { name: 'Flow file', exact: true })
+      // The flow file is opened from the Flow row it belongs to, not from a row of its own in the record.
+      await expect(record.getByRole('button', { name: 'Flow file', exact: true })).toHaveCount(0)
+      const open = summary.locator('[data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Flow$/ }) })
+        .getByRole('button', { name: 'Flow file', exact: true })
       await open.click()
       const dialog = page.getByRole('dialog', { name: 'Build and review' })
       await expect(dialog).toContainText('.harnessdesk/flows/build-and-review.yml')

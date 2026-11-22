@@ -349,18 +349,19 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
     await brief.getByRole('button', { name: 'Brief', exact: true }).click()
     await expect(brief.locator('[data-slot="tool-prose"]')).toBeVisible()
     const edges = await inspector.evaluate(element => {
-      const title = element.querySelector('[aria-label="Brief"] [data-slot="tool-section-fold"]')!
+      const fold = element.querySelector('[aria-label="Brief"] [data-slot="tool-section-fold"]')!
+      const title = fold.querySelector('[data-slot="text"]')!
       const prose = element.querySelector('[aria-label="Brief"] [data-slot="tool-prose"] [data-slot="text"]')!
       const fact = element.querySelector('[aria-label="Run"] [data-slot="summary-item"] dt')!
       // Measured from the card's own content edge: inside its border, every line stands on one 12.
-      // The fold's whole target starts there; its chevron precedes its text.
-      return [title, fact, prose].map(node => {
+      // The fold's hover plate stands 4px inside the card, 8px of air before its words (docs/design.md).
+      return [title, fact, prose, fold].map(node => {
         const card = node.closest('[data-slot="tool-section"]')!
         const origin = card.getBoundingClientRect().left + parseFloat(getComputedStyle(card).borderLeftWidth)
         return node.getBoundingClientRect().left - origin
       })
     })
-    expect(edges).toEqual([12, 12, 12])
+    expect(edges).toEqual([12, 12, 12, 4])
     await expect(runBar(frame)).toBeVisible()
     await expect(frame.locator('[data-slot="run-header"]')).toHaveCount(0)
     await expect(frame.locator('[data-slot="run-scroll"]')).toBeVisible()

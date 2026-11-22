@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { WALL_THEMES, WALL_WIDTHS } from './frame-wall-destinations'
 import { selectFrameTab } from './frame-actions'
 import { openFrame } from './frame-contract-helpers'
-import { teamDetails } from './team-frame-actions'
+import { expectTeamRunState, teamDetails } from './team-frame-actions'
 
 
 // Contract runs measure the preview; the final wall owns images and recordings.
@@ -35,13 +35,14 @@ for (const theme of WALL_THEMES) for (const width of WALL_WIDTHS) {
       }
     }
   })
-  test(`B11a older Run facts stay aligned and unknown cost is explicit in details at ${width} in ${theme}`, async ({ page }, testInfo) => {
+  test(`B11a older Run facts stay aligned and an unknown cost is never shown as one at ${width} in ${theme}`, async ({ page }, testInfo) => {
     await openFrame(page, 'run-dock&older', theme, width)
     await selectFrameTab(page, 'run')
     const panel = await teamDetails(page.locator('#run-dock-frame'))
     const facts = panel.locator('[aria-label="Team Run facts"]')
-    for (const key of ['State', 'Flow', 'Progress', 'Elapsed']) await expect(facts.locator('dt').filter({ hasText: new RegExp(`^${key}$`) })).toHaveCount(1)
-    await expect(facts).toContainText('Running')
+    for (const key of ['Flow', 'Progress', 'Elapsed']) await expect(facts.locator('dt').filter({ hasText: new RegExp(`^${key}$`) })).toHaveCount(1)
+    // The Run card's head says the state; no row says it again.
+    await expectTeamRunState(panel, 'Running')
     await expect(panel).not.toContainText('Not recorded for this Run:')
     const geometry = await facts.locator('[data-slot="summary-item"]').evaluateAll(nodes => nodes.map(node => {
       const key = node.querySelector('dt')!, value = node.querySelector<HTMLElement>('[data-slot="summary-value"]')!
@@ -52,8 +53,9 @@ for (const theme of WALL_THEMES) for (const width of WALL_WIDTHS) {
     expect(new Set(geometry.map(row => Math.round(row.valueX))).size).toBe(1)
     expect(geometry.every(row => row.valueX > row.keyX && row.size === row.token)).toBe(true)
     await panel.getByRole('button', { name: 'Record details', exact: true }).click()
-    const cost = panel.locator('[aria-label="Run record details"] [data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })
-    await expect(cost).toHaveText('Seat costNot recorded')
-    await expect(cost).not.toContainText('$0')
+    // A cost the Run did not record is no row at all, in the facts or the record: never a guessed $0.
+    await expect(panel.locator('[aria-label="Run record details"]')).toBeVisible()
+    await expect(panel.locator('[data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })).toHaveCount(0)
+    await expect(panel).not.toContainText('$0')
   })
 }

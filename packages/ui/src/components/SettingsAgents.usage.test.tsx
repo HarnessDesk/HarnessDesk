@@ -185,6 +185,57 @@ describe('an account row in Settings', () => {
     expect(runtime?.textContent).toContain('Unverified')
   })
 
+  describe('after the runtime has completed a turn (#2336)', () => {
+    const ranATurn = (): Partial<AppSnapshot> => ({
+      sessions: new Map([['claude:s1', { id: 's1', runtime: CLAUDE, turns: [{ id: 't1', items: [], status: 'completed' }] }]]),
+    }) as unknown as Partial<AppSnapshot>
+
+    const soleAccount = (label: string): Partial<AppSnapshot> => ({
+      ...ranATurn(),
+      accountsByRuntime: { [CLAUDE]: { ...status, accounts: [{ kind: 'oauth', label }] } },
+    }) as unknown as Partial<AppSnapshot>
+
+    it('reads Ready on the agent page when no account read has answered at all', async () => {
+      await mount([], null, { ...ranATurn(), accountsByRuntime: {} }, true, null)
+      expect(container.textContent).not.toContain('Not checked yet')
+      expect(container.textContent).toContain('It has completed a turn')
+    })
+
+    it('reads Ready, not Not checked yet, from an old usage reading', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 10, resetsAt: hostNow + 60_000 })]), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, soleAccount('work@acme.dev'), false, null)
+      const runtime = container.querySelector('[data-slot="agent-row"]')
+      expect(container.textContent).not.toContain('Not checked yet')
+      expect(runtime).not.toBeNull()
+    })
+
+    it('does not call its account Unverified, and still says the usage is old', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, soleAccount('olivia@acme.dev'), true, null)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('olivia@acme.dev'))
+      expect(row?.textContent).not.toContain('Unverified')
+      expect(row?.textContent).toContain('Usage not current')
+      expect(row?.textContent).not.toContain('resets')
+    })
+
+    it('keeps an account unverified when the runtime has several, since the turn names none (#2490)', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, ranATurn(), true, null)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('olivia@acme.dev'))
+      expect(row?.textContent).toContain('Unverified')
+    })
+
+    it('still withholds a limit it cannot currently confirm', async () => {
+      const hostNow = Date.now()
+      const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 100, resetsAt: hostNow + 60_000 })], 'weekly'), fetchedAt: hostNow - 60_000 }
+      await mount([reading], null, ranATurn(), true, null)
+      expect(container.querySelector('[data-state="limit"]')).toBeNull()
+    })
+  })
+
   it('labels an account reading unverified and withholds reset timing without Host time', async () => {
     const hostNow = Date.now()
     const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
@@ -389,7 +440,7 @@ describe('the agent page in Settings › Runtimes', () => {
     const reading = { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 60, windowMinutes: 300, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 60_000 }
     await mount([reading], null, {}, true, null)
     const usage = container.querySelector('[aria-label="Usage by account"]')
-    expect(usage?.textContent).toContain('Unverified')
+    expect(usage?.textContent).toContain('Not current')
     expect(usage?.textContent).toContain('40%')
     expect(usage?.textContent).not.toContain('Runs out')
   })

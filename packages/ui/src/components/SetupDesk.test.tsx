@@ -44,6 +44,7 @@ const mount = async (
   healthByRuntime: Record<string, RuntimeHealth>,
   accounts: Record<string, { accounts: { kind: string; label: string }[]; signInMethods: [] }>,
   active: string | null = null,
+  extra: Partial<AppSnapshot> = {},
 ) => {
   const onSignIn = vi.fn()
   const onOpenRuntimes = vi.fn()
@@ -55,6 +56,7 @@ const mount = async (
     healthByRuntime,
     accountsByRuntime: accounts,
     activeRuntime: active,
+    ...extra,
   } as AppSnapshot
   const store = {
     subscribe: () => () => {},
@@ -187,4 +189,15 @@ it('a ready runtime without a tagline has no empty subtitle', async () => {
   await mount([{ ...info, presentation }], { custom: { state: 'ready' } }, { custom: signedIn })
   expect(container.querySelector('[data-slot="list-row-subtitle"]')).toBeNull()
   expect(container.textContent).toContain('Custom runtime')
+})
+
+it('does not say a runtime that has completed a turn has not answered (#2336)', async () => {
+  const sessions = new Map([['alpha:s1', { id: 's1', runtime: 'alpha', turns: [{ id: 't1', items: [], status: 'completed' }] }]]) as unknown as AppSnapshot['sessions']
+  await mount([runtime('alpha', 'alpha')], { alpha: { state: 'ready' } }, {}, null, { sessions })
+  expect(container.textContent).not.toContain('Has not answered yet')
+})
+
+it('still says a runtime with no turn and no answer has not answered', async () => {
+  await mount([runtime('alpha', 'alpha')], { alpha: { state: 'ready' } }, {})
+  expect(container.textContent).toContain('Has not answered yet')
 })

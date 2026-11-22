@@ -1072,8 +1072,9 @@ with one line: **Describe a task.** The
 folder control shares the toolbar's centre line and spacing. It shows
 **No folder** until a folder is chosen, then its name with the full path
 on hover; worktree choices remain beside it. Choosing a folder keeps the box's
-height. Details shows **Not chosen** or the folder name (full path on hover),
-and **No usage yet**. Drafts omit unreported permissions and branches and an
+height. Details shows **Not chosen** or the folder name (full path on hover);
+the card's head says how full the context is once usage is known, and says
+nothing before. Drafts omit unreported permissions and branches and an
 empty Plan card. The sidebar has no global empty-state text: Projects retains its heading,
 filter, options and + even without projects. Each project owns its empty row. Neither pane names
 another client or a history source.
@@ -1094,7 +1095,12 @@ A runtime that has not been asked yet — an ACP agent before its first session,
 or an idle one whose status command has not run — is **Not checked yet**, not
 signed out and not accountless: its conversation opens normally, its seat stays
 offered and it is listed as Ready, and Sign in keeps the ways in it declared
-below that line. An agent the desk told to use a stored key is not unchecked
+below that line. A runtime that has completed a turn is past that: a reply
+came back, so it reads **Ready** everywhere, whether or not its account or plan
+reading has answered, and its account is not called Unverified. When only its
+usage figures are old, the account row says **Usage not current** and shows no
+reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
+current. An agent the desk told to use a stored key is not unchecked
 once that key is removed: it reads as needing a sign-in again, and the desk
 presses none of its other ways in for it. A runtime whose program or required
 CLI is missing reads **Not installed** from the moment the desk opens, not Ready
@@ -2099,7 +2105,7 @@ Cost and warning notices stay visible before the role graph. **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
-two or three reviews. Its writer may edit and commit locally. After approval,
+two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
 **Approve publishing the reviewed change** hands the reviewed revision and
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.

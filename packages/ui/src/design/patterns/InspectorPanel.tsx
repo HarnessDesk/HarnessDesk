@@ -57,9 +57,10 @@ const GroupLine = ({ left, right, sticky = false, as = 'div' }: { left: ReactNod
     {...(sticky ? { 'data-sticky': '' } : {})}
     className={cn('m-0 flex items-center gap-2 p-(--hd-inset-dense) px-(--hd-inset-row)', sticky && 'sticky top-0 z-1 bg-(--hd-background)')}
   >
-    <Text role="meta" weight="medium" ink="secondary">{left}</Text>
+    {/* The label is a name and stays whole; the reading beside it gives way. */}
+    <Text role="meta" weight="medium" ink="secondary" className="shrink-0 whitespace-nowrap">{left}</Text>
     <span className="flex-1" />
-    {right != null && <Text role="meta">{right}</Text>}
+    {right != null && <Text role="meta" truncate title={typeof right === 'string' ? right : undefined} className="min-w-0">{right}</Text>}
   </Element>
 }
 
@@ -83,6 +84,7 @@ const PanelRow = ({
   selected,
   tooltip,
   wrapTitle = false,
+  layout = 'beside',
   onClick,
 }: {
   /**
@@ -105,9 +107,24 @@ const PanelRow = ({
   tooltip?: string
   /** Let sentence-like row titles use their own wrapping/clamp treatment. */
   wrapTitle?: boolean
+  /**
+   * `below`: the face centres on the heading (title, sub, trail) and the ask
+   * and the readings span the row's inner width beneath it — a Seat row's
+   * anatomy. Without it a face centres on the whole block, which put a
+   * sub-agent's avatar beside the middle of its prompt.
+   */
+  layout?: 'beside' | 'below'
   onClick?: () => void
 }) => {
-  const content = (
+  const below = layout === 'below' && Boolean(ask || meta)
+  /* A sentence that wraps keeps an icon lead on its first line: the mark is a
+     line tall (the face's width, so the column still lines up) and the row's
+     padding centres a single line in the row's bare height. */
+  const firstLine = wrapTitle && !below
+  const askText = ask ? <Text role="meta" ink="secondary" className={cn('mt-(--hd-table-line-gap) [overflow-wrap:anywhere]', askLines === 2 && 'line-clamp-2')}>{ask}</Text> : null
+  const metaText = meta ? <Text role="meta" numeric className="mt-1">{meta}</Text> : null
+  const trailed = trail != null ? <ChipLook.Provider value="quiet">{trail}</ChipLook.Provider> : null
+  const heading = (
     <>
       {lead != null ? (
         <Text role="meta" className="shrink-0">{lead}</Text>
@@ -115,7 +132,7 @@ const PanelRow = ({
       {mark ? (
         <span
           data-slot="inspector-row-mark"
-          className="inline-grid size-(--hd-table-face) shrink-0 place-items-center rounded-(--hd-radius-sm) has-[[data-shape=face]]:rounded-(--hd-table-face-radius) text-(--hd-muted-foreground) [&>[data-slot=icon-tile]]:size-full [&>[data-shape=face]]:rounded-[inherit]"
+          className={cn('inline-grid w-(--hd-table-face) shrink-0 place-items-center', firstLine ? 'h-(--hd-line-sm)' : 'h-(--hd-table-face)', ' rounded-(--hd-radius-sm) has-[[data-shape=face]]:rounded-(--hd-table-face-radius) text-(--hd-muted-foreground) [&>[data-slot=icon-tile]]:size-full [&>[data-shape=face]]:rounded-[inherit]')}
         >
           {mark}
         </span>
@@ -131,16 +148,23 @@ const PanelRow = ({
             {subPath && typeof sub === 'string' ? <MiddleTruncate>{sub}</MiddleTruncate> : sub}
           </Text>
         ) : null}
-        {ask ? <Text role="meta" ink="secondary" className={cn('mt-(--hd-table-line-gap) [overflow-wrap:anywhere]', askLines === 2 && 'line-clamp-2')}>{ask}</Text> : null}
-        {meta ? <Text role="meta" numeric className="mt-1">{meta}</Text> : null}
+        {!below && askText}
+        {!below && metaText}
       </span>
-      {trail != null && <ChipLook.Provider value="quiet">{trail}</ChipLook.Provider>}
+      {trailed != null && (firstLine ? <span data-slot="inspector-row-trail" className="flex h-(--hd-line-sm) shrink-0 items-center">{trailed}</span> : trailed)}
     </>
   )
+  const content = below
+    ? <span className="flex min-w-0 flex-1 flex-col"><span className="flex min-w-0 items-center gap-(--hd-table-lead-gap)">{heading}</span>{askText}{metaText}</span>
+    : heading
   const className = cn(
     buttonVariants({ variant: 'row', size: 'row' }),
-    'w-full items-center gap-(--hd-table-lead-gap) border-0 px-(--hd-table-edge)',
-    (sub || tall || ask || meta) ? 'min-h-(--hd-table-row-min) py-0' : 'min-h-(--hd-table-row-min-bare) py-1',
+    'w-full gap-(--hd-table-lead-gap) border-0 px-(--hd-table-edge)',
+    firstLine ? 'items-start' : 'items-center',
+    below ? 'min-h-(--hd-table-row-min) py-(--hd-space-2)'
+      : (sub || tall || ask || meta) ? 'min-h-(--hd-table-row-min) py-0'
+      : firstLine ? 'min-h-(--hd-table-row-min-bare) py-[calc((var(--hd-table-row-min-bare)_-_var(--hd-line-sm))_/_2)]'
+      : 'min-h-(--hd-table-row-min-bare) py-1',
     !onClick && 'cursor-default hover:bg-transparent',
   )
   const attrs = {

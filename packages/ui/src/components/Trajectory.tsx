@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 
 import { carryOnMarker, typedUserText, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
-import { ChartKey, ChartKeys, CodeText, ProgressStack, publicationVerb, SeriesDot, Separator, Text, type Tint, type Tone } from '../design'
+import { ChartKey, ChartKeys, CodeText, inkTint, inkTone, ProgressStack, publicationVerb, Separator, Text, type Tint, type Tone } from '../design'
+import { stripMarkdown } from '../lib/conversation-map'
 import { formatReset } from '../lib/limits'
 import { sanitizeText } from '../lib/sanitize'
 import { toolWords } from '../lib/tool-names'
@@ -10,6 +11,7 @@ import { useActiveSession } from '../state/context'
 import type { ReportFoot } from './Details'
 import { GroupLine, PanelEmpty, PanelRow, RowTime } from './Panel'
 import styles from './Trajectory.module.css'
+import { AgentIcon, AlertIcon, BrainIcon, BulletIcon, CommentIcon, GlobeIcon, ImageIcon, InfoIcon, PencilIcon, PlanIcon, SubagentIcon, TerminalIcon, ToolIcon, UserIcon } from './Icons'
 
 /**
  * The trajectory ledger.
@@ -100,9 +102,9 @@ const labelOf = (item: AgentItem): string => {
         ? (item.changes[0]?.path.split('/').pop() ?? 'file')
         : `${item.changes.length} files`
     case 'assistantMessage':
-      return item.text.trim() || 'Response'
+      return stripMarkdown(item.text) || 'Response'
     case 'reasoning':
-      return reasoningSummary(item) ?? 'Thinking'
+      return stripMarkdown(reasoningSummary(item) ?? '') || 'Thinking'
     case 'webSearch':
       return item.query
     case 'notice':
@@ -122,7 +124,7 @@ const labelOf = (item: AgentItem): string => {
       // Names and labels come from agents and accounts: untrusted text.
       return sanitizeText(carryOnMarker(item, (at) => formatReset(at) ?? '').headline)
     case 'userMessage':
-      return typedUserText(item.content).trim() || 'Message'
+      return stripMarkdown(typedUserText(item.content)) || 'Message'
     default:
       return KIND_LABEL[item.type] ?? 'Step'
   }
@@ -152,6 +154,34 @@ const ROLE: Record<string, string> = {
 }
 
 const roleOf = (item: AgentItem): string => ROLE[item.type] ?? 'Step'
+
+/*
+ * A row says who produced it with a glyph, not a word in a column of its own:
+ * a 62px column of "You", "Shell", "Thinking" plus a dot left a 248px card
+ * about 125px for the step itself. The word stays the glyph's title and what
+ * a screen reader hears, and still finds the row in the filter.
+ */
+const GLYPH: Record<string, () => ReactNode> = {
+  userMessage: () => <UserIcon size={14} />,
+  assistantMessage: () => <AgentIcon size={14} />,
+  reasoning: () => <BrainIcon size={14} />,
+  command: () => <TerminalIcon size={14} />,
+  fileChange: () => <PencilIcon size={14} />,
+  toolCall: () => <ToolIcon size={14} />,
+  webSearch: () => <GlobeIcon size={14} />,
+  plan: () => <PlanIcon size={14} />,
+  image: () => <ImageIcon size={14} />,
+  error: () => <AlertIcon size={14} />,
+  subagent: () => <SubagentIcon size={14} />,
+  publication: () => <CommentIcon size={14} />,
+  notice: () => <InfoIcon size={14} />,
+  compaction: () => <InfoIcon size={14} />,
+  review: () => <InfoIcon size={14} />,
+  carryOn: () => <InfoIcon size={14} />,
+}
+const glyphOf = (item: AgentItem): ReactNode => (GLYPH[item.type] ?? (() => <BulletIcon size={14} />))()
+/* The glyph is drawn in its kind's colour, so a segment of the time bar can still be matched to its rows. */
+const glyphInk = (kind: string): string => { const colour = colourOfKind(kind); return colour.tone ? inkTone({ tone: colour.tone }) : inkTint({ tint: colour.tint }) }
 
 /** A turn's state in words, not in the wire's spelling. */
 const TURN_STATE: Record<string, string> = { inProgress: 'running', interrupted: 'stopped', failed: 'failed' }
@@ -234,6 +264,8 @@ const summarise = (turns: readonly Turn[]) => {
     wall,
     overlap,
     headline,
+    /* The headline without the wall time the card's head already says. */
+    reading: wall === null ? '' : kinds.length === 0 ? 'no measured steps' : measuredText(measured, kinds.map((kind) => ({ kind }))),
     segments,
   }
 }
@@ -354,9 +386,12 @@ export const Trajectory = ({
 
   return (
     <>
-      {overview.segments.length > 0 && (
+      {/* The bar is drawn only when some step was measured: a bar that is all
+          "not measured" or all waiting says nothing the turn line does not. */}
+      {overview.segments.some((segment) => segment.kind !== 'modelWaiting' && segment.kind !== 'notMeasured') && (
         <section aria-label="Where the time went" className={styles.overview}>
-          <GroupLine left="Where the time went" right={overview.headline} />
+          {/* The card's head says the elapsed time, so the reading here is only what was measured within it. */}
+          <GroupLine left="Where the time went" right={overview.reading || undefined} />
           <ProgressStack
             label="Time by kind of step"
             title={overview.overlap ? 'Some measured item times overlap turn wall time; displayed totals are capped at wall time.' : undefined}
@@ -388,12 +423,11 @@ export const Trajectory = ({
             <GroupLine sticky left={`Turn ${turns.indexOf(turn) + 1}`} right={facts || undefined} />
             {turnRows.map((row) => {
               const { item, label, duration } = row
-              const colour = colourOfKind(item.type)
+              const role = rowRole(row)
               return (
                 <PanelRow
                   key={item.id}
-                  lead={<span className={styles.role}>{rowRole(row)}</span>}
-                  mark={colour.tone ? <SeriesDot tone={colour.tone} /> : <SeriesDot tint={colour.tint} />}
+                  mark={<span title={role} data-kind={item.type} className={`inline-grid size-full place-items-center ${glyphInk(item.type)}`}>{glyphOf(item)}<span className="sr-only">{role}</span></span>}
                   title={row.items.length > 1
                     ? <span className={styles.label}>{label}</span>
                     : item.type === 'command' || item.type === 'toolCall'
@@ -403,7 +437,8 @@ export const Trajectory = ({
                         : <span className={styles.label}>{label}</span>}
                   wrapTitle={row.items.length === 1 && (item.type === 'assistantMessage' || item.type === 'userMessage' || item.type === 'reasoning')}
                   trail={duration ? <RowTime>{formatMs(duration)}</RowTime> : undefined}
-                  tooltip={label}
+                  // The label reads without Markdown; hovering a person's step still shows the words they typed.
+                  tooltip={row.items.length === 1 && item.type === 'userMessage' ? typedUserText(item.content).trim() || label : label}
                 />
               )
             })}

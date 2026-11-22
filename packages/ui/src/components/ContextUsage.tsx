@@ -74,7 +74,7 @@ export const ContextUsage = () => {
       const clock = window.resetsAt !== null && hostTime ? formatReset(window.resetsAt, hostTime.lowerMs) : null
       const upperClock = window.resetsAt !== null && hostTime ? formatReset(window.resetsAt, hostTime.upperMs) : null
       const verified = qualified && hostTime && window.resetsAt !== null && window.resetsAt > hostTime.upperMs && lower === upper && clock === upperClock
-      return { id: `limit:${window.label}`, label: window.label, tone: toneOf(left <= 0 ? 'bad' : left < 20 ? 'warn' : 'good'), value: `${left}% left`, note: verified ? `${lower} · resets ${clock}` : !qualified || window.resetsAt !== null ? 'Currentness unverified' : undefined }
+      return { id: `limit:${window.label}`, label: window.label, tone: toneOf(left <= 0 ? 'bad' : left < 20 ? 'warn' : 'good'), value: `${left}% left`, note: verified ? `${lower} · resets ${clock}` : !qualified || window.resetsAt !== null ? 'Usage not current' : undefined }
     }) : []),
   ]
   const compositionData = composition ? {

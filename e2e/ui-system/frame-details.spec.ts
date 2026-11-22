@@ -40,8 +40,13 @@ for (const theme of WALL_THEMES) {
       if (state === 'armed') {
         // A draft has no reported permission ceiling. Its facts must not
         // invent one merely to match a conversation's row count.
-        await expect(body.locator('[aria-label="Conversation facts"] dt')).toHaveText(['Runtime', 'Folder', 'Branch', 'Context'])
-      } else expect(keyWidths).toHaveLength(5)
+        // Nor a Context row: until usage is known the card head says nothing about it.
+        await expect(body.locator('[aria-label="Conversation facts"] dt')).toHaveText(['Runtime', 'Folder', 'Branch'])
+      } else {
+        // Context is said once, in the card head, so no row repeats it.
+        await expect(body.locator('[aria-label="Conversation facts"] dt')).toHaveText(['Agent', 'Ceiling', 'Folder', 'Branch'])
+        expect(keyWidths).toHaveLength(4)
+      }
       // The facts are icon rows: each key is its glyph's width.
       for (const width of keyWidths) expect(width).toBe(FRAME.summaryKey.icon)
       await page.evaluate(async () => { await document.fonts.ready })

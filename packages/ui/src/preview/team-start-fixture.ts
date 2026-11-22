@@ -363,6 +363,21 @@ export const TEAM_START_POLICIES = {
         }
       },
       {
+        "id": "fix-open-findings",
+        "on": "reviewer",
+        "when": {
+          "every": [
+            "approve"
+          ],
+          "findings": "open"
+        },
+        "then": {
+          "role": "fixer",
+          "title": "Answer the open findings",
+          "detail": "The reviewer approved but left findings open. Read every open finding with list_findings (each has its full body, file and line), repair each one with repair_finding and commit the repair on the same branch for another review."
+        }
+      },
+      {
         "id": "hand-to-the-person",
         "on": "reviewer",
         "when": {
@@ -378,7 +393,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "referee",
           "title": "Approve publishing the reviewed change",
-          "detail": "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge."
+          "detail": "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
         }
       }
     ],

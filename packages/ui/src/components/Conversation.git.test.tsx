@@ -123,11 +123,10 @@ const fact = (label: string): string => {
 }
 
 const expectFolder = (name: string, path: string): void => {
-  const value = [...container.querySelectorAll('[data-slot="summary-item"]')]
+  const row = [...container.querySelectorAll('[data-slot="summary-item"]')]
     .find(one => one.querySelector('dt')?.textContent === 'Folder')
-    ?.querySelector('[data-slot="summary-value"] [data-slot="middle-truncate"]')
-  expect(value?.querySelector('.sr-only')?.textContent).toBe(path)
-  expect(value?.querySelector('[data-part="tail"]')?.textContent).toBe(`/${name}`)
+  expect(row?.querySelector('[data-slot="summary-value"]')?.textContent).toBe(name)
+  expect(row?.getAttribute('title')).toBe(path)
 }
 
 it('names an armed draft in Details as a branch off its source folder', () => {

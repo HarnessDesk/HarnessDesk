@@ -151,7 +151,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(facts).not.toContainText('1 of 3 rounds')
     await summary.getByRole('button', { name: 'Record details', exact: true }).click()
     const recordDetails = summary.locator('[aria-label="Run record details"]')
-    await expect(recordDetails).toContainText('3 of 24 rounds')
+    // The round limit is said once, in Progress above; the record keeps no Budget row to say it again.
+    await expect(recordDetails.locator('dt').filter({ hasText: /^Budget$/ })).toHaveCount(0)
+    await expect(recordDetails).not.toContainText('of 24 rounds')
     await expect(recordDetails).toContainText('1 of 3 rounds')
     await expect(summary.locator('[data-slot="card"]')).toHaveCount(0)
     await expect(summary.locator('[data-slot="run-inspector"]')).toHaveCount(0)
@@ -274,8 +276,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(inspector).not.toContainText('no-progress limit')
     await expect(inspector.locator('[data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })).toHaveCount(0)
     await inspector.getByRole('button', { name: 'Record details', exact: true }).click()
-    const unknownCost = inspector.locator('[aria-label="Run record details"] [data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })
-    await expect(unknownCost).toHaveText('Seat costNot recorded')
+    // An unrecorded cost is omitted from the record too: no row, never a guessed $0.
+    await expect(inspector.locator('[aria-label="Run record details"]')).toBeVisible()
+    await expect(inspector.locator('[data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })).toHaveCount(0)
+    await expect(inspector).not.toContainText('$0')
     await expect(inspector).not.toContainText('Not recorded for this Run:')
     await expect(inspector.getByText('Seats', { exact: true })).toBeVisible()
     await expect(inspector.locator('[data-slot="card"]')).toHaveCount(0)

@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified", and the account menu and context panel say "Usage not current" in the same words. Setup and Sign in read a runtime that has answered as ready too, and Sign in lists it under Signed in.
 - **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
 
 - **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
@@ -33,6 +34,8 @@ move is real work and is not news to a person weighing an upgrade.
 - **Changes and the review page keep up with your working tree.** An edit in your own editor, a `git restore` or `git add` in a terminal, or a commit made elsewhere now shows when the window comes back, and within ten seconds while it stays in front, instead of only after an agent turn.
 - **A conversation keeps its model after a restart.** A chat you never picked a model for now reopens on the model and effort its last reply ran on, instead of the agent's current default. If that model is no longer offered, the conversation says so.
 - **Where your data lives, moving it and uninstalling.** Getting started now lists the folders HarnessDesk keeps, says that a backup (not a copied folder) is how to move to a new Mac, and lists what to move to the Trash to remove everything.
+- **Findings left open by an approve go back to the writer.** In Write and review, a reviewer's approve that still lists open findings sends the writer back once to answer them, with a re-review before the handoff. The handoff card says how many findings are still open, and a finding you declined is not counted.
+- **A security finding is never quietly dropped by a review.** A regression or security finding a reviewer marks as not blocking now stops the run for you to admit or decline in Findings, instead of passing to the approval card unseen.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

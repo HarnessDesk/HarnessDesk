@@ -104,6 +104,7 @@ interface Guard {
   readonly every?: readonly string[]
   readonly any?: readonly string[]
   readonly evidence?: readonly FlowEvidenceGuard[]
+  readonly findings?: 'open'
 }
 
 const unique = (words: readonly string[]): string[] => [...new Set(words)]
@@ -130,7 +131,7 @@ const naturalList = (parts: readonly string[]): string =>
 const wordOf = (when: Guard): string | null => {
   const outcomes = unique([...(when.every ?? []), ...(when.any ?? [])])
   if (outcomes.length > 0) return outcomes.join(' / ')
-  const seen = (when.evidence ?? []).map(evidenceWord)
+  const seen = [...(when.evidence ?? []).map(evidenceWord), ...(when.findings ? ['findings left open'] : [])]
   return seen.length > 0 ? seen.join(' + ') : null
 }
 
@@ -139,6 +140,7 @@ const sentenceOf = (when: Guard): string => {
     ...(when.every?.length ? [`every answer says ${when.every.join(' or ')}`] : []),
     ...(when.any?.length ? [`any answer says ${when.any.join(' or ')}`] : []),
     ...(when.evidence ?? []).map(evidenceClause),
+    ...(when.findings ? ['the review left findings open'] : []),
   ]
   return parts.length === 0 ? 'Whatever the outcome' : `When ${naturalList(parts)}`
 }

@@ -263,7 +263,7 @@ describe('ContextUsage', () => {
     mount(withSession(runtime('alpha', 'Alpha', true), usage, { limits }), { lowerMs: now, upperMs: now + 1 })
     open()
     expect(panelText()).toContain('5-hour46% left')
-    expect(panelText()).toContain('Currentness unverified')
+    expect(panelText()).toContain('Usage not current')
     expect(panelText()).not.toContain('resets')
   })
   it('retains a dated context reading without Host time under renderer skew', () => {
@@ -274,7 +274,7 @@ describe('ContextUsage', () => {
     mount(withSession(runtime('alpha', 'Alpha', true), usage, { limits }), null)
     open()
     expect(panelText()).toContain('5-hour46% left')
-    expect(panelText()).toContain('Currentness unverified')
+    expect(panelText()).toContain('Usage not current')
     expect(panelText()).not.toContain('resets')
   })
   it('withholds context countdown when observation freshness straddles Host interval', () => {
@@ -284,7 +284,7 @@ describe('ContextUsage', () => {
     mount(withSession(runtime('alpha', 'Alpha', true), usage, { limits }), { lowerMs: hostNow, upperMs: hostNow + 100 })
     open()
     expect(panelText()).toContain('5-hour46% left')
-    expect(panelText()).toContain('Currentness unverified')
+    expect(panelText()).toContain('Usage not current')
     expect(panelText()).not.toContain('resets')
   })
   it('keeps the latest context-panel figure but withholds reset time without a Host clock', () => {
@@ -302,7 +302,7 @@ describe('ContextUsage', () => {
     const usage: SessionUsage = { total: tokens(10), last: tokens(10), contextUsed: 10, contextWindow: 100 }
     mount(withSession(runtime('alpha', 'Alpha', true), usage, { limits }), { lowerMs: hostNow, upperMs: hostNow + 100 })
     open()
-    expect(panelText()).toContain('Currentness unverified')
+    expect(panelText()).toContain('Usage not current')
     expect(panelText()).not.toContain('resets')
   })
   it('keeps the reset clock in the context-panel countdown title', () => {

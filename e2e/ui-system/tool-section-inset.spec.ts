@@ -18,6 +18,12 @@ import { expect, test, type Page } from '@playwright/test'
  * between rows that runs from border to border is the card's edge reaching
  * in. It is read as a box whose top or bottom border is painted, or a filled
  * box at most 2px tall (a `Separator`), or a row's `::before`/`::after` rule.
+ *
+ * One box may start inside the row edge, by design: a card's own fold
+ * ("Details", "Record details") is a hover plate that spans the whole row 4px
+ * inside the border, its words keeping 8px of air and the 12px edge
+ * (docs/design.md). It is allowed only at exactly that plate, on both sides;
+ * its text is still held to the row edge like any other.
  */
 type Preview = {
   url: string
@@ -68,6 +74,8 @@ const readFlush = (page: Page) => page.evaluate(() => {
   probe.style.paddingLeft = 'var(--hd-inset-row)'
   document.body.append(probe)
   const inset = parseFloat(getComputedStyle(probe).paddingLeft)
+  probe.style.paddingLeft = 'var(--hd-space-1)'
+  const plate = parseFloat(getComputedStyle(probe).paddingLeft)
   probe.remove()
   const clear = (colour: string) => /rgba\(.*, 0\)|transparent/.test(colour)
   const visible = (r: DOMRect) => r.width > 0 && r.height > 0
@@ -131,6 +139,9 @@ const readFlush = (page: Page) => page.evaluate(() => {
       // A full-width band with no edge of its own (a row's hover fill) is the card's, not a flush box;
       // a control is never one, so a full-width button or field on the border is reported.
       if (!control && !leftBorder && r.width >= bodyWidth - 2) continue
+      const foldPlate = element.matches('[data-slot="tool-fold"] button[aria-expanded]')
+        && Math.abs(r.left - edge - plate) <= 0.5 && Math.abs(endEdge - r.right - plate) <= 0.5
+      if (foldPlate) continue
       if (r.left - edge < inset - 1) {
         const slot = element.getAttribute('data-slot')
         flush.push({ card, kind: element.tagName.toLowerCase() + (slot ? `[${slot}]` : ''), what: (element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 50), offset: Math.round(r.left - edge) })
