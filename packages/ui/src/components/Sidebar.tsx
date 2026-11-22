@@ -46,7 +46,7 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
@@ -409,7 +409,7 @@ export const AccountFooter = ({
   const seats: Seat[] = snapshot.runtimes.flatMap((info): Seat[] => {
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
-    const completedTurn = hasCompletedTurn(snapshot.sessions, info.id)
+    const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking

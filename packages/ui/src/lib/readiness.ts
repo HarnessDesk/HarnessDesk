@@ -103,21 +103,40 @@ export interface ReadinessInput {
  * finished turn counts: one that failed or was interrupted proves nothing, and
  * neither does the desk's own notice turn.
  *
- * The proof is any finished turn on this runtime, under any of its accounts,
- * not one for a particular account. It only stands in while the account read
- * is unanswered or its usage reading is old; a signed-out or spent answer
- * the agent gives now still outranks it.
+ * The proof is any finished turn on this runtime, and the conversation records
+ * no account identity, so it cannot say which account answered. It therefore
+ * stands for the runtime only when the runtime has one account (`accounts`
+ * is how many it exposes): with several, a turn proves that some account works,
+ * never that a given one does, and each keeps its own state. It only stands in
+ * while the account read is unanswered or its usage reading is old; a
+ * signed-out or spent answer the agent gives now still outranks it.
  */
 export const hasCompletedTurn = (
   sessions: ReadonlyMap<SessionKey, Session> | undefined,
   runtime: RuntimeId,
+  accounts: number,
 ): boolean => {
-  if (!sessions) return false
+  if (!sessions || accounts > 1) return false
   for (const session of sessions.values()) {
     if (session.runtime !== runtime) continue
     if (session.turns.some((turn) => turn.status === 'completed' && !isNoticeTurn(turn))) return true
   }
   return false
+}
+
+/**
+ * How many accounts a runtime exposes, for `hasCompletedTurn`: the larger of
+ * the accounts it lists and the distinct identities its usage reports name, so
+ * a runtime that reports two identities is never taken for a single one.
+ */
+export const accountsOnRuntime = (
+  status: Pick<AccountStatus, 'accounts'> | null | undefined,
+  usage: readonly Pick<UsageReport, 'runtime' | 'account'>[],
+  runtime: RuntimeId,
+): number => {
+  const named = new Set<string>()
+  for (const report of usage) if (report.runtime === runtime && report.account?.trim()) named.add(report.account.trim())
+  return Math.max(status?.accounts.length ?? 0, named.size)
 }
 
 /**

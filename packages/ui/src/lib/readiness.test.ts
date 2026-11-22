@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { runtimeId, type AccountStatus, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
 
-import { hasCompletedTurn, isBlocking, readinessOf, staleReading, worstReadiness, type Readiness } from './readiness'
+import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, staleReading, worstReadiness, type Readiness } from './readiness'
 
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
@@ -237,11 +237,28 @@ describe('an agent that has completed a turn', () => {
   it('is read from a finished turn only', () => {
     const turn = (id: string, status: string) => ({ id, items: [], status })
     const held = (turns: unknown[], runtime = 'claude') => new Map([['k', { runtime, turns }]]) as never
-    expect(hasCompletedTurn(held([turn('t1', 'completed')]), runtimeId('claude'))).toBe(true)
-    expect(hasCompletedTurn(held([turn('t1', 'failed'), turn('t2', 'interrupted')]), runtimeId('claude'))).toBe(false)
-    expect(hasCompletedTurn(held([turn('notice:1', 'completed')]), runtimeId('claude'))).toBe(false)
-    expect(hasCompletedTurn(held([turn('t1', 'completed')], 'codex'), runtimeId('claude'))).toBe(false)
-    expect(hasCompletedTurn(undefined, runtimeId('claude'))).toBe(false)
+    expect(hasCompletedTurn(held([turn('t1', 'completed')]), runtimeId('claude'), 1)).toBe(true)
+    expect(hasCompletedTurn(held([turn('t1', 'failed'), turn('t2', 'interrupted')]), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(held([turn('notice:1', 'completed')]), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(held([turn('t1', 'completed')], 'codex'), runtimeId('claude'), 1)).toBe(false)
+    expect(hasCompletedTurn(undefined, runtimeId('claude'), 1)).toBe(false)
+  })
+
+  it('proves only a runtime with one account, since no turn records which account answered', () => {
+    const turn = { id: 't1', items: [], status: 'completed' }
+    const held = new Map([['k', { runtime: 'claude', turns: [turn] }]]) as never
+    expect(hasCompletedTurn(held, runtimeId('claude'), 0)).toBe(true)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 1)).toBe(true)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 2)).toBe(false)
+    expect(hasCompletedTurn(held, runtimeId('claude'), 3)).toBe(false)
+  })
+
+  it('counts an identity a runtime only reports as an account of it', () => {
+    const rep = (runtime: string, account: string | null) => ({ runtime: runtimeId(runtime), account }) as never
+    const one = { accounts: [{ kind: 'oauth', label: 'a@example.com' }] } as never
+    expect(accountsOnRuntime(one, [rep('claude', 'a@example.com')], runtimeId('claude'))).toBe(1)
+    expect(accountsOnRuntime(one, [rep('claude', 'a@example.com'), rep('claude', 'b@example.com')], runtimeId('claude'))).toBe(2)
+    expect(accountsOnRuntime(undefined, [rep('claude', 'a@example.com'), rep('codex', 'b@example.com')], runtimeId('claude'))).toBe(1)
+    expect(accountsOnRuntime(undefined, [], runtimeId('claude'))).toBe(0)
   })
 })
-

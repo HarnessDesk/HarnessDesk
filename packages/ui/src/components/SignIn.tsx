@@ -17,7 +17,7 @@ import {
   registryRunSentence,
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
-import { hasCompletedTurn, readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, readinessOf, type Readiness } from '../lib/readiness'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { SignInMode } from './SignInMode'
@@ -138,7 +138,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
   const methods = status?.signInMethods ?? []
   const driveable = methods.filter((method) => method.flow !== 'external')
   const pending = snapshot.logins[info.id]?.outcome.type === 'pending'
-  const completedTurn = hasCompletedTurn(snapshot.sessions, info.id)
+  const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, snapshot.usage, info.id))
   const state = readinessOf({
     // Every runtime's health, not just the active one's. A second account is
     // never the active runtime, so the rail drew one that had failed to start
