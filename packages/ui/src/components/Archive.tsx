@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RuntimeId, RuntimeInfo, SessionId, SessionSummary, WorktreeChanges } from '@harnessdesk/protocol'
 
-import { projectNameOf } from '../lib/projects'
+import { projectNamer } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { DeleteSession } from './DeleteSession'
@@ -89,6 +89,11 @@ export const ArchiveSection = () => {
     return () => { generation.current++ }
   }, [destinationActive, load, snapshot.historyIdentity])
 
+  // The name the sidebar shows for the project, not the checkout git named.
+  const projectOf = useMemo(
+    () => projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { identityHistory: [...snapshot.historyIdentity, ...sessions] }),
+    [sessions, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces],
+  )
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => {
     if (needle === '') return sessions
@@ -97,9 +102,9 @@ export const ArchiveSection = () => {
         sessionLabel(summary.title, summary.preview).toLowerCase().includes(needle) ||
         (summary.preview ?? '').toLowerCase().includes(needle) ||
         summary.cwd.toLowerCase().includes(needle) ||
-        projectNameOf(summary).toLowerCase().includes(needle),
+        projectOf(summary).toLowerCase().includes(needle),
     )
-  }, [needle, sessions])
+  }, [needle, projectOf, sessions])
 
   // One card per agent that has something, in the order the agents are listed
   // everywhere else. An agent with an empty archive is simply absent: a
@@ -150,7 +155,7 @@ export const ArchiveSection = () => {
                     mark={<FolderIcon size={16} />}
                     title={sessionLabel(summary.title, summary.preview)}
                     titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
-                    desc={<><span title={summary.cwd}>{projectNameOf(summary)}</span>{` · last active ${new Date(
+                    desc={<><span title={summary.cwd}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
                       month: 'short',

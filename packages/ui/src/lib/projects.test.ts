@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionKey } from '@harnessdesk/protocol'
 import type { RepoInfo, SessionSummary, TeamState, WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, repoKey, roomGroupRootOf } from './projects'
+import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf } from './projects'
 
 const session = (
   id: string,
@@ -686,4 +686,29 @@ it('groups a managed Seat under its recorded project even before repository meta
   const projects = groupByProject([row], [workspace('/repo/storefront')], null, { seatProjects: new Map([[sessionKey('codex', 'attempt'), '/repo/storefront']]) })
   expect(projects.map(one => one.root)).toEqual(['/repo/storefront'])
   expect(projects[0]?.sessions[0]?.cwd).toBe(row.cwd)
+})
+
+describe('projectNamer', () => {
+  const origin = 'github.com/acme/widgets'
+  const home = '/Users/a/code/widgets'
+  const clone = '/Users/a/code/widgets-team-plan-pr18'
+  const worktree = '/state/worktrees/widgets-1a2b/session-0f9e8d7c'
+  const repoAt = (root: string, isWorktree = false) => ({ root, worktree: isWorktree, origin })
+  const row = (id: string, cwd: string, repo: RepoInfo | null, createdAt: number): SessionSummary =>
+    ({ id, runtime: 'codex', title: id, preview: '', cwd, status: 'idle', createdAt, updatedAt: createdAt, git: null, ...(repo ? { repo } : {}) }) as unknown as SessionSummary
+
+  it('names a worktree of a same-origin clone after the project the sidebar shows', () => {
+    const inTree = row('tree', worktree, repoAt(clone, true), 30)
+    const history = [row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), inTree]
+    const name = projectNamer(history, [home], null)
+    expect(name(inTree)).toBe('widgets')
+  })
+
+  it('names a content-only hit, which carries no repository, from the folder an indexed row knows', () => {
+    const indexed = row('tree', worktree, repoAt(clone, true), 30)
+    const hit = row('hit', worktree, null, 5)
+    const name = projectNamer([row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), hit], [home], null,
+      { identityHistory: [row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), indexed] })
+    expect(name(hit)).toBe('widgets')
+  })
 })

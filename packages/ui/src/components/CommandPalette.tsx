@@ -25,7 +25,7 @@ import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
-import { projectNameOf } from '../lib/projects'
+import { projectNamer } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
 import { availableCommands } from '../state/commands'
 import { useSnapshot, useStore } from '../state/context'
@@ -571,9 +571,35 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       }))
 
     const needle = query.trim()
+    // Merge local history and both content searches, deduplicating by id.
+    // History rows come last so a transcript hit for a listed session keeps
+    // the listing's fresher summary — the map above still supplies its line.
+    const seen = new Set<string>()
+    const combined: SessionSummary[] = []
+    for (const summary of [
+      ...searchResults,
+      ...snapshot.history.slice(0, 400),
+      ...[...contentHits.values()].map((hit) => hit.summary),
+    ]) {
+      const key = `${summary.runtime}-${summary.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      combined.push(summary)
+    }
+    // Name each by the project the sidebar groups it under. A hit from the
+    // transcript store alone has a folder and no repository; the grouping
+    // places it through the folder, or the indexed row of the same
+    // conversation, rather than naming the worktree's own folder.
+    const indexedBy = new Map(snapshot.historyIdentity.map((row) => [`${row.runtime}-${row.id}`, row]))
+    const enriched = combined.map((summary) => {
+      const indexed = summary.repo ? undefined : indexedBy.get(`${summary.runtime}-${summary.id}`)
+      return indexed?.repo ? { ...summary, repo: indexed.repo } : summary
+    })
+    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity })
+
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime
-      const folder = projectNameOf(summary)
+      const folder = projectOf(summary)
       const live = snapshot.sessions.get(sessionKey(summary.runtime, summary.id))
       // Share the sidebar's indexed title authority, with a live title or
       // first ask filling in metadata the index has not received yet.
@@ -608,22 +634,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       }
     }
 
-    // Merge local history and both content searches, deduplicating by id.
-    // History rows come last so a transcript hit for a listed session keeps
-    // the listing's fresher summary — the map above still supplies its line.
-    const seen = new Set<string>()
-    const combined: SessionSummary[] = []
-    for (const summary of [
-      ...searchResults,
-      ...snapshot.history.slice(0, 400),
-      ...[...contentHits.values()].map((hit) => hit.summary),
-    ]) {
-      const key = `${summary.runtime}-${summary.id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      combined.push(summary)
-    }
-    const sessions: Entry[] = combined.sort((a, b) => b.updatedAt - a.updatedAt).map(sessionEntryFrom)
+    const sessions: Entry[] = enriched.sort((a, b) => b.updatedAt - a.updatedAt).map(sessionEntryFrom)
 
     const fileEntries: Entry[] = files.map((file) => ({
       id: `file-${file.path}`,

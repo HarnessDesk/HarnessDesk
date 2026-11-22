@@ -100,6 +100,26 @@ export const projectNameOf = (summary: Pick<SessionSummary, 'cwd' | 'repo'>): st
   folderName(summary.repo?.root ?? checkoutOf(summary.cwd) ?? summary.cwd)
 
 /**
+ * `projectNameOf` for a list of conversations: each is named after the project
+ * the sidebar groups it under, so a worktree of a same-origin clone, or a
+ * search hit that carries no repository of its own but ran in a folder another
+ * row has placed, shows the project's name, not the clone's or the worktree's.
+ * Anything the grouping cannot place falls back to `projectNameOf`.
+ */
+export const projectNamer = (
+  history: readonly SessionSummary[],
+  workspaces: readonly (string | WorkspaceEntry)[],
+  current: WorkspaceEntry | null = null,
+  options: Parameters<typeof groupByProject>[3] = {},
+): ((summary: Pick<SessionSummary, 'cwd' | 'repo'> & Partial<Pick<SessionSummary, 'runtime' | 'id'>>) => string) => {
+  const names = new Map<string, string>()
+  for (const group of groupByProject(history, workspaces, current, options)) {
+    for (const summary of group.sessions) names.set(String(sessionKey(summary.runtime, summary.id)), group.name)
+  }
+  return (summary) => (summary.runtime && summary.id ? names.get(String(sessionKey(summary.runtime, summary.id))) : undefined) ?? projectNameOf(summary)
+}
+
+/**
  * A folder, the way a person reads one beside the work it holds: the project's
  * own short name when it is the project (`widgets`), that name plus the way
  * down when it is inside it (`widgets/packages/ui`), and otherwise a
