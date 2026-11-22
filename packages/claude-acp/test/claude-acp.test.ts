@@ -1986,6 +1986,8 @@ test('the guard admission reaches the host only from the bridge record, never fr
   assert.equal(marker(withReadGuardAdmission(forged, { toolName: 'Bash', mcpServer: undefined }))?.readGuardAdmitted, undefined)
   assert.equal(marker(withReadGuardAdmission(request, { toolName: 'Read', mcpServer: undefined, readGuardAdmitted: true }))?.readGuardAdmitted, true)
   assert.equal(withReadGuardAdmission(request, null), request, 'a request with nothing to say is returned as it came')
+})
+
 test('a conversation whose CLI process died mid-turn says why and starts a fresh process on the next send', async t => {
   const runtime = make()
   t.after(() => runtime.dispose())
