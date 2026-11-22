@@ -3836,7 +3836,12 @@ export class Host {
       try {
         const board = this.#team.stateFor(seat.board)
         const cards = this.#seatHeldCards.cardsFor(seat, board, (card) => this.#flows.bindingOf(seat.board!, card)?.session)
-        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done')
+        // Abandoned is finished too, as the flow engine reads it: a stopped or superseded card holds no more work for this Seat.
+        // But only for a conversation that took a prompt, the guard `#personalConversationQuiet` keeps: some agents
+        // store nothing for a conversation never prompted, and a later open or send of it would fail as unlisted.
+        // A conversation with no handle has nothing left to drop, and its turns are no longer loaded to read.
+        const accepted = !record?.live || record.session.turns.some(turn => turn.status !== 'failed' && !isNoticeTurn(turn))
+        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done' || (card.state === 'abandoned' && accepted))
         changedAt = Math.max(changedAt, ...cards.map((card) => card.updatedAt))
       } catch {
         quiet = false // An unreadable board is never permission to drop a handle.
@@ -3940,7 +3945,12 @@ export class Host {
     const delay = this.options.sessionRestMs ?? SEAT_REST_MS
     if (this.#disposed || delay <= 0 || runtime.health().state !== 'ready' ||
       !runtime.info.capabilities.resume || !runtime.stopForIdle) return
-    const seats = new Set<string>(this.#evidence.seats.all().map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    // An open Seat rests by its own rule (`#restSeats`). A closed one — released,
+    // stopped with its run, or switched away from — is no Seat any more: its
+    // conversation rests by the same rule as anyone's, or it would hold its
+    // agent's process until the desk restarts (#2321).
+    const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
+      .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)

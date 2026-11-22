@@ -3202,7 +3202,11 @@ not retained; an unobserved page is read afresh through the host barrier.
 Both existing intervals stay ten minutes: a finished Seat first releases
 its handle after its quiet interval, then a wholly unused runtime stops after
 its idle interval. A Seat that never held work, or one still holding unfinished
-work, keeps its handle. That first change still left a continuously working
+work, keeps its handle. An abandoned card is finished work, as the flow engine
+reads it. A closed Seat (released, stopped with its Run, or switched away from)
+is no Seat any more, so its conversation rests by the rule any quiet
+conversation does; before #2321 neither reaper looked at it, and its agent's
+process stayed up until the desk restarted. That first change still left a continuously working
 shared runtime retaining finished threads' children until a quiet opportunity
 arrived. It chose the measured release boundary without interrupting work or
 changing any configured server.
