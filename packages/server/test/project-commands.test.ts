@@ -33,7 +33,7 @@ test('saving a command refuses unopened roots and invalid command text without s
 })
 
 test('setup is saved explicitly and an older run-only edit preserves it', async t => {
-  const root = await mkdtemp(join(process.cwd(), '.pr/setup-test-'))
+  const root = await mkdtemp(join(tmpdir(), 'hd-setup-test-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { openRoots: () => [root], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
