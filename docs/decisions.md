@@ -6374,3 +6374,51 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+## A long finished turn of described steps folds to its count — 2026-11-21
+
+A finished turn's work folded only when every step was templated; one step
+the agent described in its own words (a shell call's `description`) kept the
+whole turn standing, one line per sentence. On a build-and-debug turn that is
+twelve to thirty lines of "Run the tests", "Check the cart module", "Run the
+tests again" between the question and the answer, and a side-by-side reading
+found the transcript busier than one folded to a single line.
+
+- **Folding by information still holds, past a few sentences too.** A finished
+  turn with more than `GROUP_THRESHOLD` (three) described steps folds, as a
+  templated turn does. One to three still stand: there the sentences are the
+  record and read at a glance. Past that a list of sentences is scrolled past
+  rather than read, which is the reason templated labels fold. The number is
+  the transcript's existing one, read one step later, not a second constant.
+- **The folded receipt is the count of everything.** "edited 2 files, ran 7
+  commands, read 2 files", described steps counted by what they did. Failed and
+  declined counts stay on the line as before. Leading with the turn's last
+  sentence was tried on frames and dropped: the last step is usually
+  housekeeping ("Review the change") and read as a headline the answer below
+  already gives.
+- **A watched turn folds when it finishes.** A running turn shows its live
+  steps whatever their number. One the person never touched takes the posture
+  its steps earn the moment it ends, so a long one folds under the person's
+  eyes — as a templated turn always has, because the answer arriving below it
+  is what they were waiting for. One they opened by hand while it ran stays
+  open: the open or closed choice is remembered, as before.
+- **Trouble does not hold a long turn open.** A failed or stopped turn with more
+  than three described steps folds too. Its warning ink, chevron and "1 failed"
+  or "1 declined" stay on the folded line, and each failed step keeps its
+  output behind its own row, as before.
+- **"Ran" means started.** The count no longer includes a declined step, in the
+  turn's receipt or a group's line: it never ran, and its own "declined" count
+  says it (a group, which has no count beside its line, says "1 declined" on
+  it). A failed step did start, so it stays in "ran 7 commands" and is said
+  again as "1 failed".
+- **A plan write is not a step toward the limit.** A task-list call the agent
+  titled does not count toward the three; the list is drawn as a list, and
+  three sentences beside it still read at a glance.
+- **Otherwise unchanged.** Opened, the steps draw exactly as a standing turn
+  draws them, templated runs between sentences still grouped. A turn with its
+  own plan still opens for the plan. A turn closed by hand while standing still
+  reads its sentences back as its receipt.
+- **Rejected:** keeping every described turn standing (the busy column this
+  replaces); folding every described turn (a two-step answer loses the
+  sentences that are its whole record); joining all sentences into the
+  receipt (twelve sentences on one line are the same list, cut at the edge).
