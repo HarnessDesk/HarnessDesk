@@ -128,7 +128,7 @@ export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy =
       then: { ...rule.then,
         title: value === 'merge' ? 'Merge the reviewed pull request' : publish ? 'Approve publishing the reviewed change' : 'Merge it — the reviewer approved',
         detail: value === 'merge' ? 'Merge only the approved revision after its required checks pass.' : publish
-          ? 'Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge.'
+          ? 'Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge.'
           : 'Merging is yours; no agent in this Team may do it.',
       },
     }),
