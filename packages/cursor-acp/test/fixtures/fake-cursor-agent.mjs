@@ -271,6 +271,13 @@ if (prompt.startsWith('git-steer-run ')) {
     pair('read-file', 'readToolCall', { path: join(process.cwd(), 'notes.txt') }, {
       success: { content: 'line one\nline two\n', isEmpty: false, exceededLimit: false, totalLines: 2 },
     })
+    // A reply holding a block that is neither text nor a picture, and a read cut short.
+    pair('mcp-audio', 'mcpToolCall', envelope('mcp-audio', 'speak', { text: 'hi' }), {
+      success: { content: [{ text: { text: 'Spoken.' } }, { audio: { data: 'UklGRg==', mimeType: 'audio/wav' } }], isError: false },
+    })
+    pair('read-long', 'readToolCall', { path: join(process.cwd(), 'long.txt') }, {
+      success: { content: 'line one\n', isEmpty: false, exceededLimit: true, totalLines: 5000 },
+    })
   }
   if (prompt.includes('tool-null-result')) {
     const callId = 'toolu_fake_null_res'

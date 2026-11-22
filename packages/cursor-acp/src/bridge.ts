@@ -820,30 +820,47 @@ type ToolContent =
  * {data, mimeType}}], isError}}` and a file read as `{success: {content:
  * "<the file>"}}`. As `rawOutput` both reached the transcript as a JSON dump —
  * escaped newlines, `systemReminders`, a screenshot as a column of base64 —
- * where every other agent's reply shows as its text and its picture. Any
- * other result shape stays `rawOutput`, which the adapter reads as before.
+ * where every other agent's reply shows as its text and its picture. A read
+ * cut short at the agent's limit says so, rather than pass for the whole
+ * file. A reply holding any block that is neither text nor a picture (audio,
+ * a resource) stays `rawOutput` whole, as does any other result shape, which
+ * the adapter reads as before — nothing is dropped to make a row tidier.
  */
 const replyOf = (result: unknown): { content: ToolContent[]; isError: boolean } | null => {
   if (result === null || typeof result !== 'object') return null
   const success = (result as Record<string, unknown>)['success']
   if (success === null || typeof success !== 'object') return null
-  const body = (success as Record<string, unknown>)['content']
-  const isError = (success as Record<string, unknown>)['isError'] === true
+  const fields = success as Record<string, unknown>
+  const body = fields['content']
+  const isError = fields['isError'] === true
   if (typeof body === 'string') {
-    return { content: body ? [{ type: 'content', content: { type: 'text', text: body } }] : [], isError }
+    const content: ToolContent[] = body ? [{ type: 'content', content: { type: 'text', text: body } }] : []
+    if (fields['exceededLimit'] === true) {
+      const total = fields['totalLines']
+      const text = typeof total === 'number' && Number.isFinite(total)
+        ? `Only part of the file was read: it has ${total} lines.`
+        : 'Only part of the file was read.'
+      content.push({ type: 'content', content: { type: 'text', text } })
+    }
+    return { content, isError }
   }
   if (!Array.isArray(body)) return null
-  const content = body.flatMap((entry): ToolContent[] => {
-    if (entry === null || typeof entry !== 'object') return []
+  const content: ToolContent[] = []
+  for (const entry of body) {
+    if (entry === null || typeof entry !== 'object') return null
     const text = (entry as { text?: { text?: unknown } }).text?.text
-    if (typeof text === 'string' && text) return [{ type: 'content', content: { type: 'text', text } }]
+    if (typeof text === 'string') {
+      if (text) content.push({ type: 'content', content: { type: 'text', text } })
+      continue
+    }
     const image = (entry as { image?: { data?: unknown; mimeType?: unknown } }).image
     if (typeof image?.data === 'string' && image.data) {
       const mimeType = typeof image.mimeType === 'string' && image.mimeType ? image.mimeType : 'image/png'
-      return [{ type: 'content', content: { type: 'image', data: image.data, mimeType } }]
+      content.push({ type: 'content', content: { type: 'image', data: image.data, mimeType } })
+      continue
     }
-    return []
-  })
+    return null
+  }
   return { content, isError }
 }
 

@@ -274,7 +274,18 @@ test('an MCP call shows its own input and its reply as text and picture, not Cur
     assert.ok(read)
     assert.deepEqual(read.result, [{ type: 'text', text: 'line one\nline two\n' }], 'a file read shows the file')
 
-    const dump = JSON.stringify(calls)
+    const long = calls.find((call) => call.tool === 'Read long.txt')
+    assert.ok(long)
+    assert.deepEqual(long.result, [
+      { type: 'text', text: 'line one\n' },
+      { type: 'text', text: 'Only part of the file was read: it has 5000 lines.' },
+    ], 'a read cut short says so, rather than pass for the whole file')
+
+    const audio = calls.find((call) => call.tool === 'speak')
+    assert.ok(audio)
+    assert.ok(JSON.stringify(audio.result).includes('UklGRg=='), 'a block that is neither text nor a picture is kept, as the raw reply')
+
+    const dump = JSON.stringify(calls.filter((call) => call !== audio))
     for (const noise of ['providerIdentifier', 'systemReminders', 'isError']) {
       assert.ok(!dump.includes(noise), `${noise} stays out of the transcript`)
     }
