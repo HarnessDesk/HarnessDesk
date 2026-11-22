@@ -66,6 +66,7 @@ export class CodexProcesses implements RuntimeProcesses {
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    readonly env?: Readonly<Record<string, string>>
   }): Promise<RuntimeProcess> {
     const processId = randomUUID()
     const process = new CodexProcess(this.server, processId, () => this.#retire(processId))
@@ -85,6 +86,8 @@ export class CodexProcesses implements RuntimeProcesses {
         disableTimeout: true,
         disableOutputCap: true,
         ...(options.size ? { size: options.size } : {}),
+        // Overrides merged into the environment the server computes.
+        ...(options.env ? { env: { ...options.env } } : {}),
         ...(profile ? { permissionProfile: profile } : {}),
       },
       { timeoutMs: 0 },
