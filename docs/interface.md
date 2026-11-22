@@ -723,7 +723,11 @@ two archives disagreeing is worse than one that is only ours. A quiet archived
 conversation releases its live runtime handle when the runtime can resume it.
 Archiving leaves working turns, approvals, queued messages and running tasks
 live; their handles rest after the work becomes quiet.
-Reopening restores the conversation from the runtime's history. Personal
+Reopening restores the conversation from the runtime's history, on the model
+and effort its last turn ran on, whether or not the person ever chose one: the
+runtime's own default is not allowed to replace it after a restart. A model the
+runtime no longer offers is said in the conversation and the composer shows the
+model it is on now. Personal
 conversations also release after ten quiet minutes; working turns, approvals,
 queued messages and running tasks keep them live, and so does a conversation
 the runtime has taken no message in, which it could not reopen: a first message

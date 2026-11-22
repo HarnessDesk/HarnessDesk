@@ -31,6 +31,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **The Browser pane no longer stays open empty.** When an agent closes its browser, the pane it opened closes with it; one you opened or used stays as you left it, and a blank page offers to reopen your last closed page or to enter an address. Closing the last tab also closes the panel instead of leaving it drawn.
 - **Changes and the review page keep up with your working tree.** An edit in your own editor, a `git restore` or `git add` in a terminal, or a commit made elsewhere now shows when the window comes back, and within ten seconds while it stays in front, instead of only after an agent turn.
+- **A conversation keeps its model after a restart.** A chat you never picked a model for now reopens on the model and effort its last reply ran on, instead of the agent's current default. If that model is no longer offered, the conversation says so.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

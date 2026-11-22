@@ -151,6 +151,8 @@ export interface HostContext {
     clearCached(): Promise<HostResult<'history/clearCached'>>
   }
   readonly names: SessionNames
+  /** The model and effort each conversation last ran a turn on, read back after a restart. */
+  readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
