@@ -182,6 +182,7 @@ import {
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
@@ -417,6 +418,8 @@ const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<
 export class AppStore {
   #windowModeChanged = false
   #editorPreferencesLoaded = false
+  /** Whether the person has picked the runtime new drafts run as, now or on an earlier launch (`#startOnReadyRuntime`). */
+  #runtimePicked = false
   readonly #editorChanged = new Set<string>()
   readonly #editorTouched = new Set<string>()
   /** What each conversation has typed and not sent. See `state/drafts`. */
@@ -2429,7 +2432,11 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+    // A pick the desk made for the person (`remember: false`) is not theirs:
+    // it is not saved, and it leaves the first-launch pick free to move again.
+    const remember = options.remember !== false
+    if (remember) this.#runtimePicked = true
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2458,7 +2465,7 @@ export class AppStore {
     })
     // Remembered across launches; losing the user's runtime pick on every
     // restart made the shell feel like it had a favourite vendor.
-    void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+    if (remember) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
@@ -8986,6 +8993,8 @@ export class AppStore {
       // exists — a registry edit must not strand the shell on a ghost.
       const savedRuntime = preferences['activeRuntime']
       const restored = this.#snapshot.runtimes.find((runtime) => runtime.id === savedRuntime)
+      // A runtime the person picked before is theirs: the first-launch pick never moves it.
+      if (restored) this.#runtimePicked = true
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
@@ -9868,6 +9877,23 @@ export class AppStore {
   }
 
   /**
+   * A desk where nobody has picked a runtime yet starts its draft on one that
+   * can run (#2333). The roster's first runtime is only the host's detection
+   * order: on a first launch it was a runtime out of quota while a signed-in
+   * one with room sat beside it, and the first screen read "Usage limit
+   * reached". So until the person picks one (or a saved pick is restored),
+   * each fresh reading of accounts or usage asks again, and a runtime that
+   * cannot run gives way to the first that reads ready — never saved, and
+   * never under a conversation on screen. Runs where the pool does, because
+   * those are the moments a reading changes.
+   */
+  #startOnReadyRuntime(): void {
+    if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
+    const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
+    if (next) void this.selectRuntime(next, { remember: false })
+  }
+
+  /**
    * When the account new sessions run as is out and its agent's rule says to
    * use the next one, new sessions move there — once, and said once. Only
    * the pick for new sessions moves: an open conversation stays where its
@@ -9876,6 +9902,7 @@ export class AppStore {
    * agent whose every account is out stays put and says so the usual way.
    */
   #followPool(reports: readonly UsageReport[]): void {
+    this.#startOnReadyRuntime()
     const active = this.#snapshot.activeRuntime
     if (!active || !runtimeOut(active, reports)) return
     const runtimes = this.#snapshot.runtimes

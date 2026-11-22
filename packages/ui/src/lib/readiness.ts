@@ -1,4 +1,4 @@
-import { isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked, workingAccount } from './usage'
@@ -226,3 +226,42 @@ const BLOCKING: Readonly<Record<Readiness, boolean>> = {
  * and `unknown` has not said there is a problem at all.
  */
 export const isBlocking = (state: Readiness): boolean => BLOCKING[state]
+
+/** What a window's snapshot holds for `readinessOfRuntime`: the same fields its other callers assemble by hand. */
+export interface RuntimeReadinessView {
+  readonly healthByRuntime: Readonly<Record<string, RuntimeHealth | null | undefined>>
+  readonly accountsByRuntime: Readonly<Partial<Record<RuntimeId, AccountStatus>>>
+  readonly usage: readonly UsageReport[]
+  readonly sessions?: ReadonlyMap<SessionKey, Session>
+}
+
+/** `readinessOf` for one registered runtime, read from a window's snapshot. */
+export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'>, view: RuntimeReadinessView): Readiness => {
+  const account = view.accountsByRuntime[info.id] ?? null
+  return readinessOf({
+    registered: true,
+    health: view.healthByRuntime[info.id] ?? null,
+    account,
+    accounts: info.capabilities.account,
+    usage: view.usage.filter((report) => report.runtime === info.id),
+    completedTurn: hasCompletedTurn(view.sessions, info.id, accountsOnRuntime(account, view.usage, info.id)),
+  })
+}
+
+/**
+ * The runtime a new draft should run on instead of `active`, or null to keep
+ * it (#2333). Only a runtime that cannot run now — out of its window, signed
+ * out, or broken (`isBlocking`) — is stepped away from, and only to one that
+ * reads `ready`, in the roster's own order. One still being answered for
+ * (`unknown`, `starting`) is neither left nor taken: it has not said it
+ * cannot run, nor that it can.
+ */
+export const readyInsteadOf = (
+  active: RuntimeId | null,
+  runtimes: readonly Pick<RuntimeInfo, 'id' | 'capabilities'>[],
+  view: RuntimeReadinessView,
+): RuntimeId | null => {
+  const current = runtimes.find((entry) => entry.id === active)
+  if (!current || !isBlocking(readinessOfRuntime(current, view))) return null
+  return runtimes.find((entry) => entry.id !== active && readinessOfRuntime(entry, view) === 'ready')?.id ?? null
+}

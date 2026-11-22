@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A first launch starts on a runtime that can run.** With no runtime picked yet, a new draft moves off a runtime that is out of quota, signed out or not working onto the first ready one; pressing Add on an installed runtime while the draft's runtime cannot run also makes it the draft's runtime; and the offer to share skills and servers waits until a runtime has finished a turn here.
 - **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified", and the account menu and context panel say "Usage not current" in the same words. Setup and Sign in read a runtime that has answered as ready too, and Sign in lists it under Signed in.
 - **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
 

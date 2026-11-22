@@ -1147,6 +1147,36 @@ it('offers two installed runtimes and registers each through the Add page path',
   expect(offer()).toBeNull()
 })
 
+it('Add, while the draft\u2019s runtime is out of its window, makes the added runtime the draft\u2019s (#2333)', async () => {
+  const spent = {
+    runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
+    lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+    source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
+  }
+  const outOfQuota = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
+  const { store } = rig(null, new Map(), { runtimes: [outOfQuota] as never, activeRuntime: runtimeId('codex'), usage: [spent] as never })
+  store.selectRuntime = vi.fn(async () => {})
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+  render(store, null)
+  await act(async () => {})
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { remember: false })
+})
+
+it('Add leaves a draft whose runtime can run where it is', async () => {
+  const ready = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
+  const { store } = rig(null, new Map(), { runtimes: [ready] as never, activeRuntime: runtimeId('codex') })
+  store.selectRuntime = vi.fn(async () => {})
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+  render(store, null)
+  await act(async () => {})
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
+  expect(store.selectRuntime).not.toHaveBeenCalled()
+})
+
 const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({
   id, name, version: '1.0.0', run: 'npx' as const, available: true, registered: false,
   installed: { path: `/usr/local/bin/${id}`, version: '1.0.0', channelLabel: 'your PATH' },
