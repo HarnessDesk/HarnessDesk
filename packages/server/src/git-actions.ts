@@ -338,6 +338,39 @@ export const fetch = async (root: string): Promise<{ summary: string }> => {
 export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
   withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
 
+/**
+ * The subject git itself would have written had it been handed the name.
+ * The merge is pinned to the commit the name resolved to, so a branch that
+ * moves underneath cannot change what lands — but handed a bare commit id,
+ * git writes "Merge commit '<sha>'", and the history then shows forty hex
+ * characters where the person picked a branch. A name that is not a branch
+ * (a tag, a commit id) keeps git's own wording.
+ */
+const mergeMessage = async (root: string, ref: string, branch: string | null): Promise<string | null> => {
+  let full: string
+  try {
+    full = (await git(root, ['rev-parse', '--symbolic-full-name', ref])).trim()
+  } catch {
+    return null
+  }
+  const kind = full.startsWith('refs/heads/') ? 'branch' : full.startsWith('refs/remotes/') ? 'remote-tracking branch' : null
+  if (!kind) return null
+  const name = full.slice(kind === 'branch' ? 'refs/heads/'.length : 'refs/remotes/'.length)
+  return `Merge ${kind} '${name}'${branch && !(await quietDestination(root, branch)) ? ` into ${branch}` : ''}`
+}
+
+/** git leaves " into <branch>" off for its default branch, or for the names `merge.suppressDest` lists. */
+const quietDestination = async (root: string, branch: string): Promise<boolean> => {
+  const read = async (key: string): Promise<string[]> =>
+    (await git(root, ['config', '--get-all', key]).catch(() => '')).split('\n').map((line) => line.trim()).filter(Boolean)
+  const listed = await read('merge.suppressDest')
+  if (listed.length > 0) return listed.some((pattern) => globMatch(pattern, branch))
+  return branch === ((await read('init.defaultBranch')).at(-1) ?? 'master') || branch === 'main' || branch === 'master'
+}
+
+const globMatch = (pattern: string, name: string): boolean =>
+  new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`).test(name)
+
 const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
@@ -345,10 +378,11 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   if (expectedBranch !== undefined && branch !== expectedBranch) {
     throw new Error('The destination branch changed. Close this question and check Changes before merging.')
   }
+  const message = await mergeMessage(root, ref, branch)
   const check = await prepare?.()
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', revision])
+    await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
