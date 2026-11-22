@@ -281,10 +281,13 @@ const parseLayer = (text: string): Layer | 'unknown' => {
     const value = assignment[4]!.trim()
     // A `{` is only an inline table outside a string: a value that is one
     // whole quoted string may carry any text (a JSON blob in an MCP server's
-    // env is common), and anything else holding a `{` stays unknown.
+    // env is common), and anything else holding a `{` stays unknown — except
+    // an array, which is followed to its own close below, inline tables and
+    // all, the same on one line as across several (the Codex app writes
+    // `[desktop]` preferences as one line of them).
     if (value.startsWith('"') || value.startsWith("'")) {
       if (!isOneString(value)) return 'unknown'
-    } else if (value.includes('{')) return 'unknown'
+    } else if (!value.startsWith('[') && value.includes('{')) return 'unknown'
     const tracked = current === 'root'
       ? key === 'profile' || key === 'model_provider' || isBaseUrlKey(key)
       : current !== 'other' && (key === 'model_provider' || isBaseUrlKey(key))
