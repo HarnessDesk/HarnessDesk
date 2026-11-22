@@ -6617,3 +6617,10 @@ Rejected: a findings predicate that takes a count or a category (each is another
 The overlay placement in `ApprovalDialog` now tints without blurring, takes no pointer on the scrim or its viewport (a wheel and a click reach the conversation), and keeps the surface alone solid to the pointer, aligned to the pane's bottom edge. Its scope sits at `--hd-z-drawer`, under `--hd-z-popover`, so any menu opened while a request waits is drawn over it. The pane-local portal, the keys (digits, Escape in the focused pane) and the docked placement are unchanged.
 
 Rejected: moving every session approval to the docked card (every caller, spec and key rule would change, and the docked card's keys answer only from inside it); the fix is in the shared pattern and the layer token, not in a screen.
+## A failed read of an agent's start values is told once, and a refused effort is not a failure — 2026-11-21
+
+*Issue #2332.* The new-session defaults are re-read whenever an agent's health, the folder, the settings or its catalogue change, and each failed read raised the same window-wide toast, over whichever conversation was open and again after it was dismissed. One of its causes, an agent that would not accept its own recommended Effort, told the person to visit Settings, where there was nothing to choose.
+
+`loadDraftOptions` now remembers the failure it last told per agent and says a failure once; a successful read clears it, so a new failure is told again. An effort (`thought_level`) the agent does not take as recommended falls back to the value it holds, which is a valid start; other controls (permissions, model) still refuse, because a start on a value the person did not choose would change what the agent may do.
+
+Not done: telling the failure only on the composer's agent or model picker. The notice is still a toast, once; moving it into the picker is a design change for the composer.
