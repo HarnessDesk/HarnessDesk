@@ -9,7 +9,7 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
@@ -29,13 +29,13 @@ const BRIDGE = fileURLToPath(new URL('../src/main.js', import.meta.url))
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 const WORKDIR = scratch('claude-acp-')
 
-const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger']): AcpRuntime =>
+const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger'], trusted = false): AcpRuntime =>
   new AcpRuntime({
     id: 'claude-code',
     name: 'Claude Code',
     command: process.execPath,
     args: [BRIDGE],
-    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : {}),
+    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : trusted ? { trustsBridgeProvenance: true } : {}),
     ...(logger ? { logger } : {}),
     env: {
       HOME: scratch('claude-home-'),
@@ -66,7 +66,7 @@ test('read ceiling capability is advertised only by the enforcing Claude bridge 
 })
 
 test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
-  const runtime = make()
+  const runtime = make({}, undefined, undefined, true)
   const tape = record(runtime)
   let session: AgentSession
   let approvals = 0
@@ -90,10 +90,10 @@ test('held read permissions pass through the real bridge after its native guard'
     ] as const) {
       assert.equal(await ask(runtime, session, `permission ${JSON.stringify({ tool, input })}`, tape), 'permission allowed.', tool)
     }
-    assert.equal(approvals, 3, 'compact AIR requests still take the ordinary approval path')
+    assert.equal(approvals, 0, 'what the native guard admitted, in the compact form that omits the kind, is the seat grant and asks nobody')
     assert.equal(await ask(runtime, session, 'permission {"tool":"Write","input":{"file_path":"/tmp/denied.txt","content":"denied"}}', tape), 'native guard denied.')
     assert.equal(await ask(runtime, session, 'permission {"tool":"mcp__harnessdesk__commit_work","input":{}}', tape), 'native guard denied.')
-    assert.equal(approvals, 3, 'native writes never reach approval')
+    assert.equal(approvals, 0, 'native writes never reach approval')
   } finally {
     await runtime.dispose()
   }
@@ -1955,4 +1955,34 @@ test('a reopened conversation interrupted before a Lead message reads once, with
   } finally {
     await runtime.dispose()
   }
+})
+
+test('a held read session records the guard admission of a pending call, and nothing else does', async () => {
+  const admitted = async (held: boolean, tool: string, input: Record<string, unknown>) => {
+    const store: ToolCallStore = new Map()
+    const pending = pendingPermission()
+    // The hook is what admits a call; the permission callback only reads that back.
+    await readCeilingHook({ tool_name: tool, tool_input: input, tool_use_id: 'call1' })
+    const call = recordToolCalls(() => pending.promise, 's1', store, () => held)(tool, input, { ...permissionOptions('call1'), mcpServer: undefined })
+    const recorded = recordedAt(store)?.readGuardAdmitted === true
+    pending.resolve(allowed)
+    await call
+    return recorded
+  }
+  assert.equal(await admitted(true, 'Read', { file_path: '/tmp/a' }), true)
+  assert.equal(await admitted(true, 'Bash', { command: 'git status --short' }), true)
+  assert.equal(await admitted(true, 'Write', { file_path: '/tmp/a', content: 'x' }), false, 'a write is never admitted')
+  assert.equal(await admitted(true, 'Bash', { command: 'touch changed.txt' }), false, 'a shell command off the allowlist is never admitted')
+  assert.equal(await admitted(false, 'Read', { file_path: '/tmp/a' }), false, 'a session without the read ceiling records no admission')
+})
+
+test('the guard admission reaches the host only from the bridge record, never from what a request carries', () => {
+  const request = { sessionId: 's1', toolCall: { toolCallId: 'call1' } }
+  const forged = { ...request, _meta: { harnessdesk: { readGuardAdmitted: true, other: 1 } } }
+  const marker = (value: unknown) => (value as { _meta?: { harnessdesk?: { readGuardAdmitted?: unknown; other?: unknown } } })._meta?.harnessdesk
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.readGuardAdmitted, undefined, 'a supplied claim is removed')
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.other, 1, 'the rest of the metadata is kept')
+  assert.equal(marker(withReadGuardAdmission(forged, { toolName: 'Bash', mcpServer: undefined }))?.readGuardAdmitted, undefined)
+  assert.equal(marker(withReadGuardAdmission(request, { toolName: 'Read', mcpServer: undefined, readGuardAdmitted: true }))?.readGuardAdmitted, true)
+  assert.equal(withReadGuardAdmission(request, null), request, 'a request with nothing to say is returned as it came')
 })

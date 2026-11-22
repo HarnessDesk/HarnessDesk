@@ -133,6 +133,7 @@ const rig = (
     readSeatAttachments: vi.fn(async () => null),
     loadAccounts: vi.fn(),
     agentCatalog: vi.fn(async () => []),
+    acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
@@ -1140,6 +1141,90 @@ it('offers two installed runtimes and registers each through the Add page path',
   await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Gamma"]')!.click())
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'gamma' })
   expect(offer()).toBeNull()
+})
+
+const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id, name, version: '1.0.0', run: 'npx' as const, available: true, registered: false,
+  installed: { path: `/usr/local/bin/${id}`, version: '1.0.0', channelLabel: 'your PATH' },
+  ...over,
+})
+
+it('offers an installed registry agent beside the template agents and adds it by registry id', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockResolvedValue({
+    fetchedAt: 1,
+    agents: [
+      registryAgent('delta', 'Delta'),
+      registryAgent('beta', 'Beta'),
+      registryAgent('epsilon', 'Epsilon', { installed: undefined }),
+      registryAgent('zeta', 'Zeta', { registered: true }),
+    ],
+  })
+  vi.mocked(store.addAgent).mockImplementation(async (request) => runtimeId(request.registry?.id ?? request.template!))
+  render(store, null)
+  await act(async () => {})
+  const offer = () => container.querySelector('[aria-label="Installed on this Mac"]')!
+  expect(offer().textContent).toContain('Delta')
+  expect(offer().textContent).toContain('Beta')
+  expect(offer().querySelectorAll('button[aria-label="Add Beta"]')).toHaveLength(1)
+  expect(offer().textContent).not.toContain('Epsilon')
+  expect(offer().textContent).not.toContain('Zeta')
+  await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Delta"]')!.click())
+  expect(store.addAgent).toHaveBeenCalledWith({ registry: { id: 'delta' } })
+  expect(offer().textContent).not.toContain('Delta')
+})
+
+it('keeps template offers when the registry answers after the deadline', async () => {
+  vi.useFakeTimers()
+  try {
+    const { store } = rig(null)
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.acpRegistry).mockReturnValue(new Promise(() => {}))
+    render(store, null)
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
+    expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
+  } finally { vi.useRealTimers() }
+})
+
+it('hides a registry offer once the runtime list contains its id', async () => {
+  const { store } = rig(null, new Map(), { runtimes: [harness.runtime('delta', 'Delta')], activeRuntime: runtimeId('delta') })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it('offers a registry agent whose same-key template is not itself offered', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('delta', 'Delta'), requires: { command: 'delta', found: false } }])
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not keep a timed-out or unreadable registry answer for the next draft', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.acpRegistry).mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'offline' })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(1)
+  act(() => root.render(null))
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(2)
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not let a failed registry read hide the template offers', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockRejectedValue(new Error('offline'))
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
 })
 
 it.each(['nothing installed', 'already added', 'bridge only'])('offers nothing when detection finds %s', async (kind) => {

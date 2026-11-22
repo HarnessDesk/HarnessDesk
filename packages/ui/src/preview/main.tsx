@@ -114,7 +114,7 @@ import {
 } from './sidebar-projects-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_UNSEEN } from './evidence-fixture'
 import { captureHealth, commitProvenance, provenanceDetail, provenanceSeat, PROVENANCE_ROOT, PROVENANCE_SHA } from './provenance-fixture'
-import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
+import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_SCHEDULED_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
 import { GOAL_INTAKE_SCENES, mentionDefinition, requestDefinition, requestHistoryPage, sceneArmPreview, sceneGoalStatus, triggerDecisionsPage, triggerFiring, triggerHistoryPage, triggerProjectView, triggerView, TRIGGER_ARM_SCENES, type GoalIntakeScene, type TriggerArmScene } from './intake-fixture'
 import { FLOW_EXECUTION_SCENES, sceneFlowExecution, type FlowExecutionScene } from './flow-fixture'
 import { COMPOSER_SESSION_KEY, composerStore } from './composer-fixture'
@@ -128,6 +128,7 @@ import { SettingsFrames } from './frames-settings'
 import { StorageFrames } from './frames-storage'
 import { HistoryFrames } from './frames-history'
 import { RuntimeStartFrames } from './frames-runtime-start'
+import { InstalledAgentsFrames } from './frames-installed-agents'
 import { TranscriptFrames } from './frames-transcript'
 import { LibraryDevFrames } from './frames-library-dev'
 import { LibraryOptionFrames } from './frames-library-options'
@@ -146,6 +147,7 @@ import { overviewPreviewStore, TeamOverviewFrames, TeamOverviewPreview } from '.
 import { STOP_RUN_DIALOG_STATES, STOP_RUN_STATES, StopRunDialogFrames, StopRunFrames } from './frames-stop-run'
 import { SideBySideFrames, ComparisonVerdictPreview, TileBrowserFrames } from './frames-side-by-side'
 import { AgentBriefFrames } from './frames-agent-brief'
+import { ProposedPlanFrames } from './frames-proposed-plan'
 import { HeaderStatusFrames } from './frames-header-status'
 import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
@@ -153,6 +155,7 @@ import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
+import { FoldLongTurnFrames } from './frames-fold-long-turns'
 import { ComposerSlotsFrames } from './frames-composer-slots'
 import { CjkSpecimen } from './cjk-specimen'
 import { BRIEF_SCENES, FlowBriefDialog, type BriefScene } from './flow-brief-content'
@@ -1219,6 +1222,11 @@ const PreviewContent = () => {
             <TeamStandaloneFrame key={goalScene} room={PREVIEW_TRIGGER_GOAL.goal.id} />
           </div>
         </Frame></div>
+        <div className="col-span-full"><Frame id="goal-scheduled" title="Goal — opened by a schedule, named by its local run time">
+          <div className="h-[540px]">
+            <TeamStandaloneFrame room={PREVIEW_SCHEDULED_GOAL.goal.id} />
+          </div>
+        </Frame></div>
         {/* A front-door start's own header meta: a pinned revision ("at
             a1b2c3d on branch feature"), a diff or working-tree's label alone
             (no head to repeat), or a person's own stop line — all read off
@@ -1456,6 +1464,8 @@ createRoot(container).render(
           ? <FindingsPreview />
           : new URLSearchParams(window.location.search).has('agent-brief')
           ? <AgentBriefFrames />
+          : new URLSearchParams(window.location.search).has('proposed-plan')
+          ? <ProposedPlanFrames />
           : new URLSearchParams(window.location.search).has('comparison-verdict')
           ? <ComparisonVerdictPreview />
           : new URLSearchParams(window.location.search).has('read-ceiling')
@@ -1464,6 +1474,8 @@ createRoot(container).render(
           ? <CarryOnFrames />
           : new URLSearchParams(window.location.search).has('turn-errors')
           ? <TurnErrorFrames />
+          : new URLSearchParams(window.location.search).has('fold-long-turns')
+          ? <FoldLongTurnFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')
@@ -1472,6 +1484,8 @@ createRoot(container).render(
           ? <CliInstallFrame />
           : new URLSearchParams(window.location.search).has('runtime-start-only')
           ? <RuntimeStartFrames />
+          : new URLSearchParams(window.location.search).has('installed-agents')
+          ? <InstalledAgentsFrames />
           : new URLSearchParams(window.location.search).has('review-publication')
           ? <PublicationPreview />
           : new URLSearchParams(window.location.search).has('flow-brief')

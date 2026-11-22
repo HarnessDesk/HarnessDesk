@@ -83,6 +83,10 @@ access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
+**Revise this hunk…** on the review page returns to the conversation, puts the
+quoted hunk into its message box and leaves the cursor there, even when the
+review was opened from a docked Changes panel.
+
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
 both sides. Line numbers, file paths and `+N −N` counts remain visible.
@@ -878,10 +882,19 @@ by what their labels carry:
   Codex's own app folds it.
 - A step the agent *described in its own words* — Claude Code's shell tool asks
   for a sentence on every call: "Find every caller of Limiter.take" — stands in
-  the flow, one line in the text face with a verb glyph, never batched, and a
-  turn that has them reads back open: the sentences are the record of a research
-  turn, and a fold would hide what the reader came for. Closed by hand, such a
-  turn's fold reads the sentences back as its receipt rather than a tally.
+  the flow, one line in the text face with a verb glyph, never batched. A
+  finished turn with one to three of them reads back open: there the sentences
+  are the record, and a fold would hide what the reader came for. Closed by
+  hand, such a turn's fold reads the sentences back as its receipt rather than
+  a tally.
+- A finished turn with *more* than three described steps folds like a templated
+  one, to a count of everything it did: "Worked for 2m 14s · edited 2 files, ran
+  7 commands, read 2 files · 1 failed ›". Past a few, a list of sentences between
+  the question and the answer is scrolled past rather than read. Opening the
+  fold shows every sentence exactly as a standing turn draws them. A running
+  turn always shows its steps, and folds when it ends unless it was opened by
+  hand; a failed or stopped turn folds the same way, its warning and counts on
+  the line. A declined step is not counted as run; it is said as "declined".
 
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and

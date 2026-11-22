@@ -44,6 +44,20 @@ it('sets the page text role on the wordmark type', () => {
   expect(typeClasses(page)).toEqual(typeClasses(wordmark))
 })
 
+it('keeps a page title in primary ink inside a muted container', () => {
+  act(() => root.render(
+    <div className="text-(--hd-muted-foreground)">
+      <Text as="div" role="page">What should we build?</Text>
+      <Text as="p" role="prose">Describe a task.</Text>
+    </div>,
+  ))
+  const page = container.querySelector<HTMLElement>('[data-role="page"]')
+  const prose = container.querySelector<HTMLElement>('[data-role="prose"]')
+  expect(page?.className).toContain('text-(--hd-foreground)')
+  // The title is never fainter than the sentence it heads.
+  expect(prose?.className).toContain('text-(--hd-foreground)')
+})
+
 it('can preserve the end of a truncated path', () => {
   act(() => root.render(<Text truncateFrom="start">packages/ui/src/Composer.tsx</Text>))
   const text = container.querySelector('[data-slot="text"]')

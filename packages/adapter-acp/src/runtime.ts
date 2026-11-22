@@ -4278,6 +4278,28 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.get(makeSessionId(sessionId))?.applyUpdate(update)
   }
 
+  /**
+   * Whether a permission request from a read seat is already inside the
+   * ceiling, so asking the person adds nothing.
+   *
+   * Two claims are trusted, and both only from a bridge HarnessDesk ships
+   * (`trustsBridgeProvenance`, set by the host for its own bridge configs,
+   * never by the peer): a desk read tool named by the bridge's provenance, and
+   * the bridge's own record that its read-ceiling guard admitted this exact
+   * call (`readGuardAdmitted`, added from the bridge's record of the one
+   * pending call and stripped from anything a request arrives with). The
+   * latter also needs the peer to have declared the native guard. A kind the
+   * agent claims for itself never earns this, and a question is the person's.
+   */
+  #admittedByReadCeiling(request: AcpPermissionRequest): boolean {
+    if (questionOf(request)) return false
+    const tool = this.trustsBridgeProvenance ? flowBoardToolOf(request) : null
+    if (tool) return READ_PERMISSION_TOOLS.has(tool.tool)
+    if (!this.#readCeiling || !this.trustsBridgeProvenance) return false
+    const marker = request._meta?.['harnessdesk'] as { readGuardAdmitted?: unknown } | undefined
+    return marker?.readGuardAdmitted === true
+  }
+
   async #onAgentRequest(connection: AcpConnection, method: string, params: unknown): Promise<unknown> {
     const id = params && typeof params === 'object' && 'sessionId' in params ? (params as { sessionId?: unknown }).sessionId : undefined
     if (typeof id === 'string' && this.#resumeEventFence.suppress(id, connection, this.#sessions.get(makeSessionId(id)))) throw new AcpError('The reopen was given up.')
@@ -4308,6 +4330,13 @@ export class AcpRuntime implements AgentRuntime {
             ?? request.options.find(option => option.kind === 'reject_always')
           return { outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' } }
         }
+      }
+      // A seat's grant is the approval. A call the seat's ceiling already
+      // admits is answered here instead of being put to the person once per
+      // read. Only an option that allows once is taken, never an always-allow.
+      if (this.#sessionCeilings.get(session.id) === 'read' && this.#admittedByReadCeiling(request)) {
+        const allow = request.options.find(option => option.kind === 'allow_once')
+        if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
       }
       return session.requestPermission(request)
     }

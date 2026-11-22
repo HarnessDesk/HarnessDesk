@@ -72,6 +72,9 @@ export const Dot = ({
 }) => {
   const light = (
     <span
+      // A named light is an image of its state: a bare span may not carry
+      // `aria-label`, and a screen reader skips it unless it has a role.
+      {...(props['aria-label'] && !props.role ? { role: 'img' } : {})}
       {...props}
       className={cx(styles.dot, tone && dotToneClass({ tone }), className)}
       data-slot="dot"
@@ -725,7 +728,10 @@ const TEXT_ROLE = {
 
 const TEXT_ROLE_INK = {
   wordmark: 'text-(--hd-foreground)',
-  page: undefined,
+  /* A page's title is the strongest line on it, so it never takes a muted
+     container's ink: an empty pane's heading inherited the pane's tertiary
+     colour and read fainter than the sentence under it. */
+  page: 'text-(--hd-foreground)',
   section: 'text-(--hd-foreground)',
   subject: 'text-(--hd-foreground)',
   member: 'text-(--hd-foreground)',

@@ -244,6 +244,61 @@ test('a turn streams thinking, a real edit as a file change, and deduplicated te
   }
 })
 
+test('an MCP call shows its own input and its reply as text and picture, not Cursor\'s envelope', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    await session.send([{ type: 'text', text: 'mcp-call please' }])
+    const turn = completedTurn(await tape.until((event) => event.type === 'turn/completed'))
+    const calls = turn.items.filter(
+      (item): item is Extract<AgentItem, { type: 'toolCall' }> => item.type === 'toolCall',
+    )
+
+    const open = calls.find((call) => call.tool === 'browser_open')
+    assert.ok(open, 'the call is named by its tool, not "Mcp"')
+    assert.equal(open.status, 'completed')
+    assert.deepEqual(open.args, { url: 'http://localhost:5173/' }, 'the input is the tool\'s own, without the envelope')
+    assert.deepEqual(open.result, [
+      { type: 'text', text: 'Opened — Corner Shop — http://localhost:5173/' },
+      { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png' },
+    ])
+
+    const refused = calls.find((call) => call.tool === 'browser_evaluate')
+    assert.ok(refused)
+    assert.equal(refused.status, 'failed', 'an MCP reply marked isError is a failed call')
+    assert.deepEqual(refused.result, [{ type: 'text', text: 'The page did not answer in time.' }])
+
+    const read = calls.find((call) => call.tool === 'Read notes.txt')
+    assert.ok(read)
+    assert.deepEqual(read.result, [{ type: 'text', text: 'line one\nline two\n' }], 'a file read shows the file')
+
+    const long = calls.find((call) => call.tool === 'Read long.txt')
+    assert.ok(long)
+    assert.deepEqual(long.result, [
+      { type: 'text', text: 'line one\n' },
+      { type: 'text', text: 'Only part of the file was read: it has 5000 lines.' },
+    ], 'a read cut short says so, rather than pass for the whole file')
+
+    const audio = calls.find((call) => call.tool === 'speak')
+    assert.ok(audio)
+    assert.ok(JSON.stringify(audio.result).includes('UklGRg=='), 'a block that is neither text nor a picture is kept, as the raw reply')
+
+    assert.equal(audio.status, 'completed')
+    const audioRefused = calls.find((call) => call.tool === 'speak_loud')
+    assert.ok(audioRefused)
+    assert.equal(audioRefused.status, 'failed', 'a reply kept raw is still a failed call when it is marked isError')
+
+    const dump = JSON.stringify(calls.filter((call) => call !== audio && call !== audioRefused))
+    for (const noise of ['providerIdentifier', 'systemReminders', 'isError']) {
+      assert.ok(!dump.includes(noise), `${noise} stays out of the transcript`)
+    }
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('model and mode picks reach the cursor-agent command line', async () => {
   const runtime = make()
   await runtime.start()
