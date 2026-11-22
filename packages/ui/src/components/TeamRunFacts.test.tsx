@@ -112,3 +112,15 @@ it('keeps execution identity and the chooser available when there are multiple R
     expect(row?.querySelector('button')?.textContent).toBe('Choose Run')
   } finally { act(() => root.unmount()) }
 })
+
+it('names a folder by its last part but says a Run target whole', () => {
+  const fixture = runFixture()
+  const container = document.createElement('div'), root = createRoot(container)
+  const atRow = () => [...container.querySelectorAll('[data-slot="summary-item"]')].find(row => row.textContent?.startsWith('At'))
+  try {
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="/work/acme/worktree-retry" />))
+    expect(atRow()?.textContent).toBe('Atworktree-retry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="abc1234 on branch feature/retry" />))
+    expect(atRow()?.textContent).toBe('Atabc1234 on branch feature/retry')
+  } finally {act(() => root.unmount())}
+})
