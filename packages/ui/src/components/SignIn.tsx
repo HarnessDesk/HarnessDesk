@@ -108,7 +108,7 @@ import own from './SignIn.module.css'
  * where the missing ones are offered.
  */
 
-type Status = 'in' | 'key' | 'out' | 'manual' | 'none' | 'asking' | 'unchecked'
+type Status = 'in' | 'key' | 'out' | 'manual' | 'none' | 'asking' | 'unchecked' | 'proven'
 
 interface Row {
   readonly info: RuntimeInfo
@@ -127,6 +127,8 @@ const STATUS_LABEL: Record<Status, string> = {
   none: 'No account',
   asking: 'Starting…',
   unchecked: 'Not checked yet',
+  // No account answer, but a turn has been answered: the credential works.
+  proven: 'Ready',
 }
 
 /** What a runtime's account and methods add up to, with no vendor in sight. */
@@ -136,6 +138,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
   const methods = status?.signInMethods ?? []
   const driveable = methods.filter((method) => method.flow !== 'external')
   const pending = snapshot.logins[info.id]?.outcome.type === 'pending'
+  const completedTurn = hasCompletedTurn(snapshot.sessions, info.id)
   const state = readinessOf({
     // Every runtime's health, not just the active one's. A second account is
     // never the active runtime, so the rail drew one that had failed to start
@@ -146,7 +149,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
     account: status,
     accounts: info.capabilities.account,
     usage: snapshot.usage.filter((report) => report.runtime === info.id),
-    completedTurn: hasCompletedTurn(snapshot.sessions, info.id),
+    completedTurn,
   })
   if (state === 'broken') {
     return { info, status: 'out', state, detail: 'Did not start', methods, pending }
@@ -165,6 +168,11 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
   }
   // Nobody listed because nobody has asked yet: not signed out, and not an
   // agent that needs no account either — its first session says which (#1759).
+  // One that has completed a turn has said: its credential works, whatever
+  // the account read has or has not answered (#2336).
+  if ((status?.unchecked || status === undefined) && state === 'ready' && completedTurn) {
+    return { info, status: 'proven', state, detail: STATUS_LABEL.proven, methods, pending }
+  }
   if (status?.unchecked) {
     return { info, status: 'unchecked', state, detail: STATUS_LABEL.unchecked, methods, pending }
   }

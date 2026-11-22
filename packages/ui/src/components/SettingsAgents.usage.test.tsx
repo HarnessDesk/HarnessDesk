@@ -190,6 +190,12 @@ describe('an account row in Settings', () => {
       sessions: new Map([['claude:s1', { id: 's1', runtime: CLAUDE, turns: [{ id: 't1', items: [], status: 'completed' }] }]]),
     }) as unknown as Partial<AppSnapshot>
 
+    it('reads Ready on the agent page when no account read has answered at all', async () => {
+      await mount([], null, { ...ranATurn(), accountsByRuntime: {} }, true, null)
+      expect(container.textContent).not.toContain('Not checked yet')
+      expect(container.textContent).toContain('It has completed a turn')
+    })
+
     it('reads Ready, not Not checked yet, from an old usage reading', async () => {
       const hostNow = Date.now()
       const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 10, resetsAt: hostNow + 60_000 })]), fetchedAt: hostNow - 60_000 }

@@ -992,14 +992,14 @@ const AgentAccounts = ({
              a true sentence about the wrong subject. The page's own "Why it
              will not start" says why, above; here it is only named. */
           <EmptyState variant="row" title={READINESS_LABEL.broken} description="Its accounts show once it starts." />
+        ) : rows.length === 0 && gateways.length === 0 && (status === undefined || status.unchecked) && hasCompletedTurn(snapshot.sessions, info.id) ? (
+          /* It has answered a turn, which is what asking would have told us:
+             the credential works. Which plan it is on is not known yet. */
+          <EmptyState variant="row" title={READINESS_LABEL.ready} description="It has completed a turn. Its plan shows once it answers." />
         ) : rows.length === 0 && gateways.length === 0 && info.capabilities.account && status === undefined ? (
           /* Not checked yet (#986): the agent has not said who is signed in,
              so "Signed out" would be a guess. */
           <EmptyState variant="row" title={READINESS_LABEL.unknown} description="Its accounts show once it answers." />
-        ) : rows.length === 0 && gateways.length === 0 && status?.unchecked && hasCompletedTurn(snapshot.sessions, info.id) ? (
-          /* It has answered a turn, which is what asking would have told us:
-             the credential works. Which plan it is on is not known yet. */
-          <EmptyState variant="row" title={READINESS_LABEL.ready} description="It has completed a turn. Its plan shows once it answers." />
         ) : rows.length === 0 && gateways.length === 0 && status?.unchecked ? (
           /* Neither "Signed out" nor "No account needed" is known yet. */
           <EmptyState variant="row" title="Not checked yet" description="Its account status is not known yet."
