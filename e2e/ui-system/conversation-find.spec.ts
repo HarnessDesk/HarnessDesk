@@ -58,3 +58,27 @@ test('⌘F opens the find bar, counts, walks, and Escape closes it', async ({ pa
   await expect(box).toHaveCount(0)
   expect(await page.evaluate(() => (CSS as unknown as { highlights?: Map<string, unknown> }).highlights?.has('hd-find'))).toBe(false)
 })
+
+test('two conversation panes retain their own native highlights when one steps or closes find', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?isolate&side-by-side')
+  const target = page.locator('[data-frame-id="side-by-side-two"]')
+  const tiles = target.locator('[data-slot="side-by-side-tile"]')
+  await expect(tiles).toHaveCount(2)
+  for (const key of ['codex\u0000c1', 'claude\u0000k1']) {
+    await page.evaluate(key => window.dispatchEvent(new CustomEvent('harnessdesk:find', { detail: { key, query: 'retry' } })), key)
+  }
+  const bars = tiles.getByRole('textbox', { name: 'Find in conversation' })
+  await expect(bars).toHaveCount(2)
+  const painted = () => target.evaluate(node => {
+    const highlights = (CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights
+    const ranges = [...(highlights.get('hd-find') ?? [])]
+    return [...node.querySelectorAll('[data-slot="side-by-side-tile"]')].map(tile => ranges.filter(range => tile.contains(range.startContainer)).length > 0)
+  })
+  await expect.poll(painted).toEqual([true, true])
+  await bars.first().press('Enter')
+  await expect.poll(painted).toEqual([true, true])
+  await bars.first().press('Escape')
+  await expect.poll(painted).toEqual([false, true])
+  await expect(tiles.nth(1).getByRole('textbox', { name: 'Find in conversation' })).toBeVisible()
+})

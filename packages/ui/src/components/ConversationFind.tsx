@@ -20,16 +20,21 @@ const registry = (): HighlightRegistry | null => {
   return found && typeof (globalThis as { Highlight?: unknown }).Highlight === 'function' ? found : null
 }
 
-const paint = (ranges: readonly Range[], index: number): void => {
+/** Each mounted find owns its ranges; the CSS names paint their union. */
+const owners = new Map<object, { readonly ranges: readonly Range[]; readonly index: number }>()
+
+const paint = (owner: object, ranges: readonly Range[], index: number): void => {
+  if (ranges.length) owners.set(owner, { ranges, index })
+  else owners.delete(owner)
   const highlights = registry()
   if (!highlights) return
-  highlights.delete('hd-find')
-  highlights.delete('hd-find-active')
-  if (ranges.length === 0) return
+  const all = [...owners.values()].flatMap(one => one.ranges)
+  const current = [...owners.values()].flatMap(one => one.ranges[one.index] ? [one.ranges[one.index]!] : [])
   const Highlight = (globalThis as unknown as { Highlight: new (...ranges: Range[]) => unknown }).Highlight
-  highlights.set('hd-find', new Highlight(...ranges))
-  const current = ranges[index]
-  if (current) highlights.set('hd-find-active', new Highlight(current))
+  if (all.length) highlights.set('hd-find', new Highlight(...all))
+  else highlights.delete('hd-find')
+  if (current.length) highlights.set('hd-find-active', new Highlight(...current))
+  else highlights.delete('hd-find-active')
 }
 
 /** What the reader had selected inside the transcript, as a starting query. */
@@ -62,6 +67,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
 }) => {
   const [find, setFind] = useState<FindState | null>(null)
   const box = useRef<HTMLInputElement>(null)
+  const owner = useRef({}).current
   const ranges = useRef<readonly Range[]>([])
   const state = useRef(find)
   state.current = find
@@ -87,19 +93,19 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
     const found = current && root ? findRanges(root, current.query) : []
     ranges.current = found
     const index = found.length === 0 ? 0 : Math.min(moveTo ?? current?.index ?? 0, found.length - 1)
-    paint(found, index)
+    paint(owner, found, index)
     if (found.length > 0 && (moveTo !== undefined || owed.current)) {
       owed.current = false
       reveal(found[index])
     }
     setFind(was => was && (was.total !== found.length || was.index !== index) ? { ...was, total: found.length, index } : was)
-  }, [content, reveal])
+  }, [content, reveal, owner])
 
   // After the commit that opened the folds, so their text is there to read.
   useLayoutEffect(() => {
-    if (!open) { ranges.current = []; paint([], 0); return }
+    if (!open) { ranges.current = []; paint(owner, [], 0); return }
     refresh(0)
-  }, [open, query, refresh])
+  }, [open, query, refresh, owner])
 
   useEffect(() => {
     const root = content.current
@@ -113,7 +119,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [open, content, refresh])
 
-  useEffect(() => () => paint([], 0), [])
+  useEffect(() => () => paint(owner, [], 0), [owner])
 
   useEffect(() => {
     const onFind = (event: Event): void => {
@@ -137,9 +143,8 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, active, release
   // The request that came before this conversation was on screen.
   useEffect(() => {
     const query = takeFindFor(sessionKey)
-    if (query === null) return
-    owed.current = true
-    setFind({ query, index: 0, total: 0 })
+    owed.current = query !== null
+    setFind(query === null ? null : { query, index: 0, total: 0 })
   }, [sessionKey])
 
   useEffect(() => {

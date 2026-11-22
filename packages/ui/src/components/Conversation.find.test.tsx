@@ -28,9 +28,11 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
 })
 
 const KEY = sessionKey('codex', sessionId('s-1'))
+const OTHER = sessionKey('codex', sessionId('s-2'))
 
 const session = (): Session => ({
   id: sessionId('s-1'), runtime: 'codex', cwd: '/repo', status: { type: 'idle' },
@@ -51,7 +53,7 @@ const rig = () => {
     status: 'open',
     workspace: { path: '/repo', name: 'repo', lastOpenedAt: 1 },
     runtimes: [{ id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: {} }] as unknown as AppSnapshot['runtimes'],
-    sessions: new Map([[KEY, session()]]),
+    sessions: new Map([[KEY, session()], [OTHER, { ...session(), id: sessionId('s-2') }]]),
     activeSessionKey: KEY,
   } as unknown as AppSnapshot
   return {
@@ -65,11 +67,11 @@ const rig = () => {
   } as unknown as AppStore
 }
 
-const render = (store: AppStore, keyboardHere: boolean | null = true): void => {
+const render = (store: AppStore, keyboardHere: boolean | null = true, key = KEY): void => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <TopBarProvider><PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: KEY as never }, sessionKey: KEY as never }}>
+        <TopBarProvider><PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: key as never }, sessionKey: key as never }}>
           <TopBarOutlet owner="p1" fallback={{ place: 'New session', more: () => null }} /><WorkDetailsOutlet owner="p1" />
           <KeyboardHereContext.Provider value={keyboardHere}><Conversation
             onChooseProject={() => undefined} onSignIn={() => undefined} onOpenUsage={() => undefined} onOpenRuntimes={() => undefined}
@@ -166,4 +168,62 @@ it('leaves a request for another conversation alone', () => {
   render(rig(), false)
   act(() => askFindIn(sessionKey('codex', sessionId('other')), 'zebra'))
   expect(box()).toBeNull()
+})
+
+
+it('clears the bar, query and forced folds when a pane switches conversations', () => {
+  const store = rig()
+  render(store)
+  openFind()
+  type('zebra')
+  expect(container.textContent).toContain('compiled the zebra module')
+  render(store, true, OTHER)
+  expect(box()).toBeNull()
+  expect(container.textContent).not.toContain('compiled the zebra module')
+  openFind()
+  expect(box()?.value).toBe('')
+})
+
+it('replaces the previous find with a pending palette query on the new conversation', () => {
+  const store = rig()
+  render(store)
+  openFind()
+  type('giraffe')
+  act(() => askFindIn(OTHER, 'zebra'))
+  render(store, true, OTHER)
+  expect(box()?.value).toBe('zebra')
+  expect(count()).toBe('1/3')
+})
+
+it('unions highlights across panes and releases only an unmounted pane’s ranges', () => {
+  const highlights = new Map<string, Set<Range>>()
+  class Highlight extends Set<Range> { constructor(...ranges: Range[]) { super(ranges) } }
+  vi.stubGlobal('CSS', { ...globalThis.CSS, highlights })
+  vi.stubGlobal('Highlight', Highlight)
+  const store = rig()
+  const panes = (keys: readonly typeof KEY[]) => act(() => root.render(
+    <StoreProvider store={store}><TopBarProvider>{keys.map(key => (
+      <PaneProvider key={key} scope={{ paneId: key as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
+        <KeyboardHereContext.Provider value={false}><Conversation
+          onChooseProject={() => undefined} onSignIn={() => undefined} onOpenUsage={() => undefined} onOpenRuntimes={() => undefined}
+        /></KeyboardHereContext.Provider>
+      </PaneProvider>
+    ))}</TopBarProvider></StoreProvider>,
+  ))
+  panes([KEY, OTHER])
+  act(() => askFindIn(KEY, 'zebra'))
+  expect(highlights.get('hd-find')?.size).toBe(3)
+  act(() => askFindIn(OTHER, 'zebra'))
+  expect(highlights.get('hd-find')?.size).toBe(6)
+  expect(highlights.get('hd-find-active')?.size).toBe(2)
+  const boxes = container.querySelectorAll<HTMLInputElement>('input[aria-label="Find in conversation"]')
+  act(() => boxes[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(highlights.get('hd-find')?.size).toBe(6)
+  expect(highlights.get('hd-find-active')?.size).toBe(2)
+  panes([OTHER])
+  expect(highlights.get('hd-find')?.size).toBe(3)
+  expect(highlights.get('hd-find-active')?.size).toBe(1)
+  press('Escape')
+  expect(highlights.has('hd-find')).toBe(false)
+  expect(highlights.has('hd-find-active')).toBe(false)
 })
