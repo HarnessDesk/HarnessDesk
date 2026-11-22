@@ -22,6 +22,9 @@ move is real work and is not news to a person weighing an upgrade.
 - **Terminals say what they are.** A terminal's shell now starts with `TERM=xterm-256color` and `COLORTERM=truecolor`, so `clear`, `tput`, `less` and test runners work and keep their colour instead of printing "TERM environment variable not set."
 - **Seat a model whose id has a slash.** `--seat reviewer=opencode=opencode-go/kimi-k3.1-pro` now seats that model instead of reading its last part as an effort level; the effort is the part after the last slash, and only when it is a known level (a seat with no model takes any effort word).
 
+- **Conversations take the name their agent gives them.** An agent that names a conversation after its first reply, without announcing it, now has that name shown in the sidebar instead of the first prompt; a name you gave is never replaced.
+
+- **Reading model options leaves fewer sessions in an agent's history.** The draft session used for option reads is reopened rather than created again, and removed from the agent's history where the agent can delete one.
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.

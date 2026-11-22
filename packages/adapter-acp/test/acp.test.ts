@@ -1916,7 +1916,7 @@ test('an ACP placeholder title leaves the opening ask available to the sidebar (
     name: 'Antigravity',
     command: process.execPath,
     args: [FAKE],
-    env: { FAKE_ACP_STORE: store },
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_PLACEHOLDER_TITLE: '1' },
   })
   const tape = record(runtime)
   await runtime.start()
@@ -1998,7 +1998,7 @@ test('an id placeholder is recognised by its shape on any ACP agent, and a sessi
     name: 'Fake ACP Agent',
     command: process.execPath,
     args: [FAKE],
-    env: { FAKE_ACP_STORE: store },
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_PLACEHOLDER_TITLE: '1' },
   })
   const tape = record(runtime)
   await runtime.start()
