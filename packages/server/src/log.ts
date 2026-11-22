@@ -70,6 +70,29 @@ const watch = (stream: NodeJS.WritableStream): void => {
  */
 export const LOG_FILE_LIMIT_BYTES = 10 * 1024 * 1024
 export const LOG_FILES_KEPT = 2
+/**
+ * The most one record may take in the file. A caller that hands the logger a
+ * huge message or details would otherwise write one line larger than the whole
+ * file is meant to be; such a record keeps its time, level, scope and the
+ * start of its message, and says how large it was.
+ */
+export const LOG_RECORD_LIMIT_BYTES = 64 * 1024
+
+/** One record as an NDJSON line, cut down to `limit` bytes when it is larger. */
+const recordLine = (record: LogRecord, limit: number): string => {
+  const line = safeJson(record)
+  const bytes = Buffer.byteLength(line)
+  if (bytes <= limit) return line
+  // At most four bytes a character in UTF-8, with room for the fields around it.
+  const keep = Math.max(0, Math.floor((limit - 256) / 4))
+  return safeJson({
+    time: record.time,
+    level: record.level,
+    scope: record.scope,
+    message: record.message.slice(0, keep),
+    truncated: bytes,
+  })
+}
 
 /** `host.ndjson` → `host.<n>.ndjson`: the name a set-aside file goes by. */
 export const rotatedLogName = (file: string, n: number): string => {
@@ -244,8 +267,8 @@ export class Logger {
     if (this.#file) {
       const path = this.#file
       const sink = sinkFor(path)
-      const text = `${lost === null ? '' : `${safeJson(lost)}\n`}${safeJson(record)}\n`
       const limit = this.options.fileLimitBytes ?? LOG_FILE_LIMIT_BYTES
+      const text = `${lost === null ? '' : `${safeJson(lost)}\n`}${recordLine(record, Math.min(limit, LOG_RECORD_LIMIT_BYTES))}\n`
       // Serialise appends so interleaved writes cannot split a line.
       sink.queue = sink.queue
         .then(() => appendRotating(sink, path, text, limit, LOG_FILES_KEPT))

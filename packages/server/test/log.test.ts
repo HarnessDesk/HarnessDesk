@@ -282,3 +282,29 @@ test('history taken while appends are still rotating sees each line once', async
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('one record larger than the limit is cut down, not written whole', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-oversized-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 2000 })
+    log.info('before')
+    log.error('x'.repeat(10_000), { blob: 'y'.repeat(10_000) })
+    log.info('after')
+    await log.flush()
+
+    assert.ok((await readFile(file)).byteLength <= 2000, 'the file stays within its limit')
+    const records = (await keptInOrder(file)).length
+    assert.equal(records, 3)
+    const cut = (await readFile(file, 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { level: string; message: string; truncated?: number; details?: unknown })
+      .find((record) => record.level === 'error')!
+    assert.ok(cut.truncated! > 20_000, 'it says how large the record was')
+    assert.ok(cut.message.startsWith('xxx') && cut.message.length < 2000)
+    assert.equal(cut.details, undefined)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
