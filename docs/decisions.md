@@ -6568,3 +6568,14 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## A permission level that runs without asking says so on its row — 2026-11-22
+
+*Issue #2335.* In a Claude Code composer the Permissions menu listed Manual, Accept edits, Auto and Bypass permissions with no visible line; what each allows was a hover `title`, so a new person could not see what the default lets the agent do to their files without asking. Only two rows, matched by the labels Full access and Never ask, ever showed their sentence.
+
+- **Risk, not a label, earns the line.** Any permission choice the adapter marks high risk shows its sentence, so Bypass permissions does too; the match on two English labels is gone.
+- **A mode-shaped list describes every level.** When the adapter splits a list into Permissions and Collaboration mode (`collaboration` on the option) and every level carries a distinct sentence, each row shows its own, because Auto and Accept edits are names that do not carry their consequence (AGENTS.md rule 9). A flat list such as Codex's keeps its words-only rows and the two high-risk lines it had.
+- **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
+- **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
+
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
