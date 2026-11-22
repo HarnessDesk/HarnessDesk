@@ -205,8 +205,17 @@ export const WorktreeDialog = ({
           setAsk(null)
           if (said) store.notice('info', said)
           if (gone === undefined) return load()
-          // The folder read through is the one removed: read through another
-          // checkout if the host admits it, or keep what is known without it.
+          // A removal can take the folder read through with it, and the paths
+          // alone cannot say so: the dialog may have been opened on a folder
+          // inside the checkout, or through a link to it. So read through it
+          // again unless it is plainly the one removed; if that fails, read
+          // through another checkout the host admits, or keep what is known.
+          const here =
+            gone === base ? null : await store.transport.request('git/worktrees', { root: base }).catch(() => null)
+          if (here) {
+            setWorktrees(here)
+            return
+          }
           const next = survivor(worktrees ?? [], gone)
           const listed = next
             ? await store.transport.request('git/worktrees', { root: next }).catch(() => null)
@@ -222,7 +231,7 @@ export const WorktreeDialog = ({
         .catch((raised: unknown) => setError(reason(raised)))
         .finally(() => setBusy(null))
     },
-    [load, store, worktrees],
+    [base, load, store, worktrees],
   )
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
@@ -305,7 +314,7 @@ export const WorktreeDialog = ({
                     return branch
                       ? `Removed ${folderOf(entry.path)}. The branch ${branch} is still here.`
                       : `Removed ${folderOf(entry.path)}.`
-                  }, entry.path === base ? entry.path : undefined)
+                  }, entry.path)
                 }
                 onMove={(to) =>
                   act(entry.path, async () => {

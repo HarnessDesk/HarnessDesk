@@ -53,15 +53,15 @@ const tree = (path: string, extra: Partial<GitWorktree>): GitWorktree => ({
 const button = (text: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === text)
 
-/** A host whose `git/worktrees` fails from the removed folder, and from the main checkout when `refuseMain`. */
-const mount = async (refuseMain: boolean) => {
+/** A host whose `git/worktrees` fails from inside the removed folder, and from the main checkout when `refuseMain`. */
+const mount = async (refuseMain: boolean, opened: string = SESSION) => {
   let removed = false
   const calls: { method: string; root: unknown }[] = []
   const request = vi.fn(async (method: string, params: { root?: unknown }) => {
     calls.push({ method, root: params.root })
     if (method === 'git/worktrees') {
       // git run from a deleted folder is a raw failure, the bug this guards.
-      if (params.root === SESSION && removed) throw new Error(`Command failed: git -C ${SESSION} worktree list`)
+      if (String(params.root).startsWith(SESSION) && removed) throw new Error(`Command failed: git -C ${SESSION} worktree list`)
       // The host admits only open folders; the main checkout need not be one.
       if (params.root === MAIN && refuseMain) throw new Error('That folder is not open.')
       return [
@@ -89,11 +89,12 @@ const mount = async (refuseMain: boolean) => {
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        <WorktreeDialog root={SESSION} onAdd={() => {}} onDone={onDone} />
+        <WorktreeDialog root={opened} onAdd={() => {}} onDone={onDone} />
       </StoreProvider>,
     )
   })
-  expect(document.body.textContent).toContain('Here')
+  // The host calls a checkout current only when opened on that very folder.
+  if (opened === SESSION) expect(document.body.textContent).toContain('Here')
 
   // The session row is last; its Remove… is the last one.
   await act(async () => buttons('Remove…').at(-1)!.click())
@@ -143,4 +144,18 @@ it('keeps the list for Open and Reveal when the host will not read through anoth
 
   await act(async () => button('Done')!.click())
   expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('notices the removal took its folder when it was opened on a folder inside that checkout', async () => {
+  // A conversation can open the dialog on its own working folder, below the
+  // checkout's top: the paths differ, and the removal still deletes it.
+  const { calls, notice } = await mount(false, `${SESSION}/src`)
+
+  const text = document.body.textContent ?? ''
+  expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  expect(text).not.toContain('Command failed')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(text).toContain('Main checkout')
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
+  expect(buttons('Remove…')).toHaveLength(1)
 })
