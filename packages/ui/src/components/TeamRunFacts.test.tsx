@@ -122,5 +122,9 @@ it('names a folder by its last part but says a Run target whole', () => {
     expect(atRow()?.textContent).toBe('Atworktree-retry')
     act(() => root.render(<TeamRunFacts input={fixture} number={1} at="abc1234 on branch feature/retry" />))
     expect(atRow()?.textContent).toBe('Atabc1234 on branch feature/retry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at={'C:\\work\\retry'} />))
+    expect(atRow()?.textContent).toBe('Atretry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="/work/acme/my retry" />))
+    expect(atRow()?.textContent).toBe('Atmy retry')
   } finally {act(() => root.unmount())}
 })

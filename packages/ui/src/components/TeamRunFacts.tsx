@@ -4,7 +4,6 @@ import { teamRunFacts } from '../lib/team-run-facts'
 import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
 import { openExternal } from '../lib/desktop'
-import { folderName } from '../lib/projects'
 import { fullWhen, shortWhen } from '../lib/when'
 import { formatDuration } from './TurnTail'
 import { BranchIcon, CheckAllIcon, ClockIcon, CommentIcon, CommitIcon, CostIcon, DiffIcon, FlowIcon, FolderIcon, HistoryIcon, PullRequestIcon, RefreshIcon, RouteIcon, UserIcon, ZapIcon } from './Icons'
@@ -12,14 +11,16 @@ import { BranchIcon, CheckAllIcon, ClockIcon, CommentIcon, CommitIcon, CostIcon,
 /** A commit is read by its first seven characters; anything that is not a hash is said whole. */
 const shortRevision = (revision: string): string => /^[0-9a-f]{8,}$/i.test(revision) ? revision.slice(0, 7) : revision
 
-/** A folder path, as opposed to a Run target such as `abc1234 on branch feature/retry`. */
-const isFolderPath = (at: string): boolean => /^(\/|~\/|[A-Za-z]:[\\/])/.test(at) && !/\s/.test(at)
+/** A folder path, on any platform, as opposed to a Run target such as `abc1234 on branch feature/retry`. */
+const isFolderPath = (at: string): boolean => /^(\/|~[\\/]|[A-Za-z]:[\\/]|\\\\)/.test(at)
+/** The last part of a folder path, whichever separator it uses. */
+const lastPart = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 
 /* A folder is named by its last part, with the whole path as the row's title.
    A Run target is not a path: it is said whole and wraps, so the commit and the
    whole branch stay readable. */
 const AtRow = ({ at }: { at: string }) =>
-  <SummaryItem label="At" icon={<FolderIcon />} title={sanitizeText(at)}>{sanitizeText(isFolderPath(at) ? folderName(at) : at)}</SummaryItem>
+  <SummaryItem label="At" icon={<FolderIcon />} title={sanitizeText(at)}>{sanitizeText(isFolderPath(at) ? lastPart(at) : at)}</SummaryItem>
 
 export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest, cost, trigger, continuesNumber, originAction, originNote }: {
   input: RunTimelineInput | null; number: number; chooser?: ReactNode; at: string | null

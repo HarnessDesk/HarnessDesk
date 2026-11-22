@@ -220,6 +220,13 @@ it('draws no time bar when an ACP turn measured none of its steps, leaving its w
   expect(container.querySelector('[data-slot="inspector-group"]')?.textContent).toContain('10m')
 })
 
+it('reads a user step without its Markdown markers', async () => {
+  await render([{ ...TURN, items: [item('md-user', { type: 'userMessage', content: [{ type: 'text', text: '# Fix **urgent** retries' }] })] } as unknown as Turn])
+  const text = container.textContent ?? ''
+  expect(text).toContain('Fix urgent retries')
+  expect(text).not.toContain('**')
+})
+
 it('keeps model and waiting as the remainder when every timeable step was timed', async () => {
   const acpTurn = {
     ...TURN,

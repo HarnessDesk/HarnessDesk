@@ -124,7 +124,7 @@ const labelOf = (item: AgentItem): string => {
       // Names and labels come from agents and accounts: untrusted text.
       return sanitizeText(carryOnMarker(item, (at) => formatReset(at) ?? '').headline)
     case 'userMessage':
-      return typedUserText(item.content).trim() || 'Message'
+      return stripMarkdown(typedUserText(item.content)) || 'Message'
     default:
       return KIND_LABEL[item.type] ?? 'Step'
   }
@@ -437,7 +437,8 @@ export const Trajectory = ({
                         : <span className={styles.label}>{label}</span>}
                   wrapTitle={row.items.length === 1 && (item.type === 'assistantMessage' || item.type === 'userMessage' || item.type === 'reasoning')}
                   trail={duration ? <RowTime>{formatMs(duration)}</RowTime> : undefined}
-                  tooltip={label}
+                  // The label reads without Markdown; hovering a person's step still shows the words they typed.
+                  tooltip={row.items.length === 1 && item.type === 'userMessage' ? typedUserText(item.content).trim() || label : label}
                 />
               )
             })}
