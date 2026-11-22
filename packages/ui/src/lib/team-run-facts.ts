@@ -21,6 +21,29 @@ const loopLength = (execution: FlowExecution): number | null => {
   return null
 }
 
+/** A final repair or handoff outside the writer's loop needs its own engine round. */
+const hasFinalStep = (execution: FlowExecution): boolean => {
+  if (execution.document.format !== 'agents') return false
+  const flow = execution.document.flow
+  const reachable = (backwards: boolean): Set<string> => {
+    const roles = new Set([flow.seed.role])
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const rule of flow.rules) {
+        const from = backwards ? rule.then.role : rule.on
+        const to = backwards ? rule.on : rule.then.role
+        if (roles.has(from) && !roles.has(to)) { roles.add(to); changed = true }
+      }
+    }
+    return roles
+  }
+  const fromWriter = reachable(false), toWriter = reachable(true)
+  // Only roles both reachable from the writer and able to return are on its loop.
+  const inLoop = (role: string): boolean => fromWriter.has(role) && toWriter.has(role)
+  return flow.rules.some(rule => inLoop(rule.on) && !inLoop(rule.then.role))
+}
+
 const recordedRoundLimit = (execution: FlowExecution): number | null => {
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
@@ -41,12 +64,11 @@ export const reviewRound = (execution: FlowExecution, limit: number | null, upTo
   const writer = execution.document.flow.seed.role
   const at = upTo ?? execution.rounds.at(-1)?.n ?? 0
   const now = Math.max(1, execution.rounds.filter(round => round.role === writer && round.n <= at).length)
-  // The budget holds every loop and one round more for the last repair or the handoff.
-  // That last repair answers the final review, so it belongs to the final round
-  // rather than opening one the limit does not allow.
+  // Reserve a final round only when a rule leaves the loop for a repair or handoff.
+  // A leftover write answers the final review rather than opening a further cycle.
   limit ??= recordedRoundLimit(execution)
   if (limit === null) return { now, of: null }
-  const of = Math.max(1, Math.floor((limit - 1) / length))
+  const of = Math.max(1, Math.floor((limit - (hasFinalStep(execution) ? 1 : 0)) / length))
   return { now: Math.min(now, of), of }
 }
 export const teamRunFacts = (input: RunTimelineInput) => {
