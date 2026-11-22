@@ -6568,3 +6568,13 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## The Agents page points at Add a runtime — 2026-11-22
+
+*Issue #2334.* A new person who wanted to add OpenCode clicked **Agents** in the sidebar, found roles ("Reusable roles for your Teams"), and had to go on to the gear, Runtimes and Add a runtime.
+
+- **The page stays roles; the sentence gains a link.** Under the title the page now reads "Reusable roles for your Teams. **Add a runtime** to run them on another program.", the link opening Settings › Runtimes through the shell's existing `openRuntimes`. That is the one-line pointer the issue names first, and it adds no new button or row.
+- **The sidebar label is not renamed.** "Agent is a role; Runtime runs the conversation" is the owner's call from #1675 D1 (see its entry above), and **Agents** keeps that meaning in the sidebar, Teams and Seats. A rename would reopen that decision.
+- **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
+
+Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).
