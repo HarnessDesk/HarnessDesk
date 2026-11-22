@@ -148,7 +148,7 @@ it('marks old quota as historical and only asks for readings when Usage opens', 
   expect(loadUsage).not.toHaveBeenCalled()
   expect(usageTrigger().textContent).not.toContain('100% left')
   const details = openUsage()
-  expect(details.textContent).toContain('Currentness unverified · last known values')
+  expect(details.textContent).toContain('Usage not current · last known values')
   expect(loadUsage).toHaveBeenCalledTimes(1)
 })
 

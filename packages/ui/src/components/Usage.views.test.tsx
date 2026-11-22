@@ -200,7 +200,7 @@ describe('the Dashboard first body row lists views', () => {
     store.hostTime = () => null
     await render('overview', store)
     expect(document.body.textContent).toContain('Read time unverified')
-    expect(document.body.textContent).toContain('Unverified')
+    expect(document.body.textContent).toContain('Not current')
     expect(host.textContent).not.toContain('Low Agent is running low.')
     expect(railButton('Plans').textContent).not.toContain('1 low')
   })

@@ -60,8 +60,31 @@ if (scene === 'sign-in') fixture.patch({ runtimes: [...seed.runtimes, extra], ac
 } })
 const main = { root: { kind: 'pane' as const, id: 'runtime-copy-pane', view: { kind: 'conversation' as const, session: PREVIEW_SESSION_KEY } }, focused: 'runtime-copy-pane', expanded: null }
 fixture.patch({ layout: main, workbench: { ...emptyWorkbench(), main } })
+if (scene?.startsWith('readiness')) {
+  const first = seed.runtimes[0]!
+  const answer = scene === 'readiness-proven'
+    ? { accounts: [], signInMethods: [], unchecked: true }
+    : { accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] }
+  const old = Date.now() - 3_600_000
+  const ask = fixture.transport.request.bind(fixture.transport)
+  fixture.transport.request = (async (method, params) => method === 'runtime/account' && (params as { runtime?: string })?.runtime === first.id
+    ? answer : ask(method, params as never)) as typeof fixture.transport.request
+  fixture.patch({
+    sessions: new Map(fixture.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, plain),
+    accountsByRuntime: { ...seed.accountsByRuntime, [first.id]: answer as never },
+    healthByRuntime: { ...seed.healthByRuntime, [first.id]: { state: 'unknown' } as never },
+    usage: scene === 'readiness-stale'
+      ? seed.usage.filter(r => r.runtime === first.id).map(r => ({ ...r, account: 'dev@example.com', fetchedAt: old, staleAfterMs: 600_000 }))
+      : [],
+  })
+}
 const store = frameDestinationStore(fixture)
 if (scene === 'library') store.openDestination({ kind: 'library', section: 'skill' })
 else if (scene?.startsWith('usage')) store.openDestination({ kind: 'dashboard', view: scene === 'usage-activity' ? 'activity' : 'overview', scope: null })
-else if (scene === 'notifications') store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'notifications', focus: null } })
+else if (scene?.startsWith('readiness')) {
+  // #2336: the primary runtime has finished a turn (set up above).
+  // 'readiness-proven' has no account answer; 'readiness-stale' has an
+  // account whose usage is old.
+  store.openDestination({ kind: 'settings', route: { kind: 'runtime', runtime: seed.runtimes[0]!.id } })
+} else if (scene === 'notifications') store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'notifications', focus: null } })
 createRoot(document.getElementById('root')!).render(<StoreProvider store={store}><App />{scene === 'sign-in' && <SignIn runtime={extra.id} onClose={() => {}} />}</StoreProvider>)

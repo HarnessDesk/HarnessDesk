@@ -46,7 +46,7 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { READINESS_LABEL, readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
@@ -409,6 +409,7 @@ export const AccountFooter = ({
   const seats: Seat[] = snapshot.runtimes.flatMap((info): Seat[] => {
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
+    const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking
@@ -417,9 +418,10 @@ export const AccountFooter = ({
       account: status,
       accounts: info.capabilities.account,
       usage,
+      completedTurn,
     })
     const selected = workingAccount(usage)
-    const state = selected && describeHostReport(selected, hostTime).stale && (rawState === 'ready' || rawState === 'limit') ? 'unknown' : rawState
+    const state = selected ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === snapshot.activeRuntime
     const answered = status !== null
@@ -698,7 +700,7 @@ const SeatPlanUsage = ({ onOpen, onSignIn }: { onOpen: (runtime?: RuntimeId) => 
 const SeatUsageFacts = ({ meter, now, hostTime, account }: { meter: StripMeter; now: number; hostTime: import('../lib/host-clock').HostTimeInterval | null; account: string | null }) => <div data-usage-details>
   <MenuLabel size="compact">{meter.name}{meter.report.planLabel ?? meter.report.plan ? ` · ${meter.report.planLabel ?? meter.report.plan}` : ''}</MenuLabel>
   {account && <MenuNote><Text as="div" role="meta" truncate title={account}>{account}</Text></MenuNote>}
-  {(describeHostReport(meter.report, hostTime).stale || meter.report.error) && <MenuNote>{meter.report.error ? "Couldn't refresh · last known values" : 'Currentness unverified · last known values'}</MenuNote>}
+  {(describeHostReport(meter.report, hostTime).stale || meter.report.error) && <MenuNote>{meter.report.error ? "Couldn't refresh · last known values" : 'Usage not current · last known values'}</MenuNote>}
   <MenuFacts rows={meter.report.lanes.map(raw => {
     const lane = describeHostReport(meter.report, hostTime, { maxLanes: meter.report.lanes.length }).all.find(item => item.id === raw.id)
     if (!lane) return { id: raw.id, name: raw.label, percent: null, countdown: '—', tone: 'neutral' as const, barless: true }

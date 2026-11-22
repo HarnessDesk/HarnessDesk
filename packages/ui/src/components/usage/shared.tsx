@@ -331,7 +331,7 @@ export const Card = ({
   const note = silent
     ? { text: 'Nothing came back when it was last asked.' }
     : uncertainStanding && !drawn.error
-      ? { text: 'Currentness unverified — last known values', tone: 'warn' as const }
+      ? { text: 'Usage not current — last known values', tone: 'warn' as const }
     : borrowed && !drawn.error && view.blocked
       ? {
           text: `Everything is spent on the ${account ?? 'other sign-in'} — ${agent} may be signed in as another account`,
@@ -353,7 +353,7 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[standing.status]} label={silent ? NOT_REPORTING_LABEL : uncertainStanding ? 'Unverified' : STANDING_LABEL[standing.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[standing.status]} label={silent ? NOT_REPORTING_LABEL : uncertainStanding ? 'Not current' : STANDING_LABEL[standing.status]} stale={kept} /></>} />
 
       {moneyRow}
 

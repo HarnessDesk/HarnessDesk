@@ -1094,7 +1094,12 @@ A runtime that has not been asked yet — an ACP agent before its first session,
 or an idle one whose status command has not run — is **Not checked yet**, not
 signed out and not accountless: its conversation opens normally, its seat stays
 offered and it is listed as Ready, and Sign in keeps the ways in it declared
-below that line. An agent the desk told to use a stored key is not unchecked
+below that line. A runtime that has completed a turn is past that: a reply
+came back, so it reads **Ready** everywhere, whether or not its account or plan
+reading has answered, and its account is not called Unverified. When only its
+usage figures are old, the account row says **Usage not current** and shows no
+reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
+current. An agent the desk told to use a stored key is not unchecked
 once that key is removed: it reads as needing a sign-in again, and the desk
 presses none of its other ways in for it. A runtime whose program or required
 CLI is missing reads **Not installed** from the moment the desk opens, not Ready

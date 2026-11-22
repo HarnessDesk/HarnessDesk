@@ -5,7 +5,7 @@ import type { PageDestination } from '../state/destinations'
 import { toggleTerminal } from '../components/TerminalToggle'
 import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RuntimeId } from '@harnessdesk/protocol'
 
@@ -15,6 +15,7 @@ import { afterPaint } from '../lib/after-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
+import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { shortcutFor } from '../lib/shortcuts'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
@@ -72,6 +73,10 @@ export const App = () => {
   const { workspace, workbench, layout, settingsFor, settingsFocus, leadAvailable, seatFix,
     status, preferencesLoaded, runtimes, usage, accountsByRuntime, accountPrefs, health,
     activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, raceStart, seatRefusal } = snapshot
+  // Joined to a string, so the menu bar is re-sent when an agent first proves
+  // itself, not on every streamed token that changes the session map.
+  const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
+  const provenRuntimes = useMemo(() => (provenKey ? provenKey.split('\n') as RuntimeId[] : []), [provenKey])
   const titleSession = session ? { title: session.title, preview: session.preview } : null
   const leadName = useLeadName()
   // The window's presence follows the person on every page, not only while the Lead is showing.
@@ -301,6 +306,7 @@ export const App = () => {
     health: health,
     activeRuntime: activeRuntime,
     hideAddresses: hideAccountAddresses,
+    provenRuntimes,
   }), [
     runtimes,
     usage,
@@ -309,6 +315,7 @@ export const App = () => {
     health,
     activeRuntime,
     hideAccountAddresses,
+    provenRuntimes,
   ])
 
   useEffect(() => {
