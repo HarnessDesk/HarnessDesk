@@ -3911,17 +3911,18 @@ export class FlowExecutions {
         const offered = binding.seats.length > 0 ? binding.seats : binding.agent.prefer
         const board = this.#team.stateFor(run.goal)
         const kept: FlowSeat[] = []
-        if (!known.has(null) || confirmed) {
+        const blockedByUnreadablePredecessor = known.has(null) && !confirmed
+        if (!blockedByUnreadablePredecessor) {
           for (const seat of offered) {
             const provider = await this.#port.providerOf(seat.runtime, board.cwd ?? board.root)
             if (!independentProviderReason(provider, known, confirmed)) kept.push(seat)
           }
         }
         candidates = kept
-        // `known.has(null)` is exactly the case an unreadable predecessor forces:
-        // the loop above never ran, so every candidate was refused for that
-        // reason alone, never because it was merely already used.
-        if (candidates.length === 0) return fail(known.has(null) ? this.#unreadableProviderStall(priorSeats) : INDEPENDENT)
+        // Name the uncertainty only when it blocked filtering. Once confirmed,
+        // an unreadable predecessor cannot hide the known collisions that
+        // actually rejected every candidate.
+        if (candidates.length === 0) return fail(blockedByUnreadablePredecessor ? this.#unreadableProviderStall(priorSeats) : INDEPENDENT)
       }
       if (await this.#port.digestOf(run.goal, binding.agent.id) !== binding.digest) return fail(BRIEF_CHANGED)
       if (await mayGo() !== true) return false
