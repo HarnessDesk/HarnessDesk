@@ -491,9 +491,28 @@ export const gitSteeringHook = async (input: { readonly tool_name: string; reado
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Git writes from this conversation go through HarnessDesk. Use git_push for pushes, or pr_create, pr_update, pr_merge, pr_comment, pr_review and issue_comment for forge writes.' } }
 }
 
-const readCeilingHook = async (input: { readonly tool_name: string; readonly tool_input: unknown }) => {
+/**
+ * The tool calls this process's read-ceiling hook has admitted, by tool use id.
+ * Only the hook below writes it, from the name and input it judged — before the
+ * hook rewrites a git command — so a later permission request for the same call
+ * can say the guard admitted it without re-judging what the hook changed. Bounded
+ * because a call the CLI allows without asking never reaches the check that
+ * reads it back.
+ */
+const READ_GUARD_ADMITTED_LIMIT = 512
+const readGuardAdmitted = new Set<string>()
+export const noteReadGuardAdmission = (toolUseId: string): void => {
+  readGuardAdmitted.add(toolUseId)
+  if (readGuardAdmitted.size > READ_GUARD_ADMITTED_LIMIT) {
+    const oldest = readGuardAdmitted.values().next().value
+    if (oldest !== undefined) readGuardAdmitted.delete(oldest)
+  }
+}
+
+export const readCeilingHook = async (input: { readonly tool_name: string; readonly tool_input: unknown; readonly tool_use_id?: unknown }) => {
   const decision = readCeilingDecision(input.tool_name, input.tool_input)
   if (decision) return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }
+  if (typeof input.tool_use_id === 'string' && input.tool_use_id) noteReadGuardAdmission(input.tool_use_id)
   if (input.tool_name === 'Bash' && typeof input.tool_input === 'object' && input.tool_input !== null) {
     const toolInput = input.tool_input as Record<string, unknown>
     // The same trimmed text the allowlist judged, so leading space can't skip the rewrite.
@@ -525,6 +544,11 @@ type Logger = { log: (...args: unknown[]) => void; error: (...args: unknown[]) =
 export type RecordedToolCall = {
   readonly toolName: string
   readonly mcpServer: { readonly name: string; readonly source: string } | undefined
+  /**
+   * Set only for a call in a held read session that this process's read-ceiling
+   * PreToolUse hook admitted (`noteReadGuardAdmission`), by tool use id.
+   */
+  readonly readGuardAdmitted?: true
 }
 type PendingToolCall = {
   readonly recorded: RecordedToolCall
@@ -534,7 +558,12 @@ type PendingToolCall = {
 export type ToolCallStore = Map<string, Map<string, PendingToolCall>>
 
 /** Keep only CLI identity, and only for the lifetime of its permission check. */
-export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: ToolCallStore): CanUseTool =>
+export const recordToolCalls = (
+  inner: CanUseTool,
+  sessionId: string,
+  store: ToolCallStore,
+  heldRead: () => boolean = () => false,
+): CanUseTool =>
   async (toolName, input, options) => {
     if (!sessionId || typeof options.toolUseID !== 'string' || !options.toolUseID) return inner(toolName, input, options)
     const calls = store.get(sessionId) ?? new Map<string, PendingToolCall>()
@@ -543,6 +572,7 @@ export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: Too
       recorded: {
         toolName,
         mcpServer: options.mcpServer ? { name: options.mcpServer.name, source: options.mcpServer.source } : undefined,
+        ...(heldRead() && readGuardAdmitted.has(options.toolUseID) ? { readGuardAdmitted: true as const } : {}),
       },
       pending: 0,
       ambiguous: false,
@@ -557,7 +587,7 @@ export const recordToolCalls = (inner: CanUseTool, sessionId: string, store: Too
       return await inner(toolName, input, options)
     } finally {
       entry.pending--
-      if (entry.pending === 0) calls.delete(options.toolUseID)
+      if (entry.pending === 0) { calls.delete(options.toolUseID); readGuardAdmitted.delete(options.toolUseID) }
       if (calls.size === 0) store.delete(sessionId)
     }
   }
@@ -650,6 +680,27 @@ export const withFlowBoardToolProvenance = (
       harnessdesk: { ...cleanHarnessdesk, flowBoardTool: { server: 'harnessdesk', tool: toolName } },
     },
   }
+}
+
+/**
+ * Carries the bridge's own read-guard admission to the host, and only that.
+ * Whatever a request already says about it came from outside this bridge and is
+ * removed; the marker is added only from the bridge's record of the one pending
+ * callback this request belongs to.
+ */
+export const withReadGuardAdmission = (value: unknown, recordedCall?: RecordedToolCall | null): unknown => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+  const request = value as Record<string, unknown>
+  const requestMeta = (request['_meta'] ?? {}) as Record<string, unknown>
+  const supplied = requestMeta['harnessdesk']
+  const harnessdesk = typeof supplied === 'object' && supplied !== null && !Array.isArray(supplied)
+    ? supplied as Record<string, unknown>
+    : {}
+  const { readGuardAdmitted: _untrusted, ...clean } = harnessdesk
+  if (recordedCall?.readGuardAdmitted !== true) {
+    return Object.hasOwn(harnessdesk, 'readGuardAdmitted') ? { ...request, _meta: { ...requestMeta, harnessdesk: clean } } : request
+  }
+  return { ...request, _meta: { ...requestMeta, harnessdesk: { ...clean, readGuardAdmitted: true } } }
 }
 
 const clientFromContext = (context: AgentContext): AcpClient => ({
@@ -837,12 +888,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         | { mcpServerStatus(): Promise<readonly { readonly name: string; readonly source?: string }[]> }
         | undefined
       const liveServerStatus = await query?.mcpServerStatus().catch(() => []) ?? []
-      return requestPermission(withFlowBoardToolProvenance(
+      const recorded = captureStillHolds(capture, this.#toolCalls, signal) ? capture.recorded : null
+      return requestPermission(withReadGuardAdmission(withFlowBoardToolProvenance(
         params,
         this.#suppliedMcpServers.get(sessionId) ?? [],
         liveServerStatus,
-        captureStillHolds(capture, this.#toolCalls, signal) ? capture.recorded : null,
-      ), signal)
+        recorded,
+      ), recorded), signal)
     }
     const notify = client.sessionUpdate.bind(client)
     const extNotify = client.extNotification?.bind(client)
@@ -915,7 +967,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
   }
   override canUseTool(sessionId: string): CanUseTool {
-    return recordToolCalls(super.canUseTool(sessionId), sessionId, this.#toolCalls)
+    return recordToolCalls(super.canUseTool(sessionId), sessionId, this.#toolCalls, () => this.#controls.get(sessionId)?.values?.['ceiling'] === 'read')
   }
   override async initialize(request: InitializeRequest): Promise<InitializeResponse> {
     const response = await super.initialize(request)

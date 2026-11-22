@@ -7,6 +7,17 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
+
+- **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
+- **Long turns read calmly.** A finished turn with more than three described steps folds to one line counting what it did (commands run, files edited and read, failures), like any other finished turn. Open it to see every step as before; short turns of one to three steps still stand open. A step you declined is no longer counted as run; it is shown as declined.
+- **"Revise this hunk…" reaches the message box.** On the review page it now puts the quoted hunk into the conversation's message box and puts the cursor there, instead of reporting that the box did not take it.
+- **A read-only seat reads without asking.** A reviewer seat held to read now runs its own read tools and read-only shell commands without a card for each one; writes, other shell commands and network access are still refused or put to the person.
+- **A command waiting for your answer no longer reads as running.** When an agent asks permission before a command, the strip above the composer says the command is waiting for approval instead of showing a spinner and a running clock.
+- **The host log stops growing.** `host.ndjson` is set aside at 10 MB, keeping the two files before it and nothing older, so a desk that runs for weeks no longer fills its disk with one log, and the diagnostics bundle no longer reads all of it to keep its last lines.
+- **An agent's proposed plan reads as written.** A plan from plan mode is drawn as Markdown, with its headings, lists and code, instead of a to-do list with one empty circle per raw line.
+- **Right change counts on a large file.** A few edits spread through a long file no longer read as thousands of changed lines on the file view's Changes toggle; the count follows the edits, as the Changes list already did.
+
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
@@ -20,6 +31,8 @@ move is real work and is not news to a person weighing an upgrade.
 - **Reduce retained conversation text.** Composer, conversation-menu and navigation callbacks read the current conversation when used, reducing retention of older snapshots after their text is released. When the conversation cache fills, the desk may release additional older closed conversations; their saved text is restored when reopened.
 
 - **Stopped chats stay stopped after restart.** Finished counts no longer include retained stopped chats after reopening the desk. The Work list and recap keep their stopped status.
+
+- **Browser tools keep working while HarnessDesk is hidden.** An agent that opened, read or clicked a page while you were in another app used to fail every browser step with "The browser profile did not become visible in time" and go looking for a browser of its own. The driven tab still comes forward, and the step now runs on it.
 
 - **Keep reading while the Lead replies.** Holding a long scroll gesture no longer lets an arriving reply pull the conversation back to the bottom. A pending upward scroll is noticed before the new reply follows it.
 - **Keep words after a clipped reply.** Quoted words and citations following incomplete Lead output no longer lose their opening fragment.

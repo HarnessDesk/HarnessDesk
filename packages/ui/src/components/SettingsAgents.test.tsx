@@ -68,6 +68,7 @@ const mount = async (
   catalog: readonly AgentTemplateInfo[] = CATALOG,
   registryAgents: readonly AcpRegistryAgentInfo[] = [],
   addAgentImpl: () => Promise<string | null> = async () => 'agent-one',
+  firstRead?: { agents: readonly AcpRegistryAgentInfo[]; fetchedAt: number | null; unavailable?: string },
 ): Promise<{
   store: AppStore
   agentCatalog: ReturnType<typeof vi.fn>
@@ -77,6 +78,7 @@ const mount = async (
   const agentCatalog = vi.fn(async () => catalog)
   const addAgent = vi.fn(addAgentImpl)
   const acpRegistry = vi.fn(async () => ({ agents: registryAgents, fetchedAt: 1 }))
+  if (firstRead) acpRegistry.mockResolvedValueOnce(firstRead as never)
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open' } as AppSnapshot
   const store = {
     transport: { request: vi.fn(async () => null) },
@@ -331,6 +333,37 @@ it('adds a registry entry by its id and re-reads the registry', async () => {
 
   expect(addAgent).toHaveBeenCalledWith({ registry: { id: 'goose' } })
   expect(acpRegistry).toHaveBeenCalledTimes(2)
+})
+
+it('offers Try again in place when the registry could not be read', async () => {
+  const { acpRegistry } = await mount([], REGISTRY, undefined, {
+    agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached. The list appears when it can be.',
+  })
+  await act(async () => button('Browse more…')!.click())
+  expect(container.textContent).toContain('could not be reached')
+  expect(button('Try again')).toBeDefined()
+  await act(async () => button('Try again')!.click())
+  expect(acpRegistry).toHaveBeenCalledTimes(2)
+  expect(button('Try again')).toBeUndefined()
+  expect(container.textContent).toContain('goose')
+})
+
+it('keeps Try again when a search is still typed and the re-read after an add fails', async () => {
+  const many = [
+    ...REGISTRY,
+    ...Array.from({ length: 6 }, (_, index): AcpRegistryAgentInfo => ({
+      id: `filler-${index}`, name: `Filler ${index}`, version: '1.0.0', run: 'npx', available: true, registered: false,
+    })),
+  ]
+  const { acpRegistry } = await mount(CATALOG, many)
+  await act(async () => button('Browse more…')!.click())
+  type('input[aria-label="Search the ACP registry"]', 'extensible')
+  acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
+  await act(async () => {
+    button('Download')?.click()
+  })
+  expect(container.textContent).toContain('could not be reached')
+  expect(button('Try again')).toBeDefined()
 })
 
 it('search appears with the long list and narrows it to the words a person knows', async () => {

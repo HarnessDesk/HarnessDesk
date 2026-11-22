@@ -33,4 +33,15 @@ const ConversationEmptyState = ({
   />
 )
 
-export { ConversationEmptyState }
+/**
+ * A line that may arrive after the empty state is drawn. It takes no height
+ * of its own — it hangs in the pane's bottom padding — so the words above it
+ * stay where they were drawn. Place it as the empty state's last child.
+ */
+const ConversationEmptyAside = ({ className, ...props }: React.ComponentProps<'div'>) => (
+  <div data-slot="conversation-empty-aside" className="relative -mt-2.5 h-0 w-full">
+    <div className={cn('absolute inset-x-0 top-2.5 flex justify-center', className)} {...props} />
+  </div>
+)
+
+export { ConversationEmptyState, ConversationEmptyAside }

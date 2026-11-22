@@ -5,7 +5,7 @@ import { RuntimeMark } from './BrandIcons'
 
 import type { RuntimeId, Session } from '@harnessdesk/protocol'
 
-import { allItems, carryOnFor, isNoticeTurn, sessionKey, type CarryOnState, type SessionId } from '@harnessdesk/protocol'
+import { allItems, carryOnFor, isNoticeTurn, sessionKey, usageIsFresh, type CarryOnState, type SessionId } from '@harnessdesk/protocol'
 
 import {
   useIsFocusedPane,
@@ -200,40 +200,20 @@ const useStanding = (): Standing | null => {
     return info?.presentation.name ?? String(id)
   }
 
-  const notice = ((): Notice | null => {
-    if (health?.state === 'unavailable') {
-      return {
-        key: `health:${runtime.id}:${health.message}`,
-        kind: 'agent:health',
-        lifetime: 'occurrence',
-        tone: 'danger',
-        title: health.message,
-        ...(health.remediation ? { body: health.remediation } : {}),
-      }
-    }
-    if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
-      const driveable = account.signInMethods.some((method) => method.flow !== 'external')
-      const command = runtime.presentation.signIn?.command
-      return {
-        key: `signin:${runtime.id}`,
-        kind: 'agent:signin',
-        lifetime: 'occurrence',
-        tone: 'warning',
-        title: `${runtime.presentation.name} is not signed in.`,
-        ...(driveable ? { action: { label: 'Sign in', onSelect: () => shell.signIn() } } : {}),
-        body: !driveable && command ? (
-          <>
-            Run <code>{command}</code> in a terminal to connect an account.
-          </>
-        ) : (
-          'Sessions cannot start until an account is connected.'
-        ),
-        ...(!driveable && command ? { inboxBody: `Run ${command} in a terminal to connect an account.` } : {}),
-        // Kept in the inbox, this is somewhere to send a person back to sign
-        // in — the same runtime, whichever conversation reads the row.
-        ...(driveable ? { inboxOpen: `runtime:${runtime.id}:signin` } : {}),
-      }
-    }
+  // Four surfaces (the strip, the composer, the inbox keeper and the quota
+  // warning) each ask for this on every render, and a streaming turn renders
+  // on every event: worked out each time, the usage views below were a sixth
+  // of the main thread while someone typed over a running turn. They read
+  // only the fields listed with them and the Host clock, so they are worked
+  // out again when one of those fields changes, when any reading turns fresh
+  // or stale at either end of the Host interval, or when the clock enters a
+  // new second — whose words move by the minute.
+  const hostTime = store.hostTime?.() ?? null
+  const clockKey = hostTime
+    ? [Math.floor(hostTime.lowerMs / 1000), Math.floor(hostTime.upperMs / 1000),
+        ...snapshot.usage.map(report => `${+usageIsFresh(report, hostTime.lowerMs)}${+usageIsFresh(report, hostTime.upperMs)}`)].join(':')
+    : null
+  const usageNotice = useMemo((): Notice | null => {
     // What the agent this conversation talks to is up against, and somewhere
     // else to take the work — by the rule that applies to this agent (its
     // own, or the desk's), never past it: a Stop rule offers nothing, and a
@@ -244,7 +224,6 @@ const useStanding = (): Standing | null => {
     const rule = carryOnFor(snapshot.carryOnPolicy, pool)
     const incident = conversation ? snapshot.carryOnIncidents.get(conversation) : undefined
     const deciding = incident !== undefined && CARRY_ON_LIVE.has(incident.state)
-    const hostTime = store.hostTime?.() ?? null
     const activeReports = snapshot.usage.filter(report => report.runtime === runtime.id)
     const selected = activeReports[0]
     const verifiedReports = hostTime ? snapshot.usage.filter(report => !describeHostReport(report, hostTime).stale) : []
@@ -299,9 +278,52 @@ const useStanding = (): Standing | null => {
           : {}),
       }
     }
+    return null
+  }, [
+    clockKey, store, runtime, agent, pool, conversation,
+    snapshot.carryOnPolicy, snapshot.carryOnIncidents, snapshot.usage, snapshot.runtimes,
+    snapshot.healthByRuntime, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses,
+    snapshot.activeRuntime, snapshot.activeSessionKey,
+  ])
+
+  const notice = ((): Notice | null => {
+    if (health?.state === 'unavailable') {
+      return {
+        key: `health:${runtime.id}:${health.message}`,
+        kind: 'agent:health',
+        lifetime: 'occurrence',
+        tone: 'danger',
+        title: health.message,
+        ...(health.remediation ? { body: health.remediation } : {}),
+      }
+    }
+    if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
+      const driveable = account.signInMethods.some((method) => method.flow !== 'external')
+      const command = runtime.presentation.signIn?.command
+      return {
+        key: `signin:${runtime.id}`,
+        kind: 'agent:signin',
+        lifetime: 'occurrence',
+        tone: 'warning',
+        title: `${runtime.presentation.name} is not signed in.`,
+        ...(driveable ? { action: { label: 'Sign in', onSelect: () => shell.signIn() } } : {}),
+        body: !driveable && command ? (
+          <>
+            Run <code>{command}</code> in a terminal to connect an account.
+          </>
+        ) : (
+          'Sessions cannot start until an account is connected.'
+        ),
+        ...(!driveable && command ? { inboxBody: `Run ${command} in a terminal to connect an account.` } : {}),
+        // Kept in the inbox, this is somewhere to send a person back to sign
+        // in — the same runtime, whichever conversation reads the row.
+        ...(driveable ? { inboxOpen: `runtime:${runtime.id}:signin` } : {}),
+      }
+    }
+    if (usageNotice) return usageNotice
     // Nothing metered reached us: the narrow view still speaks for a runtime
     // that answers `runtime/limits` and has no report of its own.
-    const lowerLimits = runtime.capabilities.metered && activeReports.length === 0 ? hostLimits(snapshot.limits, hostTime) : null
+    const lowerLimits = runtime.capabilities.metered && !snapshot.usage.some(report => report.runtime === runtime.id) ? hostLimits(snapshot.limits, hostTime) : null
     const upperLimits = hostTime && lowerLimits ? describeLimits(snapshot.limits, hostTime.upperMs) : null
     const blocked = lowerLimits && JSON.stringify(lowerLimits.blocked) === JSON.stringify(upperLimits?.blocked) ? lowerLimits.blocked : null
     if (blocked) {

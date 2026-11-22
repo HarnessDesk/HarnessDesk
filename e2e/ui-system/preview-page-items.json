@@ -296,6 +296,11 @@
       "title": "Session \u2014 background work and deliverables"
     },
     {
+      "selector": "[data-frame-id=\"coverage-session-held\"] > div",
+      "id": "coverage-session-held",
+      "title": "Session \u2014 a command held by the agent's permission request"
+    },
+    {
       "selector": "[data-frame-id=\"coverage-row-alerts\"] > div",
       "id": "coverage-row-alerts",
       "title": "Rows \u2014 usage and worktree alerts"

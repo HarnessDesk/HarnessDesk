@@ -427,7 +427,10 @@ last good copy, or nothing, in its place.
   There is no switch for it today; prices you set in `pricing.json` take
   precedence over the catalogue but do not stop the fetch.
   (`packages/server/src/ledger/pricing.ts`)
-- **The ACP registry.** When **Add a runtime › Browse more…** lists it, or the
+- **The ACP registry.** When **Add a runtime › Browse more…** lists it, when a
+  new draft looks for agents already installed on this Mac (the host reads the
+  registry to see which listed agents it finds locally; the renderer only gets
+  the answer), or the
   desk checks whether an agent added from it has a newer version, the host
   reads the registry document from `cdn.agentclientprotocol.com`, asking again
   at most every six hours. Adding a binary entry downloads that agent's archive

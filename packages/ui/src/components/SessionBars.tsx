@@ -118,9 +118,12 @@ export const JobsBar = () => {
     )
   }, [backgrounded, session])
 
-  const waiting = running.filter(item => snapshot.approvals.some(entry => entry.key === key
-    && entry.approval.type === 'command' && entry.approval.kind !== 'stdin'
-    && (entry.approval.itemId ? entry.approval.itemId === item.id : entry.approval.command === item.command)))
+  // A command is held by whichever question names its item. An ACP agent asks
+  // through a generic permission request that points at its tool call, so
+  // only a command-shaped request can fall back to matching the command text.
+  const waiting = running.filter(item => snapshot.approvals.some(({ key: owner, approval }) => owner === key
+    && !(approval.type === 'command' && approval.kind === 'stdin')
+    && (approval.itemId ? approval.itemId === item.id : approval.type === 'command' && approval.command === item.command)))
   const executing = running.filter(item => !waiting.includes(item))
 
   // Only tick while something is actually running.

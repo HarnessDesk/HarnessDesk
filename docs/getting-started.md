@@ -345,4 +345,5 @@ rebuild *and* a repackage fix it — the bridges above live at repository paths
 and recover from a rebuild alone, but this one is copied into the `.app`.
 
 **Logs** — `~/.harnessdesk/logs/host.ndjson`, also reachable from
-Help → Open Diagnostics Folder.
+Help → Open Diagnostics Folder. At 10 MB it is set aside as `host.1.ndjson`,
+and the one before that as `host.2.ndjson`; nothing older is kept.

@@ -1448,25 +1448,17 @@ const WebSearch = ({ item }: { item: WebSearchItem }) => (
   />
 )
 
-const Plan = ({ item }: { item: PlanItem }) => {
-  const steps = item.text
-    .split('\n')
-    .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s*/, '').trim())
-    .filter(Boolean)
-
-  return (
-    <Row icon={<PlanIcon size={14} />} title="Plan" defaultOpen>
-      {/* The same list as a tool's todo list, every step still to do. */}
-      <Checklist ordered>
-        {steps.map((step, index) => (
-          <ChecklistItem key={index} state="pending">
-            {step}
-          </ChecklistItem>
-        ))}
-      </Checklist>
-    </Row>
-  )
-}
+/**
+ * An agent's proposed plan. It arrives as the agent's own Markdown — a title,
+ * headed sections, lists, code — so it is drawn as Markdown, not split into
+ * lines and dressed as a to-do list: a heading read as a step still to do is
+ * neither a heading nor a step.
+ */
+const Plan = ({ item }: { item: PlanItem }) => (
+  <Row icon={<PlanIcon size={14} />} title="Plan" defaultOpen>
+    <Markdown text={item.text} />
+  </Row>
+)
 
 /**
  * A line across the column with a word in it: where a conversation was
