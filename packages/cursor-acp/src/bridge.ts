@@ -791,6 +791,62 @@ const usageOf = (raw: unknown): TurnUsage | null => {
   }
 }
 
+/**
+ * An MCP call as the person asked for it, out of Cursor's envelope.
+ *
+ * `mcpToolCall.args` is Cursor's bookkeeping around the call — `name`,
+ * `providerIdentifier`, `serverIdentifier`, `toolCallId`, approval flags —
+ * with the tool's own input one level down under `args`. Passed on whole, a
+ * transcript row printed that bookkeeping as the call's input and buried the
+ * one field that mattered (a URL, a ref) among nine that did not.
+ */
+const mcpCallOf = (raw: unknown): { name?: string; input: unknown } | null => {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const envelope = raw as Record<string, unknown>
+  const named = [envelope['toolName'], envelope['name']].find(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  )
+  return { ...(named ? { name: named.trim() } : {}), input: envelope['args'] ?? {} }
+}
+
+type ToolContent =
+  | { type: 'content'; content: { type: 'text'; text: string } }
+  | { type: 'content'; content: { type: 'image'; data: string; mimeType: string } }
+
+/**
+ * A tool's reply as ACP content, when Cursor's result is one a person reads.
+ *
+ * An MCP reply arrives as `{success: {content: [{text: {text}}, {image:
+ * {data, mimeType}}], isError}}` and a file read as `{success: {content:
+ * "<the file>"}}`. As `rawOutput` both reached the transcript as a JSON dump —
+ * escaped newlines, `systemReminders`, a screenshot as a column of base64 —
+ * where every other agent's reply shows as its text and its picture. Any
+ * other result shape stays `rawOutput`, which the adapter reads as before.
+ */
+const replyOf = (result: unknown): { content: ToolContent[]; isError: boolean } | null => {
+  if (result === null || typeof result !== 'object') return null
+  const success = (result as Record<string, unknown>)['success']
+  if (success === null || typeof success !== 'object') return null
+  const body = (success as Record<string, unknown>)['content']
+  const isError = (success as Record<string, unknown>)['isError'] === true
+  if (typeof body === 'string') {
+    return { content: body ? [{ type: 'content', content: { type: 'text', text: body } }] : [], isError }
+  }
+  if (!Array.isArray(body)) return null
+  const content = body.flatMap((entry): ToolContent[] => {
+    if (entry === null || typeof entry !== 'object') return []
+    const text = (entry as { text?: { text?: unknown } }).text?.text
+    if (typeof text === 'string' && text) return [{ type: 'content', content: { type: 'text', text } }]
+    const image = (entry as { image?: { data?: unknown; mimeType?: unknown } }).image
+    if (typeof image?.data === 'string' && image.data) {
+      const mimeType = typeof image.mimeType === 'string' && image.mimeType ? image.mimeType : 'image/png'
+      return [{ type: 'content', content: { type: 'image', data: image.data, mimeType } }]
+    }
+    return []
+  })
+  return { content, isError }
+}
+
 const TOOL_KINDS: readonly (readonly [RegExp, string])[] = [
   [/^(edit|write|create|apply|patch)/i, 'edit'],
   [/^(read|cat|open)/i, 'read'],
@@ -2006,26 +2062,32 @@ export class CursorAcpBridge {
         const wrapper = (event['tool_call'] ?? {}) as Record<string, unknown>
         const key = Object.keys(wrapper).find((entry) => entry.endsWith('ToolCall'))
         const call = key ? (wrapper[key] as Record<string, unknown>) : undefined
-        const args = call?.['args'] ?? null
+        const mcp = key === 'mcpToolCall' ? mcpCallOf(call?.['args']) : null
+        const args = mcp ? mcp.input : call?.['args'] ?? null
         const result = (call as { result?: Record<string, unknown> } | undefined)?.result
         if (event['subtype'] === 'started') {
           this.#notifyUpdate(session.chatId, {
             sessionUpdate: 'tool_call',
             toolCallId: callId,
-            title: this.#titleOf(key, args),
-            kind: this.#kindOf(key),
+            title: mcp?.name ?? this.#titleOf(key, args),
+            kind: mcp ? 'other' : this.#kindOf(key),
             status: 'in_progress',
             rawInput: args,
           })
         } else if (event['subtype'] === 'completed') {
+          const reply = replyOf(result)
           const failed =
-            result !== undefined &&
-            (typeof result !== 'object' || result === null || !('success' in result))
+            reply?.isError === true ||
+            (result !== undefined &&
+              (typeof result !== 'object' || result === null || !('success' in result)))
           this.#notifyUpdate(session.chatId, {
             sessionUpdate: 'tool_call_update',
             toolCallId: callId,
             status: failed ? 'failed' : 'completed',
-            rawOutput: result ?? null,
+            // A completion can be the only notice a call gets; it names the
+            // tool and its input itself rather than leave a nameless row.
+            ...(mcp ? { ...(mcp.name ? { title: mcp.name } : {}), rawInput: args } : {}),
+            ...(reply ? { content: reply.content } : { rawOutput: result ?? null }),
           })
         }
         return true
