@@ -2279,12 +2279,14 @@ it('sends an enabled kept answer through the store verb with its run id', async 
   const execution: FlowExecution = {
     version: 2, id: 'run-1', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled',
     rounds: [], operations: [], legacyRun: null, reason: 'Card #1: your answer could not be handed to its Seat after two attempts: it started another turn first. It is kept on this run.',
-    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main', at: 1, canContinue: true, refusal: null },
+    // A kept answer carries what was typed and the agent's labels: shown as sanitized text, like any transcript words.
+    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main, \x1b[31mtyped\x1b[0m\x07', at: 1, canContinue: true, refusal: null },
   }
   const { store } = rig(undefined, undefined, {}, GOAL, new Map([['run-1', execution]]))
   await render(store)
   const overviewButton = container.querySelector<HTMLButtonElement>('[data-slot="team-overview"] [data-kind="stall"] button')
   expect(overviewButton).not.toBeNull()
+  expect(overviewButton!.title).toBe('Sends “main, typed” to the Seat for card #1 again.')
   act(() => overviewButton!.click())
   expect(store.continueFlowAnswer).toHaveBeenCalledWith('run-1')
   vi.mocked(store.continueFlowAnswer).mockClear()
