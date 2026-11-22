@@ -752,6 +752,8 @@ runtime without gets "the conversation is untouched and still listed in its own
 window". The difference is visible from the other application, so hiding it
 only means meeting it there instead — which is why every runtime's line shows at
 once.
+Each row names its conversation's project, as the ⌘K search results do; a
+worktree's own folder is on the hover of that name.
 
 ### Imported History
 
