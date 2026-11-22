@@ -155,7 +155,7 @@ export const ArchiveSection = () => {
                     mark={<FolderIcon size={16} />}
                     title={sessionLabel(summary.title, summary.preview)}
                     titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
-                    desc={<><span title={summary.cwd}>{projectOf(summary)}</span>{` · last active ${new Date(
+                    desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
                       month: 'short',

@@ -298,7 +298,7 @@ it('names a worktree conversation by its project, with the worktree on hover (#2
 
   expect(document.body.textContent).toContain('shop-east · last active')
   expect(document.body.textContent).not.toContain('session-0f9e8d7c')
-  expect(document.body.querySelector(`[title="${worktree}"]`)?.textContent).toBe('shop-east')
+  expect(document.body.querySelector(`[title="Folder: ${worktree}"]`)?.textContent).toBe('shop-east')
   // The project's name finds it too, though its folder does not carry it.
   type('shop-east')
   expect(document.body.textContent).toContain('Conversation w')

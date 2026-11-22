@@ -243,7 +243,7 @@ it('names a worktree conversation by its project, with the worktree on hover (#2
   const option = [...palette.querySelectorAll('[role="option"]')].find(node => node.textContent?.includes('Fix the cart badge'))
   expect(option?.textContent).toContain('shop-east')
   expect(option?.textContent).not.toContain('session-0f9e8d7c')
-  expect(option?.getAttribute('title') ?? option?.querySelector('[title]')?.getAttribute('title')).toBe(worktree)
+  expect(option?.getAttribute('title') ?? option?.querySelector('[title]')?.getAttribute('title')).toBe(`Folder: ${worktree}`)
 })
 
 it('names a content-only hit and a clone worktree after the project the sidebar groups them under (#2357)', async () => {

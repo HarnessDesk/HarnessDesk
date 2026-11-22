@@ -619,7 +619,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         ...(labelMatches.length > 0 ? { labelMatches } : {}),
         ...(content ? { contentMatch: true } : {}),
         hint: `${brandOf(agent)} · ${folder}`,
-        where: summary.cwd,
+        where: `Folder: ${summary.cwd}`,
         icon: <SessionIcon size={14} />,
         keywords: `${folder} ${summary.cwd.split('/').filter(Boolean).at(-1) ?? ''} ${agent} ${summary.preview ?? ''}`,
         ...(content && labelMatches.length === 0
