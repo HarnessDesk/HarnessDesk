@@ -1024,6 +1024,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
+      // A closed session's process is gone, so its running logs stop growing;
+      // a poller left behind would read them every second for good.
+      const poller = this.#outputPollers.get(params.sessionId)
+      if (poller) clearTimeout(poller)
+      this.#outputPollers.delete(params.sessionId)
     }
   }
 
@@ -1352,7 +1357,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         const retry = waiting.get(entry.id)
         if (!running.has(entry.id) && retry && retry.at > Date.now()) continue
         const output = readTaskOutput(entry.outputFile)
-        if (output) {
+        // A log created before its first byte is not "no output" yet: while
+        // the task runs, an empty snapshot leaves the running placeholder.
+        if (output && (output.text.length > 0 || output.truncated || !running.has(entry.id))) {
           changed = registry.attachOutput(entry.id, output.text, output.truncated) || changed
           waiting.delete(entry.id)
         } else if (!running.has(entry.id)) {

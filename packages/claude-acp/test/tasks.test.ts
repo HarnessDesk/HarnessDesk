@@ -644,6 +644,28 @@ for (const wire of ['modern', 'original']) {
   })
 }
 
+test('an empty running log keeps the running placeholder until it prints', async () => {
+  const outputDir = scratch('claude-acp-empty-output-')
+  const runtime = make({ FAKE_CLAUDE_TASK_WIRE: 'modern', FAKE_CLAUDE_TASK_OUTPUT_DIR: outputDir,
+    CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS: '20,20' })
+  await runtime.start()
+  try {
+    const tape = record(runtime)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    await send(session, tape, 'bg pnpm dev')
+    const [task] = await tape.settle(tasks => tasks.length === 1 && tasks[0]?.state === 'running')
+    const file = join(outputDir, `${task!.id}.output`)
+    writeFileSync(file, '')
+    await new Promise(resolve => setTimeout(resolve, 1300))
+    assert.equal(tape.tasks()[0]?.output, undefined, 'an empty log is not a result while the task runs')
+    appendFileSync(file, 'Local: http://localhost:5733/\n')
+    await tape.settle(tasks => tasks[0]?.output === 'Local: http://localhost:5733/\n')
+    await session.close()
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a new running log is not delayed by another task’s completion backoff', async () => {
   const outputDir = scratch('claude-acp-overlapping-output-')
   const runtime = make({ FAKE_CLAUDE_TASK_WIRE: 'modern', FAKE_CLAUDE_TASK_OUTPUT_DIR: outputDir,
