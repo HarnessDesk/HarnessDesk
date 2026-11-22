@@ -884,7 +884,9 @@ header wears a chip beside the status ("1 running in the background"), and a
 quiet count once everything has ended. Pressing it opens the Background tasks
 panel: one card per task with the sentence the runtime named it with, the kind and
 state in words, a clock, a stop control while it runs, and then the command under
-a prompt mark and what it printed, scrollable. While something is running, every
+a prompt mark and what it printed, scrollable. A known output file is read
+while the task runs as well as when it ends, so the same card shows new log
+lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).

@@ -7,6 +7,14 @@ the rule is the last line of its section.
 
 ---
 
+## A running background task reads the log it will keep — 2026-11-22
+
+A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.
+
+A running snapshot never counts as the final read. Completion reads again, with the existing bounded retries if the file is absent. A running task never exhausts those retries or says its output was never found: it can still print later. With no running or pending output left, the timer ends; deleting the conversation cancels it. Rejected: a second log surface, a renderer file watcher and taking ownership of the agent's process. Output remains plain text in the existing code plate.
+
+**Rule:** a running task's log is the same read-only output as a finished task's, refreshed by the bridge that already reads it; a partial snapshot must never prevent the final read.
+
 ## A quota observation and a retry have separate clocks — 2026-11-14
 
 A ten-day-old Claude Code cache said 0% used, and the compact menu presented 100% left. Re-reading that file
