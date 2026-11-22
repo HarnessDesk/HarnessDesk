@@ -302,6 +302,14 @@ export interface AcpAgentConfig {
    */
   readonly cancelLeavesSubagents?: boolean
   /**
+   * The agent's replay is its whole record, in order, so a history that ends
+   * on a step with no result and nothing after it is a turn that was cut off
+   * (the app quit, or the process died). Off by default: an agent whose
+   * replay is lossy or reordered can end on a pending step that finished,
+   * and calling that a cut-off would be a false claim.
+   */
+  readonly replayShowsCutOff?: boolean
+  /**
    * How long a stop under `cancelLeavesSubagents` waits for the cancelled
    * prompt to settle, and then for the close and reopen to finish, before it
    * gives up on each. The defaults suit a real agent; tests shorten them.
@@ -2844,6 +2852,10 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  get replayShowsCutOff(): boolean {
+    return this.#config.replayShowsCutOff === true
+  }
+
   get cancelLeavesSubagents(): boolean {
     return this.#config.cancelLeavesSubagents === true
   }
@@ -5244,15 +5256,37 @@ class AcpSession implements AgentSession {
     // Close the trailing history turn, then adopt whatever the load declared.
     const open = this.#currentTurn
     if (open) {
+      // A history that ends on a step with no result, with nothing after it, is
+      // a turn cut off — by the app quitting or the process dying — not one
+      // that finished: said so in one line, with the step no longer pending.
+      // Only where the agent vouches that its replay is faithful. Decided
+      // before the children are closed below, which would read a running
+      // subagent as completed.
+      const isStep = (item: AgentItem): item is Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }> =>
+        item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
+      const last = open.items[open.items.length - 1]
+      const cutOff = this.#host.replayShowsCutOff && last !== undefined && isStep(last) && last.status === 'inProgress'
+      const pending = new Set<string>(cutOff ? open.items.filter(isStep).filter((item) => item.status === 'inProgress').map((item) => item.id) : [])
       // History keeps no stop reason, so replayed children read as completed.
       this.#finishToolDelegations(open, 'end_turn')
       this.#currentTurn = null
-      this.#turns.push({
-        id: open.id,
-        items: [...open.items],
-        status: 'completed',
-        startedAt: open.startedAt,
-      })
+      const items = cutOff
+        ? open.items.map((item): AgentItem => isStep(item) && pending.has(item.id) ? { ...item, status: 'failed' } : item)
+        : [...open.items]
+      this.#turns.push(cutOff
+        ? {
+            id: open.id,
+            items,
+            status: 'failed',
+            error: { message: CUT_OFF_MESSAGE, code: 'interrupted' },
+            startedAt: open.startedAt,
+          }
+        : {
+            id: open.id,
+            items,
+            status: 'completed',
+            startedAt: open.startedAt,
+          })
     }
     // History says what ran then, not what runs now: the live session's next
     // list says that (one that arrived before this point was dropped with
@@ -6730,6 +6764,9 @@ class AcpSession implements AgentSession {
     })
   }
 }
+
+/** What a replayed turn that ends mid-step says: it was cut off, and a message carries on. */
+const CUT_OFF_MESSAGE = 'Stopped before it finished. Send a message to continue.'
 
 /** `acceptDelegations`' stand-in index for the turn in flight. */
 const OPEN_TURN = -1

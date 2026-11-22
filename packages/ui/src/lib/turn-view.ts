@@ -716,11 +716,14 @@ export const describeTurnWork = (
   const running = turn.status === 'inProgress'
   const took = elapsed !== null ? formatElapsed(elapsed) : null
 
+  // A turn cut off (the app quit mid-step) is a stop whose reason the line
+  // below says, not work that failed: its pending step is not counted.
+  const cutOff = turn.status === 'failed' && turn.error?.code === 'interrupted'
   const head = running
     ? took !== null
       ? `Working for ${took}`
       : 'Working…'
-    : turn.status === 'interrupted'
+    : turn.status === 'interrupted' || cutOff
       ? took !== null
         ? `Stopped after ${took}`
         : 'Stopped'
@@ -728,8 +731,8 @@ export const describeTurnWork = (
         ? `Worked for ${took}`
         : 'Worked'
 
-  const hurt = troubles(work)
-  const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || turn.status === 'failed')
+  const hurt = cutOff ? { failed: 0, declined: 0 } : troubles(work)
+  const trouble = !running && !cutOff && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || turn.status === 'failed')
   const said = work.map(describedTitle).filter((title): title is string => title !== null)
   const informative = said.length > 0
 

@@ -6496,3 +6496,29 @@ Rejected: drawing the schema as a generic form (the `elicitation` approval).
 It shows the schema rather than the question, and both agents send one
 question per field, which the card already draws well. URL mode, which sends
 the person to a page, is not offered.
+## A process that died or was cut off is not a conversation that ended — 2026-11-21
+
+Two ways a turn ends without the agent finishing it were both read as the end of
+the conversation. Killing Claude Code's process mid-turn left the bridge's session
+evicted, so Try again and every later message failed with `Resource not found`;
+and a turn cut off by quitting came back as an unexplained "1 failed".
+
+The conversation's history is on disk, so neither is final. The Claude bridge
+(`packages/claude-acp`) notices on the next prompt that its session or process is
+gone and resumes a fresh process from the saved history before sending, with the
+controls the conversation had; the dying turn says "Claude Code stopped
+unexpectedly… Send a message to continue" instead of the underlying agent's
+"Internal error… start a new session", and the dead turn's Background tasks list
+is cleared. The shared ACP adapter marks a replayed history whose last item is a step
+with no result, and nothing after it, as a cut-off turn (`error.code:
+'interrupted'`, "Stopped before it finished. Send a message to continue."), but
+only for an agent whose config sets `replayShowsCutOff` — the Claude bridge
+replays its whole record in order; an agent with a lossy or reordered replay
+could end on a step that did finish, so it is never called cut off. The
+transcript heads such a turn "Stopped after …" without counting the pending step
+as a failure, and draws its reason as a neutral notice, not the red failure
+card. A resume puts back the model and permission mode the person had chosen
+(through one helper shared with a reconfigure), and sends that arrive while a
+resume runs wait on that one resume. A person never makes a new chat to recover. Orphaned child shells of a
+killed process are not reaped here: nothing names their pids once the process is
+gone.

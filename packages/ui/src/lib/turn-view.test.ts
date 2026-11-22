@@ -223,6 +223,18 @@ describe('describeTurnWork', () => {
     expect(described.trouble).toBe(false)
   })
 
+  test('a turn cut off by a quit reads as stopped, and its pending step is not counted as a failure', () => {
+    const work = [item('command', 'c1', { status: 'failed', actions: [{ type: 'unknown', command: 'sleep 60' }] })]
+    const cut = done(work, { status: 'failed', error: { message: 'Stopped before it finished.', code: 'interrupted' } })
+    const described = describeTurnWork(cut, work, started)
+    expect(described.head).toBe('Stopped after 25s')
+    expect(described.failed).toBe(0)
+    expect(described.trouble).toBe(false)
+    // An ordinary failed turn is unchanged.
+    const failed = done(work, { status: 'failed', error: { message: 'boom', code: 'unknown' } })
+    expect(describeTurnWork(failed, work, started).failed).toBe(1)
+  })
+
   test('rewriting the task list is the plan changing, said once, never a tool call', () => {
     const todos = { todos: [{ content: 'Plan', status: 'completed' }, { content: 'Read', status: 'completed' }] }
     const work = [
