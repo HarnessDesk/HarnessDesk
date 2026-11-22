@@ -1349,7 +1349,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     await this.#forceReadPermissionMode(sessionId, stored.values)
     const resumed = this.sessions[sessionId]
     if (!resumed) return
-    if (picks.mode && resumed.modes?.currentModeId !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
+    // Under the read ceiling the query was just set to default, which the
+    // session's own record of its mode has not caught up with: compare with
+    // what the query is in, not with that record.
+    const inMode = stored.values['ceiling'] === 'read' ? 'default' : resumed.modes?.currentModeId
+    if (picks.mode && inMode !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
       try { await super.setSessionMode({ sessionId, modeId: picks.mode }) }
       catch (error) { this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`) }
     }

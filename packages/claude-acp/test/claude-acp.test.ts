@@ -2042,7 +2042,7 @@ test('a switched model survives the process dying, and the next send runs on it'
   assert.match(answer, /model=sonnet/)
 })
 
-const deadSession = async (t: import('node:test').TestContext) => {
+const deadSession = async (t: import('node:test').TestContext, options: { ceiling?: 'read'; resumedMode?: string } = {}) => {
   const id = 'revive-concurrent'
   const modelOption = (value: string) => ({
     id: 'model', name: 'Model', category: 'model', type: 'select' as const,
@@ -2060,7 +2060,7 @@ const deadSession = async (t: import('node:test').TestContext) => {
   t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
     calls.resumed += 1
     await gate
-    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: 'default' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
     return { sessionId: id, configOptions: [modelOption('default')] }
   })
   t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
@@ -2068,7 +2068,7 @@ const deadSession = async (t: import('node:test').TestContext) => {
   t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
   const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
   const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-revive-state-'), log: () => {} })
-  await agent.newSession({ cwd: WORKDIR, mcpServers: [] })
+  await agent.newSession({ cwd: WORKDIR, mcpServers: [], ...(options.ceiling ? { _meta: { harnessdesk: { ceiling: options.ceiling } } } : {}) })
   await agent.prompt({ sessionId: id, prompt: [] })
   delete agent.sessions[id] // the process died and the agent below dropped the session
   return { agent, id, calls, release }
@@ -2090,5 +2090,13 @@ test('a resumed process gets back the model and permission mode the person had c
   release()
   await agent.prompt({ sessionId: id, prompt: [] })
   assert.deepEqual(calls.models, ['sonnet'])
+  assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a resumed read-ceiling conversation in plan mode is put back in plan after the ceiling forces default', async t => {
+  // The resumed transcript already reports plan, but the ceiling has just set the query to default.
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', resumedMode: 'plan' })
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
   assert.deepEqual(calls.modes, ['plan'])
 })

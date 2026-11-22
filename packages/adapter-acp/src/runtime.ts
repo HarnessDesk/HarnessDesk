@@ -5035,18 +5035,22 @@ class AcpSession implements AgentSession {
     // Close the trailing history turn, then adopt whatever the load declared.
     const open = this.#currentTurn
     if (open) {
-      // History keeps no stop reason, so replayed children read as completed.
-      this.#finishToolDelegations(open, 'end_turn')
-      this.#currentTurn = null
       // A history that ends on a step with no result, with nothing after it, is
       // a turn cut off — by the app quitting or the process dying — not one
       // that finished: said so in one line, with the step no longer pending.
-      // Only where the agent vouches that its replay is faithful.
+      // Only where the agent vouches that its replay is faithful. Decided
+      // before the children are closed below, which would read a running
+      // subagent as completed.
+      const isStep = (item: AgentItem): item is Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }> =>
+        item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
       const last = open.items[open.items.length - 1]
-      const cutOff = this.#host.replayShowsCutOff && last !== undefined && 'status' in last && last.status === 'inProgress' &&
-        (last.type === 'toolCall' || last.type === 'command' || last.type === 'subagent')
+      const cutOff = this.#host.replayShowsCutOff && last !== undefined && isStep(last) && last.status === 'inProgress'
+      const pending = new Set<string>(cutOff ? open.items.filter(isStep).filter((item) => item.status === 'inProgress').map((item) => item.id) : [])
+      // History keeps no stop reason, so replayed children read as completed.
+      this.#finishToolDelegations(open, 'end_turn')
+      this.#currentTurn = null
       const items = cutOff
-        ? open.items.map((item): AgentItem => (item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent') && item.status === 'inProgress' ? { ...item, status: 'failed' } : item)
+        ? open.items.map((item): AgentItem => isStep(item) && pending.has(item.id) ? { ...item, status: 'failed' } : item)
         : [...open.items]
       this.#turns.push(cutOff
         ? {
