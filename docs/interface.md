@@ -315,7 +315,8 @@ start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
-conversation or a room — and `/back` and `/forward` are the same pair in the
+conversation or a room, in any project; a step to a conversation in another
+folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the
 palette and the composer. The title row's arrows do the same thing; when they
 cannot fit beside the sidebar's native corner they move to the main bar
 instead of disappearing. The keys do not depend on that room. While a
