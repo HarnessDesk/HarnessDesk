@@ -381,14 +381,49 @@ const mergeMessage = async (root: string, ref: string, revision: string, branch:
 }
 
 /**
+ * Words as git splits a config value of options (`split_cmdline`): runs of
+ * whitespace part them, single quotes keep everything, double quotes keep
+ * everything but a backslash, which takes the next character literally, as it
+ * does unquoted. An unclosed quote is git refusing the value: null.
+ */
+const splitOptions = (value: string): string[] | null => {
+  const words: string[] = []
+  let word: string | null = null
+  let quote: string | null = null
+  for (let at = 0; at < value.length; at += 1) {
+    let c = value[at]!
+    if (quote === null && /\s/.test(c)) {
+      if (word !== null) words.push(word)
+      word = null
+      continue
+    }
+    word ??= ''
+    if (quote === null && (c === "'" || c === '"')) quote = c
+    else if (c === quote) quote = null
+    else {
+      if (c === '\\' && quote !== "'") {
+        at += 1
+        if (at >= value.length) return null
+        c = value[at]!
+      }
+      word += c
+    }
+  }
+  if (quote !== null) return null
+  if (word !== null) words.push(word)
+  return words
+}
+
+/**
  * The `--into-name` a destination's `branch.<name>.mergeOptions` gives `git merge`,
  * which names the destination in the subject instead of the branch itself. The
  * last one wins, as on git's own command line.
  */
 const intoName = async (root: string, branch: string): Promise<string | null> => {
-  const options = (await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')).trim()
+  const options = await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')
+  const words = splitOptions(options)
+  if (words === null) return null
   let into: string | null = null
-  const words = options.split(/\s+/).filter(Boolean)
   words.forEach((word, at) => {
     if (word.startsWith('--into-name=')) into = word.slice('--into-name='.length)
     else if (word === '--into-name' && words[at + 1]) into = words[at + 1]!

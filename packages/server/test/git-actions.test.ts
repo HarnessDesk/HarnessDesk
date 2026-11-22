@@ -535,6 +535,14 @@ test("a merge's destination follows the person's merge.suppressDest exactly as g
     await subjectAfterMerging('topic', [['branch.topic.mergeOptions', '--into-name=first --into-name custom']]),
     "Merge branch 'side' into custom",
   )
+  // Quoted as git quotes a config value of options; each subject is what git itself writes.
+  for (const [options, subject] of [
+    ["--into-name='my topic'", "Merge branch 'side' into my topic"],
+    ['"--into-name" "a \\"b\\""', `Merge branch 'side' into a "b"`],
+    ['--into-name=x\\ y', "Merge branch 'side' into x y"],
+  ] as const) {
+    assert.equal(await subjectAfterMerging('topic', [['branch.topic.mergeOptions', options]]), subject)
+  }
 })
 
 test('a merge from a remote-tracking branch, and a conflicted one, keep the name', async () => {
