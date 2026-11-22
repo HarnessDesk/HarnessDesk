@@ -81,7 +81,7 @@ export const useWorkingTree = (
   const force = JSON.stringify([root, staged, back, trigger])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) { if (last.current) last.current = { ...last.current, force: '' }; return }
     if (!root) { setGit(null); setDiff({ staged, text: '' }); return }
     let cancelled = false
     const fresh = last.current?.root !== root

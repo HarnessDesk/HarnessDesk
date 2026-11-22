@@ -103,6 +103,23 @@ it('a failed poll keeps the last good status and diffs on both screens', async (
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
+it('a review page that becomes active again re-reads its diff even when the status is unchanged', async () => {
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const page = (active: boolean) => <StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:changes-review" active={active}>
+      <ChangesReview root="/fixture" returnTo={{ kind: 'conversation', session: null }} />
+    </DestinationPageScope>
+  </TopBarProvider></StoreProvider>
+  try {
+    await act(async () => root.render(page(true)))
+    await act(async () => root.render(page(false)))
+    const diffs = reads(request, 'git/diff')
+    await act(async () => root.render(page(true)))
+    expect(reads(request, 'git/diff')).toBe(diffs + 1)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
 it('the review page re-reads on focus while it is the page in view, and not while another page is', async () => {
   const { store, request } = world()
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
