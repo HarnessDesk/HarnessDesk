@@ -757,6 +757,8 @@ export const FrameWall = () => {
         message: 'The agent failed its version check.', remediation: 'Choose a working installation in Settings.',
       }
       Object.assign(snapshot, { health, healthByRuntime: { ...snapshot.healthByRuntime, [snapshot.activeRuntime!]: health } })
+      // This frame is the runtime the person picked, not a first-launch default.
+      void next.selectRuntime(snapshot.activeRuntime!)
     }
     const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
     if (destination === 'conversation' && session && query.get('frame-fix5-command-approval') === '1') {
