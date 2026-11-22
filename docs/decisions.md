@@ -6638,3 +6638,8 @@ The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no colum
 
 Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
 
+
+
+## A conversation lists only the servers its agent owns — 2026-11-22
+
+The Servers section projects running command tasks from the conversation’s runtime registry (#2326). Known serve commands appear before a ready message; HTTP(S) loopback URLs come only from printed task output, and open under that conversation’s Browser profile. Stop uses the runtime’s existing task handle and stoppability flag. The empty Browser pane offers the same list. There is no port or process scan, no folder-wide ownership inference, and no host kill path. Runtimes without the background-task capability offer no server list. Running output is consumed through the existing task contract, including live snapshots when the adapter supplies them; this change does not depend on the unmerged live-output or transcript-link PRs.
