@@ -4187,6 +4187,9 @@ export class Host {
        flush that would otherwise refuse its protected write (#2280). */
     const recoveredFailure = await this.#saveQuietRecoveredTranscripts()
     try { await this.#transcripts.flush() } catch (error) { transcriptFailure = error }
+    // A pick written as a turn began may still be queued; a headless exit right
+    // after would end it half-written.
+    await this.#lastPicks.settled()
     transcriptFailure ??= recoveredFailure
     await this.#removalSweepWork
     for (const session of this.#indexPending.values()) this.#recordSessionIndex(session, true)
@@ -9500,7 +9503,8 @@ export class Host {
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !explicit.has(optionId))) : stored
     try {
       // The model first: what effort levels exist depends on it.
-      const ordered = Object.entries(picks).sort(([a], [b]) => Number(b === 'model') - Number(a === 'model'))
+      const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' }
+      const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
       for (const [optionId, value] of ordered) {
         check()
         const option = live.options().find(one => one.id === optionId)
@@ -9512,7 +9516,7 @@ export class Host {
           })
           // A model the agent no longer offers is the one pick the person
           // would otherwise find out about from a different reply.
-          if (remembered && optionId === 'model' && option.type === 'select') {
+          if (remembered && isModel(optionId) && option.type === 'select') {
             const was = remembered.labels[optionId] ?? String(value)
             const now = option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue)
             this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',

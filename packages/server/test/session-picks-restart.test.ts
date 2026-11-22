@@ -173,3 +173,67 @@ test('picks of a gone conversation are pruned, and a failed write leaves no scra
     assert.deepEqual((await readdir(join(stateDir, 'blocked'))).filter(name => name.endsWith('.tmp')), [])
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })
+
+/** An agent whose model control carries its own id, `engine`, and is told apart by its category. */
+const calledEngine = (runtime: FakeRuntime): void => {
+  const rename = (live: FakeSession): FakeSession => {
+    const options = live.options.bind(live)
+    const setOption = live.setOption.bind(live)
+    live.options = () => options().map(option => option.id === 'model' ? { ...option, id: 'engine' } : option)
+    live.setOption = async (id, value) => {
+      // The fake looks the id up in its own list, so it sees its own list for the call.
+      const renamed = live.options
+      live.options = options
+      try { await setOption(id === 'engine' ? 'model' : id, value) } finally { live.options = renamed }
+    }
+    return live
+  }
+  const create = runtime.createSession.bind(runtime)
+  runtime.createSession = async (...args) => rename(await create(...args) as FakeSession)
+  const resume = runtime.resumeSession.bind(runtime)
+  runtime.resumeSession = async (...args) => rename(await resume(...args) as FakeSession)
+}
+
+test('a model control with its own id is still reported when its model is gone', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const first = await launch(stateDir)
+    let id = ''
+    try {
+      calledEngine(first.runtime)
+      const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as { id: string }
+      id = opened.id
+      const params = { runtime: 'fake', sessionId: id }
+      await first.client.call('session/options/set', { ...params, optionId: 'engine', value: 'fake-2' })
+      await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+      const record = first.host.registry.get(runtimeId('fake'), sessionId(id))!
+      await until(() => record.session.turns.length > 0)
+      ;(record.live as FakeSession).finish('Done')
+      await until(() => record.running.size === 0)
+    } finally { await first.quit() }
+    const second = await launch(stateDir)
+    try {
+      withoutFakeTwo(second.runtime)
+      calledEngine(second.runtime)
+      await second.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await until(() => noticesAbout(second.host, id) === 1)
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a write that failed is tried again by the same answer, and a shutdown waits for a queued one', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const path = join(stateDir, 'session-picks.json')
+    const picks = new SessionPicks(path)
+    const one = { picks: { model: 'm' }, labels: {} }
+    await mkdir(path, { recursive: true })
+    await assert.rejects(picks.set(runtimeId('fake'), sessionId('a'), one))
+    await rm(path, { recursive: true })
+    await picks.set(runtimeId('fake'), sessionId('a'), one)
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).entries.length, 1, 'the unchanged answer wrote the file this time')
+    void picks.set(runtimeId('fake'), sessionId('b'), one)
+    await picks.settled()
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).entries.length, 2, 'settled waited for the queued write')
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})

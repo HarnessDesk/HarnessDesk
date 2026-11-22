@@ -54,6 +54,10 @@ export class SessionPicks {
   #loaded = false
   #loading: Promise<void> | null = null
   #writes: Promise<void> = Promise.resolve()
+  /** Writes started and not finished, for a shutdown to wait on. */
+  readonly #pending = new Set<Promise<unknown>>()
+  /** The last write failed, so memory is ahead of the file. */
+  #dirty = false
 
   constructor(path: string) {
     this.#path = path
@@ -87,14 +91,29 @@ export class SessionPicks {
   }
 
   /** Remembers what a turn started on. An unchanged answer writes nothing. */
-  async set(runtime: RuntimeId, id: SessionId, entry: SessionPicksEntry): Promise<void> {
+  set(runtime: RuntimeId, id: SessionId, entry: SessionPicksEntry): Promise<void> {
+    // Tracked from the call, not from the write, so a shutdown that asks
+    // straight after a turn starts still finds it.
+    const work = this.#set(runtime, id, entry)
+    const tracked = work.then(() => {}, () => {}).finally(() => this.#pending.delete(tracked))
+    this.#pending.add(tracked)
+    return work
+  }
+
+  async #set(runtime: RuntimeId, id: SessionId, entry: SessionPicksEntry): Promise<void> {
     await this.load()
     if (Object.keys(entry.picks).length === 0) return
     const key = keyOf(String(runtime), String(id))
     const before = this.#entries.get(key)
-    if (before && JSON.stringify(before) === JSON.stringify(entry)) return
+    // An unchanged answer writes nothing, unless the file is behind memory.
+    if (before && !this.#dirty && JSON.stringify(before) === JSON.stringify(entry)) return
     this.#entries.set(key, entry)
     await this.#write()
+  }
+
+  /** Resolves once every write started so far has finished, failed or not. */
+  async settled(): Promise<void> {
+    while (this.#pending.size > 0) await Promise.allSettled([...this.#pending])
   }
 
   async forget(runtime: RuntimeId, id: SessionId): Promise<void> {
@@ -129,13 +148,17 @@ export class SessionPicks {
     const previous = this.#writes
     const current = (async () => {
       await previous.catch(() => {})
-      await mkdir(dirname(this.#path), { recursive: true })
       const scratch = `${this.#path}.${process.pid}.${randomUUID()}.tmp`
       try {
+        await mkdir(dirname(this.#path), { recursive: true })
         await writeFile(scratch, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
         await rename(scratch, this.#path)
+        this.#dirty = false
       } catch (error) {
-        // A half-written scratch file is not left to pile up beside the real one.
+        // The file is behind memory until a write lands, so an unchanged
+        // answer must try again; and a half-written scratch file is not left
+        // to pile up beside the real one.
+        this.#dirty = true
         await rm(scratch, { force: true }).catch(() => {})
         throw error
       }
