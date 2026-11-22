@@ -265,8 +265,10 @@ describe('an agent that has completed a turn', () => {
 
 
 describe('readyInsteadOf (#2333)', () => {
+  const now = Date.now()
   const runtime = (id: string) => ({ id: id as RuntimeId, capabilities: { account: false } as RuntimeInfo['capabilities'] })
   const out = (id: string) => ({ runtime: id, account: null, reached: 'session',
+    fetchedAt: now, staleAfterMs: 60_000,
     lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }] }) as unknown as UsageReport
   const view = (usage: readonly UsageReport[], healthByRuntime: Record<string, RuntimeHealth> = {}) =>
     ({ healthByRuntime, accountsByRuntime: {}, usage })
@@ -285,5 +287,16 @@ describe('readyInsteadOf (#2333)', () => {
   it('never takes a runtime that is still starting', () => {
     const starting = { state: 'starting' } as RuntimeHealth
     expect(readyInsteadOf('alpha' as RuntimeId, roster.slice(0, 2), view([out('alpha')], { beta: starting }))).toBeNull()
+  })
+
+  it('does not leave a runtime because of an expired usage limit', () => {
+    const stale = { ...out('alpha'), fetchedAt: now - 60_000 }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([stale]), now)).toBeNull()
+  })
+
+  it('does not choose an alternative using an expired healthy reading', () => {
+    const stale = { ...out('beta'), reached: null, fetchedAt: now - 60_000,
+      lanes: [{ ...out('beta').lanes[0]!, usedPercent: 10 }] }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), stale]), now)).toBe('gamma')
   })
 })

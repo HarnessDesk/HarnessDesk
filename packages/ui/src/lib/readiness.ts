@@ -1,4 +1,4 @@
-import { isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { isNoticeTurn, usageIsFresh, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked, workingAccount } from './usage'
@@ -236,16 +236,19 @@ export interface RuntimeReadinessView {
 }
 
 /** `readinessOf` for one registered runtime, read from a window's snapshot. */
-export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'>, view: RuntimeReadinessView): Readiness => {
+export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'>, view: RuntimeReadinessView, now = Date.now()): Readiness => {
   const account = view.accountsByRuntime[info.id] ?? null
-  return readinessOf({
+  const usage = view.usage.filter((report) => report.runtime === info.id)
+  const completedTurn = hasCompletedTurn(view.sessions, info.id, accountsOnRuntime(account, usage, info.id))
+  const selected = workingAccount(usage)
+  return staleReading(readinessOf({
     registered: true,
     health: view.healthByRuntime[info.id] ?? null,
     account,
     accounts: info.capabilities.account,
-    usage: view.usage.filter((report) => report.runtime === info.id),
-    completedTurn: hasCompletedTurn(view.sessions, info.id, accountsOnRuntime(account, view.usage, info.id)),
-  })
+    usage,
+    completedTurn,
+  }), selected !== null && !usageIsFresh(selected, now), completedTurn)
 }
 
 /**
@@ -260,8 +263,9 @@ export const readyInsteadOf = (
   active: RuntimeId | null,
   runtimes: readonly Pick<RuntimeInfo, 'id' | 'capabilities'>[],
   view: RuntimeReadinessView,
+  now = Date.now(),
 ): RuntimeId | null => {
   const current = runtimes.find((entry) => entry.id === active)
-  if (!current || !isBlocking(readinessOfRuntime(current, view))) return null
-  return runtimes.find((entry) => entry.id !== active && readinessOfRuntime(entry, view) === 'ready')?.id ?? null
+  if (!current || !isBlocking(readinessOfRuntime(current, view, now))) return null
+  return runtimes.find((entry) => entry.id !== active && readinessOfRuntime(entry, view, now) === 'ready')?.id ?? null
 }

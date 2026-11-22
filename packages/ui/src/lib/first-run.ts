@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isNoticeTurn, type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeInfo } from '@harnessdesk/protocol'
+import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeInfo } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { isBlocking, readinessOfRuntime } from './readiness'
@@ -124,14 +124,12 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
 
 /**
  * Whether a runtime has been set up and used on this desk: a conversation here
- * finished a turn. The index marks one the desk saw finish (`lastCompletedAt`);
- * a conversation held open answers from its own turns. A conversation only
+ * finished a turn. The index marks one the desk saw finish (`lastCompletedAt`). A conversation only
  * read from an agent's own history, never run here, is not use of the desk.
  *
  * What waits on it is what asks a newcomer to act before they have done
  * anything: the offer to share skills and servers came before a first message
  * had been sent (#2333).
  */
-export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history' | 'sessions'>): boolean =>
-  snapshot.history.some(row => row.lastCompletedAt !== undefined) ||
-  [...snapshot.sessions.values()].some(session => session.turns.some(turn => turn.status === 'completed' && !isNoticeTurn(turn)))
+export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
+  snapshot.history.some(row => row.lastCompletedAt !== undefined)
