@@ -249,6 +249,7 @@ import {
   only as onlyIn,
   sameView,
   addBrowserTab,
+  claimBrowser,
   browserView,
   duplicateBrowserTab,
   keepBrowserTabs,
@@ -5518,6 +5519,23 @@ export class AppStore {
     return view?.kind === 'browser' ? { id, view } : null
   }
 
+  /**
+   * A subject's browser intent says the right panel is open on it. With the
+   * browser gone — its last tab closed, or an agent closing it — that intent
+   * outlived the view and drew an empty panel a third of the window wide.
+   */
+  #withoutEmptyBrowserIntent(before: Workbench, after: Workbench, id: string): Workbench {
+    // Only a view in the right dock has an intent: a browser in the main split
+    // has no owner here, and `closePane` never touches `frameTools`.
+    const owner = before.toolOwners[id]
+    const intent = owner ? after.frameTools[owner] : undefined
+    if (!owner || intent?.tool !== 'browser') return after
+    const holds = dockViews(after.right).some(one => one.view.kind === 'browser' && after.toolOwners[one.id] === owner)
+    // Even a collapsed intent goes: toggling the panel would flip it back to
+    // open on a browser that no longer exists.
+    return holds ? after : { ...after, frameTools: { ...after.frameTools, [owner]: { ...intent, tool: 'details', mode: 'details', open: false, expanded: false } } }
+  }
+
   readonly #browserTileRegistry = new BrowserTileRegistry()
 
   mountBrowserTile(profile: string | null, mount: BrowserTileMount): () => void {
@@ -5543,7 +5561,7 @@ export class AppStore {
     if (current?.kind !== 'browser') return
     const next = change(current)
     if (next === null) {
-      this.#setWorkbench(removeAtIn(this.#snapshot.workbench, id))
+      this.#setWorkbench(this.#withoutEmptyBrowserIntent(this.#snapshot.workbench, removeAtIn(this.#snapshot.workbench, id), id))
       return
     }
     if (next !== current) this.#setWorkbench(replaceViewIn(this.#snapshot.workbench, id, next))
@@ -5619,8 +5637,11 @@ export class AppStore {
       const driven = drivenBrowserTab(view)
       return { ...patchBrowserTab(view, driven.id, { url }), active: driven.id }
     }
+    // An open the person made — the globe, a link, a command — makes the
+    // browser theirs; only the shell's own opens (`driven`) leave it the agent's.
+    const claim = (view: BrowserView): BrowserView => (options.driven ? view : claimBrowser(view))
     if (existing) {
-      if (url) this.#patchBrowser(existing.id, sendDriven)
+      if (url || !options.driven) this.#patchBrowser(existing.id, (view) => claim(url ? sendDriven(view) : view))
       if (options.driven) this.focusDrivenBrowserTab(profile)
       else if (!this.#frontBrowserTile(profile)) this.revealView(existing.id)
       return
@@ -5630,7 +5651,7 @@ export class AppStore {
     // than landing on top of whatever the person was reading.
     const restored = this.#closedBrowsers.get(profile ?? 'default')
     this.#closedBrowsers.delete(profile ?? 'default')
-    const view = sendDriven(restored ?? browserView(BLANK, profile))
+    const view = claim(sendDriven(restored ?? browserView(BLANK, profile)))
     // A first tool open can arrive for a background conversation. Its browser
     // belongs to that conversation, even while the person keeps reading another.
     const owner = profile && browserProfileSession(profile)
@@ -5717,6 +5738,16 @@ export class AppStore {
     )
   }
 
+  /** The person used this browser without changing a page (a reload from the address bar): it is theirs. */
+  claimBrowser(paneId: PaneId): void {
+    this.#patchBrowser(paneId, (view) => claimBrowser(view))
+  }
+
+  /** An address the person typed: the page goes there, and the browser is theirs. */
+  navigateBrowserTab(paneId: PaneId, tabId: string, url: string): void {
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { url })))
+  }
+
   /** Records what a page calls itself, which is what the tab strip shows. */
   noteBrowserTitle(paneId: PaneId, tabId: string, title: string): void {
     this.#patchBrowser(paneId, (view) =>
@@ -5724,12 +5755,21 @@ export class AppStore {
     )
   }
 
-  newBrowserTab(paneId: PaneId, url?: string): void {
-    this.#patchBrowser(paneId, (view) => addBrowserTab(view, url ?? BLANK))
+  /**
+   * A tab the person added makes the browser theirs. One a page opened
+   * (`target=_blank`, `window.open`, handed back by the shell) does not: an
+   * agent's page can open those on its own, and using a page's content was
+   * never what marks a browser the person's.
+   */
+  newBrowserTab(paneId: PaneId, url?: string, options: { fromPage?: boolean } = {}): void {
+    this.#patchBrowser(paneId, (view) => {
+      const added = addBrowserTab(view, url ?? BLANK)
+      return options.fromPage ? added : claimBrowser(added)
+    })
   }
 
   selectBrowserTab(paneId: PaneId, tabId: string): void {
-    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : { ...view, active: tabId }))
+    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : claimBrowser({ ...view, active: tabId })))
   }
 
   /**
@@ -5744,11 +5784,21 @@ export class AppStore {
     if (view?.kind !== 'browser') return
     const last = this.#closedTabs.get(view.profile ?? 'default')?.pop()
     if (!last) return
-    this.#patchBrowser(paneId, (view) => addBrowserTab(view, last.url))
+    this.#patchBrowser(paneId, (view) => claimBrowser(addBrowserTab(view, last.url)))
   }
 
   get hasClosedBrowserTabs(): boolean {
-    return (this.#closedTabs.get(this.#activeBrowserProfile() ?? 'default')?.length ?? 0) > 0
+    return this.hasClosedBrowserTabsFor(this.#activeBrowserProfile())
+  }
+
+  /**
+   * Whether a pane of this profile has a closed page to put back. A pane reads
+   * its own profile: `reopenClosedBrowserTab` pops from there. The cache is not
+   * in the snapshot, but every change to it comes with a change to the view
+   * (a tab closed, a tab put back), which is what re-renders the pane.
+   */
+  hasClosedBrowserTabsFor(profile: string | null): boolean {
+    return (this.#closedTabs.get(profile ?? 'default')?.length ?? 0) > 0
   }
 
   /** Closing the last tab closes the pane, the way closing a window's last tab does. */
@@ -5764,7 +5814,12 @@ export class AppStore {
         this.#closedTabs.set(key, [...(this.#closedTabs.get(key) ?? []).slice(-9), tab])
       }
     }
-    this.#patchBrowser(paneId, (view) => removeBrowserTab(view, tabId))
+    // Closing a tab of someone else's pane is the person's doing; the last
+    // tab takes the pane with it, so there is nothing left to mark.
+    this.#patchBrowser(paneId, (view) => {
+      const next = removeBrowserTab(view, tabId)
+      return next && claimBrowser(next)
+    })
     // That last tab was closed on purpose, so unlike closing the panel there
     // is nothing to bring back — `#release` will have kept it otherwise.
     if (closing?.kind === 'browser' && !this.#browserPane(closing.profile ?? null)) {
@@ -5774,11 +5829,11 @@ export class AppStore {
 
   /** Drags a tab along the strip, as every browser lets you. */
   moveBrowserTab(paneId: PaneId, tabId: string, to: number): void {
-    this.#patchBrowser(paneId, (view) => moveBrowserTab(view, tabId, to))
+    this.#patchBrowser(paneId, (view) => claimBrowser(moveBrowserTab(view, tabId, to)))
   }
 
   duplicateBrowserTab(paneId: PaneId, tabId: string): void {
-    this.#patchBrowser(paneId, (view) => duplicateBrowserTab(view, tabId))
+    this.#patchBrowser(paneId, (view) => claimBrowser(duplicateBrowserTab(view, tabId)))
   }
 
   /** "Close other tabs" and "Close tabs to the right", from a tab's own menu. */
@@ -5786,7 +5841,7 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => {
       const index = view.tabs.findIndex((tab) => tab.id === tabId)
       if (index === -1) return view
-      return keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId))
+      return claimBrowser(keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId)))
     })
   }
 
@@ -5801,9 +5856,15 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => patchBrowserTab(view, tabId, { device }))
   }
 
-  closeBrowser(profile: string | null = this.#activeBrowserProfile()): void {
+  /**
+   * `agent` is the shell reporting that a tool closed its browser. A pane the
+   * agent opened goes with it; one the person has used stays as they left it,
+   * since closing a page they were reading is not the agent's to do.
+   */
+  closeBrowser(profile: string | null = this.#activeBrowserProfile(), options: { readonly agent?: boolean } = {}): void {
     const existing = this.#browserPane(profile)
     if (!existing) return
+    if (options.agent && existing.view.person) return
     // A pane in the middle or a view in a dock: `closePane` knows only the
     // split tree, and the browser has opened on the right since the panel
     // system — so `browser_close` asked the pane to go and nothing went, and
@@ -6339,6 +6400,7 @@ export class AppStore {
     const found = DOCKS.flatMap((area) => dockViews(mounted[area])).find((entry) => entry.id === id)
     if (found) this.#release(found.view)
     let next = undockIn(mounted, id)
+    if (found?.view.kind === 'browser') next = this.#withoutEmptyBrowserIntent(mounted, next, id)
     const owner = mounted.toolOwners[id]
     const intent = owner ? next.frameTools[owner] : undefined
     if (found?.view.kind === 'terminal' && owner && intent?.tool === 'terminal'
