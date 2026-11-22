@@ -1586,6 +1586,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/answer/continue': goalShape({ run: isFilled }),
   'flow/review/candidates': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/review/decide': goalShape({ run: isFilled, card: goalInteger(1), candidate: isFilled, verdict: isFilled, expectedBranch: optional(isFilled), merge: optional(isBoolean) }),
+  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/update/preview': goalShape({ root: isString, id: isFilled }),
   'flow/update/apply': goalShape({ root: isString, token: isFilled }),
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),

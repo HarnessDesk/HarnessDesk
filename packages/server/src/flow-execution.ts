@@ -11,6 +11,7 @@ import { DEFAULT_FLOW_BUDGET, completesRound, isPersonReviewStep } from '@harnes
 import type {
   CeilingLevel,
   CompiledFlow,
+  EvidenceRecord,
   EvidenceView,
   FindingId,
   FindingOverride,
@@ -51,7 +52,7 @@ import { pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
@@ -116,7 +117,33 @@ export type StoredFlowExecution = FlowExecution & {
   replacing?: Readonly<Record<string, { readonly from: string; readonly card: number | null; readonly lane?: string | null }>>
   /** Each replacement Seat, to the Seat it replaced: work its predecessor was handed counts as handed to it. */
   replaced?: Readonly<Record<string, string>>
+  /** Each person review round a person sent back for another review, by round number: see `ReviewAgain`. */
+  reviewAgain?: Readonly<Record<string, ReviewAgain>>
 }
+
+/**
+ * What "Review again" on a `review: true` person card decided, journaled
+ * before the card is set aside: the review round to open again — the one the
+ * person round's own cause names — with the work it depends on and the
+ * evidence it was opened on. `#decision` reads it as that person round's rule
+ * only while `card` reads abandoned, so a write that never reached the board
+ * leaves the person's question standing.
+ */
+export interface ReviewAgain {
+  readonly card: number
+  readonly then: FlowThen
+  readonly dependsOn: readonly number[]
+  readonly evidence: readonly string[]
+}
+
+/**
+ * The rule id a review-again round fires under. Policy rule ids are trimmed
+ * when a file is read, so none can begin with a space: this one can never
+ * name, or be named by, a rule in a Flow file.
+ */
+export const REVIEW_AGAIN_RULE = ' review-again'
+/** The note a person card carries when it is set aside for another review. */
+export const REVIEW_AGAIN_NOTE = 'Sent back for another review'
 
 const cardFinishedAnswer = (card: number): string => `Card #${card} is already finished, so there is nothing to hand this answer to.`
 const missingAnswerSeat = (card: number, closed: boolean): string =>
@@ -914,6 +941,8 @@ export interface PersonReviewBinding {
   readonly subjects: readonly FlowSubject[]
   readonly unsettled: readonly { readonly card: number; readonly why: string }[]
   readonly refusal?: string
+  /** A `review: true` step's opening review records: what the agent review it was opened on approved. */
+  readonly reviewed?: readonly EvidenceRecord[]
 }
 
 /** How many providers a subset of them names. */
@@ -2405,6 +2434,14 @@ export class FlowExecutions {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
     })
+    // Only a step that declares itself a review compares the head it offers with what its opening review approved.
+    let reviewed: readonly EvidenceRecord[] | undefined
+    if (role.kind === 'person' && role.review === true) {
+      const ids = new Set(round.evidence)
+      reviewed = (this.#facts ? await this.#facts(run.goal) : [])
+        .filter((view) => ids.has(view.record.id) && view.record.fact.kind === 'review' && !view.record.restored)
+        .map((view) => view.record)
+    }
     return {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
@@ -2413,7 +2450,58 @@ export class FlowExecutions {
       subjects,
       unsettled: closure.unsettled,
       ...(closure.refusal ? { refusal: closure.refusal } : {}),
+      ...(reviewed ? { reviewed } : {}),
     }
+  }
+
+  /**
+   * "Review again": a `review: true` person card whose branch moved after the
+   * agent review that approved it goes back for another review instead of
+   * being answered. The review round the person round's cause names opens
+   * again, on the same work, so it reads the moved head. It is a round like
+   * any other: it counts against the budget, and its approval opens a new
+   * person card through the Flow's own rule. Refused while nothing moved.
+   */
+  reviewAgain(id: string, card: number): Promise<FlowExecution> {
+    if (!this.#runs.has(id)) return Promise.reject(new Error(`There is no flow run ${id}.`))
+    return this.#queue.within(id, async () => {
+      const run = this.#get(id)
+      const binding = await this.#personReviewBindingNow(id, card)
+      const found = this.#cardOf(run.goal, card)
+      const role = found?.run.id === id ? policyOf(run).roles.find((one) => one.id === found.round.role) : undefined
+      if (!binding || !found || role?.kind !== 'person' || role.review !== true) {
+        throw new Error('This card is not an open review step of this run, so it cannot be sent back for another review.')
+      }
+      const facts = this.#facts ? await this.#facts(run.goal) : []
+      if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
+        throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
+      }
+      const cause = /^after:(\d+):(.+)$/.exec(found.round.cause)
+      const reviewed = cause ? run.rounds.find((one) => one.n === Number(cause[1])) : undefined
+      const then = reviewed ? this.#thenOf(run, reviewed) : null
+      if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+      const board = this.#team.stateFor(run.goal)
+      const dependsOn = [...new Set(reviewed.cards.flatMap((one) => board.intents.find((intent) => intent.id === one)?.dependsOn ?? []))]
+      const now = this.#get(id)
+      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: reviewed.evidence } } })
+      await this.#team.intentAction(run.goal, card, 'abandon', REVIEW_AGAIN_NOTE)
+      if (this.#team.stateFor(run.goal).intents.find((one) => one.id === card)?.state !== 'abandoned') {
+        throw new Error('The card could not be set aside, so no review was asked for. Try again.')
+      }
+      await this.#advance(id)
+      return this.#projectExecution(this.#get(id))
+    })
+  }
+
+  /** What opened a round: the seed, the rule its `after:` cause names, or an earlier "Review again". Null when none can be read. */
+  #thenOf(run: StoredFlowExecution, round: FlowRoundState): FlowThen | null {
+    const policy = policyOf(run)
+    if (round.cause === 'seed') return policy.seed
+    const cause = /^after:(\d+):(.+)$/.exec(round.cause)
+    if (!cause) return null
+    if (cause[2] === REVIEW_AGAIN_RULE) return run.reviewAgain?.[cause[1]!]?.then ?? null
+    const previous = run.rounds.find((one) => one.n === Number(cause[1]))
+    return policy.rules.find((rule) => rule.id === cause[2] && rule.on === previous?.role && rule.then.role === round.role)?.then ?? null
   }
 
   /**
@@ -4436,6 +4524,15 @@ export class FlowExecutions {
     const board = this.#team.stateFor(run.goal)
     const cards = round.cards.map((id) => board.intents.find((one) => one.id === id))
     if (round.cards.length === 0 || cards.some((card) => !done(card))) return null
+    // A person card set aside by "Review again" fires the review it saved, never a rule of the file; any other end
+    // of that card — an answer, or a write that never reached the board — is read as the Flow reads it.
+    const again = run.reviewAgain?.[String(round.n)]
+    if (again && round.cards.includes(again.card) && board.intents.find((one) => one.id === again.card)?.state === 'abandoned') {
+      return {
+        decision: { kind: 'fire', rule: { id: REVIEW_AGAIN_RULE, on: round.role, then: again.then }, evidence: again.evidence },
+        completed: [...again.dependsOn],
+      }
+    }
     return {
       decision: await decide(policyOf(run), round.role, cards.map((card) => card?.outcome ?? null), (rule) => this.#guard(run, round, rule)),
       completed: cards.filter((card) => card?.state === 'done').map((card) => card!.id),

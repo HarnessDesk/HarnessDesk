@@ -145,6 +145,8 @@ export const flowMethods = {
 
   'flow/review/decide': (ctx, params) => ctx.flows.decidePersonReview(params.run, params.card, params.candidate, params.verdict, params.expectedBranch, params.merge),
 
+  'flow/review/again': (ctx, params) => ctx.flows.reviewAgain(params.run, params.card),
+
   'flow/update/preview': (ctx, params) => ctx.flowUpdates.preview(params.root, params.id),
 
   'flow/update/apply': (ctx, params) => ctx.flowUpdates.apply(params.root, params.token),

@@ -7,14 +7,14 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
 
-export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-merged' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'stopped' | 'combined'
+export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
 export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppStore => {
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
   const snapshot = base.getSnapshot()
   const input = shapeFixture('comparison')
   const picked = ['picked', 'approval', 'long-reason', 'merged', 'stopped', 'combined', 'person-merged'].includes(scene)
-  const person = scene === 'person' || scene === 'person-merged'
+  const person = scene === 'person' || scene === 'person-merged' || scene === 'review-again'
   const seatIds = ['seat-1', 'seat-2', 'seat-5']
   const members = SIDE_BY_SIDE_MEMBERS.slice(0, 3).map((member, i): SeatRecord => ({
     id: seatIds[i]! as SeatRecord['id'], session: { runtime: member.runtime, sessionId: member.id }, role: i === 2 ? 'judge' : 'competitor', openedAt: 0, closed: null, agent: null, seatLabel: member.nickname,
@@ -71,9 +71,11 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     teamPeers: async () => (await base.teamPeers(PREVIEW_ROOM)).slice(0, person ? 2 : 3),
     flowReviewCandidates: async () => input.evidence!.cards.filter(card => card.card <= 2).map(card => {
       const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
-      return { id: `candidate-${card.card}`, card: card.card, at: diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname }
+      return { id: `candidate-${card.card}`, card: card.card, at: diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
+        ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }
     }),
     decideFlowReview: async () => {},
+    reviewFlowAgain: async () => run,
     transport: { ...own.transport, request: async (method: string, params?: unknown) => {
       if (method === 'git/refs') return {...gitRefs(), headSha:'c'.repeat(40), branch:'main'}
       if (method === 'git/merge') return {summary:'The recorded attempt is merged.', conflicts:[], merged:{branch:'main', commit:'c'.repeat(40)}}

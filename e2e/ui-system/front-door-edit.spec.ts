@@ -83,7 +83,11 @@ test('New Team starts an edit-only writer automatically and asks the person to p
     const reviewed = await rig.host.call('goal/read', { goal })
     const handoff = reviewed.board.intents.find(one => one.role === 'referee')!
     expect(handoff.title).toBe('Approve publishing the reviewed change')
-    expect(handoff.detail).toContain(rig.git('rev-parse', 'HEAD'))
+    const head = rig.git('rev-parse', 'HEAD').trim()
+    // The person reads a short revision and the branch it was reviewed on, never a full SHA.
+    expect(handoff.detail).toContain(`revision ${head.slice(0, 7)} on `)
+    expect(handoff.detail).not.toContain(head)
+    expect(handoff.detail).toMatch(/revision [0-9a-f]{7} on [^\s.]+\./)
     expect(handoff.detail).toContain('branch')
     expect(JSON.parse(await readFile(join(home, 'template-forge.json'), 'utf8')).pr).toBeNull()
     expect(rig.errors).toEqual([])

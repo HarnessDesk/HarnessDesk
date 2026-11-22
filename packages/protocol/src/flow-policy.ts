@@ -413,6 +413,12 @@ export interface ReviewCandidate {
   readonly reviewTarget?: ReviewTargetBinding
   /** The Agent name that held this attempt, when the flow opened one. */
   readonly holder?: string
+  /**
+   * Set on a `review: true` person step's candidate whose branch moved after the agent review that approved it:
+   * no agent review read `at`, and `approved` is the commit the review did approve. Absent when the approved
+   * commit is the head offered.
+   */
+  readonly unreviewed?: { readonly approved: string }
 }
 
 /** What `record_review` takes: a structured verdict against one observed candidate, never prose. */

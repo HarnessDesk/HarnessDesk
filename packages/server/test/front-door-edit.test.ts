@@ -52,10 +52,10 @@ test('Write and review writes and repairs at edit, reviews committed work, then 
   assert.match(flow.seed.detail ?? '', /hand over its branch and revision/i)
   assert.doesNotMatch(flow.rules.find(one => one.id === 'fix-again')?.then.detail ?? '', /push|publish/i)
   const handoff = flow.rules.find(one => one.id === 'hand-to-the-person')!
-  assert.equal(flow.roles.find(one => one.id === handoff.then.role)?.kind, 'person')
+  assert.deepEqual(flow.roles.find(one => one.id === handoff.then.role), { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'], review: true })
   assert.match(handoff.then.title, /publish/i)
-  assert.match(handoff.then.detail ?? '', /\{\{evidence.review.at\}\}/)
-  assert.match(handoff.then.detail ?? '', /branch/i)
+  assert.match(handoff.then.detail ?? '', /revision \{\{evidence.review.short\}\} on \{\{evidence.review.branch\}\}/)
+  assert.doesNotMatch(handoff.then.detail ?? '', /\{\{evidence.review.at\}\}/, 'the person reads a short revision, never a full one')
   assert.match(handoff.then.detail ?? '', /approve/i)
 })
 
