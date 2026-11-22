@@ -391,11 +391,11 @@ const Changes = ({
   /** A conflict is resolved in the editor and concluded by a commit; neither staging nor discarding is the way. */
   const shapeable = files.filter((file) => file.status !== 'conflicted')
   /** One write to the index or the tree, then a fresh read; a refusal is said, never swallowed. */
-  const shape = async (method: 'git/stage' | 'git/unstage' | 'git/discard', paths: readonly string[]): Promise<void> => {
-    if (!root || paths.length === 0) return
+  const shape = async (write: (root: string) => Promise<unknown>): Promise<void> => {
+    if (!root) return
     setWorking(true)
     try {
-      await store.transport.request(method, { root, paths })
+      await write(root)
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     } finally {
@@ -403,6 +403,9 @@ const Changes = ({
       setMoved((count) => count + 1)
     }
   }
+  const stage = (paths: readonly string[]) => shape((at) => store.transport.request('git/stage', { root: at, paths }))
+  const unstage = (paths: readonly string[]) => shape((at) => store.transport.request('git/unstage', { root: at, paths }))
+  const discard = (paths: readonly string[]) => shape((at) => store.transport.request('git/discard', { root: at, paths }))
 
   return empty ? <PanelEmpty>No changes yet</PanelEmpty> : (
     <>
@@ -419,10 +422,10 @@ const Changes = ({
         actions={shapeable.length > 0 ? (
           <>
             {staged ? (
-              <Button type="button" variant="ghost" size="xs" disabled={working} title="Take every file out of the next commit; the work stays in the tree" onClick={() => void shape('git/unstage', shapeable.map((file) => file.path))}>Unstage all</Button>
+              <Button type="button" variant="ghost" size="xs" disabled={working} title="Take every file out of the next commit; the work stays in the tree" onClick={() => void unstage(shapeable.map((file) => file.path))}>Unstage all</Button>
             ) : (
               <>
-                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file in the next commit" onClick={() => void shape('git/stage', shapeable.map((file) => file.path))}>Stage all</Button>
+                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file in the next commit" onClick={() => void stage(shapeable.map((file) => file.path))}>Stage all</Button>
                 <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file back to what is staged" onClick={() => setDiscarding(shapeable)}>Discard all…</Button>
               </>
             )}
@@ -474,10 +477,10 @@ const Changes = ({
                       Revise…
                     </Button>
                     {file.status !== 'conflicted' && (staged ? (
-                      <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void shape('git/unstage', [file.path])}>Unstage</Button>
+                      <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>
                     ) : (
                       <>
-                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void shape('git/stage', [file.path])}>Stage</Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
                         <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>
                       </>
                     ))}
@@ -506,7 +509,7 @@ const Changes = ({
           onCancel={() => setDiscarding(null)}
           onConfirm={() => {
             const paths = discarding.map((file) => file.path)
-            void shape('git/discard', paths).then(() => setDiscarding(null))
+            void discard(paths).then(() => setDiscarding(null))
           }}
         >
           <DiscardBody files={discarding} />
