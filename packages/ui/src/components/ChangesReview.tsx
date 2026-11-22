@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
 
-import { countChanges, splitByFile, splitHunks, type DiffHunk, DiffView } from '../editor'
+import { COLLAPSE_AFTER, countChanges, splitByFile, splitHunks, type DiffHunk, DiffView } from '../editor'
 import { inView } from '../lib/git-view'
 import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageOptions, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
 import { useStore } from '../state/context'
@@ -68,6 +68,8 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
+  /** Large files the person asked to read in full. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const sections = useRef<Map<string, HTMLElement>>(new Map())
 
   // The page is read when it opens and again whenever the tree may have
@@ -180,7 +182,14 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                         Open
                       </Button>
                     </PatchHeader>
-                    {hunks.length === 0 ? (
+                    {count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(file.path) ? (
+                      <Note>
+                        {(count.added + count.removed).toLocaleString()} changed lines, folded.{' '}
+                        <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(file.path))}>
+                          Show all
+                        </Button>
+                      </Note>
+                    ) : hunks.length === 0 ? (
                       <Note>
                         {file.status === 'untracked'
                           ? 'New file — open it to read it.'

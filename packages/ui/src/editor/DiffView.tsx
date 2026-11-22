@@ -17,7 +17,8 @@ import type { DiffPrefs } from './diff-prefs'
  * a turn's aggregated diff and on one file's working-tree diff.
  */
 
-const COLLAPSE_AFTER = 400
+/** Lines shown before "Show all"; the review page folds a whole file by the same count. */
+export const COLLAPSE_AFTER = 400
 
 export interface DiffViewProps {
   readonly diff: string

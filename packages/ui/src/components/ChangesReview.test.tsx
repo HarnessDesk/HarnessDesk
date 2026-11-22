@@ -315,4 +315,23 @@ describe('which view a file is in (#180)', () => {
       request.mockImplementation(answer)
     }
   })
+
+  it('folds a file with more changed lines than the diff view shows, and unfolds on request', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `+line ${i}`)
+    const big = ['diff --git a/package-lock.json b/package-lock.json', '--- a/package-lock.json', '+++ b/package-lock.json',
+      '@@ -1,0 +1,225 @@', ...lines.slice(0, 225), '@@ -300,0 +301,225 @@', ...lines.slice(225)].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'package-lock.json', status: 'modified', staged: false }] }
+      : { diff: big })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('450 changed lines, folded')
+      expect(container.textContent).toContain('+450')
+      expect(container.querySelector('table')).toBeNull()
+      const show = [...container.querySelectorAll('button')].find(b => b.textContent === 'Show all')!
+      act(() => show.click())
+      expect(container.querySelector('table')).not.toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
 })

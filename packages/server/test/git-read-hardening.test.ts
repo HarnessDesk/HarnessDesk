@@ -1134,3 +1134,15 @@ test('a filter the person defines that no longer works does not keep a lane from
   await remove(tree, { stateDir, force: true })
   await assert.rejects(stat(tree), { code: 'ENOENT' })
 })
+
+test('diff includes an untracked text file as an added one, and leaves binaries and the staged view alone', async (t) => {
+  const { root } = await fixture(t)
+  await writeFile(join(root, 'fresh.txt'), 'one\ntwo\n')
+  await writeFile(join(root, 'blob.bin'), Buffer.from([1, 0, 2]))
+  const whole = await diff(root)
+  assert.match(whole, /^diff --git a\/fresh\.txt b\/fresh\.txt\nnew file mode 100644\n--- \/dev\/null\n\+\+\+ b\/fresh\.txt\n@@ -0,0 \+1,2 @@\n\+one\n\+two\n/m)
+  assert.doesNotMatch(whole, /blob\.bin/)
+  assert.equal(await diff(root, { staged: true }), '')
+  assert.match(await diff(root, { path: 'fresh.txt' }), /\+two/)
+  assert.equal(await diff(root, { path: 'page.txt' }), '')
+})

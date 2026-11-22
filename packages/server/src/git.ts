@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises'
+import { access, lstat, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { parsePorcelain } from './porcelain.js'
@@ -146,6 +146,32 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
   }
 }
 
+/** An untracked file larger than this is listed but not read into a diff. */
+const UNTRACKED_DIFF_BYTES = 1024 * 1024
+
+/**
+ * The patch git would write for a new file, built here because `git diff`
+ * never sees an untracked path. Null for what is not text worth showing: a
+ * symlink, a directory, a binary, an empty file or one over the size cap.
+ */
+const untrackedPatch = async (root: string, path: string): Promise<string | null> => {
+  try {
+    const full = resolve(root, path)
+    const info = await lstat(full)
+    if (!info.isFile() || info.size === 0 || info.size > UNTRACKED_DIFF_BYTES) return null
+    const bytes = await readFile(full)
+    if (bytes.includes(0)) return null
+    const text = bytes.toString('utf8')
+    const lines = text.split('\n')
+    const endsWithNewline = text.endsWith('\n')
+    if (endsWithNewline) lines.pop()
+    const body = lines.map((line) => `+${line}`).join('\n')
+    return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${body}\n${endsWithNewline ? '' : '\\ No newline at end of file\n'}`
+  } catch {
+    return null
+  }
+}
+
 export const diff = async (
   root: string,
   options: { readonly path?: string; readonly staged?: boolean } = {},
@@ -154,9 +180,22 @@ export const diff = async (
   const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/']
   if (options.staged) args.push('--cached')
   if (options.path) args.push('--', options.path.replaceAll('\\', '/'))
+  let tracked = ''
   try {
-    return await git(root, args)
+    tracked = await git(root, args)
   } catch {
-    return ''
+    tracked = ''
+  }
+  if (options.staged) return tracked
+  // A new file is not in git's diff until it is added, so it would be listed
+  // with no count and no content (#2343). It reads as added, like a staged one.
+  try {
+    const listing = ['ls-files', '--others', '--exclude-standard', '-z']
+    if (options.path) listing.push('--', options.path.replaceAll('\\', '/'))
+    const names = (await git(root, listing)).split('\0').filter(Boolean)
+    const patches = await Promise.all(names.map((name) => untrackedPatch(root, name)))
+    return tracked + patches.filter((patch): patch is string => patch !== null).join('')
+  } catch {
+    return tracked
   }
 }
