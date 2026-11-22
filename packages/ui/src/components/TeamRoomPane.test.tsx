@@ -2735,9 +2735,10 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
 })
 
 /**
- * Inside the card too, a field's keys are the field's. No card draws one
- * today, and that is exactly why this is pinned: the first question with a
- * free-text answer would otherwise turn a typed "1" into a command approved.
+ * Inside the card too, a field's number keys are the field's: a typed "1" in a
+ * free-text answer must never approve a command. Escape is not one of them: in
+ * an empty field it dismisses, as the overlay does, and Approvals.userInput.test
+ * pins that.
  */
 it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside the docked card never answers it', async (kind) => {
   const { store, respondToApproval } = triggerRig(PENDING)
@@ -2749,7 +2750,7 @@ it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside th
   if (kind === 'contenteditable') field.setAttribute('contenteditable', 'true')
   card.append(field)
   act(() => field.focus())
-  for (const key of ['1', '2', 'Escape']) press(field, key)
+  for (const key of ['1', '2']) press(field, key)
   expect(respondToApproval).not.toHaveBeenCalled()
   // The control: the same key on the card itself answers.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 650)) })
