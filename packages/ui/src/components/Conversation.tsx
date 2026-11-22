@@ -80,7 +80,7 @@ import {
   type Tone,
 } from '../design'
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
-import { carryOnAtBoundary, splitTurn } from '../lib/turn-view'
+import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
@@ -737,7 +737,7 @@ export const Conversation = ({
                   {view.trailing.map((item) => (
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
-                  {view.changes.length > 0 && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
+                  {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
                       turn={turn}

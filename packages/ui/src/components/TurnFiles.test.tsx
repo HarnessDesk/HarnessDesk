@@ -440,3 +440,14 @@ it('lists a file a shell command wrote when the turn carries its own diff, and n
   expect(container.textContent).toContain('Edited 2 files')
   expect(container.textContent).not.toContain('shell commands')
 })
+
+it('names a file a shell command wrote from the repository root when the conversation runs below it', async () => {
+  gitStatus = { root: '/work', resolvedRoot: '/work/storefront', ahead: 0, behind: 0, files: [] }
+  const diff = 'diff --git a/storefront/gen.ts b/storefront/gen.ts\nnew file mode 100644\n--- /dev/null\n+++ b/storefront/gen.ts\n@@ -0,0 +1,2 @@\n+a\n+b\n'
+  const { store } = await rig([], [], { ...SHELL_TURN, diff })
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+2−0')
+  const review = vi.fn()
+  ;(store as unknown as { reviewEditorFiles: typeof review }).reviewEditorFiles = review
+  await act(async () => button('Review')!.click())
+  expect(review).toHaveBeenCalledWith(KEY, '/work/storefront/gen.ts')
+})

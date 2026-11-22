@@ -156,49 +156,180 @@ export interface FileTotal {
   readonly binary?: true
 }
 
+/**
+ * Where one patch's added and removed lines sit, read from its hunk headers,
+ * and how it moves every line it did not touch; `null` for a patch without
+ * numbered hunks, which says what it changed but not where.
+ */
+interface Placed {
+  /** Each removed line's old line number, in order. */
+  readonly removedAt: readonly number[]
+  /** Each added line's new line number, and the run of changes it belongs to. */
+  readonly addedAt: readonly { readonly line: number; readonly run: number }[]
+  /** Each run of adjacent changes: the old lines it spans, and where it starts in the new file. */
+  readonly runs: readonly { readonly oldFrom: number; readonly oldTo: number; readonly newAt: number }[]
+  /** Where an untouched old line, or an insertion point before one, is after the patch. */
+  readonly after: (old: number) => number
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:[ \r]|$)/
+
+const placeOf = (change: FileChange, expected: { added: number; removed: number }): Placed | null => {
+  if (change.kind.type === 'add' && !/^@@ /m.test(change.diff)) {
+    // A new file's whole content: its lines are 1 to N, and nothing was there before.
+    return { removedAt: [], addedAt: Array.from({ length: expected.added }, (_, at) => ({ line: at + 1, run: 0 })), runs: [{ oldFrom: 1, oldTo: 1, newAt: 1 }], after: (old) => old + expected.added }
+  }
+  const removedAt: number[] = []
+  const addedAt: { line: number; run: number }[] = []
+  const runs: { oldFrom: number; oldTo: number; newAt: number }[] = []
+  const context = new Map<number, number>()
+  const hunks: { oldEnd: number; newEnd: number }[] = []
+  let oldLine = 0, newLine = 0, oldLeft = 0, newLeft = 0
+  let run: { oldFrom: number; oldTo: number; newAt: number } | null = null
+  const close = (): void => {
+    if (run) { run.oldTo = oldLine; runs.push(run); run = null }
+  }
+  for (const raw of change.diff.split('\n')) {
+    if (oldLeft > 0 || newLeft > 0) {
+      const mark = raw[0]
+      if (mark === '\\') continue
+      if (mark === '-' && oldLeft > 0) {
+        run ??= { oldFrom: oldLine, oldTo: oldLine, newAt: newLine }
+        removedAt.push(oldLine)
+        oldLine += 1; oldLeft -= 1
+      } else if (mark === '+' && newLeft > 0) {
+        run ??= { oldFrom: oldLine, oldTo: oldLine, newAt: newLine }
+        addedAt.push({ line: newLine, run: runs.length })
+        newLine += 1; newLeft -= 1
+      } else if ((mark === ' ' || raw === '' || raw === '\r') && oldLeft > 0 && newLeft > 0) {
+        close()
+        context.set(oldLine, newLine)
+        oldLine += 1; newLine += 1; oldLeft -= 1; newLeft -= 1
+      } else return null
+      if (oldLeft === 0 && newLeft === 0) { close(); hunks.push({ oldEnd: oldLine, newEnd: newLine }) }
+      continue
+    }
+    const header = HUNK_HEADER.exec(raw)
+    if (!header) continue
+    oldLeft = header[2] === undefined ? 1 : Number(header[2])
+    newLeft = header[4] === undefined ? 1 : Number(header[4])
+    // An empty side names the line before the change, not the first in it.
+    oldLine = Number(header[1]) + (oldLeft === 0 ? 1 : 0)
+    newLine = Number(header[3]) + (newLeft === 0 ? 1 : 0)
+    if (oldLeft === 0 && newLeft === 0) return null
+  }
+  if (oldLeft > 0 || newLeft > 0) return null
+  // Placed only when it reads the same lines `changeLines` counts.
+  if (removedAt.length !== expected.removed || addedAt.length !== expected.added) return null
+  const after = (old: number): number => {
+    const kept = context.get(old)
+    if (kept !== undefined) return kept
+    const inRun = runs.find((one) => old >= one.oldFrom && old <= one.oldTo)
+    if (inRun) return inRun.newAt
+    let shift = 0
+    for (const hunk of hunks) if (hunk.oldEnd <= old) shift = hunk.newEnd - hunk.oldEnd
+    return old + shift
+  }
+  return { removedAt, addedAt, runs, after }
+}
+
+/** A line the turn has added so far, or one it has removed, and where it is now: `null` once no patch says. */
+interface Held { readonly text: string; at: number | null }
+
 /** Net `+N −M` over every edit to one file, in order. See `totalsByFile`. */
 class NetCount {
   added = 0
   removed = 0
   seen = 0
-  readonly #added = new Map<string, number>()
-  readonly #removed = new Map<string, number>()
+  #added: Held[] = []
+  #removed: Held[] = []
 
   /* A line the agent added and a later edit took out again is no change, and
-     one it took out and a later edit wrote back is none either. Only lines
-     with some text are matched in that second direction: a `}` or a blank
-     line removed here and added there is a move, which git counts. */
+     one it took out and a later edit wrote back is none either. Lines inside
+     one patch never cancel each other: a removal and an addition of the same
+     text in one patch is a move, which git counts as +1 −1.
+
+     Where both patches say where their lines are, only the same line
+     cancels: a later removal of the very line an edit added, or an addition
+     written back into the place a line was taken from. Text alone cannot say
+     that when the file holds the same line twice, and a line moved there
+     would vanish from the count. A patch that does not say where is matched
+     by text, and only lines with some text in the second direction: a `}`
+     or a blank line removed here and added there is a move. */
   take(change: FileChange): void {
     const { added, removed } = changeLines(change)
     this.seen += added.length + removed.length
-    /* What earlier patches left standing. Lines inside this patch never cancel
-       each other: a removal and an addition of the same text in one patch is
-       a move, which git counts as +1 −1. */
-    const priorAdded = new Map(this.#added)
-    const priorRemoved = new Map(this.#removed)
-    for (const text of removed) {
-      const held = priorAdded.get(text) ?? 0
-      if (held > 0) {
-        priorAdded.set(text, held - 1)
-        this.#added.set(text, (this.#added.get(text) ?? 0) - 1)
-        this.added -= 1
-      } else {
-        this.#removed.set(text, (this.#removed.get(text) ?? 0) + 1)
-        this.removed += 1
-      }
-    }
-    for (const text of added) {
-      const held = priorRemoved.get(text) ?? 0
-      if (held > 0 && text.trim().length > 2) {
-        priorRemoved.set(text, held - 1)
-        this.#removed.set(text, (this.#removed.get(text) ?? 0) - 1)
-        this.removed -= 1
-      } else {
-        this.#added.set(text, (this.#added.get(text) ?? 0) + 1)
-        this.added += 1
-      }
-    }
+    const placed = placeOf(change, { added: added.length, removed: removed.length })
+    const takenAdded = new Set<number>()
+    const takenRemoved = new Set<number>()
+    const priorAdded = this.#added.filter((held) => {
+      const at = placed && held.at !== null
+        ? removed.findIndex((text, index) => !takenRemoved.has(index) && placed.removedAt[index] === held.at && text === held.text)
+        : removed.findIndex((text, index) => !takenRemoved.has(index) && text === held.text)
+      if (at < 0) return true
+      takenRemoved.add(at)
+      this.added -= 1
+      return false
+    })
+    const priorRemoved = this.#removed.filter((held) => {
+      const at = placed && held.at !== null
+        ? added.findIndex((text, index) => {
+            if (takenAdded.has(index) || text !== held.text) return false
+            const run = placed.runs[placed.addedAt[index]!.run]
+            return run !== undefined && held.at! >= run.oldFrom && held.at! <= run.oldTo
+          })
+        : added.findIndex((text, index) => !takenAdded.has(index) && text === held.text && text.trim().length > 2)
+      if (at < 0) return true
+      takenAdded.add(at)
+      this.removed -= 1
+      return false
+    })
+    // What is left stands, each line where this patch moved it.
+    for (const held of [...priorAdded, ...priorRemoved]) held.at = placed && held.at !== null ? placed.after(held.at) : null
+    removed.forEach((text, index) => {
+      if (takenRemoved.has(index)) return
+      const old = placed?.removedAt[index]
+      priorRemoved.push({ text, at: old === undefined ? null : placed!.after(old) })
+      this.removed += 1
+    })
+    added.forEach((text, index) => {
+      if (takenAdded.has(index)) return
+      priorAdded.push({ text, at: placed?.addedAt[index]?.line ?? null })
+      this.added += 1
+    })
+    this.#added = priorAdded
+    this.#removed = priorRemoved
   }
+}
+
+/**
+ * Whether a turn has a files card: an edit the agent reported, or a diff of
+ * its own, which also lists what a shell command wrote when no edit did.
+ */
+export const hasTurnFiles = (changes: readonly FileChange[], turn: Pick<Turn, 'diff'>): boolean =>
+  changes.length > 0 || (turn.diff ?? '').trim().length > 0
+
+/**
+ * The repository's root, spelled the way the conversation's folder is: what a
+ * turn's diff and the working tree's paths are written from. A conversation
+ * may run in a folder below it, and its folder may be spelled through a link
+ * Git resolves (`/tmp` for `/private/tmp`), so the root is the folder with
+ * the part Git found it below taken off its end. Without Git's answer, the
+ * folder is all there is.
+ */
+export const repositoryRootFor = (
+  cwd: string,
+  status: { readonly root: string; readonly resolvedRoot?: string } | null,
+): string => {
+  if (!status) return cwd
+  const root = status.root.replace(/\/$/, '')
+  const resolved = status.resolvedRoot?.replace(/\/$/, '')
+  const folder = cwd.replace(/\/$/, '')
+  if (resolved === undefined) return root
+  if (resolved === root) return folder
+  if (!resolved.startsWith(`${root}/`)) return root
+  const below = resolved.slice(root.length + 1)
+  return folder.endsWith(`/${below}`) ? folder.slice(0, folder.length - below.length - 1) : root
 }
 
 /**
