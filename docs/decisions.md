@@ -6381,7 +6381,9 @@ Every OpenCode model id is `provider/model`, so the first-slash reading made
 `opencode=opencode-go/kimi-k3.1-pro` a model `opencode-go` at effort
 `kimi-k3.1-pro`, and no such model could be seated from a command line or a
 seating file. The effort is now what follows the last `/`, and only when it is
-one of the levels `effortWord` names (`none` through `ultra`) — a spec with no
+one of the levels `effortWord` names (`none` through `ultra`) or `default`,
+the runtime's own default that seats already name (`claude-code=opus/default`)
+— a spec with no
 `=MODEL` has nothing to disambiguate, so `claude-code/default` still takes any
 effort word the runtime offers; anything else
 stays part of the model, so both `opencode=opencode-go/kimi-k3.1-pro` and

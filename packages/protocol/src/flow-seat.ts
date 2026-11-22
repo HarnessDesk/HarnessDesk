@@ -15,6 +15,13 @@ export const flowSeatValidator = shape({
 }) as Validator<FlowSeat>
 
 /**
+ * An effort the compact spec reads after a model: a level the table names, or
+ * `default`, the runtime's own default that seats have always been able to
+ * name (`claude-code=opus/default`).
+ */
+const isSeatEffort = (word: string): boolean => word === 'default' || isKnownEffort(word)
+
+/**
  * `cursor=gpt-5.3-codex/xhigh+thinking` — the same grammar the desk's own casts use.
  * A model id may contain `/`: `opencode=opencode-go/kimi-k3.1-pro/high` is model
  * `opencode-go/kimi-k3.1-pro` at effort `high`, and without the last part it is
@@ -26,12 +33,12 @@ export const parseSeat = (spec: string): FlowSeat | string => {
   if (!core) return 'a seat needs at least an agent, like "cursor" or "cursor=gpt-5.3-codex/xhigh"'
   // A model id may itself contain `/` (every OpenCode model is `provider/model`),
   // so the effort is what follows the LAST `/`, and only when it is a known
-  // effort level. Anything else stays part of the model. With no `=MODEL` the
+  // effort level or `default`. Anything else stays part of the model. With no `=MODEL` the
   // slash is unambiguous, so a model-less `runtime/effort` takes whatever effort
   // word the runtime offers (`claude-code/default`).
   const cut = core.lastIndexOf('/')
   const tail = cut === -1 ? '' : core.slice(cut + 1).trim()
-  const split = cut !== -1 && (tail === '' || !core.includes('=') || isKnownEffort(tail))
+  const split = cut !== -1 && (tail === '' || !core.includes('=') || isSeatEffort(tail))
   const head = split ? core.slice(0, cut) : core
   const effort = split ? tail : undefined
   const equals = head.indexOf('=')
