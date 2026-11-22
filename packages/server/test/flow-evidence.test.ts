@@ -295,6 +295,17 @@ test('a review gap compares agent reviews, ignoring restored facts and person an
   assert.equal(reviewGap(subject, [current.record], []), null, 'the approved revision is still current')
 })
 
+test('a historical review of the current head cannot close a later approval gap', () => {
+  const subject = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const historical = view({ kind: 'review', card: 3, round: 2, at: A.at, verdict: 'request-changes' })
+  const approved = view({ kind: 'review', card: 5, round: 4, at: 'approved', verdict: 'approve' })
+  assert.deepEqual(reviewGap(subject, [approved.record], [historical, approved]), { approved: 'approved' })
+  const sameTime = { ...historical, record: { ...historical.record, observedAt: approved.record.observedAt } }
+  assert.deepEqual(reviewGap(subject, [approved.record], [sameTime]), { approved: 'approved' })
+  const later = view({ kind: 'review', card: 7, round: 6, at: A.at, verdict: 'approve' })
+  assert.equal(reviewGap(subject, [approved.record], [historical, approved, later]), null)
+})
+
 // ------------------------------------------------------------- findings (phase 7)
 /*
  * Named additions for the findings ledger: a ready rule of a run that keeps

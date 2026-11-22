@@ -507,7 +507,7 @@ export const reviewGap = (
   const readSince = facts.some((view) => {
     const { record } = view
     return record.fact.kind === 'review' && !record.restored && record.fact.by !== PERSON_REVIEWER_ID &&
-      record.fact.at === subject.at && record.checkout?.cwd === subject.checkout.cwd
+      record.fact.at === subject.at && record.checkout?.cwd === subject.checkout.cwd && record.observedAt > last.observedAt
   })
   return readSince ? null : { approved: last.fact.at }
 }

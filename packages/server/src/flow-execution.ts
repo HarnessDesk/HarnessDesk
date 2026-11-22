@@ -2437,10 +2437,19 @@ export class FlowExecutions {
     // Only a step that declares itself a review compares the head it offers with what its opening review approved.
     let reviewed: readonly EvidenceRecord[] | undefined
     if (role.kind === 'person' && role.review === true) {
-      const ids = new Set(round.evidence)
-      reviewed = (this.#facts ? await this.#facts(run.goal) : [])
-        .filter((view) => ids.has(view.record.id) && view.record.fact.kind === 'review' && !view.record.restored)
-        .map((view) => view.record)
+      const facts = this.#facts ? await this.#facts(run.goal) : []
+      // A check may sit between the approval and this step. Follow its opening
+      // evidence back to the nearest review, rather than losing that approval.
+      let opening: FlowRoundState | undefined = round
+      while (opening) {
+        const ids = new Set(opening.evidence)
+        reviewed = facts.filter((view) => ids.has(view.record.id) && view.record.fact.kind === 'review' && !view.record.restored)
+          .map((view) => view.record)
+        if (reviewed.length) break
+        const cause = /^after:(\d+):(.+)$/.exec(opening.cause)
+        const previous = cause ? Number(cause[1]) : 0
+        opening = previous < opening.n ? run.rounds.find((one) => one.n === previous) : undefined
+      }
     }
     return {
       goal: run.goal,
@@ -2476,8 +2485,9 @@ export class FlowExecutions {
       if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
         throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
       }
-      const cause = /^after:(\d+):(.+)$/.exec(found.round.cause)
-      const reviewed = cause ? run.rounds.find((one) => one.n === Number(cause[1])) : undefined
+      const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
+        binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
+      const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
       const then = reviewed ? this.#thenOf(run, reviewed) : null
       if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
       const board = this.#team.stateFor(run.goal)
