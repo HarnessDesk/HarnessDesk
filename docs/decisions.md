@@ -6568,3 +6568,12 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## The details rail floats below 1100px — 2026-11-22
+
+*Issue #2353.* At about 900px the Conversation details rail kept a column of 288px, so the transcript got roughly half the window. The rail's old line was only the reading minimum beside it (480px plus the rail), which a 900px window cleared.
+
+The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no column. It floats over the conversation, opened from its existing button, and the transcript keeps the width. From 1100px up it docks as before. `railFloatsBeside(windowWidth, column)` is the one line for a page's rail and a work pane's, and it still floats a rail whose column cannot hold the reading minimum. The 1000px sidebar and panel lines (`panelFloats`, `sidebarFloats`) are unchanged.
+
+Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
+
