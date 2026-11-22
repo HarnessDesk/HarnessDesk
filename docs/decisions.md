@@ -6568,3 +6568,11 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## A failed read of an agent's start values is told once, and a refused effort is not a failure — 2026-11-21
+
+*Issue #2332.* The new-session defaults are re-read whenever an agent's health, the folder, the settings or its catalogue change, and each failed read raised the same window-wide toast, over whichever conversation was open and again after it was dismissed. One of its causes, an agent that would not accept its own recommended Effort, told the person to visit Settings, where there was nothing to choose.
+
+`loadDraftOptions` now remembers the failure it last told per agent and says a failure once; a successful read clears it, so a new failure is told again. An effort (`thought_level`) the agent does not take as recommended falls back to the value it holds, which is a valid start; other controls (permissions, model) still refuse, because a start on a value the person did not choose would change what the agent may do.
+
+Not done: telling the failure only on the composer's agent or model picker. The notice is still a toast, once; moving it into the picker is a design change for the composer.

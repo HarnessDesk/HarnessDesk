@@ -541,7 +541,7 @@ it.each(['accepts', 'ignores', 'fails again'] as const)('resolves recommendation
   else expect(create).toBeUndefined()
 })
 
-it.each([['_permissions', 'gone'], ['model', 'gone'], ['thought_level', 'gone'], ['_permissions', 'careful']])('checks a replacement recommendation for a rejected saved %s pick %s', async (category, saved) => {
+it.each([['_permissions', 'gone'], ['model', 'gone'], ['_permissions', 'careful']])('checks a replacement recommendation for a rejected saved %s pick %s', async (category, saved) => {
   const store = new AppStore('ws://localhost:0/')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
     if (method === 'app/state/get') return { draftValues: { [runtime]: { pick: saved } } }
@@ -553,6 +553,41 @@ it.each([['_permissions', 'gone'], ['model', 'gone'], ['thought_level', 'gone'],
   await expect(store.newSessionDefaultsFor(runtime)).rejects.toThrow('did not accept its recommended Pick')
   await store.newSession({ runtime, cwd: '/workspace' })
   expect(request.mock.calls.some(([method]) => method === 'session/create')).toBe(false)
+})
+
+it('falls back to the effort the agent holds when it will not take its recommended one (#2332)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const notice = vi.spyOn(store, 'resultNotice')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+    if (method === 'runtime/sessionDefaults') return [{ id: 'effort', label: 'Effort', type: 'select', category: 'thought_level',
+      currentValue: 'medium', recommendedValue: 'xhigh', choices: [{ value: 'xhigh', label: 'Extra high' }, { value: 'medium', label: 'Medium' }] }]
+    return {}
+  }) as never)
+  const options = await store.newSessionDefaultsFor(runtime)
+  expect(options[0]?.currentValue).toBe('medium')
+  await store.loadDraftOptions()
+  expect(notice).not.toHaveBeenCalled()
+})
+
+it('tells a failed read of an agent\'s options once, until a read succeeds (#2332)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const notice = vi.spyOn(store, 'resultNotice')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+  let fail = true
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+    if (method === 'runtime/sessionDefaults') { if (fail) throw new Error('Agent unavailable.'); return [] }
+    return {}
+  }) as never)
+  await store.loadDraftOptions()
+  await store.loadDraftOptions()
+  await store.loadDraftOptions()
+  expect(notice).toHaveBeenCalledTimes(1)
+  fail = false
+  await store.loadDraftOptions()
+  fail = true
+  await store.loadDraftOptions()
+  expect(notice).toHaveBeenCalledTimes(2)
 })
 
 it('names the agent and the action when loading its new-session options fails (#2281)', async () => {
