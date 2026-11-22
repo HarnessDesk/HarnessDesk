@@ -4589,7 +4589,7 @@ export class AppStore {
         // waits for its folder.
         const selected = navigation === this.#navigationEpoch
           ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
-            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: true })
+            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
           : null
         reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
       }

@@ -1159,4 +1159,19 @@ describe('the Browser pane of a conversation started in its own worktree (#2328)
     expect(urls.some(one => one.includes('/saved'))).toBe(true)
     expect(urls.some(one => one.includes('/draft'))).toBe(false)
   })
+
+  it('gives a folder with no saved layout the default one when no draft is being promoted', async () => {
+    const A = sessionId('worktree-third'), B = sessionId('on-screen')
+    answers['app/state/get'] = { layouts: { [REPO.path]: {} } }
+    await store.loadPreferences()
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+    answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, REPO.path)
+    answers['session/resume'] = answers['session/read']
+    await store.openSession(B, { runtime: AGENT })
+    store.openBrowser('http://localhost:5173/onscreen')
+    answers['session/create'] = conversation(String(A), TREE)
+    expect(await store.newSession({ cwd: TREE })).toBe(sessionKey(AGENT, A))
+    const urls = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser').map(one => JSON.stringify(one.view))
+    expect(urls.some(one => one.includes('/onscreen'))).toBe(false)
+  })
 })
