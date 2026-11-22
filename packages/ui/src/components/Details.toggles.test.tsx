@@ -107,4 +107,15 @@ it('retains sub-agent filtering when a delegation has real members', async () =>
   await act(async () => root.render(<StoreProvider store={populated}><AgentsView /></StoreProvider>))
   expect(container.querySelector('[aria-label="Filter sub-agents"]')).not.toBeNull()
   expect(container.textContent).toContain('Reviewer')
+  // In the Conversation card (no seat) one sub-agent needs no filter, and the card's own menu exports.
+  await act(async () => root.render(<StoreProvider store={populated}><AgentsView includeSeat={false} /></StoreProvider>))
+  expect(container.querySelector('[aria-label="Filter sub-agents"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
+  expect(container.textContent).toContain('Reviewer')
+})
+
+it('leaves export to the Conversation card when the trajectory sits inside it', () => {
+  act(() => root.render(<StoreProvider store={store}><TrajectoryView embedded /></StoreProvider>))
+  expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
+  expect(container.querySelector('[role="tab"]')).not.toBeNull()
 })

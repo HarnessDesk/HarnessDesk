@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { currentTurn, type GitStatus } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
@@ -98,6 +98,7 @@ const InspectorFrame = ({
   tools,
   foot,
   showControls = true,
+  exportable = true,
   children,
 }: {
   find: string
@@ -106,6 +107,8 @@ const InspectorFrame = ({
   tools?: ReactNode
   foot: readonly [string, string]
   showControls?: boolean
+  /** False inside the Conversation card, whose "…" menu already exports the session: one action, one place. */
+  exportable?: boolean
   children: ReactNode
 }) => {
   const store = useStore()
@@ -115,7 +118,7 @@ const InspectorFrame = ({
       {showControls && <ToolBodyControls>
           <PanelFilter value={query} placeholder={find} onChange={onQuery} />
           {tools}
-          <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14}
+          {exportable && <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14}
             disabled={!session}
             aria-label="Export this session as Markdown"
             title="Export this session as Markdown"
@@ -126,7 +129,7 @@ const InspectorFrame = ({
             }}
           >
             <FileIcon size={14} />
-          </Button>
+          </Button>}
         </ToolBodyControls>}
 
       <PanelBody>{children}</PanelBody>
@@ -182,7 +185,7 @@ export const ChangesView = () => {
   )
 }
 
-export const TrajectoryView = ({ initialFilter = 'all' }: { initialFilter?: 'all' | 'timed' | 'events' }) => {
+export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { initialFilter?: 'all' | 'timed' | 'events'; embedded?: boolean }) => {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState(initialFilter)
   const [foot, onFoot] = useFoot()
@@ -194,6 +197,7 @@ export const TrajectoryView = ({ initialFilter = 'all' }: { initialFilter?: 'all
       query={query}
       onQuery={setQuery}
       foot={foot}
+      exportable={!embedded}
       tools={
         <Tabs value={filter} onValueChange={value => setFilter(value as typeof filter)}><TabsList aria-label="Trajectory filter">
           <TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="timed" title="Show only steps the runtime timed">Timed</TabsTrigger><TabsTrigger value="events">Events</TabsTrigger>
@@ -210,18 +214,26 @@ export const TrajectoryCard = ({ hideEmpty = false }: { hideEmpty?: boolean }) =
   const session = useActiveSession()
   if (hideEmpty && session?.itemsLoaded && !session.turns.some(turn => turn.items.length > 0 || turn.durationMs != null || turn.status !== 'completed')) return null
   const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns)
-  return <ToolSection label="Trajectory" value={elapsed || 'No timing yet'} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
-    <ToolBodySections><ToolFooterSuppressed><TrajectoryView /></ToolFooterSuppressed></ToolBodySections>
+  return <ToolSection label="Trajectory" value={elapsed || undefined} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
+    <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded /></ToolFooterSuppressed></ToolBodySections>
   </ToolSection>
 }
+
+/** Past this many sub-agents a list is worth filtering; below it the filter only takes a row. */
+const FILTER_FROM = 6
 
 export const AgentsView = ({ includeSeat = true }: { readonly includeSeat?: boolean }) => {
   const session = useActiveSession()
   const hasAgents = hasSessionAgents(session)
+  const count = session ? new Set(allItems(session).flatMap(item => item.type === 'subagent' ? item.members.map(member => member.sessionId) : [])).size : 0
   const [query, setQuery] = useState('')
   const [foot, onFoot] = useFoot()
+  /* Without its seat this is the Conversation card's Sub-agents section: that
+     card's menu exports, and a short list needs no filter. */
+  const embedded = !includeSeat
   return (
-    <InspectorFrame find="Filter sub-agents" query={query} onQuery={setQuery} foot={foot} showControls={hasAgents}>
+    <InspectorFrame find="Filter sub-agents" query={query} onQuery={setQuery} foot={foot}
+      showControls={hasAgents && (!embedded || count >= FILTER_FROM || query !== '')} exportable={!embedded}>
       {includeSeat && <SeatRecordBlock />}
       <Agents query={query} onFoot={onFoot} />
     </InspectorFrame>

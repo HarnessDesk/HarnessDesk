@@ -1015,7 +1015,7 @@ export const GitControl = ({
           </>
   return menu ? <Submenu label="Folder actions" icon={<FolderIcon size={16} />} icons="all">{menuBody(menuClose!)}</Submenu>
     : <>
-    <Popover title="Folder actions" icons="all" align="right" label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }}>
+    <Popover title="Folder actions" icons="all" align="right" label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} triggerEdge="end">
       {close => <Menu close={close}>{menuBody(close)}</Menu>}
     </Popover>
     {creatingBranch && <BranchCreateDialog root={cwd} onDone={() => {}} onClose={() => setCreatingBranch(false)} />}

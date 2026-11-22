@@ -40,7 +40,11 @@ const item = (id: string, rest: Record<string, unknown>): AgentItem => ({ id, ..
 const LONG =
   'The worktree list is showing branches that were deleted on the remote. Can you find where we read them and only keep the ones that still resolve?'
 
+/* The headline left the overview's group line (the card's head says the elapsed time); it is still the footer's reading. */
+let lastFoot = vi.fn()
+const headline = (): string => lastFoot.mock.lastCall?.[1] ?? ''
 const render = async (turns: readonly Turn[], query = '', timedOnly = false, onFoot = vi.fn()) => {
+  lastFoot = onFoot
   const session = { id: 's1', cwd: '/work/storefront', turns, usage: null } as unknown as Session
   const snapshot = {
     ...emptySnapshot(),
@@ -73,7 +77,7 @@ const TURN = {
 } as unknown as Turn
 
 const rows = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[data-slot="inspector-row"]')]
-const leads = (): string[] => rows().map((row) => row.firstElementChild?.textContent ?? '')
+const leads = (): string[] => rows().map((row) => row.querySelector('[data-slot="inspector-row-mark"] > [title]')?.getAttribute('title') ?? '')
 
 it('keeps the folded card summary to elapsed time and the largest measured kind', () => {
   const turn = { ...TURN, status: 'completed', durationMs: 6 * 60_000, items: [
@@ -99,15 +103,16 @@ it('leaves the footer empty when the current filter has no steps', async () => {
   expect(onFoot).toHaveBeenLastCalledWith('', '')
 })
 
-it('says who produced each step in sentence case, never in capitals', async () => {
+it('says who produced each step with a glyph whose title and spoken word are in sentence case', async () => {
   await render([TURN])
   expect(leads()).toEqual(['You', 'Shell', 'Sub-agent', 'Post'])
   for (const row of rows()) {
-    const lead = row.firstElementChild as HTMLElement
-    expect(lead.dataset['role']).toBe('meta')
+    const mark = row.firstElementChild as HTMLElement
+    expect(mark.dataset['slot']).toBe('inspector-row-mark')
+    expect(mark.querySelector('svg')).not.toBeNull()
+    expect(mark.querySelector(':scope > [title] > .sr-only')?.textContent).toBe(mark.querySelector(':scope > [title]')?.getAttribute('title'))
     // Nothing in the row sets its words in capitals, however it is spelled.
     expect(row.querySelectorAll('[class*="uppercase"]')).toHaveLength(0)
-    expect(lead.className).not.toContain('uppercase')
   }
 })
 
@@ -115,7 +120,7 @@ it('keeps a message whole and allows the sentence to wrap instead of ellipsising
   await render([TURN])
   const label = rows()[0]?.querySelector(`.${styles.label}`)
   expect(label?.textContent).toBe(LONG)
-  expect(sheet).toMatch(/\.messageLabel\s*\{[^}]*-webkit-line-clamp:\s*3/s)
+  expect(sheet).toMatch(/\.messageLabel\s*\{[^}]*-webkit-line-clamp:\s*2/s)
   expect(sheet).not.toMatch(/\.messageLabel\s*\{[^}]*text-overflow:\s*ellipsis/s)
   expect(rows()[0]?.getAttribute('title')).toBe(LONG)
 })
@@ -133,7 +138,8 @@ it('uses summed turn wall time and shows the waiting remainder beside measured c
   const onFoot = vi.fn()
   await render([timed], '', false, onFoot)
   const overview = container.querySelector('[aria-label="Where the time went"]')
-  expect(overview?.textContent).toContain('60m · 36m in commands')
+  expect(headline()).toBe('60m · 36m in commands')
+  expect(overview?.textContent).not.toContain('60m · 36m in commands')
   expect(overview?.textContent).toContain('Model and waiting24m')
   const parts = [...(overview?.querySelectorAll<HTMLElement>('[data-slot="progress-stack-part"]') ?? [])]
   expect(parts.map((part) => part.style.width)).toEqual(['60%', '40%'])
@@ -150,7 +156,8 @@ it('caps measured time at wall time and names overlapping measurements in the ti
   const onFoot = vi.fn()
   await render([timed], '', false, onFoot)
   const overview = container.querySelector('[aria-label="Where the time went"]')
-  expect(overview?.textContent).toContain('30m · 30m in commands')
+  expect(headline()).toBe('30m · 30m in commands')
+  expect(overview?.textContent).not.toContain('30m · 30m in commands')
   expect(overview?.textContent).not.toContain('Model and waiting')
   expect(overview?.querySelector('[data-slot="progress-stack"]')?.getAttribute('title')).toMatch(/overlap/i)
   expect(onFoot).toHaveBeenLastCalledWith('1 step', '30m · 30m in commands')
@@ -173,7 +180,8 @@ it('caps overlap independently for completed turns with different overlap ratios
   } as unknown as Turn
   await render([first, second])
   const overview = container.querySelector('[aria-label="Where the time went"]')
-  expect(overview?.textContent).toContain('30m · 30m in commands')
+  expect(headline()).toBe('30m · 30m in commands')
+  expect(overview?.textContent).not.toContain('30m · 30m in commands')
   expect(overview?.querySelector('[data-slot="progress-stack"]')?.getAttribute('title')).toMatch(/overlap/i)
 })
 
@@ -188,7 +196,7 @@ it('keeps the item-based measured summary when turn wall time is unavailable', a
   expect(onFoot).toHaveBeenLastCalledWith('1 step', '')
 })
 
-it('uses the ACP turn wall time as the remainder when ACP items have no durations', async () => {
+it('draws no time bar when an ACP turn measured none of its steps, leaving its wall time on the turn line', async () => {
   // ACP tool updates carry status, not item durationMs; the turn has its own
   // wall clock duration from send() through completion.
   const acpTurn = {
@@ -201,10 +209,8 @@ it('uses the ACP turn wall time as the remainder when ACP items have no duration
     ],
   } as unknown as Turn
   await render([acpTurn])
-  const overview = container.querySelector('[aria-label="Where the time went"]')
-  expect(overview?.textContent).toContain('10m · no measured steps')
-  expect(overview?.textContent).toContain('Not measured10m')
-  expect(overview?.textContent).not.toContain('0m measured')
+  expect(container.querySelector('[aria-label="Where the time went"]')).toBeNull()
+  expect(container.querySelector('[data-slot="inspector-group"]')?.textContent).toContain('10m')
 })
 
 it('keeps model and waiting as the remainder when every timeable step was timed', async () => {
@@ -238,7 +244,8 @@ it('keeps a running turn out of both sides of the time reconciliation', async ()
   } as unknown as Turn
   await render([completed, running])
   const overview = container.querySelector('[aria-label="Where the time went"]')
-  expect(overview?.textContent).toContain('60m · 20m in commands')
+  expect(headline()).toBe('60m · 20m in commands')
+  expect(overview?.textContent).not.toContain('60m · 20m in commands')
   expect(overview?.textContent).toContain('Model and waiting40m')
   expect(overview?.textContent).not.toContain('68m')
 })

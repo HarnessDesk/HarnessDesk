@@ -38,7 +38,7 @@ it('keeps the origin description and its Open action on Started by', () => {
   } finally { act(() => root.unmount()) }
 })
 
-it('gives up the middle of a long revision rather than overflowing, keeping the whole hash readable', () => {
+it('names a revision by its first seven characters and keeps the whole hash as the title', () => {
   const fixture = runFixture()
   const revision = 'f'.repeat(40)
   const container = document.createElement('div'), root = createRoot(container)
@@ -47,7 +47,8 @@ it('gives up the middle of a long revision rather than overflowing, keeping the 
     expect(container.textContent).not.toContain(`Revision ${revision}`)
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     const row = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Revision')
-    expect(row?.querySelector('[data-slot="middle-truncate"]')?.textContent).toContain(revision)
+    expect(row?.querySelector('[data-slot="summary-value"]')?.textContent).toBe('fffffff')
+    expect(row?.getAttribute('title')).toBe(revision)
   } finally { act(() => root.unmount()) }
 })
 
@@ -65,12 +66,12 @@ it('keeps the first glance concise and puts the complete brief behind an explici
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     expect(container.textContent).toContain(brief)
     const cost = [...container.querySelectorAll('[aria-label="Run record details"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Seat cost')
-    expect(cost?.querySelector('[data-slot="summary-value"]')?.textContent).toBe('Not recorded')
+    expect(cost).toBeUndefined()
   } finally { act(() => root.unmount()) }
 })
 
 
-it('shows a human state, actual round progress and explicit unknown elapsed time', () => {
+it('leaves the state to the card head and says no elapsed time it did not measure', () => {
   const fixture = runFixture()
   const execution = { ...fixture.execution, state: 'stalled' as const, startedAt: undefined, rounds: [fixture.execution.rounds[0]!],
     findings: { ...fixture.execution.findings!, budget: { rounds: 4, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } }
@@ -78,9 +79,9 @@ it('shows a human state, actual round progress and explicit unknown elapsed time
   try {
     act(() => root.render(<TeamRunFacts input={{ ...fixture, execution }} number={1} at={null} />))
     const value = (label: string) => [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === label)?.querySelector('[data-slot="summary-value"]')?.textContent
-    expect(value('State')).toBe('Needs you')
+    expect(value('State')).toBeUndefined()
     expect(value('Progress')).toBe('Round 1 of 4')
-    expect(value('Elapsed')).toBe('Time not recorded')
+    expect(value('Elapsed')).toBeUndefined()
     expect(value('Started')).toBeUndefined()
     expect(value('Rounds')).toBeUndefined()
   } finally { act(() => root.unmount()) }

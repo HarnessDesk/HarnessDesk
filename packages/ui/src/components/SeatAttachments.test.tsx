@@ -71,7 +71,9 @@ it('no sidecar reads "Not recorded", never invented as a loaded-nothing success'
   const text = container.textContent ?? ''
   expect(text).toContain('Not recorded')
   expect(text).not.toContain('Loaded')
-  expect(container.querySelector('[data-slot="inspector-empty"]')).not.toBeNull()
+  // A labelled fact, never a bare centred "Not recorded" that does not say what was not.
+  expect(container.querySelector('[data-slot="inspector-empty"]')).toBeNull()
+  expect(text).toContain('Attachments')
 })
 
 it.each(['rail', 'content'] as const)('a loaded skill and an unsupported server stay distinct in %s, each with its own reason', async presentation => {
@@ -109,12 +111,12 @@ it.each(['unknown', 'failed', 'empty'] as const)('content labels %s attachments 
   }
 })
 
-it('a rail read failure retains its existing empty-panel explanation', async () => {
+it('a rail read failure says, as a labelled fact, that the attachments could not be read', async () => {
   const store = storeFor(null)
   Object.assign(store, { readSeatAttachments: vi.fn(async () => { throw new Error('Connection lost') }) })
   act(() => root.render(<StoreProvider store={store}><SeatAttachments seat={SEAT} /></StoreProvider>))
   await settle()
-  expect(container.querySelector('[data-slot="inspector-empty"]')?.textContent).toBe('Its attachments could not be read: Connection lost')
+  expect(container.textContent).toContain('AttachmentsIts attachments could not be read: Connection lost')
 })
 
 it('a restored epoch never says currently loaded, whatever historical says', async () => {

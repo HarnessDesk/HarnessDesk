@@ -1114,6 +1114,13 @@ parameter show either.
 
 A rail section head puts its chevron after the label, in fact ink. Open has no
 fill; only hover fills the head.
+The hover plate of a rail head, a card's own fold ("Details") and a small
+list row in a card (`ListRows surface="panel"`) spans the whole row and
+stands 4px inside the card's border, so the words keep 8px of air on both
+sides and stay on the 12px row edge: lighting a row never moves it, never
+paints the card's edge, and is never shorter than the row. A trailing icon
+button there (`edge="end"`, `triggerEdge="end"`) pulls its glyph onto the
+same edge as the words, so the plate's air is even at both ends.
 
 ## The rules
 

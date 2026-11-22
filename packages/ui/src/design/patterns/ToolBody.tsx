@@ -71,7 +71,7 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
     className="min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]">
     <GroupLabel as="div" surface="tool" data-pinned={pinHead ? '' : undefined} className={pinHead ? 'sticky top-[var(--tool-pin-top,0)] z-(--hd-z-sticky) bg-(--hd-panel-card-fill)' : undefined}>
       {fold ? <Button variant="ghost" size="content-min" bordered={false} data-slot="tool-section-fold" aria-label={label} aria-describedby={summary ? `${bodyId}-summary${valueTitle ? '-full' : ''}` : undefined} aria-expanded={open} aria-controls={bodyId}
-        className="hd-no-drag min-w-0 flex-1 shrink justify-start gap-(--hd-space-1) text-left aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)}>
+        className="hd-no-drag min-w-0 flex-1 shrink justify-start gap-(--hd-space-1) -ms-(--hd-space-2) px-(--hd-space-2) last:-me-(--hd-space-2) text-left aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)}>
         {/* The chevron follows the label, and open has no fill: the chevron
             already says open, and a lit header read as a menu left open. */}
         <Text role="row" ink="primary" truncate title={label} className="min-w-0">{label}</Text><DisclosureChevron open={open} size="sm" />{summary}
@@ -89,7 +89,7 @@ export const ToolFold = ({ label, children }: { label: string; children: ReactNo
   return <div data-slot="tool-fold">
     <div className="flex min-h-(--hd-panel-row-h) items-center px-(--hd-inset-row)">
       <Button variant="ghost" size="content-min" bordered={false} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
-        className="hd-no-drag gap-(--hd-space-1)">
+        className="hd-no-drag -mx-(--hd-space-2) min-w-0 flex-1 justify-start gap-(--hd-space-1) px-(--hd-space-2) text-left">
         <Text role="muted" ink="secondary">{label}</Text><DisclosureChevron open={open} size="sm" placement="trailing" />
       </Button>
     </div>
@@ -123,5 +123,10 @@ export const ToolGroup = ({ label, heading, children, ...props }: { label: strin
 export const ToolProse = ({ children, variant = 'prose' }: { children: ReactNode; variant?: 'prose' | 'note' }) => <SectionBody data-slot="tool-prose" spacing={variant === 'note' ? 'inline' : 'tool-prose'}><Text role={variant === 'note' ? 'meta' : 'prose'} ink="secondary">{children}</Text></SectionBody>
 
 /** A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card. */
+/*
+ * A strip of tabs takes the last line of its own. Beside a filter it would
+ * squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
+ * Events); on its own line the filter keeps the first line with its button.
+ */
 export const ToolBodyControls = ({ children, ...props }: { children: ReactNode } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-controls" data-surface=""
-  className="hd-no-drag flex min-w-0 shrink-0 flex-wrap items-center gap-(--hd-space-2) px-(--hd-inset-row) py-(--hd-space-2)">{children}</div>
+  className="hd-no-drag flex min-w-0 shrink-0 flex-wrap items-center gap-(--hd-space-2) px-(--hd-inset-row) py-(--hd-space-2) [&>[data-slot=tabs]]:order-last [&>[data-slot=tabs]]:basis-full">{children}</div>

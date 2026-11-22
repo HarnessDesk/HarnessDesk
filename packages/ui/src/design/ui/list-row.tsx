@@ -372,7 +372,7 @@ const ListRows = ({
     className={cn(
       'flex flex-col',
       size === 'sm' || surface === 'panel' ? 'gap-0.5' : 'divide-y divide-(--hd-card-divider,var(--hd-border))',
-      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:px-(--hd-inset-row) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
+      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:mx-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]]:px-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
       className,
     )}
     {...props}

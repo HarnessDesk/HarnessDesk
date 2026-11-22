@@ -21,7 +21,8 @@
   white-space: nowrap;
 }
 
-/* Prose is a sentence: it wraps to three design-system lines while names,
+/* Prose is a sentence: it wraps to two design-system lines (the whole of it
+   is the row's tooltip) while names,
    commands and paths above keep their compact one-line treatment. */
 .messageLabel {
   flex: 1;
@@ -30,15 +31,6 @@
   overflow-wrap: anywhere;
   white-space: normal;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   text-overflow: clip;
-}
-
-/* Role tag, so a glance says who produced each entry. Right-aligned in a
-   column of its own, so the marks beside it line up down the turn. */
-.role {
-  display: inline-block;
-  flex: none;
-  width: 62px;
-  text-align: right;
 }

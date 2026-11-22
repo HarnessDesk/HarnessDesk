@@ -1,11 +1,21 @@
 import type { ReactNode } from 'react'
-import { Button, SummaryList, SummaryItem, ChangeStats, ToolProse, ToolFold } from '../design'
+import { Button, SummaryList, SummaryItem, ChangeStats, ToolGroup, ToolProse, ToolFold } from '../design'
 import { teamRunFacts } from '../lib/team-run-facts'
 import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
 import { openExternal } from '../lib/desktop'
+import { folderName } from '../lib/projects'
+import { fullWhen, shortWhen } from '../lib/when'
 import { formatDuration } from './TurnTail'
-import { BackgroundIcon, BranchIcon, CheckAllIcon, ClockIcon, CommentIcon, CommitIcon, CostIcon, DiffIcon, FlowIcon, FolderIcon, HistoryIcon, PullRequestIcon, RefreshIcon, RouteIcon, UserIcon, ZapIcon } from './Icons'
+import { BranchIcon, CheckAllIcon, ClockIcon, CommentIcon, CommitIcon, CostIcon, DiffIcon, FlowIcon, FolderIcon, HistoryIcon, PullRequestIcon, RefreshIcon, RouteIcon, UserIcon, ZapIcon } from './Icons'
+
+/** A commit is read by its first seven characters; anything that is not a hash is said whole. */
+const shortRevision = (revision: string): string => /^[0-9a-f]{8,}$/i.test(revision) ? revision.slice(0, 7) : revision
+
+/* A folder is named by its last part; the whole path is the row's title. */
+const AtRow = ({ at }: { at: string }) =>
+  <SummaryItem label="At" icon={<FolderIcon />} title={sanitizeText(at)}>{sanitizeText(folderName(at))}</SummaryItem>
+
 export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest, cost, trigger, continuesNumber, originAction, originNote }: {
   input: RunTimelineInput | null; number: number; chooser?: ReactNode; at: string | null
   continuesNumber?: number
@@ -13,52 +23,50 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
   trigger?: ReactNode; flowFile?: ReactNode; pullRequest?: { number: number; url: string | null } | null; cost?: string | null
 }) => {
   if (!input) return <><ToolProse variant="note">No Run recorded.</ToolProse><SummaryList surface="panel" keys="icon" aria-label="Team Run facts">
-    {at && <SummaryItem label="At" icon={<FolderIcon />} kind="path">{sanitizeText(at)}</SummaryItem>}
+    {at && <AtRow at={at} />}
     {trigger && <SummaryItem label="Trigger" icon={<ZapIcon />}>{trigger}</SummaryItem>}
   </SummaryList></>
   const facts = teamRunFacts(input), model = runTimeline(input), execution = input.execution
   const request = facts.pr ?? pullRequest
   const link = request?.url
   const end = currentRunEnd(execution)
+  /* Only a time that was measured is said: an unknown one is no row at all. */
   const elapsed = execution.startedAt != null && (execution.state === 'running' || end !== null)
-    ? formatDuration(Math.max(0, (end ?? Date.now()) - execution.startedAt)) : 'Time not recorded'
-  const state = { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' }[execution.state]
+    ? formatDuration(Math.max(0, (end ?? Date.now()) - execution.startedAt)) : null
   const round = execution.rounds.at(-1)?.n
   const progress = round == null ? 'Not started' : `Round ${round}${facts.roundLimit == null ? '' : ` of ${facts.roundLimit}`}`
 
+  /* The card's head already says the Run's state, so no row repeats it; the
+     round limit is in Progress, so a budget row would only say it again. */
   return <>
     <SummaryList surface="panel" keys="icon" aria-label="Team Run facts">
       {chooser && <SummaryItem label="Run" icon={<HistoryIcon />} action={chooser}>{`Run ${number}`}</SummaryItem>}
-      <SummaryItem label="State" icon={<BackgroundIcon />}>{state}</SummaryItem>
-      <SummaryItem label="Flow" icon={<FlowIcon />}>{facts.flow}</SummaryItem>
+      <SummaryItem label="Flow" icon={<FlowIcon />} action={flowFile}>{facts.flow}</SummaryItem>
       <SummaryItem label="Progress" icon={<RefreshIcon />}>{progress}</SummaryItem>
-      <SummaryItem label="Elapsed" icon={<ClockIcon />}>{elapsed}</SummaryItem>
+      {elapsed && <SummaryItem label="Elapsed" icon={<ClockIcon />} title={execution.startedAt != null ? `Started ${fullWhen(execution.startedAt)}` : undefined}>{elapsed}</SummaryItem>}
       {facts.origin !== 'Not recorded' && <SummaryItem label="Started by" icon={<UserIcon />} action={originAction} note={originNote}>{facts.origin}</SummaryItem>}
       {trigger && <SummaryItem label="Trigger" icon={<ZapIcon />}>{trigger}</SummaryItem>}
-      {at && <SummaryItem label="At" icon={<FolderIcon />} kind="path">{sanitizeText(at!)}</SummaryItem>}
-      {facts.branch && <SummaryItem label="Branch" icon={<BranchIcon />} kind="path">{sanitizeText(facts.branch!)}</SummaryItem>}
+      {at && <AtRow at={at} />}
+      {facts.branch && <SummaryItem label="Branch" icon={<BranchIcon />}>{sanitizeText(facts.branch)}</SummaryItem>}
       {request && <SummaryItem label="Pull request" icon={<PullRequestIcon />} note={facts.stale ? 'Earlier observation' : undefined}
         action={link ? <Button variant="link" size="inline-link" onClick={() => void openExternal(link)}>Open</Button> : undefined}>
-        {`#${request!.number}`}
+        {`#${request.number}`}
       </SummaryItem>}
       {facts.checks && <SummaryItem label="Checks" icon={<CheckAllIcon />}>{facts.checks.length ? [...new Set(facts.checks.map(one => one.state))].map(state => `${facts.checks!.filter(one => one.state === state).length} ${state}`).join(' · ') : 'No checks'}</SummaryItem>}
       {facts.changes && <SummaryItem label="Changes" icon={<DiffIcon />}><ChangeStats added={facts.changes.added} removed={facts.changes.removed} /></SummaryItem>}
-      {model.header.answer && !request && <SummaryItem label="Answer at" icon={<CommitIcon />} kind="path">{sanitizeText(model.header.answer.revision)}</SummaryItem>}
+      {model.header.answer && !request && <SummaryItem label="Answer at" icon={<CommitIcon />} title={sanitizeText(model.header.answer.revision)}>{sanitizeText(shortRevision(model.header.answer.revision))}</SummaryItem>}
       {cost && <SummaryItem label="Seat cost" icon={<CostIcon />}>{cost}</SummaryItem>}
       {execution.continues && <SummaryItem label="Continues" icon={<RouteIcon />}>{continuesNumber ? `Run ${continuesNumber}` : 'an earlier Run'}</SummaryItem>}
-      {model.header.publication?.label && <SummaryItem label="Publication" icon={<CommentIcon />}>{model.header.publication?.label}</SummaryItem>}
+      {model.header.publication?.label && <SummaryItem label="Publication" icon={<CommentIcon />}>{model.header.publication.label}</SummaryItem>}
     </SummaryList>
     <ToolFold label="Record details">
+      {/* A brief is a paragraph, not a value squeezed into a key column. */}
+      {execution.brief && <ToolGroup label="Brief"><ToolProse>{sanitizeText(execution.brief)}</ToolProse></ToolGroup>}
       <SummaryList surface="panel" aria-label="Run record details">
-        <SummaryItem label="Run">{`Run ${number}`}</SummaryItem>
-        {cost == null && <SummaryItem label="Seat cost">Not recorded</SummaryItem>}
-        {execution.brief && <SummaryItem label="Brief">{sanitizeText(execution.brief)}</SummaryItem>}
-        {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}
-        {facts.revision && <SummaryItem label="Revision" kind="path">{sanitizeText(facts.revision)}</SummaryItem>}
-        <SummaryItem label="Flow file" action={flowFile}>Current catalogue</SummaryItem>
-        {facts.budget !== 'Not recorded' && <SummaryItem label="Budget">{facts.budget}</SummaryItem>}
+        {execution.base && <SummaryItem label="Base" title={sanitizeText(execution.base.at)}>{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${shortRevision(execution.base.at)}`)}</SummaryItem>}
+        {facts.revision && <SummaryItem label="Revision" title={sanitizeText(facts.revision)}>{sanitizeText(shortRevision(facts.revision))}</SummaryItem>}
         {facts.idle !== 'Not recorded' && <SummaryItem label="No progress">{facts.idle}</SummaryItem>}
-        {execution.startedAt != null && <SummaryItem label="Started">{new Date(execution.startedAt).toLocaleString()}</SummaryItem>}
+        {execution.startedAt != null && <SummaryItem label="Started" title={fullWhen(execution.startedAt)}>{shortWhen(execution.startedAt, Date.now())}</SummaryItem>}
         {facts.extra && <SummaryItem label="Extra rounds">{sanitizeText(facts.extra)}</SummaryItem>}
       </SummaryList>
     </ToolFold>

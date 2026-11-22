@@ -151,7 +151,8 @@ const KeyValue = ({
     className={cn(
       'group/kv grid min-w-0',
       variant === 'default' && 'gap-x-6 gap-y-2 text-base',
-      variant === 'panel' && 'gap-x-2.5 gap-y-0.5 text-sm',
+      /* The panel gutter is SummaryList's, so a card's summary and its Details put their values on one line. */
+      variant === 'panel' && 'gap-x-(--hd-bar-gap) gap-y-0.5 text-sm',
       inset === 'row' && 'px-(--hd-inset-row)',
       /* `minmax(0, 1fr)` says outright that the value column may be narrower
          than its content — the value's own `min-w-0` already let it. That is
@@ -218,8 +219,10 @@ const KeyValueRow = ({
       {label}
     </dt>
     <dd
+      /* No preflight here: a bare dd keeps the browser's 40px indent, which pushed
+         every panel value a column's width away from its key. */
       className={cn(
-        'min-w-0 break-words',
+        'm-0 min-w-0 break-words',
         numeric ? 'text-right tabular-nums' : 'text-left',
         variant === 'panel' && 'text-sm',
         emphasis && 'font-semibold',
@@ -319,7 +322,7 @@ const SummaryItem = ({ className, label, icon, children, note, noteKind = 'text'
         <ChipLook.Provider value="quiet">{valueOf(children, kind)}</ChipLook.Provider>
         {note != null && <p data-slot="summary-note" className="m-0 mt-(--hd-space-0-5) text-left text-(--hd-secondary-foreground)">{valueOf(note, noteKind)}</p>}
       </div>
-      {action != null && <div data-slot="summary-action" className="col-start-2 flex min-w-0 items-start justify-end gap-(--hd-space-2)">{action}</div>}
+      {action != null && <div data-slot="summary-action" className={cn('col-start-2 flex min-w-0 justify-end gap-(--hd-space-2)', panel ? 'h-(--hd-line-sm) items-center' : 'items-start')}>{action}</div>}
     </dd>
   </div>
 }
