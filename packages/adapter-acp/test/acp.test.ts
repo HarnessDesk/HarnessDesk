@@ -3002,6 +3002,30 @@ test('dismissing a form question cancels it, as Esc does in the agent’s own te
   }
 })
 
+test('a stop answers an open form with a cancel at once, and a later decision only closes its card', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    // An ordinary stop: no close and reopen, only the cancel.
+    await session.interrupt()
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'), JSON.stringify(turn.items))
+    assert.equal(tape.events.some((event) => event.type === 'approval/resolved'), false, 'the card stays the desk’s after the stop')
+    await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'] } })
+    const resolved = await tape.until((event) => event.type === 'approval/resolved')
+    assert.equal((resolved as Extract<AgentEvent, { type: 'approval/resolved' }>).approvalId, approval.id)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a form the card cannot draw is withdrawn with a notice, never left waiting', async () => {
   const runtime = make()
   await runtime.start()

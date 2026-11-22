@@ -4992,6 +4992,8 @@ class AcpSession implements AgentSession {
     ApprovalId,
     (decision: ApprovalDecision | null) => void
   >()
+  /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
+  readonly #pendingForms = new Set<ApprovalId>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -5499,6 +5501,26 @@ class AcpSession implements AgentSession {
   cancelOnly(): void {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
+    this.#cancelForms()
+  }
+
+  /**
+   * A stop answers every open form with a cancel, on every way it is sent:
+   * an agent that waits on `elicitation/create` before it ends its prompt
+   * would otherwise hold the stopped turn open on a question nobody is asked
+   * any more. The card itself stays the desk's, as every stopped turn's
+   * question does, so a late answer to an unattended Seat's question is still
+   * heard in a turn of its own; whatever the person does with it then only
+   * closes it, since the agent has already been told.
+   */
+  #cancelForms(): void {
+    for (const id of this.#pendingForms) {
+      const resolve = this.#pendingPermissions.get(id)
+      if (!resolve) continue
+      this.#pendingPermissions.set(id, () => {})
+      resolve(null)
+    }
+    this.#pendingForms.clear()
   }
 
   /**
@@ -5559,6 +5581,7 @@ class AcpSession implements AgentSession {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
+    this.#pendingForms.delete(id)
     resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
@@ -6367,6 +6390,7 @@ class AcpSession implements AgentSession {
       this.#pendingPermissions.set(id, (decision) => resolve(
         decision?.type === 'answers' ? elicitationResponse(questions, decision.answers) : { action: 'cancel' },
       ))
+      this.#pendingForms.add(id)
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -6399,6 +6423,7 @@ class AcpSession implements AgentSession {
       })
     }
     this.#pendingPermissions.clear()
+    this.#pendingForms.clear()
   }
 
   /**

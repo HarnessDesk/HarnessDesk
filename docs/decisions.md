@@ -6398,7 +6398,10 @@ question ends is a cancel: dismissing the card, as Esc does in the agent's own
 terminal; a stop or interrupt; a question answered in words instead; and an
 unattended Seat's question past its wait, where the host stops the run and
 never answers on anyone's behalf. A decline there would let the agent read
-"skipped" and carry on.
+"skipped" and carry on. A stop tells the agent at once, on every way a stop is
+sent, so a prompt that waits on the form ends; the card stays the desk's, as
+a stopped turn's question does, so a late answer to an unattended Seat is
+still heard in a turn of its own.
 
 A request-scoped form, one an agent sends while signing in or being set up
 with a `requestId` in place of a session, has no conversation to put its card
