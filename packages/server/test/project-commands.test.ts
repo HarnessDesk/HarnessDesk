@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { StateStore } from '../src/state.js'
@@ -11,7 +12,7 @@ const methods = workspaceMethods as unknown as Record<string, (ctx: HostContext,
 test('saved run commands are shared by project worktrees and survive a host reload', async t => {
   assert.equal(typeof methods['workspace/commands/read'], 'function')
   assert.equal(typeof methods['workspace/commands/set'], 'function')
-  const root = await mkdtemp(join(process.cwd(), '.pr/command-test-'))
+  const root = await mkdtemp(join(tmpdir(), 'hd-command-test-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const worktree = join(root, 'feature'); await mkdir(worktree)
   const state = new StateStore(join(root, 'state.json')); await state.load()
