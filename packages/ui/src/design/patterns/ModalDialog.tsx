@@ -154,7 +154,7 @@ export const DialogBody = ({
   </div>
 )
 
-/** One same-height footer band, with an optional quiet link at the left and actions at the right. */
+/** One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right. */
 export const DialogFooter = ({
   actions,
   aside,

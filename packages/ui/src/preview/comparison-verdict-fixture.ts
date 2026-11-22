@@ -28,7 +28,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   if (scene === 'stopped') { run.state = 'stopped'; run.endedAt = Date.now(); run.end = { kind: 'stopped', by: 'person' } }
   if (scene === 'merged') { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (person && run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
-    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' ? ['merged'] : ['picked'], review: true } : role),
+    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
     rules: scene === 'person-merged' ? [] : [{ id: 'after-judge', on: 'judge', when: { every: ['picked'], evidence: [{ review: 'picked' }] }, then: { role: 'merge', title: 'Merge the picked change' } }],
   } }
   if (scene === 'person-merged') {
