@@ -325,6 +325,7 @@
         "span[icon-tile] Δ2": 1,
         "span[inline-parts] \"Fix the worktree list dropp…\" Δ3": 1,
         "span[middle-truncate] \"/home/dev/code/HarnessDesk…\" Δ1": 1,
+        "span[text] \"More\" Δ1.5": 1,
         "span[text] \"Worked for 6m 0s\" Δ1": 1,
         "span[text] Δ3": 1,
         "span[tooltip-trigger] \"9:34 AM\" Δ2.5": 1
@@ -1674,6 +1675,7 @@
         "span[icon-tile] Δ2": 1,
         "span[inline-parts] \"Fix the worktree list dropp…\" Δ3": 1,
         "span[text] \"GPT-5.5\" Δ1": 1,
+        "span[text] \"More\" Δ1": 1,
         "span[text] \"More\" Δ3": 1,
         "span[text] \"Worked for 6m 0s\" Δ1": 1,
         "span[text] Δ3": 1,
