@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
-  runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
+  NO_CAPABILITIES, runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
   type AgentEvent, type HostMethodName, type Session, type SessionSummary, type WireNotification,
 } from '@harnessdesk/protocol'
 import { AppStore } from './store'
@@ -187,7 +187,7 @@ it('shows the first indexed rows while runtime startup is still pending', async 
   vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
   request.mockImplementation((async (method: HostMethodName) => {
     if (method === 'app/features/read') return { lead: false, mobile: false }
-    if (method === 'host/hello') return { runtimes: [{ id: runtime }], home: '/fixture', stateDir: '/fixture' }
+    if (method === 'host/hello') return { runtimes: [{ id: runtime, capabilities: NO_CAPABILITIES }], home: '/fixture', stateDir: '/fixture' }
     if (method === 'session/index') return { data: [row('first')], nextCursor: null }
     if (method === 'runtime/models') return slow.promise
     return null
