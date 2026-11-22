@@ -18,6 +18,7 @@ import {
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
 import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { SignInMode } from './SignInMode'
@@ -132,7 +133,7 @@ const STATUS_LABEL: Record<Status, string> = {
 }
 
 /** What a runtime's account and methods add up to, with no vendor in sight. */
-const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
+const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
   const status = snapshot.accountsByRuntime[info.id]
   const account = status?.accounts[0]
   const methods = status?.signInMethods ?? []
@@ -150,7 +151,7 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
     accounts: info.capabilities.account,
     usage: snapshot.usage.filter((report) => report.runtime === info.id),
     completedTurn,
-    statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage),
+    statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now),
   })
   if (state === 'broken') {
     return { info, status: 'out', state, detail: 'Did not start', methods, pending }
@@ -216,11 +217,12 @@ export const SignIn = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const now = useStatedLimitClock(snapshot)
   const embedded = useContext(SignInMode) === 'embedded'
 
   const rows = useMemo(
-    () => snapshot.runtimes.map((info) => rowFor(info, snapshot)),
-    [snapshot],
+    () => snapshot.runtimes.map((info) => rowFor(info, snapshot, now)),
+    [snapshot, now],
   )
   // Opens on the agent the caller pointed at, else the first one that wants
   // attention, else the active one: the page should land where the work is.

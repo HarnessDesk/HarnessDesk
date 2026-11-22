@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.useRealTimers()
 })
 
 const runtime = (id: string, name: string, account = true, brand = name): RuntimeInfo =>
@@ -200,4 +201,16 @@ it('does not say a runtime that has completed a turn has not answered (#2336)', 
 it('still says a runtime with no turn and no answer has not answered', async () => {
   await mount([runtime('alpha', 'alpha')], { alpha: { state: 'ready' } }, {})
   expect(container.textContent).toContain('Has not answered yet')
+})
+
+it('clears a stated limit at its reset without a snapshot update', async () => {
+  vi.useFakeTimers()
+  const now = Date.now()
+  const sessions = new Map([['alpha:s1', { runtime: 'alpha', turns: [{ id: 't1', status: 'failed', completedAt: now,
+    error: { code: 'credits', message: 'Usage limit reached.', resetsAt: now + 1000 }, items: [] }] }]]) as unknown as AppSnapshot['sessions']
+  await mount([runtime('alpha', 'Alpha', false)], { alpha: { state: 'ready' } }, {}, null, { sessions })
+  expect(container.textContent).toContain('Its plan window is spent')
+  await act(async () => { vi.advanceTimersByTime(1000) })
+  expect(container.textContent).not.toContain('Its plan window is spent')
+  expect(button('Use this runtime')).toBeDefined()
 })
