@@ -4014,6 +4014,7 @@ export class AppStore {
         ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+        historyLoaded: true,
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))

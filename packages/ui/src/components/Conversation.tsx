@@ -5,7 +5,7 @@ import { editorConversation } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
-import { useInstalledAgents } from '../lib/first-run'
+import { isFirstRun, useInstalledAgents } from '../lib/first-run'
 import { allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import {
@@ -94,6 +94,7 @@ import { BringHome } from './BringHome'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { SetupDesk } from './SetupDesk'
+import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
 import { describeLimits } from '../lib/limits'
 import { sessionLabel } from '../lib/sessions'
@@ -199,6 +200,13 @@ const ConversationEmpty = ({
         <EmptyBody>{unavailableSessionMessage}</EmptyBody>
       </ConversationEmptyState>
     )
+  }
+
+  // A new draft on a desk that has never finished a turn opens on the
+  // welcome (#2346): it lists every runtime with its one next move, so it
+  // stands in for the sign-in, plan-window and broken-runtime panes below.
+  if (!session && isFirstRun(snapshot)) {
+    return <FirstRunWelcome height={height} onSignIn={onSignIn} onOpenRuntimes={onOpenRuntimes} />
   }
 
   if (health && health.state === 'unavailable') {

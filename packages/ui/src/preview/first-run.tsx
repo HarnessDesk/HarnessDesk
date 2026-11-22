@@ -1,7 +1,7 @@
 /** Synthetic first-run desk: no native picker, host, or real account data. */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { runtimeId, type AgentTemplateInfo } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type AgentTemplateInfo } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import { StoreProvider } from '../state/context'
 import { previewStore, runtime } from './harness'
@@ -13,13 +13,22 @@ const templates: readonly AgentTemplateInfo[] = infos.slice(1).map(info => ({
   key: info.id, name: info.presentation.name, available: true, registered: false,
   requires: { command: `${info.id}-cli`, found: true },
 }))
+const query = new URLSearchParams(location.search)
+// `worked`: the same desk after a first finished turn, which opens drafts on the plain pane again.
+const worked = query.has('worked')
+  ? [{ id: sessionId('first'), runtime: runtimeId('alpha'), cwd: '/work/storefront', status: { type: 'idle' as const }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }]
+  : []
 const store = previewStore({
   status: 'open', theme: 'system', runtimes: [infos[0]!], activeRuntime: runtimeId('alpha'),
   health: { state: 'ready' }, healthByRuntime: { alpha: { state: 'ready' } },
-  workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(), history: [],
+  // Signed in, with the placeholder account, so the welcome shows the desk ready to take a task.
+  accountsByRuntime: { [runtimeId('alpha')]: { accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] } } as never,
+  workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(),
+  // The desk's index has answered: a preview never connects, so it says so itself.
+  history: worked, historyIdentity: worked, historyLoaded: true,
   teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: [],
 })
-store.agentCatalog = async () => new URLSearchParams(location.search).has('none') ? [] : templates
+store.agentCatalog = async () => query.has('none') ? [] : templates
 store.addAgent = async ({ template }) => {
   const added = infos.find(info => info.id === template)!
   store.patch({ runtimes: [...store.getSnapshot().runtimes, added] })

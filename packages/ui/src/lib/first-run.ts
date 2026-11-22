@@ -133,3 +133,13 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
  */
 export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
   snapshot.history.some(row => row.lastCompletedAt !== undefined)
+
+/**
+ * Whether a new draft opens on the welcome rather than the plain empty pane:
+ * the desk's index has answered and no conversation here has finished a turn,
+ * in the page the sidebar shows or anywhere else it has read (a sidebar
+ * filtered to one agent must not bring the welcome back). Until the index
+ * answers the plain pane stands, so a desk that has worked never flashes it.
+ */
+export const isFirstRun = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded'>): boolean =>
+  snapshot.historyLoaded && !hasWorkedHere(snapshot) && !hasWorkedHere({ history: snapshot.historyIdentity })

@@ -6669,3 +6669,15 @@ Rejected: a setup tour reopened from Help (a new surface, the issue names it as 
 - **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
 
 Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).
+
+## A new desk opens drafts on a welcome — 2026-11-22
+
+*Issues #2346 and #2333; the engine half landed as #2514.* A person who had just installed the app met a draft that asked **What should we build?** with nothing to say which runtime would answer, whether it could, or what a first task might be. The owner was shown three options as pictures, each in four states (nothing signed in, one ready, one out of quota, no folder), light and dark, and picked **Option A**: a welcome in the empty pane.
+
+- **The welcome is the empty pane, not a step before it.** Title, a one-sentence pitch, one row per runtime with its readiness chip and its one next move (Sign in, Use), each runtime installed on this Mac as a row with Add, the folder the task will run in, and three example tasks. Nothing covers the composer, so typing a task is never blocked by it.
+- **It goes away on its own.** It shows on a new draft until the desk's index answers with a conversation that finished a turn here (`isFirstRun` in `lib/first-run.ts`, using #2514's `hasWorkedHere`). Until the index answers the plain pane stands, so a desk that has worked never flashes it; the full index read (`historyIdentity`) counts too, so a sidebar filtered to one agent does not bring it back.
+- **It stands in for the sign-in, plan-window and broken-runtime panes on a new desk.** Each of those said one runtime's bad news; the list says every runtime's, with the move that fixes it. Once the desk has worked, those panes are as before.
+- **It decides nothing new.** Readiness is `readinessOfRuntime`, the offers are `useInstalledAgents`, Add is the strip's Add (which makes the added runtime the draft's when the draft's cannot run), Choose folder is the composer's own choice, and an example only fills the composer: sending stays the person's.
+- **The layout is a design-system block.** `ConversationEmptySection` holds a title with its sentence, a list at the copy measure, and the examples, so the screen supplies words and rows, not layout.
+
+Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).

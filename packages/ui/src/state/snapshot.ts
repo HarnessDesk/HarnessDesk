@@ -417,6 +417,8 @@ export interface AppSnapshot {
   readonly historyIdentity: readonly SessionSummary[]
   readonly history: readonly SessionSummary[]
   readonly historyLoading: boolean
+  /** The desk's index has answered once: until then an empty `history` means "not read yet", not "nothing here". */
+  readonly historyLoaded: boolean
   readonly historyCursor: string | null
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
@@ -967,6 +969,7 @@ const EMPTY: AppSnapshot = {
   historyIdentity: [],
   history: [],
   historyLoading: false,
+  historyLoaded: false,
   historyCursor: null,
   usage: [],
   scan: null,
