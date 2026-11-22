@@ -9497,13 +9497,16 @@ export class Host {
     const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
     const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
     if (!stored) return
+    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' }
     // What this reopen named itself (its options, its route, a seat's or
     // role's configured model) was asked for just now, and wins over what a
-    // turn once ran on.
-    const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !explicit.has(optionId))) : stored
+    // turn once ran on. A model named for the reopen (`model` stands for it,
+    // whatever the agent calls its control) passes over every model control,
+    // so one declared under an id of its own cannot put the old model back.
+    const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
+    const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
     try {
       // The model first: what effort levels exist depends on it.
-      const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' }
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
       for (const [optionId, value] of ordered) {
         check()

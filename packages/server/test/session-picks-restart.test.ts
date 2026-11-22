@@ -55,7 +55,8 @@ const ranOn = async (stateDir: string, model: string | null): Promise<string> =>
     await until(() => record.session.turns.length > 0)
     ;(record.live as FakeSession).finish('Done')
     await until(() => record.running.size === 0)
-    await new Promise(resolve => setTimeout(resolve, 50))
+    // Quit at once: the pick written at turn start is still queued, and the
+    // host's dispose is what has to wait for it.
     return opened.id
   } finally { await first.quit() }
 }
@@ -217,6 +218,35 @@ test('a model control with its own id is still reported when its model is gone',
       calledEngine(second.runtime)
       await second.client.call('session/resume', { runtime: 'fake', sessionId: id })
       await until(() => noticesAbout(second.host, id) === 1)
+    } finally { await second.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a model the reopen names itself wins over a remembered pick on a control with its own id', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-'))
+  try {
+    const first = await launch(stateDir)
+    let id = ''
+    try {
+      calledEngine(first.runtime)
+      const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as { id: string }
+      id = opened.id
+      const params = { runtime: 'fake', sessionId: id }
+      await first.client.call('session/options/set', { ...params, optionId: 'engine', value: 'fake-2' })
+      await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+      const record = first.host.registry.get(runtimeId('fake'), sessionId(id))!
+      await until(() => record.session.turns.length > 0)
+      ;(record.live as FakeSession).finish('Done')
+      await until(() => record.running.size === 0)
+    } finally { await first.quit() }
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+    assert.equal(saved.entries[0]?.picks['engine'], 'fake-2', 'the turn ran on fake-2 under the engine control')
+    const second = await launch(stateDir)
+    try {
+      calledEngine(second.runtime)
+      // The seat's or role's configured model, named the way a reopen names one.
+      const resumed = await second.client.call('session/resume', { runtime: 'fake', sessionId: id, options: { cwd: '/tmp', model: 'fake-1' } }) as Session
+      assert.equal(resumed.options?.find(option => option.id === 'engine')?.currentValue, 'fake-1', 'the remembered engine pick does not undo the model named for this reopen')
     } finally { await second.quit() }
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })
