@@ -6568,3 +6568,11 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## An approval over a conversation leaves the conversation readable, under the menus — 2026-11-21
+
+*Issue #2358.* A request for approval drew a full-pane scrim with a 2px blur and caught every pointer, so the person could not scroll back to see what the agent was doing, which is what they decide from; and its layer sat above the menus, so the Inbox, the other way into approvals, opened behind it.
+
+The overlay placement in `ApprovalDialog` now tints without blurring, takes no pointer on the scrim or its viewport (a wheel and a click reach the conversation), and keeps the surface alone solid to the pointer, aligned to the pane's bottom edge. Its scope sits at `--hd-z-drawer`, under `--hd-z-popover`, so any menu opened while a request waits is drawn over it. The pane-local portal, the keys (digits, Escape in the focused pane) and the docked placement are unchanged.
+
+Rejected: moving every session approval to the docked card (every caller, spec and key rule would change, and the docked card's keys answer only from inside it); the fix is in the shared pattern and the layer token, not in a screen.
