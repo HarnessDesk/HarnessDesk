@@ -5527,9 +5527,11 @@ export class AppStore {
     // has no owner here, and `closePane` never touches `frameTools`.
     const owner = before.toolOwners[id]
     const intent = owner ? after.frameTools[owner] : undefined
-    if (!owner || intent?.tool !== 'browser' || !intent.open) return after
+    if (!owner || intent?.tool !== 'browser') return after
     const holds = dockViews(after.right).some(one => one.view.kind === 'browser' && after.toolOwners[one.id] === owner)
-    return holds ? after : { ...after, frameTools: { ...after.frameTools, [owner]: { ...intent, open: false, expanded: false } } }
+    // Even a collapsed intent goes: toggling the panel would flip it back to
+    // open on a browser that no longer exists.
+    return holds ? after : { ...after, frameTools: { ...after.frameTools, [owner]: { ...intent, tool: 'details', mode: 'details', open: false, expanded: false } } }
   }
 
   readonly #browserTileRegistry = new BrowserTileRegistry()
@@ -5732,6 +5734,11 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) =>
       view.tabs.find((tab) => tab.id === tabId)?.url === url ? view : patchBrowserTab(view, tabId, { url }),
     )
+  }
+
+  /** The person used this browser without changing a page (a reload from the address bar): it is theirs. */
+  claimBrowser(paneId: PaneId): void {
+    this.#patchBrowser(paneId, (view) => claimBrowser(view))
   }
 
   /** An address the person typed: the page goes there, and the browser is theirs. */

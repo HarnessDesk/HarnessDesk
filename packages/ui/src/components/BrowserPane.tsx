@@ -1087,8 +1087,11 @@ const BrowserPaneContent = () => {
     setTyping(false)
     // One path to a navigation: the tab's URL changes and the page's effect
     // loads it. Loading here as well raced that and aborted one of the two.
-    if (url === tab?.url) act((element) => element.reload())
-    else store.navigateBrowserTab(paneId, view.active, url)
+    if (url === tab?.url) {
+      // Submitting the address bar is use, even when it only reloads.
+      store.claimBrowser(paneId)
+      act((element) => element.reload())
+    } else store.navigateBrowserTab(paneId, view.active, url)
   }
 
   const saveScreenshot = useCallback(async () => {

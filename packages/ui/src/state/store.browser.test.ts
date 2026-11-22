@@ -231,6 +231,28 @@ describe('the browser pane', () => {
       expect(browser().view.person).toBe(true)
     })
 
+    it('marks a pane the person’s when they submit its unchanged address', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      expect(browser().view.person).toBeUndefined()
+      store.claimBrowser(browser().id)
+      expect(browser().view.person).toBe(true)
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('clears the browser intent even when the panel was collapsed before the agent closed it', () => {
+      store.openTeamRoom('fixture-a')
+      store.openBrowser('https://a.test/', { driven: true })
+      store.togglePanel('right')
+      const subject = store.workSubject()!
+      expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: false })
+      store.closeBrowser(null, { agent: true })
+      expect(store.getSnapshot().workbench.frameTools[subject]?.tool).not.toBe('browser')
+      store.toggleWorkPanel()
+      expect(drawn()).toBe(true)
+      expect(dockViews(store.getSnapshot().workbench.right).some(one => one.view.kind === 'browser')).toBe(false)
+    })
+
     it('keeps the person’s mark when an agent reopens a pane they had used', () => {
       store.openBrowser('https://a.test/')
       store.closeBrowser()
