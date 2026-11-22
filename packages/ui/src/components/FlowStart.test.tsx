@@ -466,7 +466,7 @@ it('asks once whether to treat a reviewer as independent, and the answer goes wi
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
-  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Treat as independent')!
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Treat reviewer as independent')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
@@ -1200,4 +1200,50 @@ it('loads the automatic runtime models and offers menu choices before an agent i
   await act(async () => document.querySelector('[aria-label="Writes configuration"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(document.querySelector('[aria-label="Writes configuration"]')).toBeNull()
   expect(document.activeElement).toBe(container.querySelector('[aria-label="Configure Writes"]'))
+})
+
+
+it('confirms each unreadable role separately and resets consent when the source or seats change', async () => {
+  const roles = ['reviewer', 'auditor']
+  const theStore = store({ entries: [], source: () => '', preview: (_source, options) => {
+    const pending = roles.filter(role => !options?.independent?.includes(role))
+    return { ...emptyPreview(), token: pending.length ? null : 'confirmed', problems: pending.map(role => ({
+      level: 'error' as const, at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent' as const, role },
+    })) }
+  } })
+  const change = vi.fn()
+  const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
+  const render = async (value = initial) => act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={value} onChange={change} /></StoreProvider>))
+  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.startsWith('Treat '))
+  await render()
+  expect(buttons()).toHaveLength(2)
+  await act(async () => buttons().find(one => one.textContent?.includes('reviewer'))!.click())
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, expect.objectContaining({ independent: ['reviewer'] }))
+  expect(change).toHaveBeenLastCalledWith(null)
+  expect(buttons()).toHaveLength(1)
+  expect(buttons()[0]!.textContent).toContain('auditor')
+  await act(async () => buttons()[0]!.click())
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 'confirmed' }))
+  await render({ ...initial })
+  expect(buttons()).toHaveLength(0)
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, expect.objectContaining({ independent: ['reviewer', 'auditor'] }))
+  await render({ ...initial, source: 'another source' })
+  expect(buttons()).toHaveLength(2)
+  await act(async () => buttons()[0]!.click())
+  await render({ ...initial, source: 'another source', seats: { reviewer: [{ runtime: 'alpha' }] } })
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'another source', {}, expect.objectContaining({ independent: [] }))
+})
+
+it('keeps the first confirmation after choosing a Flow with no input fields', async () => {
+  const theStore = store({ entries: [ENTRY('review')], source: () => 'source', preview: (_source, options) => options?.independent?.includes('reviewer')
+    ? emptyPreview()
+    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } }] } })
+  const change = vi.fn()
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={change} /></StoreProvider>))
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
+  await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Treat reviewer as independent')!
+  await act(async () => answer.click())
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))
 })

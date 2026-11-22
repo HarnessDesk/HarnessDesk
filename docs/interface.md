@@ -2112,9 +2112,11 @@ request and merge it after checks, or drop it.
 
 When the reviewer's provider, or the writer's, cannot be read, **This will not
 run yet** asks once whether to treat the reviewer as independent of the
-writer, with **Treat as independent** beside the question. Answering checks the
+writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
 seats again and lets the Team start; the Run keeps the answer, so it is not
-asked again on a restart. **Run again** asks the same way. A writer and reviewer
+asked again on a restart. A failed start refreshes its token and keeps these
+confirmations for a retry; changing the source or Seat choices asks again.
+**Run again** asks the same way. A writer and reviewer
 known to share a provider are still refused.
 
 The form shows placeholder rows while it reads the chosen shape and checks
