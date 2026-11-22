@@ -6638,3 +6638,13 @@ The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no colum
 
 Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
 
+## The review page's file list is a stuck column, and J and K step files — 2026-11-22
+
+*Issue #2343.* The review page put its file list at the top and the diffs below it, so the list scrolled away with the first screen of a long change and the only way back to another file was to scroll up; the pane had a hunk navigator and nothing for files.
+
+The list (filter, totals, files by folder) is now the aside of `PageColumns`, which gained a `stuck` option rather than the screen owning a sticky style: the aside is sticky under the page's top edge, capped to the window height so it scrolls by itself when it is longer, and below the large breakpoint it leads the diffs instead of trailing them. It stays a column on the right like every other `PageColumns` page; a left rail would have been a second layout for one screen.
+
+J and K, not ⌘-chords: the window's table is ⌘ chords only, every plain key belongs to the surface that has the focus, and a global plain key would take typing. They are a page-level handler that runs only while the review is the page in view and not when an input, menu, dialog or listbox has the focus, or any modifier is held, and no other surface in the app binds a plain J or K (checked in the keyboard handlers). "Where we are" is read from the page (the last file whose top has reached the top of the scrolling box) rather than remembered, so a hand scroll and the keys never disagree. Rejected: ⌘↑/⌘↓ (macOS's own meaning in text fields, and ⌘[ ⌘] already mean back and forward), and a visible Previous/Next pair (every row of the page already is the way to a file; the keys are for reading).
+
+Not done: collapsing a lockfile or other huge file by default, and counting an untracked file — the other two findings of the issue.
+

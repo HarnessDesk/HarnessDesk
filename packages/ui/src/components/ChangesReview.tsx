@@ -4,7 +4,7 @@ import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
 
 import { countChanges, splitByFile, splitHunks, type DiffHunk, DiffView } from '../editor'
 import { inView } from '../lib/git-view'
-import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageOptions, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
+import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
 import { useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
@@ -33,6 +33,15 @@ const dirname = (path: string): string => {
   return cut > 0 ? path.slice(0, cut) : ''
 }
 const basename = (path: string): string => path.split('/').pop() || path
+
+/** The top edge of the box a section scrolls in — the window's own when nothing in between clips. */
+const scrollTop = (from: Element | undefined): number => {
+  for (let node = from?.parentElement ?? null; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY
+    if (overflow === 'auto' || overflow === 'scroll') return node.getBoundingClientRect().top
+  }
+  return 0
+}
 
 interface FolderGroup {
   readonly folder: string
@@ -121,6 +130,36 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     sections.current.get(path)?.scrollIntoView({ block: 'start', behavior: 'auto' })
   }
 
+  /**
+   * J and K step the page one file at a time. "Where we are" is read off the
+   * page, not remembered, so scrolling by hand and then pressing J goes on
+   * from what is in view: the last file whose top has reached the top of the
+   * scrolling box. Plain keys, so only while this page is the one in view and
+   * nothing that takes typing, or a menu or dialog, has the focus.
+   */
+  const paths = useMemo(() => groups.flatMap(group => group.files.map(file => file.path)), [groups])
+  useEffect(() => {
+    if (!active || paths.length === 0) return
+    const step = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      const delta = event.key === 'j' ? 1 : event.key === 'k' ? -1 : 0
+      if (delta === 0) return
+      const from = event.target instanceof Element ? event.target : null
+      if (from?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
+      const top = scrollTop(sections.current.get(paths[0]!))
+      let current = 0
+      paths.forEach((path, index) => {
+        if ((sections.current.get(path)?.getBoundingClientRect().top ?? Infinity) <= top + 8) current = index
+      })
+      const next = paths[current + delta]
+      if (next === undefined) return
+      event.preventDefault()
+      jumpTo(next)
+    }
+    document.addEventListener('keydown', step)
+    return () => document.removeEventListener('keydown', step)
+  }, [active, paths])
+
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   const empty = git !== null && git.files.length === 0
 
@@ -131,89 +170,92 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
         {!empty && <PageOptions choices={[{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
           items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
           change: value => setStaged(value === 'staged') }]} />}
-        {empty ? <EmptyState variant="inline" title="No changes yet" /> : <>
-          <ReviewFilter query={query} change={setQuery} />
-          <SummaryList><SummaryItem label={git?.branch ? <>on <MiddleTruncate>{git.branch}</MiddleTruncate></> : null}>
-            {files.length} file{files.length === 1 ? '' : 's'}
-            {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
-          </SummaryItem></SummaryList>
-          <ReviewIndex jump={jumpTo} groups={groups.map(group => ({
-            folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
-              ...countChanges(diffs.get(file.path) ?? '') })),
-          }))} />
-
-        {groups.length === 0 && (
-          <EmptyState
-            variant="inline"
-            title={git === null
-              ? 'This folder is not a git repository, so there is nothing to compare against.'
-              : staged
-                ? 'Nothing staged. Staging stays in git — stage there, review here.'
-            : 'No uncommitted changes.'}
-          />
-        )}
-        </>}
-
-        {groups.map((group) => (
-          <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-            {group.files.map((file) => {
-              const diff = diffs.get(file.path) ?? ''
-              const hunks = splitHunks(diff)
-              const count = countChanges(diff)
-              return (
-                <section
-                  key={file.path}
-                  data-review-file={file.path}
-                  ref={(element) => {
-                    if (element) sections.current.set(file.path, element)
-                    else sections.current.delete(file.path)
-                  }}
-                >
-                  <Card as="article" variant="flush">
-                    <PatchHeader>
-                      <Text role="row" truncate title={file.path}>
-                        {basename(file.path)}
-                      </Text>
-                      <Counts added={count.added} removed={count.removed} />
-                      <ToolbarGap />
-                      <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(file.path))}>
-                        Open
-                      </Button>
-                    </PatchHeader>
-                    {hunks.length === 0 ? (
-                      <Note>
-                        {file.status === 'untracked'
-                          ? 'New file — open it to read it.'
-                          : staged
-                            ? 'No staged diff for this file.'
-                            : 'No diff to show.'}
-                      </Note>
-                    ) : (
-                      hunks.map((hunk, index) => (
-                        /* Hunks are told apart by the app's one hairline. */
-                        <section key={`${file.path}-${index}`}>
-                          {index > 0 && <Separator />}
-                          <PatchHeader level="hunk">
-                            <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
+        {empty ? <EmptyState variant="inline" title="No changes yet" /> : (
+          <PageColumns stuck aside={<>
+            <ReviewFilter query={query} change={setQuery} />
+            <SummaryList><SummaryItem label={git?.branch ? <>on <MiddleTruncate>{git.branch}</MiddleTruncate></> : null}>
+              {files.length} file{files.length === 1 ? '' : 's'}
+              {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
+            </SummaryItem></SummaryList>
+            <ReviewIndex jump={jumpTo} groups={groups.map(group => ({
+              folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
+                ...countChanges(diffs.get(file.path) ?? '') })),
+            }))} />
+          </>}>
+            <PageStack>
+              {groups.length === 0 && (
+                <EmptyState
+                  variant="inline"
+                  title={git === null
+                    ? 'This folder is not a git repository, so there is nothing to compare against.'
+                    : staged
+                      ? 'Nothing staged. Staging stays in git — stage there, review here.'
+                      : 'No uncommitted changes.'}
+                />
+              )}
+              {groups.map((group) => (
+                <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
+                  {group.files.map((file) => {
+                    const diff = diffs.get(file.path) ?? ''
+                    const hunks = splitHunks(diff)
+                    const count = countChanges(diff)
+                    return (
+                      <section
+                        key={file.path}
+                        data-review-file={file.path}
+                        ref={(element) => {
+                          if (element) sections.current.set(file.path, element)
+                          else sections.current.delete(file.path)
+                        }}
+                      >
+                        <Card as="article" variant="flush">
+                          <PatchHeader>
+                            <Text role="row" truncate title={file.path}>
+                              {basename(file.path)}
+                            </Text>
+                            <Counts added={count.added} removed={count.removed} />
                             <ToolbarGap />
-                            <Button
-                              variant="quiet" size="content"
-                              title="Quote this hunk into the composer as a revision request"
-                              onClick={() => reviseHunk(file.path, hunk)}
-                            >
-                              Revise this hunk…
+                            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(file.path))}>
+                              Open
                             </Button>
                           </PatchHeader>
-                          <DiffView diff={hunk.text} />
-                        </section>
-                      ))
-                    )}
-                  </Card>
-                </section>
-              )
-            })}
-          </Section>
-        ))}
+                          {hunks.length === 0 ? (
+                            <Note>
+                              {file.status === 'untracked'
+                                ? 'New file — open it to read it.'
+                                : staged
+                                  ? 'No staged diff for this file.'
+                                  : 'No diff to show.'}
+                            </Note>
+                          ) : (
+                            hunks.map((hunk, index) => (
+                              /* Hunks are told apart by the app's one hairline. */
+                              <section key={`${file.path}-${index}`}>
+                                {index > 0 && <Separator />}
+                                <PatchHeader level="hunk">
+                                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
+                                  <ToolbarGap />
+                                  <Button
+                                    variant="quiet" size="content"
+                                    title="Quote this hunk into the composer as a revision request"
+                                    onClick={() => reviseHunk(file.path, hunk)}
+                                  >
+                                    Revise this hunk…
+                                  </Button>
+                                </PatchHeader>
+                                <DiffView diff={hunk.text} />
+                              </section>
+                            ))
+                          )}
+                        </Card>
+                      </section>
+                    )
+                  })}
+                </Section>
+              ))}
+            </PageStack>
+          </PageColumns>
+        )}
       </Page>
     </>
   )

@@ -87,6 +87,17 @@ filtering Changes narrows its displayed turn total and outside count.
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
 
+The review page keeps its file list — the filter, the totals and the files by
+folder — in a column beside the diffs, and the column stays in view while the
+diffs scroll (taller than the window, it scrolls on its own). Where the page is
+too narrow for two columns the list comes first, above the diffs. **J** goes
+to the next file and **K** to the previous one, from whichever file is at the
+top of the window, so scrolling by hand and then pressing J carries on from
+there; neither runs past the first or last file. They are plain keys of the
+page, answered only while it is the page in view and only when nothing that
+takes typing — the filter, a menu, a dialog — has the focus, so they are not in
+the window's ⌘ table on the Keyboard shortcuts page.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front

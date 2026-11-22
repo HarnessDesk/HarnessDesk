@@ -315,4 +315,78 @@ describe('which view a file is in (#180)', () => {
       request.mockImplementation(answer)
     }
   })
+
+  describe('moving between files', () => {
+    const scrolled: string[] = []
+    const restore = Element.prototype.scrollIntoView
+    beforeEach(() => {
+      scrolled.length = 0
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-review-file') ?? '?') }
+    })
+    afterEach(() => { Element.prototype.scrollIntoView = restore })
+
+    /** Lays the files out one screen apart and puts the viewport's top at the named one. */
+    const viewAt = (path: string): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      const at = sections.findIndex((section) => section.getAttribute('data-review-file') === path)
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: (index - at) * 800, bottom: (index - at) * 800 + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+    }
+    const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+      act(() => { target.dispatchEvent(event) })
+      return event
+    }
+
+    it('keeps the file list in a stuck column beside the diffs', async () => {
+      mount(() => true)
+      await flush()
+      const aside = container.querySelector('[data-slot="page-aside"]')
+      expect(aside).not.toBeNull()
+      expect(aside!.querySelector('[aria-label="Filter files"]')).not.toBeNull()
+      expect(aside!.querySelector('[data-slot="summary-list"]')).not.toBeNull()
+      expect(aside!.textContent).toContain('guide.md')
+      expect(aside!.querySelector('[data-review-file]')).toBeNull()
+      expect(container.querySelectorAll('[data-slot="page-columns"] > [data-review-file], [data-slot="page-columns"] [data-review-file]')).toHaveLength(2)
+    })
+
+    it('J goes to the next file and K to the previous one, and neither runs off the ends', async () => {
+      mount(() => true)
+      await flush()
+      // Files read in folder order: docs/guide.md, then src/a.ts.
+      viewAt('docs/guide.md')
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['src/a.ts'])
+      viewAt('src/a.ts')
+      press('j')
+      expect(scrolled).toEqual(['src/a.ts'])
+      press('k')
+      expect(scrolled).toEqual(['src/a.ts', 'docs/guide.md'])
+      viewAt('docs/guide.md')
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toHaveLength(2)
+    })
+
+    it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
+      mount(() => true)
+      await flush()
+      viewAt('docs/guide.md')
+      const filter = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+      press('j', {}, filter)
+      press('j', { metaKey: true })
+      press('j', { ctrlKey: true })
+      press('j', { altKey: true })
+      const prevented = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+      prevented.preventDefault()
+      act(() => { document.body.dispatchEvent(prevented) })
+      expect(scrolled).toEqual([])
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(() => true, false)
+      await flush()
+      press('j')
+      expect(scrolled).toEqual([])
+    })
+  })
 })

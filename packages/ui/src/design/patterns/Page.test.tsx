@@ -113,3 +113,21 @@ it('keeps a detail body beside a facts rail of the --hd-page-aside measure and s
     expect(host.querySelector('[data-spacing="compact"]')).not.toBeNull()
   } finally { act(() => root.unmount()) }
 })
+
+it('keeps a stuck aside in view while the body scrolls, and leads with it when the columns fold', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    act(() => root.render(<PageColumns stuck aside={<span>Files</span>}>Diffs</PageColumns>))
+    const aside = host.querySelector('[data-slot="page-aside"]') as HTMLElement
+    expect(aside.textContent).toBe('Files')
+    expect(aside.className).toContain('lg:sticky')
+    expect(aside.className).toContain('lg:top-(--hd-space-4)')
+    expect(aside.className).toContain('lg:overflow-y-auto')
+    expect(aside.className).toContain('max-lg:order-first')
+    // Without it the aside stays a plain column.
+    act(() => root.render(<PageColumns aside={<span>Facts</span>}>Definition</PageColumns>))
+    expect(host.querySelector('[data-slot="page-aside"]')).toBeNull()
+  } finally { act(() => root.unmount()) }
+})
