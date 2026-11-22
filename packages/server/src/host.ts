@@ -3837,7 +3837,11 @@ export class Host {
         const board = this.#team.stateFor(seat.board)
         const cards = this.#seatHeldCards.cardsFor(seat, board, (card) => this.#flows.bindingOf(seat.board!, card)?.session)
         // Abandoned is finished too, as the flow engine reads it: a stopped or superseded card holds no more work for this Seat.
-        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done' || card.state === 'abandoned')
+        // But only for a conversation that took a prompt, the guard `#personalConversationQuiet` keeps: some agents
+        // store nothing for a conversation never prompted, and a later open or send of it would fail as unlisted.
+        // A conversation with no handle has nothing left to drop, and its turns are no longer loaded to read.
+        const accepted = !record?.live || record.session.turns.some(turn => turn.status !== 'failed' && !isNoticeTurn(turn))
+        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done' || (card.state === 'abandoned' && accepted))
         changedAt = Math.max(changedAt, ...cards.map((card) => card.updatedAt))
       } catch {
         quiet = false // An unreadable board is never permission to drop a handle.
