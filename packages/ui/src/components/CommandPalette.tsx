@@ -16,7 +16,7 @@ import {
   CommandPaletteFooter,
   CommandPaletteKeyHint,
 } from '../design'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } from '@harnessdesk/protocol'
 
@@ -220,6 +220,20 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   })
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  // Where focus was when the palette opened, read on the first render: the
+  // field's autoFocus lands before the dialog can record it, so the dialog
+  // alone would hand focus back to the page. Closing gives it back here —
+  // unless the command that closed the palette put focus somewhere of its
+  // own, such as the field of the dialog it opened.
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
+  useLayoutEffect(() => () => {
+    queueMicrotask(() => {
+      const active = document.activeElement
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && (!active || active === document.body)) {
+        opener.focus({ preventScroll: true })
+      }
+    })
+  }, [opener])
 
   const workspacePath = snapshot.workspace?.path
   useEffect(() => { if (workspacePath) void store.refreshWorkspaceGit(workspacePath) }, [store, workspacePath])
@@ -724,6 +738,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       <CommandPalettePanel
         aria-label="Command palette"
         initialFocus={input}
+        finalFocus={false}
         showCloseButton={false}
       >
         <CommandPaletteSearch
