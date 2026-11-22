@@ -481,6 +481,89 @@ test('merge concludes cleanly or stays with named conflicts', async () => {
   assert.equal((await git(dir, 'status', '--porcelain')).trim(), '')
 })
 
+test('a merge records the branch it was handed, not the commit it was pinned to', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'side.txt'), 'side\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'side work')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'main.txt'), 'main\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'main work')
+
+  await merge(dir, 'side')
+  assert.equal((await git(dir, 'log', '-1', '--format=%s')).trim(), "Merge branch 'side'")
+
+  // Into any other branch git names the destination too.
+  await git(dir, 'checkout', '-qb', 'topic', 'HEAD~1')
+  await writeFile(join(dir, 'topic.txt'), 'topic\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'topic work')
+  await merge(dir, 'side')
+  assert.equal((await git(dir, 'log', '-1', '--format=%s')).trim(), "Merge branch 'side' into topic")
+
+  // A commit id keeps git's own wording: there is no name to give it.
+  const pinned = await sha(dir, 'main')
+  await merge(dir, pinned)
+  assert.equal((await git(dir, 'log', '-1', '--format=%s')).trim(), `Merge commit '${pinned}' into topic`)
+})
+
+test("a merge's destination follows the person's merge.suppressDest exactly as git does", async () => {
+  const subjectAfterMerging = async (destination: string, config: [string, string][]): Promise<string> => {
+    const dir = await seedRepo()
+    for (const [key, value] of config) await git(dir, 'config', key, value)
+    await git(dir, 'checkout', '-qb', 'side')
+    await writeFile(join(dir, 'side.txt'), 'side\n')
+    await git(dir, 'add', '.')
+    await git(dir, 'commit', '-qm', 'side work')
+    await git(dir, 'checkout', '-q', ...(destination === 'main' ? ['main'] : ['-b', destination, 'main']))
+    await writeFile(join(dir, 'here.txt'), 'here\n')
+    await git(dir, 'add', '.')
+    await git(dir, 'commit', '-qm', 'destination work')
+    await merge(dir, 'side')
+    return (await git(dir, 'log', '-1', '--format=%s')).trim()
+  }
+  // An empty entry clears the default suppression, so even main is named.
+  assert.equal(await subjectAfterMerging('main', [['merge.suppressDest', '']]), "Merge branch 'side' into main")
+  // init.defaultBranch names new repositories' first branch; it suppresses nothing.
+  assert.equal(await subjectAfterMerging('trunk', [['init.defaultBranch', 'trunk']]), "Merge branch 'side' into trunk")
+  // git's own glob syntax, character classes included.
+  assert.equal(await subjectAfterMerging('release/12', [['merge.suppressDest', 'release/[0-9]*']]), "Merge branch 'side'")
+  // A destination's own merge options can rename it in the subject; the last one wins.
+  assert.equal(
+    await subjectAfterMerging('topic', [['branch.topic.mergeOptions', '--into-name=first --into-name custom']]),
+    "Merge branch 'side' into custom",
+  )
+  // Quoted as git quotes a config value of options; each subject is what git itself writes.
+  for (const [options, subject] of [
+    ["--into-name='my topic'", "Merge branch 'side' into my topic"],
+    ['"--into-name" "a \\"b\\""', `Merge branch 'side' into a "b"`],
+    ['--into-name=x\\ y', "Merge branch 'side' into x y"],
+  ] as const) {
+    assert.equal(await subjectAfterMerging('topic', [['branch.topic.mergeOptions', options]]), subject)
+  }
+})
+
+test('a merge from a remote-tracking branch, and a conflicted one, keep the name', async () => {
+  const { work } = await seedRemote()
+  const other = join(await tempDir(), 'other')
+  await run('git', ['clone', '-q', (await git(work, 'remote', 'get-url', 'origin')).trim(), other], { env })
+  await configureIdentity(other)
+  await writeFile(join(other, 'a.txt'), 'theirs\n')
+  await git(other, 'commit', '-qam', 'theirs')
+  await git(other, 'push', '-q')
+  await writeFile(join(work, 'a.txt'), 'ours\n')
+  await git(work, 'commit', '-qam', 'ours')
+  await git(work, 'fetch', '-q')
+
+  const outcome = await merge(work, 'origin/main')
+  assert.deepEqual(outcome.conflicts, ['a.txt'])
+  // The message waiting for the conclusion carries the name as well.
+  const waiting = await readFile(join(work, '.git', 'MERGE_MSG'), 'utf8')
+  assert.equal(waiting.split('\n')[0], "Merge remote-tracking branch 'origin/main'")
+})
+
 test('a conflicted rebase aborts itself and leaves nothing changed', async () => {
   const dir = await seedRepo()
   await git(dir, 'checkout', '-qb', 'topic')

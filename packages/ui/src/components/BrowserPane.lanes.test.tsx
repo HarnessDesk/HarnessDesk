@@ -70,6 +70,7 @@ test('simultaneously mounted panes announce separate guest identities and partit
   const store = {
     getSnapshot: () => snapshot,
     subscribe: () => () => {},
+    hasClosedBrowserTabsFor: () => false,
     noteBrowserTitle: vi.fn(),
     noteBrowserUrl: vi.fn(),
     notice: vi.fn(),

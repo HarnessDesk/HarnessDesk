@@ -892,6 +892,13 @@ export interface RuntimeProcesses {
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    /**
+     * Variables set on top of the environment the runtime would give the
+     * process anyway. A terminal names the emulator that draws it here
+     * (`TERM`), because the runtime's own environment comes from a desktop
+     * app with no terminal of its own and carries none.
+     */
+    readonly env?: Readonly<Record<string, string>>
   }): Promise<RuntimeProcess>
 }
 

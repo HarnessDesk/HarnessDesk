@@ -153,6 +153,8 @@ import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
 import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
+import { EndCardFrames } from './frames-end-card'
+import { EmptyBrowserFrames } from './frames-empty-browser'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
 import { FoldLongTurnFrames } from './frames-fold-long-turns'
@@ -1476,8 +1478,12 @@ createRoot(container).render(
           ? <TurnErrorFrames />
           : new URLSearchParams(window.location.search).has('fold-long-turns')
           ? <FoldLongTurnFrames />
+          : new URLSearchParams(window.location.search).has('end-card')
+          ? <EndCardFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
+          : new URLSearchParams(window.location.search).has('empty-browser')
+          ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')
           ? <SubagentFlowFrames />
           : new URLSearchParams(window.location.search).has('cli-install')

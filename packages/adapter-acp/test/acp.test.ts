@@ -1916,7 +1916,7 @@ test('an ACP placeholder title leaves the opening ask available to the sidebar (
     name: 'Antigravity',
     command: process.execPath,
     args: [FAKE],
-    env: { FAKE_ACP_STORE: store },
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_PLACEHOLDER_TITLE: '1' },
   })
   const tape = record(runtime)
   await runtime.start()
@@ -1998,7 +1998,7 @@ test('an id placeholder is recognised by its shape on any ACP agent, and a sessi
     name: 'Fake ACP Agent',
     command: process.execPath,
     args: [FAKE],
-    env: { FAKE_ACP_STORE: store },
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_PLACEHOLDER_TITLE: '1' },
   })
   const tape = record(runtime)
   await runtime.start()
@@ -2919,6 +2919,127 @@ test('a question carried as a permission request is a question, and the answer r
     const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
     const said = turn.items.find((item) => item.type === 'assistantMessage')
     assert.ok(said && said.type === 'assistantMessage' && said.text.includes('you chose answer-1'))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a form the agent sends is the question card, and the answers go back as the form', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    assert.equal(approval.type, 'userInput')
+    if (approval.type !== 'userInput') return
+    // One question per field with choices; the free-text companion is not one.
+    assert.deepEqual(
+      approval.questions.map((question) => [question.id, question.question, question.header, question.multiSelect]),
+      [
+        ['q0', 'What should minus do at quantity 1?', 'Quantity', false],
+        ['q1', 'Which checks should run?', 'Checks', true],
+        ['q2', 'Commit when done?', undefined, false],
+      ],
+    )
+    assert.deepEqual(
+      approval.questions[0]?.options.map((option) => [option.label, option.description]),
+      [['Stop at 1', 'Remove stays the only way out.'], ['Remove the line', undefined]],
+    )
+    assert.deepEqual(approval.questions[2]?.options.map((option) => option.label), ['Yes', 'No'])
+    await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'], q1: ['0', '1'], q2: ['0'] } })
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(
+      said && said.type === 'assistantMessage' &&
+        said.text.includes('form {"action":"accept","content":{"q0":"remove","q1":["unit","browser"],"q2":true}}'),
+      said && said.type === 'assistantMessage' ? said.text : 'no answer',
+    )
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a form asked outside any conversation is declined, and the Inbox says why', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask outside a session' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(tape.events.some((event) => event.type === 'approval/requested'), false, 'no card: there is no conversation to put it on')
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"decline"}'), JSON.stringify(turn.items))
+    const notice = tape.events.find((event) => event.type === 'notice')
+    assert.ok(notice && notice.type === 'notice' && notice.sessionId === undefined && notice.class === 'info' && notice.level === 'warning' &&
+      notice.message.includes('asked a question outside any conversation'), JSON.stringify(notice))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('dismissing a form question cancels it, as Esc does in the agent’s own terminal', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    await session.respondToApproval(approval.id, { type: 'cancel' })
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'))
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a stop answers an open form with a cancel at once, and a later decision only closes its card', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask by form' }])
+    const requested = await tape.until((event) => event.type === 'approval/requested')
+    const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+    // An ordinary stop: no close and reopen, only the cancel.
+    await session.interrupt()
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'), JSON.stringify(turn.items))
+    assert.equal(tape.events.some((event) => event.type === 'approval/resolved'), false, 'the card stays the desk’s after the stop')
+    await session.respondToApproval(approval.id, { type: 'answers', answers: { q0: ['1'] } })
+    const resolved = await tape.until((event) => event.type === 'approval/resolved')
+    assert.equal((resolved as Extract<AgentEvent, { type: 'approval/resolved' }>).approvalId, approval.id)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a form the card cannot draw is withdrawn with a notice, never left waiting', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'ask an unshowable form' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(tape.events.some((event) => event.type === 'approval/requested'), false)
+    const notice = turn.items.find((item) => item.type === 'notice')
+    assert.ok(notice && notice.type === 'notice' && notice.text.includes('cannot show'), JSON.stringify(turn.items))
+    const said = turn.items.find((item) => item.type === 'assistantMessage')
+    assert.ok(said && said.type === 'assistantMessage' && said.text.includes('form {"action":"cancel"}'))
   } finally {
     await runtime.dispose()
   }

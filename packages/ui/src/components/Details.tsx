@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { currentTurn, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { useWorkingTree } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -258,8 +259,6 @@ const Changes = ({
    * one that says nothing, because the reader has no way to know which of the
    * two they are looking at.
    */
-  const [git, setGit] = useState<GitStatus | null | undefined>(undefined)
-  const [treeDiff, setTreeDiff] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [fileDiff, setFileDiff] = useState<string>('')
 
@@ -269,59 +268,35 @@ const Changes = ({
   const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
 
   // Refresh git whenever the agent stops working, since that is when the tree
-  // has just changed and the user is most likely to look.
+  // has just changed and the user is most likely to look — and, without a turn,
+  // when the window comes back from the person's own editor or a quiet interval
+  // passes while it is in front (#2338). Nothing polls during a running turn.
+  // The whole tree's diff is what makes a per-file count possible without a
+  // request for every row.
   const busy = session?.status.type === 'active'
-  useEffect(() => {
-    if (!root) {
-      setGit(null)
-      return
-    }
-    let cancelled = false
-    void store.transport
-      .request('git/status', { root })
-      .then((status) => {
-        if (!cancelled) setGit(status)
-      })
-      .catch(() => {
-        if (!cancelled) setGit(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [root, busy, store, turnDiff])
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff], !busy)
 
-  // The whole tree's diff, once — which is what makes a per-file count
-  // possible without a request for every row.
-  useEffect(() => {
-    if (!root) return
-    let cancelled = false
-    void store.transport
-      .request('git/diff', { root, ...(staged ? { staged: true } : {}) })
-      .then((result) => {
-        if (!cancelled) setTreeDiff(result.diff)
-      })
-      .catch(() => setTreeDiff(''))
-    return () => {
-      cancelled = true
-    }
-  }, [root, staged, busy, store, turnDiff])
-
+  // One file's diff, re-read when the tree's diff moved under it.
+  const shown = useRef('')
   useEffect(() => {
     if (!root || !selected) {
       setFileDiff('')
       return
     }
     let cancelled = false
+    const key = JSON.stringify([root, selected, staged])
     void store.transport
       .request('git/diff', { root, path: selected, ...(staged ? { staged: true } : {}) })
       .then((result) => {
-        if (!cancelled) setFileDiff(result.diff)
+        if (cancelled) return
+        shown.current = key
+        setFileDiff(result.diff)
       })
-      .catch(() => setFileDiff(''))
+      .catch(() => { if (!cancelled && shown.current !== key) setFileDiff('') })
     return () => {
       cancelled = true
     }
-  }, [root, selected, staged, store])
+  }, [root, selected, staged, store, treeDiff])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {

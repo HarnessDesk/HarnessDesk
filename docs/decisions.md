@@ -6440,3 +6440,102 @@ found the transcript busier than one folded to a single line.
 ## A review quote returns the keyboard with the conversation
 
 "Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. The revise action now hands the focus back to the main area after selecting the work, as a click in the conversation does; selecting work stays free of that side effect. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.
+
+## A seat's compact spec reads an effort only from the last slash, and only a known level
+
+Every OpenCode model id is `provider/model`, so the first-slash reading made
+`opencode=opencode-go/kimi-k3.1-pro` a model `opencode-go` at effort
+`kimi-k3.1-pro`, and no such model could be seated from a command line or a
+seating file. The effort is now what follows the last `/`, and only when it is
+one of the levels `effortWord` names (`none` through `ultra`) or `default`,
+the runtime's own default that seats already name (`claude-code=opus/default`)
+— a spec with no
+`=MODEL` has nothing to disambiguate, so `claude-code/default` still takes any
+effort word the runtime offers; anything else
+stays part of the model, so both `opencode=opencode-go/kimi-k3.1-pro` and
+`…/kimi-k3.1-pro/high` read as intended. A vendor level the table does not
+know cannot be told from the end of a model id, so a seat that needs one is
+written as a map, and a model whose id ends in a known level is written as a
+map too: `seatWritesCompactly` re-reads every spec it writes, so neither can
+read back as a different seat.
+
+## An ACP agent asks through a form, drawn as the question card — 2026-11-21
+
+ACP's way for an agent to ask the person something is `elicitation/create` in
+form mode: a flat schema whose fields are the questions. The client has to
+advertise `elicitation.form` first. Without it, OpenCode's question tool
+answers its own questions and the Claude bridge disables `AskUserQuestion`,
+so an ACP agent here could never ask. The client now advertises form mode.
+
+A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
+several answers) becomes one question on the card every runtime's questions
+already use; a yes-or-no field becomes a question with those two answers. The
+answers go back as the form's content. An optional field the card cannot fill,
+such as the free-text "Other" both agents add, is left out. So is an array
+bounded tighter than the card can keep: the card lets the person pick any
+number of answers, so a `minItems` above one or a `maxItems` below the number
+of choices would let it send content the agent's own schema refuses. A form with a
+required field the card cannot fill is withdrawn whole (a cancel), with a
+notice in the transcript: nobody was shown it, so nobody declined it. Sending
+the card with nothing chosen is a decline, "no answer". Every other way a
+question ends is a cancel: dismissing the card, as Esc does in the agent's own
+terminal; a stop or interrupt; a question answered in words instead; and an
+unattended Seat's question past its wait, where the host stops the run and
+never answers on anyone's behalf. A decline there would let the agent read
+"skipped" and carry on. A stop tells the agent at once, on every way a stop is
+sent, so a prompt that waits on the form ends; the card stays the desk's, as
+a stopped turn's question does, so a late answer to an unattended Seat is
+still heard in a turn of its own.
+
+A request-scoped form, one an agent sends while signing in or being set up
+with a `requestId` in place of a session, has no conversation to put its card
+on, and no other surface here asks the person a question. It is declined
+rather than cancelled, so the agent is told plainly that no answer was given
+instead of waiting or retrying, and the Inbox gets a warning naming the agent,
+so the person knows why whatever asked went on without them.
+
+Rejected: drawing the schema as a generic form (the `elicitation` approval).
+It shows the schema rather than the question, and both agents send one
+question per field, which the card already draws well. URL mode, which sends
+the person to a page, is not offered.
+
+## A process that died or was cut off is not a conversation that ended — 2026-11-21
+
+Two ways a turn ends without the agent finishing it were both read as the end of
+the conversation. Killing Claude Code's process mid-turn left the bridge's session
+evicted, so Try again and every later message failed with `Resource not found`;
+and a turn cut off by quitting came back as an unexplained "1 failed".
+
+The conversation's history is on disk, so neither is final. The Claude bridge
+(`packages/claude-acp`) notices on the next prompt that its session or process is
+gone and resumes a fresh process from the saved history before sending, with the
+controls the conversation had; the dying turn says "Claude Code stopped
+unexpectedly… Send a message to continue" instead of the underlying agent's
+"Internal error… start a new session", and the dead turn's Background tasks list
+is cleared. The shared ACP adapter marks a replayed history whose last item is a step
+with no result, and nothing after it, as a cut-off turn (`error.code:
+'interrupted'`, "Stopped before it finished. Send a message to continue."), but
+only for an agent whose config sets `replayShowsCutOff` — the Claude bridge
+replays its whole record in order; an agent with a lossy or reordered replay
+could end on a step that did finish, so it is never called cut off. The
+transcript heads such a turn "Stopped after …" without counting the pending step
+as a failure, and draws its reason as a neutral notice, not the red failure
+card. A resume puts back the model and permission mode the person had chosen
+(through one helper shared with a reconfigure), and sends that arrive while a
+resume runs wait on that one resume. A person never makes a new chat to recover. Orphaned child shells of a
+killed process are not reaped here: nothing names their pids once the process is
+gone.
+
+## Changes follow the working tree on focus and a slow interval, not a host watch
+
+Changes and the review page re-read git only when an agent turn ended, so an edit in the person's own editor, a `git restore` or a `git add` in a terminal never showed until the window was reloaded (#2338). The host has no watch of the working tree: it watches agent rosters and git metadata for its own planes, and the other git screens (History, the Explorer, the turn card) already re-read on window focus. A recursive watch over a worktree that holds its dependencies is the expensive kind, and it would need a wire notification, a subscription lifecycle per open root and a limit, for a screen that is read a few times an hour. So the two screens share one hook, `useWorkingTree`, built on `useTreeRefresh`: a look on window focus and on `visibilitychange` to visible, and every ten seconds only while the page is visible and the window has focus, covering a git command in the app's own terminal, where focus never leaves. Each look reads `git/status` first, and the whole-tree diffs are refetched only when the status changed, a turn ended or the view changed, the window just came back, or on every third poll (an edit to a file that was already modified moves the diff and not the status, so a return always re-reads it, and a formatter or `sed` run in the app's own terminal, where the window never leaves the front, shows within thirty seconds). A poll that finds nothing new costs one status read, and every third one a diff read as well. Nothing polls during a running turn, because its end already re-reads. A failed read after a good one keeps what was shown; only a first read or a new root clears it. The review page reads only while it is the page in view, and a page that becomes active again re-reads its diff, since the tree may have moved while it was away; an unchanged status keeps its object so a quiet tree does not redraw. **Rule:** a screen that shows the working tree refreshes through `useWorkingTree`; a host watch is the answer only if a second consumer needs changes while the window is in the background.
+
+## A restart reopens a conversation on the model it last ran on — 2026-11-21
+
+A conversation the person never gave a model still runs on one, and the agent hands back its own current default when a conversation is reopened. After a restart a chat that ran on Sonnet came back on Opus at its highest effort, and the next reply ran there, so a cheap chat turned expensive with nothing said (#2349). The picks a quiet release holds lived in memory and went with the process, which is exactly the case they were made for.
+
+- **The host writes down what each turn started on.** The model and the thought-level choices the conversation showed when a turn began go to `session-picks.json` in the state directory, one entry per conversation, beside `names.json`. It is the same exception the transcript, the archive and names earned: the desk keeps what the agent does not and never shadows what it does. Rejected: pinning only what the person picked (the case in the report is the one nobody picked), and asking the agent to remember (it does not; that is the bug).
+- **A pick made in this process still wins.** What a quiet release held is put back first; the file is read only when nothing is held, which is the reopen after a restart. A forgotten conversation forgets its entry.
+- **A preference, not an order.** A value the agent now refuses or no longer lists is not forced. For the model, the conversation gets a warning notice that names the model it last ran on and the one it is on now, instead of switching without a word. Effort is dropped quietly, because it follows the model.
+- **Said once, and never over a configured model.** After the warning the entry is rewritten to the model the conversation is on, so a reopen does not repeat it. A model the reopen itself names (its options, its route, a seat's or role's configured model) is skipped when the stored picks go back, so a configuration is not undone by a remembered pick. The entry is forgotten on every delete path and pruned at startup when the desk knows the conversation is gone; archiving keeps it.
+- **Recorded at a turn, not at a click.** A model chosen and never used is not what the conversation ran on, and a reopen between two events would otherwise overwrite the record with the agent's default. Rejected: writing on every options event.

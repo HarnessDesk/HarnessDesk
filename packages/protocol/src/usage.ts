@@ -535,11 +535,15 @@ export const bindingLane = (
   }
   // A spent account-wide limit is a hard block. It wins over a shorter live
   // window and over a pin because the shorter window cannot bypass it. When
-  // several are spent, the longest one is the most useful explanation of the
-  // hold; ties keep the provider's order.
+  // several are spent, the hold lasts until the last of them refills, so the
+  // latest reset explains it; where a reset is unknown, the longest window
+  // stands in for it. Ties keep the provider's order. A monthly credit cap
+  // has a reset and no window length, and must not lose to a 5-hour window
+  // that refills weeks before it does.
   const spent = wide.filter(isSpent)
   if (spent.length > 0) {
     return spent.reduce((best, lane) => {
+      if (best.resetsAt !== null && lane.resetsAt !== null) return lane.resetsAt > best.resetsAt ? lane : best
       const bestMinutes = best.windowMinutes ?? -1
       const laneMinutes = lane.windowMinutes ?? -1
       return laneMinutes > bestMinutes ? lane : best

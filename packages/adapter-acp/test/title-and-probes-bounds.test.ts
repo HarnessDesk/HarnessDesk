@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import type { AgentEvent } from '@harnessdesk/protocol'
+
+import { AcpRuntime } from '../src/index.js'
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
+
+const until = async (check: () => boolean | Promise<boolean>, what: string): Promise<void> => {
+  const deadline = Date.now() + 5_000
+  while (!await check()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+const scratch = async (t: { after(fn: () => Promise<void>): void }): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-acp-title-bounds-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const read = async (file: string): Promise<string> => readFile(file, 'utf8').catch(() => '')
+const lines = async (file: string): Promise<string[]> => (await read(file)).trim().split('\n').filter(Boolean)
+const methodsOf = async (file: string): Promise<string[]> =>
+  (await lines(file)).map((line) => (JSON.parse(line) as { method: string }).method)
+const listCalls = async (file: string): Promise<number> => (await lines(file)).filter((line) => line === 'session/list').length
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('an agent that never names the conversation is asked once, plus one retry, however many turns follow', async (t) => {
+  const dir = await scratch(t)
+  const log = join(dir, 'sequence.log')
+  const runtime = new AcpRuntime({
+    id: 'unnamed', name: 'Unnamed', command: process.execPath, args: [FAKE], titleRetryMs: 30,
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_PLACEHOLDER_TITLE: '1', FAKE_ACP_LIST_LOG: log },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/tmp/acp-unnamed' })
+  for (const text of ['one', 'two', 'three']) {
+    await session.send([{ type: 'text', text }])
+    await pause(150)
+  }
+  // The row is in the session's own folder, untitled: one walk each, never the whole listing.
+  assert.equal(await listCalls(log), 2)
+})
+
+test('the title is announced once and the agent is asked once when it had already named the conversation', async (t) => {
+  const dir = await scratch(t)
+  const log = join(dir, 'sequence.log')
+  const runtime = new AcpRuntime({
+    id: 'named-once', name: 'Named', command: process.execPath, args: [FAKE], titleRetryMs: 20,
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_LIST_LOG: log },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const titles: (string | null)[] = []
+  runtime.subscribe((event: AgentEvent) => { if (event.type === 'session/title') titles.push(event.title) })
+  const session = await runtime.createSession({ cwd: '/tmp/acp-named-once' })
+  await session.send([{ type: 'text', text: 'hello' }])
+  await pause(100)
+  await session.send([{ type: 'text', text: 'again' }])
+  await pause(500)
+  assert.deepEqual(titles, ['A chat about hello'])
+  assert.equal(await listCalls(log), 1)
+})
+
+test('a listing that fails once is retried, and the name is found then', async (t) => {
+  const dir = await scratch(t)
+  const log = join(dir, 'sequence.log')
+  const runtime = new AcpRuntime({
+    id: 'flaky', name: 'Flaky', command: process.execPath, args: [FAKE], titleRetryMs: 30,
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_LIST_LOG: log, FAKE_ACP_LIST_FAILS: 'once' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const titles: (string | null)[] = []
+  runtime.subscribe((event: AgentEvent) => { if (event.type === 'session/title') titles.push(event.title) })
+  const session = await runtime.createSession({ cwd: '/tmp/acp-flaky' })
+  await session.send([{ type: 'text', text: 'hello' }])
+  await until(() => titles.length > 0, 'the retried name')
+  assert.deepEqual(titles, ['A chat about hello'])
+  assert.equal(await listCalls(log), 2)
+})
+
+for (const how of ['close', 'dispose'] as const) {
+  test(`a conversation ${how === 'close' ? 'closed' : 'disposed'} before its name arrived is never named`, async (t) => {
+    const dir = await scratch(t)
+    const runtime = new AcpRuntime({
+      id: `gone-${how}`, name: 'Gone', command: process.execPath, args: [FAKE], titleRetryMs: 100,
+      env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_LATE_TITLE: 'Too late' },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const titles: (string | null)[] = []
+    runtime.subscribe((event: AgentEvent) => { if (event.type === 'session/title') titles.push(event.title) })
+    const session = await runtime.createSession({ cwd: '/tmp/acp-gone' })
+    await session.send([{ type: 'text', text: 'hello' }])
+    if (how === 'close') await session.close()
+    else await runtime.dispose()
+    await pause(400)
+    assert.deepEqual(titles, [])
+  })
+}
+
+test('a real conversation survives the deletion of the probe beside it (#2300)', async (t) => {
+  const dir = await scratch(t)
+  const store = join(dir, 'store.json')
+  const runtime = new AcpRuntime({
+    id: 'survive', name: 'Survive', command: process.execPath, args: [FAKE],
+    probeSessionsFile: join(dir, 'probes.jsonl'),
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_DELETE: '1' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: dir })
+  await session.send([{ type: 'text', text: 'keep me' }])
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await runtime.defaultSessionOptions(dir)
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => (await read(join(dir, 'probes.jsonl'))).trim() === '', 'the probe was deleted')
+  assert.deepEqual(Object.keys(JSON.parse(await read(store))), [String(session.id)], 'only the probe went')
+})
+
+for (const resumeOnly of [false, true]) {
+  test(`a spare probe the agent no longer knows falls back to a new session (${resumeOnly ? 'resume only' : 'load'}) (#2300)`, async (t) => {
+    const dir = await scratch(t)
+    const store = join(dir, 'store.json')
+    const opens = join(dir, 'opens.ndjson')
+    const closes = join(dir, 'closes.log')
+    const runtime = new AcpRuntime({
+      id: 'forgotten', name: 'Forgotten', command: process.execPath, args: [FAKE],
+      probeSessionsFile: join(dir, 'probes.jsonl'),
+      env: {
+        FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: opens, FAKE_ACP_CLOSES: closes,
+        ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}),
+      },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await runtime.defaultSessionOptions(dir)
+    t.mock.timers.tick(5_000)
+    t.mock.timers.reset()
+    await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
+    // The agent forgets it.
+    await rm(store, { force: true })
+    await runtime.defaultSessionOptions(dir, { mode: 'terse' })
+    assert.deepEqual(await methodsOf(opens), ['session/new', resumeOnly ? 'session/resume' : 'session/load', 'session/new'])
+    const recorded = await lines(join(dir, 'probes.jsonl'))
+    assert.equal(recorded.length, 1, 'the forgotten id is no longer kept')
+  })
+}
+
+test('an agent that offers resume only reopens the rested probe with it', async (t) => {
+  const dir = await scratch(t)
+  const opens = join(dir, 'opens.ndjson')
+  const closes = join(dir, 'closes.log')
+  const runtime = new AcpRuntime({
+    id: 'resume-only', name: 'Resume', command: process.execPath, args: [FAKE],
+    probeSessionsFile: join(dir, 'probes.jsonl'),
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_RESUME_ONLY: '1', FAKE_ACP_OPENS: opens, FAKE_ACP_CLOSES: closes },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await runtime.defaultSessionOptions(dir)
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
+  await runtime.defaultSessionOptions(dir, { mode: 'terse' })
+  assert.deepEqual(await methodsOf(opens), ['session/new', 'session/resume'])
+})
+
+test('a rested probe is only reopened under the folder it was opened in', async (t) => {
+  const dir = await scratch(t)
+  const opens = join(dir, 'opens.ndjson')
+  const closes = join(dir, 'closes.log')
+  const runtime = new AcpRuntime({
+    id: 'folders', name: 'Folders', command: process.execPath, args: [FAKE],
+    probeSessionsFile: join(dir, 'probes.jsonl'),
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: opens, FAKE_ACP_CLOSES: closes },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await runtime.defaultSessionOptions(dir)
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
+  await runtime.defaultSessionOptions(join(dir, 'elsewhere'), { mode: 'terse' })
+  assert.deepEqual(await methodsOf(opens), ['session/new', 'session/new'])
+})

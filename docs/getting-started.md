@@ -266,6 +266,77 @@ against a throwaway home and fails if any catalogue row says the build "does
 not carry" a bridge — the class of defect that only exists after packaging,
 which no test and no dev launch can see.
 
+## Your data: where it lives, moving it, removing it
+
+HarnessDesk keeps everything on this Mac, in two folders:
+
+- `~/.harnessdesk` — the host's own state: the conversation index and its daily
+  snapshots, transcripts, work evidence, Teams, worktrees, downloaded agents,
+  your HarnessDesk account file and `logs/`. Setting `HARNESSDESK_HOME` moves
+  it. Settings › Storage measures part of it.
+- `~/Library/Application Support/HarnessDesk` — the window's own data: the
+  browser pane's cache, cookies and sign-ins.
+
+The agents keep their own sign-ins, settings and history in their own folders
+(for example `~/.codex` or `~/.claude`). HarnessDesk reads them and never moves
+or removes them.
+
+**Moving to a new Mac.** On the old Mac, Settings › General › Backup ›
+Export… writes one file. Install HarnessDesk on the new Mac, then choose
+Restore… and pick that file. Restoring adds conversations, agents and work
+evidence beside what is already there, but the preferences in the file replace
+the ones on this Mac (theme, defaults, conversation folder and so on), so
+restore onto a fresh install rather than one you have set up. Sign in again
+afterwards: your HarnessDesk account and the agents' sign-ins are not in the
+file. Neither is any key HarnessDesk stored for you — a custom endpoint or a
+provider key — so enter each one again on the new Mac; the settings that use
+them come back, the keys do not. Gateway accounts do not come back at all:
+add each one again, then enter its key. Copying `~/.harnessdesk` across
+instead does not carry your account either: its file is sealed with this
+Mac's keychain, and the new Mac cannot open it.
+
+An agent HarnessDesk downloaded for you comes back listed but cannot start,
+because the backup holds its entry and not the program, which lives in
+`acp-agents/` under your HarnessDesk home. Remove it and add it again on the
+new Mac. Agents you installed yourself only need to be installed there too.
+
+The backup does not carry files on disk: the worktrees in `worktrees/` under
+your HarnessDesk home (`~/.harnessdesk` unless `HARNESSDESK_HOME` names
+another) and the folders of conversations started without a project (`chats/`
+in the same home, or the folder chosen under Settings › General ›
+Conversation folders). Commit and push any work in them, or copy those
+folders across yourself, before you retire the old Mac. Paths are restored
+exactly as they were, so copy the folders to the same place on the new Mac;
+if that place differs (another user name, say), choose the conversation
+folder again under Settings › General, and expect conversations restored from
+the backup to point at the old folders.
+
+**Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
+That removes the app and nothing else. To remove everything it kept, also move
+these to the Trash:
+
+- `~/.harnessdesk` (or your `HARNESSDESK_HOME`)
+- `~/Library/Application Support/HarnessDesk`
+- `~/Library/Caches/app.harnessdesk.desktop`,
+  `~/Library/Caches/app.harnessdesk.desktop.ShipIt` and
+  `~/Library/Caches/@harnessdeskdesktop-updater` (the updater's downloads)
+- `~/Library/HTTPStorages/app.harnessdesk.desktop`
+- `~/Library/Preferences/app.harnessdesk.desktop.plist`
+- `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
+  `PATH` had), if you chose Install command-line tool…
+
+Last, in Keychain Access, delete the **HarnessDesk Safe Storage** item from
+the login keychain: it holds the key HarnessDesk sealed its stored credentials
+with, and macOS does not remove it with the app.
+
+If you chose your own folder under Settings › General › Conversation folders,
+the conversation folders HarnessDesk made there stay too; look inside before
+you remove them, since they are working folders.
+
+Export a backup first if you might come back. Worktrees under `worktrees/` in
+your HarnessDesk home can hold work that was never committed: look before you
+remove them.
+
 ## Troubleshooting
 
 **macOS keeps asking to install command line developer tools during agent

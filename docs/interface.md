@@ -87,6 +87,13 @@ filtering Changes narrows its displayed turn total and outside count.
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
 
+Changes and the review page follow the working tree, not only agent turns: they
+re-read when a turn ends, when the window comes back or becomes visible (an
+edit in your own editor), and every ten seconds while the window is in front
+(a git command in a terminal; a rewrite of a file that was already modified
+shows within thirty seconds). A hidden window, or a review page that is not the
+one in view, reads nothing, and an unchanged read redraws nothing.
+
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
 both sides. Line numbers, file paths and `+N −N` counts remain visible.
@@ -134,8 +141,10 @@ text quote with its file and known line range into that composer's draft,
 opens Conversation and focuses the draft without sending it.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes. A transcript file link opens Source
-at its line. **Pop out** from the Changes tool's file view transfers the
+selected and the first file in Changes. A transcript file link opens Source:
+`path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
+`path#L12-L20`) at its first line, and a bare `path` at the top of the file.
+**Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 
 ### Two kinds of tab, and one row where possible
@@ -714,7 +723,11 @@ two archives disagreeing is worse than one that is only ours. A quiet archived
 conversation releases its live runtime handle when the runtime can resume it.
 Archiving leaves working turns, approvals, queued messages and running tasks
 live; their handles rest after the work becomes quiet.
-Reopening restores the conversation from the runtime's history. Personal
+Reopening restores the conversation from the runtime's history, on the model
+and effort its last turn ran on, whether or not the person ever chose one: the
+runtime's own default is not allowed to replace it after a restart. A model the
+runtime no longer offers is said in the conversation and the composer shows the
+model it is on now. Personal
 conversations also release after ten quiet minutes; working turns, approvals,
 queued messages and running tasks keep them live, and so does a conversation
 the runtime has taken no message in, which it could not reopen: a first message
@@ -763,6 +776,17 @@ the host limits completed rescans to once a minute.
 Ordinary conversation actions, file approvals, task tooltips and system notification
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
+
+A turn the agent did not finish says why in one line and never ends the
+conversation. If the agent's process is killed mid-turn the turn reads **Claude
+Code stopped unexpectedly, so this turn did not finish. Send a message to
+continue in this conversation.** with **Try again**, its background tasks stop
+reading as running, and the next message starts a fresh process on the same
+history. A turn that was cut off (the app quit, or the process died) is headed
+**Stopped after …** with no failed count, and its reason, **Stopped before it
+finished. Send a message to continue.**, is a neutral notice with an info icon
+rather than the red failure card. It offers no button: the next message is the
+way on.
 
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository
@@ -1938,6 +1962,12 @@ A Seat with no page shows **Nothing open yet** and
 and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
 other conversations' pages alone.
+
+An empty Browser pane is never the resting state. An agent closing its browser
+closes a pane the agent opened, panel included, and leaves a pane the person
+opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
+tab closes the panel too. A blank page offers **Reopen closed page** when one
+was closed, else **Enter an address**, which puts the caret in the address bar.
 
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail

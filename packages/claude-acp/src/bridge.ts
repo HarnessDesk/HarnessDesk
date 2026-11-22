@@ -859,6 +859,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #optionChanges = new Map<string, Promise<unknown>>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
   readonly #tasks = new Map<string, TaskRegistry>()
+  readonly #creation = new Map<string, NonNullable<ClaudeAcpAgent['sessions'][string]['creationParams']>>()
+  /** The model and permission mode the person last had, kept for a conversation whose process dies and takes its live session with it. */
+  readonly #lastPicks = new Map<string, { model?: string; mode?: string }>()
+  /** A conversation's resume in flight, so sends that arrive while it runs wait on that one resume instead of each starting another. */
+  readonly #reviving = new Map<string, Promise<void>>()
   readonly #delegations = new Map<string, DelegationRegistry>()
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
@@ -1113,7 +1118,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (!readCeilingAllowsMode(stored?.values['ceiling'], params.modeId)) {
       throw RequestError.invalidParams('The read ceiling allows only the default and plan permission modes.')
     }
-    return super.setSessionMode(params)
+    const response = await super.setSessionMode(params)
+    this.#picks(params.sessionId)
+    return response
   }
   override async unstable_forkSession(params: Parameters<ClaudeAcpAgent['unstable_forkSession']>[0]): ReturnType<ClaudeAcpAgent['unstable_forkSession']> {
     const parent = this.#controls.get(params.sessionId)?.values ?? this.#readControls(params.sessionId)
@@ -1193,6 +1200,18 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       await this.resumeSession(stored.resumeBeforePrompt)
       stored = this.#controls.get(params.sessionId)
     }
+    // The CLI process under this conversation died on an earlier turn (the
+    // underlying agent evicts the session, or leaves its stream closed). The
+    // conversation is not dead: its history is on disk, so a new process is
+    // resumed from it and the message goes to that.
+    const live = this.sessions[params.sessionId]
+    if (live?.creationParams) this.#creation.set(params.sessionId, live.creationParams)
+    if (stored && (!live || live.queryClosed)) {
+      await this.#reviveOnce(params.sessionId, stored)
+      stored = this.#controls.get(params.sessionId)
+    } else {
+      this.#picks(params.sessionId)
+    }
     if (stored && !stored.prompted) {
       for (const command of commandsFor(stored.values, stored.spawned)) {
         await super.prompt({ sessionId: params.sessionId, prompt: [{ type: 'text', text: command }] })
@@ -1200,7 +1219,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       stored.spawned = { ...stored.values }
       stored.prompted = true
     }
-    const response = await super.prompt(params)
+    let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
+    try {
+      response = await super.prompt(params)
+    } catch (error) {
+      throw this.#explainProcessDeath(params.sessionId, error)
+    }
     if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
       await this.#serializeOptions(params.sessionId, async () => {
         if (stored.values[OUTPUT_STYLE_OPTION_ID] === stored.spawned[OUTPUT_STYLE_OPTION_ID]) return
@@ -1337,11 +1361,108 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     poll(0)
   }
+  /**
+   * A turn that ended because the CLI process was killed or crashed says so
+   * in one line, and what happens next, instead of the underlying agent's
+   * "Internal error ... start a new session". The turn's background work died
+   * with its process, so the list that still read "running" is cleared.
+   */
+  #explainProcessDeath(sessionId: string, error: unknown): unknown {
+    const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
+    if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
+    const live = this.sessions[sessionId]
+    if (live && !live.queryClosed) return error
+    this.#tasks.set(sessionId, new TaskRegistry())
+    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
+  }
+
+  /** The model and permission mode a conversation has now, remembered so a later respawn can put them back. */
+  #picks(sessionId: string): { model?: string; mode?: string } {
+    const live = this.sessions[sessionId]
+    if (!live) return this.#lastPicks.get(sessionId) ?? {}
+    const model = live.configOptions.find(option => option.id === 'model')
+    const picks = {
+      ...(model?.type === 'select' ? { model: model.currentValue } : {}),
+      ...(live.modes?.currentModeId ? { mode: live.modes.currentModeId } : {}),
+    }
+    this.#lastPicks.set(sessionId, picks)
+    return picks
+  }
+
+  /**
+   * After a respawn: the read ceiling, then what the person had picked. A
+   * resume reads the model and mode of the last turn in the transcript, which
+   * a picker change can be newer than, so the live choice is put back through
+   * ACP — unless the new process offers no such model, or the read ceiling
+   * forbids the mode.
+   */
+  async #restorePicks(sessionId: string, stored: StoredControlsWithRuntime, picks: { model?: string; mode?: string }): Promise<void> {
+    try {
+      await this.#forceReadPermissionMode(sessionId, stored.values)
+    } catch (error) {
+      // A respawned query that failed enforcement must not outlive the
+      // failure: left open, the next send would find a live session, skip
+      // revival and prompt a query the read ceiling never reached. Closed,
+      // that send revives again and enforcement is tried again.
+      if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+      throw error
+    }
+    const resumed = this.sessions[sessionId]
+    if (!resumed) return
+    // Under the read ceiling the query was just set to default, which the
+    // session's own record of its mode has not caught up with: compare with
+    // what the query is in, not with that record.
+    const inMode = stored.values['ceiling'] === 'read' ? 'default' : resumed.modes?.currentModeId
+    if (picks.mode && inMode !== picks.mode && readCeilingAllowsMode(stored.values['ceiling'], picks.mode)) {
+      try { await super.setSessionMode({ sessionId, modeId: picks.mode }) }
+      catch (error) { this.#log(`claude-acp: could not restore permission mode for ${sessionId}: ${String(error)}`) }
+    }
+    const resumedModel = resumed.configOptions.find(option => option.id === 'model')
+    if (picks.model && resumedModel?.type === 'select' && picks.model !== resumedModel.currentValue) {
+      if (resumedModel.options.some(choice => 'value' in choice && choice.value === picks.model)) {
+        try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: picks.model }) }
+        catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
+      }
+      await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
+    }
+    this.#picks(sessionId)
+  }
+
+  /** One resume for however many sends find the process gone. */
+  #reviveOnce(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    const pending = this.#reviving.get(sessionId)
+    if (pending) return pending
+    const resumed = this.#revive(sessionId, stored).finally(() => { this.#reviving.delete(sessionId) })
+    this.#reviving.set(sessionId, resumed)
+    return resumed
+  }
+
+  /** A fresh CLI process for a conversation whose last one is gone, resumed from its saved history. */
+  async #revive(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
+    const creation = this.#creation.get(sessionId)
+    const picks = this.#picks(sessionId)
+    if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+    this.#tasks.set(sessionId, new TaskRegistry())
+    const frozenClaudeCode = (stored.meta?.['claudeCode'] as Record<string, unknown> | undefined) ?? {}
+    const frozenOptions = (frozenClaudeCode['options'] as Record<string, unknown> | undefined) ?? {}
+    await super.resumeSession({
+      sessionId,
+      cwd: stored.cwd ?? creation?.cwd,
+      ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
+      _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
+    })
+    await this.#restorePicks(sessionId, stored, picks)
+    stored.spawned = { ...stored.values }
+    stored.styles = await optionStyles(this, sessionId)
+    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+  }
+
   async #recreate(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
     const session = this.sessions[sessionId]
     if (!session) throw RequestError.invalidParams(`Session not found: ${sessionId}`)
     const creation = session.creationParams
-    const model = session.configOptions.find(option => option.id === 'model')
+    const picks = this.#picks(sessionId)
     await super.closeSession({ sessionId })
     // `resume: sessionId` is added to whatever `claudeCode.options` already
     // held — never in its place. Phase 12's own fields (`skills`, `plugins`,
@@ -1357,18 +1478,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
       _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
     })
-    await this.#forceReadPermissionMode(sessionId, stored.values)
-    // Resume reads the last model in the transcript. A picker change can be
-    // newer than that turn, so restore the live selection through ACP.
-    const resumed = this.sessions[sessionId]
-    const resumedModel = resumed?.configOptions.find(option => option.id === 'model')
-    if (resumed && model?.type === 'select' && model.currentValue !== resumedModel?.currentValue) {
-      if (resumedModel?.type === 'select' && resumedModel.options.some(choice => 'value' in choice && choice.value === model.currentValue)) {
-        try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: model.currentValue }) }
-        catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
-      }
-      await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
-    }
+    await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)
     if (current) {
       current.styles = await optionStyles(this, sessionId)

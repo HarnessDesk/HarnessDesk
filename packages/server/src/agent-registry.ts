@@ -71,6 +71,8 @@ interface AgentTemplate {
   readonly delegationTools?: AcpAgentConfig['delegationTools']
   /** See `AcpAgentConfig.cancelLeavesSubagents`. */
   readonly cancelLeavesSubagents?: boolean
+  /** See `AcpAgentConfig.replayShowsCutOff`. */
+  readonly replayShowsCutOff?: boolean
   readonly bridge?: string
   /** Its bridge proves which MCP server asked for a permission; see `AcpAgentConfig.trustsBridgeProvenance`. */
   readonly provesToolProvenance?: boolean
@@ -95,6 +97,9 @@ const TEMPLATES: readonly AgentTemplate[] = [
     name: 'Claude',
     brand: 'claudecode',
     tagline: "Anthropic's coding agent, through the bridge that ships with HarnessDesk.",
+    // Its bridge replays the whole record in order, so a record that ends on
+    // a pending step is a turn that was cut off.
+    replayShowsCutOff: true,
     bridge: 'claude-acp',
     // The bridge marks a permission request with the MCP server that really
     // asked; only this template's expansion is trusted to say so.
@@ -266,6 +271,7 @@ const expandTemplate = (
     ...(template.perToolMcpApproval ? { perToolMcpApproval: template.perToolMcpApproval } : {}),
     ...(template.delegationTools ? { delegationTools: template.delegationTools } : {}),
     ...(template.cancelLeavesSubagents ? { cancelLeavesSubagents: true } : {}),
+    ...(template.replayShowsCutOff ? { replayShowsCutOff: true } : {}),
     ...(template.account ? { account: template.account } : {}),
     ...(template.secrets ? { secrets: template.secrets } : {}),
     ...(template.executable ? { executable: template.executable } : {}),

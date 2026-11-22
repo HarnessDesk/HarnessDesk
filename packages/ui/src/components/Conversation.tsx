@@ -80,7 +80,7 @@ import {
   type Tone,
 } from '../design'
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
-import { carryOnAtBoundary, splitTurn } from '../lib/turn-view'
+import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
@@ -572,7 +572,8 @@ export const Conversation = ({
       const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
-        store.enterEditorFile(key, path, { view: 'source', line: target.line })
+        // A whole-file link asks for the top, even of a file already open and scrolled.
+        store.enterEditorFile(key, path, { view: 'source', line: target.line ?? 1 })
       }
     }
   }, [store, key, session])
@@ -742,7 +743,7 @@ export const Conversation = ({
                   {view.trailing.map((item) => (
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
-                  {view.changes.length > 0 && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
+                  {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
                       turn={turn}

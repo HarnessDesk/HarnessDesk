@@ -28,6 +28,19 @@ import type {
 const SCROLLBACK_CAP = 512 * 1024
 /** How much of a terminal's tail the "Last terminal output" chip carries. */
 const LAST_OUTPUT_CHARS = 6_000
+/**
+ * What a shell needs to know about the terminal drawing it.
+ *
+ * The process inherits the runtime's environment, and the runtime was started
+ * by a desktop app that has no terminal, so `TERM` arrived unset: `tput`,
+ * `clear`, `less` and many test runners printed "TERM environment variable not
+ * set." and dropped their colour. The pane is xterm.js, which is what
+ * `xterm-256color` describes, and it draws 24-bit colour.
+ */
+export const TERMINAL_ENV: Readonly<Record<string, string>> = Object.freeze({
+  TERM: 'xterm-256color',
+  COLORTERM: 'truecolor',
+})
 
 interface TerminalRecord {
   readonly id: string
@@ -61,6 +74,7 @@ export class Terminals {
       command: options.command ?? defaultShell(),
       tty: true,
       size: options.size,
+      env: TERMINAL_ENV,
       ...(options.sessionId ? { session: options.sessionId } : {}),
     })
     const record: TerminalRecord = {
