@@ -686,6 +686,15 @@
   padding-right: var(--hd-bar-pad);
 }
 
+.note[data-inset='patch'] {
+  /* A sentence standing in for a file's hunks, inside the patch card: no
+     paragraph margin or measure, and the file header's text edge
+     (PatchHeader's own inset) on every side. */
+  margin: 0;
+  max-width: none;
+  padding: var(--hd-space-2) var(--hd-space-3);
+}
+
 .note[data-icon] {
   display: flex;
   align-items: flex-start;

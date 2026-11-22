@@ -70,6 +70,7 @@ const store = (options: {
     flowSource: vi.fn((_root: string, id: string) => Promise.resolve(options.source(id))),
     previewFlow: vi.fn((_root: string, source: string) => Promise.resolve(options.preview(source))),
     modelsFor: vi.fn().mockResolvedValue([]),
+    startModelFor: vi.fn().mockResolvedValue(null),
   }) as unknown as AppStore
 
 const ENTRY = (id: string): FlowEntry => ({ id, origin: 'project', path: `.harnessdesk/flows/${id}.yml`, name: id, description: null, format: 'agents', problem: null, shadows: [] })
@@ -192,6 +193,26 @@ it('edits the exact role policy from its local configuration and preserves autom
   expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'gamma', model: 'large', effort: 'high' }] })
   await pick('Runtime', 'Delta')
   expect(current.roles.find(role => role.id === 'fixer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'delta' }] })
+})
+
+it('names the model the agent’s own configuration starts a Seat with, not the catalogue default (#2323)', async () => {
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'sol-1', displayName: 'Sol 1', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false },
+    { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [], supportsImages: false },
+  ])
+  const note = 'Your configuration names sol-2.'
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', note }) })
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+    preview: { ...emptyPreview(), seats: [seat('fixer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Sol 2')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).not.toContain('Sol 1')
+  await openConfiguration('Writes')
+  expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
 })
 
 it('shows pinned model and effort from the automatic winner without making the role explicit', async () => {

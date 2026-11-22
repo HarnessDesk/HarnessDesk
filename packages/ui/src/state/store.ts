@@ -182,6 +182,7 @@ import {
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
@@ -417,6 +418,8 @@ const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<
 export class AppStore {
   #windowModeChanged = false
   #editorPreferencesLoaded = false
+  /** Whether the person has picked the runtime new drafts run as, now or on an earlier launch (`#startOnReadyRuntime`). */
+  #runtimePicked = false
   readonly #editorChanged = new Set<string>()
   readonly #editorTouched = new Set<string>()
   /** What each conversation has typed and not sent. See `state/drafts`. */
@@ -2429,7 +2432,11 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+    // A pick the desk made for the person (`remember: false`) is not theirs:
+    // it is not saved, and it leaves the first-launch pick free to move again.
+    const remember = options.remember !== false
+    if (remember) this.#runtimePicked = true
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2458,7 +2465,7 @@ export class AppStore {
     })
     // Remembered across launches; losing the user's runtime pick on every
     // restart made the shell feel like it had a favourite vendor.
-    void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+    if (remember) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
@@ -2735,6 +2742,19 @@ export class AppStore {
 
   #navigationQueue: Promise<void> = Promise.resolve()
   #navigationEpoch = 0
+  /**
+   * What each queued Back, Forward or leave-Settings step expects to find: the
+   * epoch and folder at the time it was asked for. A history step that moves
+   * to another folder moves every pending ticket with it, so the steps queued
+   * behind it carry on; a navigation from outside changes the epoch under
+   * them, and they stand down.
+   */
+  #historyTickets = new Set<{ epoch: number; project: string | null }>()
+  #historyTicket(): { ticket: { epoch: number; project: string | null }; stillSelected: () => boolean } {
+    const ticket = { epoch: this.#navigationEpoch, project: this.#snapshot.workspace?.path ?? null }
+    this.#historyTickets.add(ticket)
+    return { ticket, stillSelected: () => ticket.epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === ticket.project }
+  }
   /** The source before a provisional conversation replaced it; shared by overlapping opens. */
   #conversationWorkspaceSource: { navigation: number; path: string | null; workbench: Workbench } | null = null
 
@@ -2802,10 +2822,43 @@ export class AppStore {
         ? { ...entry, returnTo: { kind: 'conversation', session: null } } : entry
     return { current: clearReturn(history.current), back: history.back.filter(keep).map(clearReturn), forward: history.forward.filter(keep).map(clearReturn) }
   }
+  /**
+   * A history step to a conversation in another folder shows it in its own
+   * folder, as a click on its row would, and keeps the step's history: the
+   * window's Back and Forward run across projects (#2351). `here` means the
+   * conversation belongs to this folder, or its folder would not open, so the
+   * caller shows it in place.
+   */
+  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+    // A page hides work without leaving it. Revealing that same conversation
+    // must retain its docks and terminals, even when its checkout differs
+    // from the selected project; reopening the folder restores another layout.
+    const retained = focusedPane(this.#snapshot.layout).view
+    if (retained.kind === 'conversation' && retained.session === key) return 'here'
+    const cwd = this.#snapshot.sessions.get(key)?.cwd
+    if (!cwd || cwd === project) return 'here'
+    const source = { path: project, workbench: this.#snapshot.workbench }
+    const navigation = ++this.#navigationEpoch
+    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch, key, source)
+    if (selected !== null) {
+      if (selected !== this.#navigationEpoch) return 'superseded'
+      // Nothing from outside intervened: the steps still queued follow this one.
+      const folder = this.#snapshot.workspace?.path ?? null
+      for (const ticket of this.#historyTickets) { ticket.epoch = selected; ticket.project = folder }
+      this.#setWorkbench({ ...this.#snapshot.workbench, navigation: after })
+      this.closeFloatingSidebar()
+      return 'shown'
+    }
+    if (navigation === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project) {
+      // The folder would not open and nothing from outside intervened: the
+      // bump above was this step's own, so the steps behind it follow it.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'here'
+    }
+    return 'superseded'
+  }
   #enqueueHistory(direction: 'back' | 'forward'): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       while (stillSelected()) {
@@ -2819,8 +2872,8 @@ export class AppStore {
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2831,14 +2884,15 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
   leaveSettings(): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       let skipped = false
@@ -2861,8 +2915,8 @@ export class AppStore {
             skipped = true
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2873,7 +2927,10 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
@@ -3601,6 +3658,25 @@ export class AppStore {
   /** The models any runtime offers, for its settings page rather than the composer. */
   async modelsFor(runtime: RuntimeId): Promise<readonly ModelInfo[]> {
     return this.transport.request('runtime/models', { runtime }).catch(() => [])
+  }
+
+  /**
+   * The model a fresh conversation on this agent in `cwd` starts with when
+   * nothing names one: the agent's own configuration settles it, so it is
+   * read from the agent's new-session defaults (no composer pick applied),
+   * never from the catalogue's default, which that configuration can
+   * override (#2323). The agent's own note on the model travels with it.
+   * Null when the agent cannot say.
+   */
+  async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+    // `fresh`: a Composer or Settings pick already applied to the shared draft
+    // is not what a bare Seat starts with, so it must not be read back here.
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
+    const option = options ? findOption(options, 'model') : undefined
+    if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
+    // The note belongs to the selected choice; `description` describes the control.
+    const choice = option.choices.find(one => one.value === option.currentValue)
+    return { model: option.currentValue, note: choice?.description?.trim() || null }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -6255,8 +6331,11 @@ export class AppStore {
     const current = held && held.handoff === this.#snapshot.draftHandoff ? findPane(this.#snapshot.layout, held.pane.id) : null
     const draft = current?.view.kind === 'conversation' && current.view.session === null ? current : null
     const view = selected ? { kind: 'conversation' as const, session: selected.conversation } : null
+    // Going to a conversation in another folder is one step of the window's
+    // history, not a jump into that folder's saved one: Back from it returns
+    // to where the person was, never to the folder's last New session (#2351).
     const target: Workbench = view ? { ...restored, main: onlyIn(restored.main, view),
-      navigation: visitDestination(restored.navigation, destinationOf(view)) }
+      navigation: visitDestination(this.#snapshot.workbench.navigation, destinationOf(view)) }
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
         navigation: visitDestination(restored.navigation, destinationOf({ kind: 'conversation', session: null })) }
         : restored
@@ -9008,6 +9087,8 @@ export class AppStore {
       // exists — a registry edit must not strand the shell on a ghost.
       const savedRuntime = preferences['activeRuntime']
       const restored = this.#snapshot.runtimes.find((runtime) => runtime.id === savedRuntime)
+      // A runtime the person picked before is theirs: the first-launch pick never moves it.
+      if (restored) this.#runtimePicked = true
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
@@ -9894,6 +9975,23 @@ export class AppStore {
   }
 
   /**
+   * A desk where nobody has picked a runtime yet starts its draft on one that
+   * can run (#2333). The roster's first runtime is only the host's detection
+   * order: on a first launch it was a runtime out of quota while a signed-in
+   * one with room sat beside it, and the first screen read "Usage limit
+   * reached". So until the person picks one (or a saved pick is restored),
+   * each fresh reading of accounts or usage asks again, and a runtime that
+   * cannot run gives way to the first that reads ready — never saved, and
+   * never under a conversation on screen. Runs where the pool does, because
+   * those are the moments a reading changes.
+   */
+  #startOnReadyRuntime(): void {
+    if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
+    const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
+    if (next) void this.selectRuntime(next, { remember: false })
+  }
+
+  /**
    * When the account new sessions run as is out and its agent's rule says to
    * use the next one, new sessions move there — once, and said once. Only
    * the pick for new sessions moves: an open conversation stays where its
@@ -9902,6 +10000,7 @@ export class AppStore {
    * agent whose every account is out stays put and says so the usual way.
    */
   #followPool(reports: readonly UsageReport[]): void {
+    this.#startOnReadyRuntime()
     const active = this.#snapshot.activeRuntime
     if (!active || !runtimeOut(active, reports)) return
     const runtimes = this.#snapshot.runtimes

@@ -12,6 +12,7 @@ import { shortPath } from '../lib/paths'
 import { projectRootOf } from '../lib/projects'
 import { useSnapshot, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
+import { useShell } from '../panels/views'
 import { AgentFace } from './AgentFace'
 import { AgentNew } from './AgentNew'
 import { AgentPage } from './AgentPage'
@@ -58,6 +59,7 @@ export const AgentsRosterSection = ({
   const snapshot = useSnapshot()
   const store = useStore()
   const { active } = useDestinationPage()
+  const shell = useShell()
   const open = focus, setOpen = onFocus
   const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
@@ -97,7 +99,10 @@ export const AgentsRosterSection = ({
           items: [{ value: 'all', label: 'All origins' }, ...(snapshot.workspace ? [{ value: 'project', label: 'Project' }] : []),
             { value: 'user', label: 'Yours' }, { value: 'builtin', label: 'Built in' }], change: setOriginFilter }]}
         search={{ label: 'Search Agents', value: query, change: setQuery }} />
-      <PageExplanation>Reusable roles for your Teams.</PageExplanation>
+      <PageExplanation>
+        Reusable roles for your Teams.{' '}
+        <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Add a runtime</Button> to run them on another program.
+      </PageExplanation>
       <AuthoringPendingSection />
       {visible.length === 0 && (needle || scopedOrigin !== 'all')
         ? <EmptyState title="No matching Agents" description="Try another search or origin." />

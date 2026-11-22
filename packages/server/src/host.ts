@@ -273,6 +273,7 @@ import {
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   isBlocked as usageBlocked,
+  overageCovering as usageOverageCovering,
   paceRankOf,
   reachedLaneOf,
   whenOutForChoice,
@@ -3037,9 +3038,11 @@ export class Host {
             await this.#waitForRuntimeStop(target)
             const starting = this.#startingRuntimes.get(String(target.info.id)) ?? this.#directRuntimeStarts.get(String(target.info.id))?.promise
             if (starting && !(this.#coldRuntimes.has(String(id)) && this.#hasObservation(id, key, args))) await starting
+            // A fresh defaults read needs a live probe even when the ordinary folder read is cached.
+            const freshDefaults = key === 'defaultSessionOptions' && (args[2] as { readonly fresh?: boolean } | undefined)?.fresh === true
             if (target.health().state === 'idle' &&
                 (key === 'defaultSessionOptions' || key === 'listSkills' || key === 'listSkillProblems') &&
-                target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false) {
+                (freshDefaults || target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false)) {
               await this.#ensureStarted(target)
             }
             const answer: unknown = await Reflect.apply(member, target, args)
@@ -6476,7 +6479,8 @@ export class Host {
     for (const runtime of this.#spendingRuntimes(goal)) {
       const report = this.#usageService.cached(runtime)
       if (!report) { unknown = true; continue }
-      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100)) return 'spent'
+      // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
+      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100 && usageOverageCovering(lane, report.lanes) === null)) return 'spent'
       if (now - report.fetchedAt > report.staleAfterMs) unknown = true
       else if (report.error && report.lanes.length === 0 && !report.credits) unknown = true
     }

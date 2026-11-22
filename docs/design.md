@@ -601,8 +601,12 @@ button to open an empty menu. The shell derives this from the current slots, so
 navigating to a page with actions restores the button.
 
 Second lines still have to earn their height under [The second line](#the-second-line):
-in Permissions, only **Full access** and **Never ask** keep the
-risky-choice explanation visible; other choice descriptions go in `title`.
+in Permissions, a choice marked high risk (**Full access**, **Never ask**,
+**Bypass permissions**) keeps its explanation visible, and so does every level
+of a mode-shaped list (one the adapter splits into Permissions and Collaboration
+mode) whose levels each carry a distinct sentence, because names such as **Auto**
+and **Accept edits** do not say what they let the agent do. Other choice
+descriptions go in `title`.
 An identical sentence belongs once in a `MenuNote`. A menu holds rows, not
 panels: the model's update advisory is one **Update <agent> to <version>** row,
 with the install command in its title or a copy action, rather than prose and

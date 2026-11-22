@@ -2243,9 +2243,9 @@ const CommitDetail = ({
                   </Button>
                 </PatchHeader>
                 {diffs.get(file) === undefined ? (
-                  <Note>Reading the patch…</Note>
+                  <Note inset="patch">Reading the patch…</Note>
                 ) : diffs.get(file) === '' ? (
-                  <Note>No text patch — a binary file, or an empty change.</Note>
+                  <Note inset="patch">No text patch — a binary file, or an empty change.</Note>
                 ) : (
                   <ToolPaneBody>
                     <DiffView diff={diffs.get(file)!} />
@@ -2253,7 +2253,7 @@ const CommitDetail = ({
                 )}
               </>
             ) : (
-              <Note>Select a file to read its patch.</Note>
+              <Note inset="patch">Select a file to read its patch.</Note>
             )}
           </div>
         </div>

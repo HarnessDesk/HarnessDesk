@@ -606,3 +606,16 @@ it('names the agent and the action when loading its new-session options fails (#
   expect(store.getSnapshot().notices.at(-1)?.message)
     .toBe("Couldn't load Test Agent's options: Internal service failure — LocationNotFoundError")
 })
+
+it('reads the Team start model from a fresh probe and takes its note from the selected choice', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'current',
+    description: 'The model for new chats.',
+    choices: [{ value: 'old', label: 'Old model', description: 'Old note.' }, { value: 'current', label: 'Current model', description: ' Current note. ' }] }
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model] as never)
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.' })
+  // A fresh read never inherits the composer's or Settings' shared draft picks.
+  expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
+  request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null })
+})

@@ -29,6 +29,15 @@ test('E4 Agents named history', async ({ page }) => {
   await expect(body.getByRole('button', { name: 'New Agent…', exact: true })).toBeVisible()
 })
 
+test('E4 Agents sends a person adding a program to Settings › Runtimes', async ({ page }) => {
+  await openFrame(page, 'frame-wall=navigation', 'light')
+  await page.locator('[aria-label="Main sections"]').getByRole('button', { name: 'Agents', exact: true }).click()
+  const body = page.locator('[data-page-destination="agents"]:visible')
+  await body.getByRole('button', { name: 'Add a runtime', exact: true }).click()
+  await expect(page.locator('[data-page-destination="agents"]:visible')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Runtimes', level: 1 })).toBeVisible()
+})
+
 // Until Task 9 joins the shared preview assembly, load the lane-owned preview
 // entry in the existing preview document. It renders App and the real AppStore.
 

@@ -70,6 +70,44 @@ it('new default terminals use the chosen project without the retained conversati
   expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: '/synthetic/retained-shell' }))
 })
 
+it.each(['Back', 'leave Settings'] as const)('%s returns to retained work without reopening its folder or resetting its terminal', async action => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  await store.openTerminal()
+  store.resizePanel('right', 460)
+  store.resizePanel('bottom', 280)
+  const before = store.getSnapshot()
+  // The retained conversation can be in a worktree of the selected project.
+  expect(before.workspace?.path).not.toBe(conversation().cwd)
+  const settings = { kind: 'settings', route: { kind: 'section', section: 'general', focus: null } } as const
+  store.openDestination(settings)
+  vi.mocked(store.transport.request).mockClear()
+
+  if (action === 'Back') await store.navigateBack()
+  else await store.leaveSettings()
+  const expectRetained = () => {
+    const after = store.getSnapshot()
+    expect(after.workspace).toBe(before.workspace)
+    expect(after.layout).toEqual(before.layout)
+    expect(after.workbench.right).toEqual(before.workbench.right)
+    expect(after.workbench.bottom).toEqual(before.workbench.bottom)
+    expect(after.workbench.frameTools).toEqual(before.workbench.frameTools)
+    expect(terminalsIn(after.workbench)).toEqual(terminalsIn(before.workbench))
+    expect(store.transport.request).not.toHaveBeenCalledWith('workspace/open', expect.anything())
+  }
+  expectRetained()
+  await store.navigateForward()
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(settings)
+  expectRetained()
+  await store.navigateBack()
+  store.openDestination({ kind: 'dashboard', view: 'overview', scope: null })
+  expectRetained()
+  await store.navigateBack()
+  expectRetained()
+})
+
 it('keeps a late terminal with the subject that opened it', async () => {
   await store.selectRuntime(RUNTIME)
   await store.openWorkspace(PROJECT)

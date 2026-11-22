@@ -833,3 +833,11 @@ test('pairs a modified final line across its no-newline annotation', () => {
   const whitespace = parseDiff('@@ -1 +1 @@\n-a b\n\\ No newline at end of file\n+a  b\n\\ No newline at end of file')
   expect(presentDiffLines(whitespace, true).map(line => line.kind)).toEqual(['hunk'])
 })
+
+describe('a new file the host builds for an untracked path', () => {
+  test('is named by a plain path with a space, and by a quoted non-ASCII one', () => {
+    const one = (name: string, header: string, plus: string) => `diff --git ${header}\nnew file mode 100644\n--- /dev/null\n+++ ${plus}\n@@ -0,0 +1,1 @@\n+x\n`
+    const files = splitByFile(one('', 'a/my file.txt b/my file.txt', 'b/my file.txt\t') + one('', '"a/caf\\303\\251.txt" "b/caf\\303\\251.txt"', '"b/caf\\303\\251.txt"'))
+    expect(files.map((file) => file.path)).toEqual(['my file.txt', 'café.txt'])
+  })
+})

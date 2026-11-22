@@ -47,7 +47,8 @@ export const optionsBySlot = (options: readonly ConfigOption[] | undefined): Com
         })
         slots.mode.push({ ...option, category: 'mode', label: 'Collaboration mode',
           currentValue: option.currentValue === planValue ? planValue : actValue,
-          choices: [{ ...act, label: 'Act' }, { ...plan, label: 'Plan' }],
+          // The description belongs to the permission level it came from, not to Act or Plan.
+          choices: [{ ...act, label: 'Act' }, { ...plan, label: 'Plan' }].map(({ description: _described, ...choice }) => choice),
         })
         continue
       }

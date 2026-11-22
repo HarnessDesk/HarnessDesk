@@ -113,6 +113,14 @@ it('the native Dashboard command enters the common registered page boundary', as
   } finally { MAIN_PAGE_ENTRIES.dashboard=previous }
 })
 
+it('Help › Keyboard Shortcuts opens Settings on the shortcuts page', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await act(async () => native.run('shortcuts'))
+  await settle()
+  expect(container.querySelector('[data-settings-route]')?.textContent).toContain('shortcuts')
+})
+
 it('native usage links open the named runtime and remain open when chosen again', async () => {
   const previous = MAIN_PAGE_ENTRIES.dashboard
   MAIN_PAGE_ENTRIES.dashboard = ({ page }) => <output>{page.kind}</output>

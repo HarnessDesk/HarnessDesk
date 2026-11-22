@@ -527,8 +527,10 @@ export const Note = ({
   icon?: ReactNode
   /** One action that can resolve or retry what the note describes. */
   action?: ReactNode
-  /** Follow a pane title’s ink column, or the table family’s row inset. */
-  inset?: 'pane-title' | 'row'
+  /** Follow a pane title’s ink column, the table family’s row inset, or a
+   *  patch header’s text edge when a file in a patch card shows a sentence
+   *  in place of its hunks. */
+  inset?: 'pane-title' | 'row' | 'patch'
   /** Inline content may include a middle-truncated path and uses the whole parent measure. */
   layout?: 'default' | 'inline'
   className?: string

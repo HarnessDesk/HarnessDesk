@@ -43,6 +43,16 @@ describe('splitTurn', () => {
     expect(view.changes).toHaveLength(1)
   })
 
+  test('a write still waiting for an answer, or declined, is not a change the turn left (#2355)', () => {
+    const change = { changes: [{ path: '/p/a.txt', kind: { type: 'add' }, diff: '+x\n' }] }
+    const waiting = splitTurn(turn([item('fileChange', 'f', { ...change, status: 'inProgress' })], { status: 'inProgress' }))
+    expect(waiting.changes).toEqual([])
+    const declined = splitTurn(turn([item('fileChange', 'f', { ...change, status: 'declined' })]))
+    expect(declined.changes).toEqual([])
+    const done = splitTurn(turn([item('fileChange', 'f', { ...change, status: 'completed' })], { status: 'inProgress' }))
+    expect(done.changes).toHaveLength(1)
+  })
+
   test('a message without a phase is an answer, so runtimes that do not narrate still answer', () => {
     const view = splitTurn(turn([item('userMessage', 'u'), item('assistantMessage', 'a')]))
     expect(view.work).toEqual([])

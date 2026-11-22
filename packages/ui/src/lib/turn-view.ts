@@ -130,7 +130,9 @@ export const splitTurn = (turn: Turn): TurnView => {
       prompt.push(item)
       return
     }
-    if (item.type === 'fileChange') changes.push(...item.changes)
+    // Only a write that happened: one still waiting for an answer, or one the
+    // person declined, is not a change the turn left behind (#2355).
+    if (item.type === 'fileChange' && item.status !== 'declined' && item.status !== 'failed' && !(item.status === 'inProgress' && turn.status === 'inProgress')) changes.push(...item.changes)
     if (index >= boundary && isAnswer(item)) {
       answer.push(item)
       return

@@ -6638,3 +6638,34 @@ The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no colum
 
 Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
 
+## A permission level that runs without asking says so on its row — 2026-11-22
+
+*Issue #2335.* In a Claude Code composer the Permissions menu listed Manual, Accept edits, Auto and Bypass permissions with no visible line; what each allows was a hover `title`, so a new person could not see what the default lets the agent do to their files without asking. Only two rows, matched by the labels Full access and Never ask, ever showed their sentence.
+
+- **Risk, not a label, earns the line.** Any permission choice the adapter marks high risk shows its sentence, so Bypass permissions does too; the match on two English labels is gone.
+- **A mode-shaped list describes every level.** When the adapter splits a list into Permissions and Collaboration mode (`collaboration` on the option) and every level carries a distinct sentence, each row shows its own, because Auto and Accept edits are names that do not carry their consequence (AGENTS.md rule 9). A flat list such as Codex's keeps its words-only rows and the two high-risk lines it had.
+- **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
+- **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
+
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+
+## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
+
+*Issue #2345.* The macOS Help menu held only Open Diagnostics Folder, so a person who could not find something had nowhere to look but Settings.
+
+- **Four items above the diagnostics folder.** **Documentation**, **Keyboard Shortcuts**, **What's New** and **Report an Issue…**, then a separator, then Open Diagnostics Folder. Keyboard Shortcuts goes through the same `harnessdesk:shortcut` channel as every other menu item (`shortcuts`, handled beside `settings`), so the renderer still owns one way into Settings.
+- **Links go to the project's own pages and nowhere else.** `packages/desktop/electron/help-links.mjs` is the whole list, held to `github.com/HarnessDesk/HarnessDesk` by its test. The menu hands a URL to the OS browser and makes no request of its own, so the data-boundaries inventory gains a mention and no row.
+- **What's New is the running version's release page for a packaged build.** A build run from a checkout has no release of its own, so it opens the changelog on `main`.
+- **Report an Issue opens the blank form.** Nothing is attached to it: no log, path, account or version, since the form is public.
+
+Rejected: a setup tour reopened from Help (a new surface, the issue names it as a later step), and a **What's New** dialog inside the app (a second copy of the changelog to keep in step).
+
+## The Agents page points at Add a runtime — 2026-11-22
+
+*Issue #2334.* A new person who wanted to add OpenCode clicked **Agents** in the sidebar, found roles ("Reusable roles for your Teams"), and had to go on to the gear, Runtimes and Add a runtime.
+
+- **The page stays roles; the sentence gains a link.** Under the title the page now reads "Reusable roles for your Teams. **Add a runtime** to run them on another program.", the link opening Settings › Runtimes through the shell's existing `openRuntimes`. That is the one-line pointer the issue names first, and it adds no new button or row.
+- **The sidebar label is not renamed.** "Agent is a role; Runtime runs the conversation" is the owner's call from #1675 D1 (see its entry above), and **Agents** keeps that meaning in the sidebar, Teams and Seats. A rename would reopen that decision.
+- **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
+
+Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).

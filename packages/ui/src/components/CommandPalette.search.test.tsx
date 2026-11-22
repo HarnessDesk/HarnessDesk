@@ -225,3 +225,70 @@ it('never shows an answer to an earlier search under a newer one', async () => {
   await act(async () => { late?.([HIT]) })
   expect(palette()).not.toContain('The forgotten thread')
 })
+
+it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
+  const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
+  const listed: SessionSummary = { ...LISTED_ACP, cwd: worktree, title: 'Fix the cart badge', repo: { root: '/repo/shop-east', worktree: true } }
+  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [listed] } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
+    loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
+  const host = { close: () => {}, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => {
+    root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>)
+  })
+  type('cart badge')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  const palette = document.body.querySelector('[aria-label="Command palette"]')!
+  const option = [...palette.querySelectorAll('[role="option"]')].find(node => node.textContent?.includes('Fix the cart badge'))
+  expect(option?.textContent).toContain('shop-east')
+  expect(option?.textContent).not.toContain('session-0f9e8d7c')
+  expect(option?.getAttribute('title') ?? option?.querySelector('[title]')?.getAttribute('title')).toBe(`Folder: ${worktree}`)
+})
+
+it('names a content-only hit and a clone worktree after the project the sidebar groups them under (#2357)', async () => {
+  const origin = 'github.com/acme/shop'
+  const home = '/repo/shop'
+  const clone = '/repo/shop-team-plan'
+  const worktree = '/state/worktrees/shop-1a2b/session-0f9e8d7c'
+  const row = (id: string, cwd: string, root: string, isWorktree: boolean): SessionSummary =>
+    ({ ...LISTED_ACP, id: sessionId(id), runtime: runtimeId('codex'), title: id, cwd, repo: { root, worktree: isWorktree, origin } }) as SessionSummary
+  const indexed = [row('home-row', home, home, false), row('clone-row', clone, clone, false), row('tree-row', worktree, clone, true)]
+  // A hit from the transcript store alone: it has a folder, and no repository.
+  const hit = { ...HIT, summary: { ...HIT.summary, id: sessionId('ghost-tree'), runtime: runtimeId('codex'), cwd: worktree } } as TranscriptHit
+  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [hit] : { data: [], nextCursor: null })
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: indexed, historyIdentity: indexed,
+    workspaces: [{ path: home, name: 'shop', lastOpenedAt: 1 }] } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
+    loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
+  const host = { close: () => {}, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => {
+    root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>)
+  })
+  type('treasure')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  const palette = document.body.querySelector('[aria-label="Command palette"]')!
+  const option = [...palette.querySelectorAll('[role="option"]')].find(node => node.textContent?.includes('The forgotten thread'))
+  expect(option?.textContent).toContain('shop')
+  expect(option?.textContent).not.toContain('session-0f9e8d7c')
+  expect(option?.textContent).not.toContain('shop-team-plan')
+})
+
+it('names a Team Seat by its project while its repository has not arrived (#2357)', async () => {
+  const lane = '/state/teams/shop-1a2b/lane-0f9e8d7c'
+  const seatSession = { ...LISTED_ACP, id: sessionId('seat-1'), runtime: runtimeId('codex'), title: 'Seat conversation', cwd: lane } as SessionSummary
+  const goals = new Map([['g', { members: [{ session: { runtime: runtimeId('codex'), sessionId: sessionId('seat-1') }, checkout: { project: '/repo/shop' } }] }]])
+  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [seatSession], goals } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
+    loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
+  const host = { close: () => {}, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => {
+    root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>)
+  })
+  type('Seat conversation')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  const option = [...document.body.querySelectorAll('[aria-label="Command palette"] [role="option"]')].find(node => node.textContent?.includes('Seat conversation'))
+  expect(option?.textContent).toContain('shop')
+  expect(option?.textContent).not.toContain('lane-')
+})

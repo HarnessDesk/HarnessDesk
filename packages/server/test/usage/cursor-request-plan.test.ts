@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
+import { bindingLane, isBlocked } from '@harnessdesk/protocol'
+
 import { tempDir } from '../scratch.js'
 
 import { addCalendarMonth, CursorMeter, legacyRequestLanes } from '../../src/usage/cursor.js'
@@ -353,3 +355,70 @@ test('the legacy endpoint has nothing for this account, and neither does the sum
   })
   assert.equal(await meter.read(), null)
 })
+
+/** A legacy counter past its limit, as the account in #2319 read: 503 of 500. */
+const LEGACY_PAST_LIMIT = {
+  'gpt-4': { numRequests: 503, numRequestsTotal: 503, numTokens: 0, maxRequestUsage: 500, maxTokenUsage: null },
+  startOfMonth: CYCLE_START,
+}
+
+test('a spent request counter with on-demand room is not a limit reached: the next turn bills to on-demand (#2319)', async () => {
+  const meter = new CursorMeter({
+    databasePath: cursorDatabase(TOKEN),
+    fetch: answeringByUrl({
+      'https://cursor.com/api/usage-summary': {
+        status: 200,
+        body: { ...SMALL_PERCENT_SUMMARY, individualUsage: { ...SMALL_PERCENT_SUMMARY.individualUsage, onDemand: { enabled: true, used: 56, limit: 1000, remaining: 944 } } },
+      },
+      'https://cursor.com/api/usage': { status: 200, body: LEGACY_PAST_LIMIT },
+    }),
+  })
+  const reading = await meter.read()
+  assert.ok(reading)
+  assert.ok((reading.lanes.find((lane) => lane.id === 'requests')?.usedPercent ?? 0) >= 100, 'the included requests are still drawn as spent')
+  assert.equal(reading.reached, null, 'turns still run on the on-demand budget')
+  assert.equal(isBlocked(reading), false)
+  assert.equal(bindingLane(reading.lanes)?.id, 'overage', 'what the next turn draws on is the headline')
+})
+
+test('a spent request counter whose on-demand budget is spent too is still a limit reached', async () => {
+  const meter = new CursorMeter({
+    databasePath: cursorDatabase(TOKEN),
+    fetch: answeringByUrl({
+      'https://cursor.com/api/usage-summary': {
+        status: 200,
+        body: { ...SMALL_PERCENT_SUMMARY, individualUsage: { ...SMALL_PERCENT_SUMMARY.individualUsage, onDemand: { enabled: true, used: 1000, limit: 1000, remaining: 0 } } },
+      },
+      'https://cursor.com/api/usage': { status: 200, body: LEGACY_PAST_LIMIT },
+    }),
+  })
+  const reading = await meter.read()
+  assert.ok(reading)
+  assert.equal(reading.reached, 'requests')
+  assert.equal(isBlocked(reading), true)
+})
+
+for (const [name, onDemand, used, blocked] of [
+  ['no used value and no remaining budget', { remaining: 0 }, 10, true],
+  ['no used value and some remaining budget', { remaining: 250 }, 7.5, false],
+  ['remaining overrides a contradictory used value', { used: 0, remaining: 0 }, 10, true],
+  ['neither used nor remaining is known', {}, undefined, true],
+] as const) {
+  test(`on-demand room: ${name}`, async () => {
+    const meter = new CursorMeter({
+      databasePath: cursorDatabase(TOKEN),
+      fetch: answeringByUrl({
+        'https://cursor.com/api/usage-summary': { status: 200, body: withOnDemand({ enabled: true, limit: 1000, ...onDemand }) },
+        'https://cursor.com/api/usage': { status: 200, body: LEGACY_PAST_LIMIT },
+      }),
+    })
+    const reading = await meter.read()
+    assert.ok(reading)
+    const overage = reading.lanes.find(lane => lane.id === 'overage')!
+    assert.equal(overage.used, used)
+    assert.equal(overage.usageKnown !== false, used !== undefined)
+    if (used !== undefined) assert.equal(overage.usedPercent, used * 10)
+    assert.equal(reading.reached, blocked ? 'requests' : null)
+    assert.equal(isBlocked(reading), blocked)
+  })
+}

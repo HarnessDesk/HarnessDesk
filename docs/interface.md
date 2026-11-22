@@ -315,7 +315,8 @@ start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
-conversation or a room — and `/back` and `/forward` are the same pair in the
+conversation or a room, in any project; a step to a conversation in another
+folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the
 palette and the composer. The title row's arrows do the same thing; when they
 cannot fit beside the sidebar's native corner they move to the main bar
 instead of disappearing. The keys do not depend on that room. While a
@@ -567,6 +568,14 @@ it, the item shows the mark alone. **View › Show Menu Bar Icon** restores a
 hidden item and remembers that choice for this desk. Other worker desks keep
 their own visibility defaults.
 
+The macOS **Help** menu is the one place to look when something cannot be found:
+**Documentation** (the project's docs), **Keyboard Shortcuts** (opens
+Settings › Keyboard shortcuts), **What's New** (the release notes of the
+running version, or the changelog for a build run from a checkout), **Report an
+Issue…** (the project's new-issue form, with nothing attached) and, after a
+separator, **Open Diagnostics Folder**. The three links only open the
+project's own pages in your browser.
+
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,
@@ -752,6 +761,8 @@ runtime without gets "the conversation is untouched and still listed in its own
 window". The difference is visible from the other application, so hiding it
 only means meeting it there instead — which is why every runtime's line shows at
 once.
+Each row names its conversation's project, as the ⌘K search results do; a
+worktree's own folder is on the hover of that name.
 
 ### Imported History
 
@@ -1096,7 +1107,15 @@ compact row of each runtime's name and a small secondary **Add** button beside
 the scan runs once per window and the offer is omitted when nothing new is
 found. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
-disappears.
+disappears. When the draft's runtime cannot run (out of its window, signed
+out, or not working), the added runtime also becomes the draft's runtime.
+
+Until the person picks a runtime, or a pick from an earlier launch is restored,
+a draft whose runtime cannot run moves to the first runtime that reads Ready,
+in the roster's order, as each reading of accounts and usage arrives. That
+move is not saved as the person's pick, and it never happens under an open
+conversation. The offer to share skills and servers from the other runtimes
+waits until a runtime has finished a turn on this desk.
 
 A signed-out runtime’s empty conversation offers one normal Sign in button.
 Its composer does not repeat the sign-in notice while the page already explains
@@ -2108,6 +2127,9 @@ and a few Flow cards with mini graphs; search and **All Flows** reveal the
 complete catalogue. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
+A role that names no model shows the model the agent's own configuration starts
+it with in the project, read from the agent's new-session defaults, and the
+agent's note on that model under **Model** when it gives one.
 A door only pre-fills the same form with a Flow, project, branch, pull request
 or current source. Changing Flow preserves the task and each Flow's edits.
 Just a Team uses the same dialog and keeps partial creation and seating
@@ -2248,6 +2270,11 @@ and **Built in** precedence order. A card separates the role's name and
 purpose from the runtime, model and earned seating or ceiling facts. It opens
 that exact Agent's existing page. A failed or pending seat check stays
 explicit; an unreadable definition stays inspectable with its full issue.
+
+The line under the title ends by pointing at **Add a runtime**, a link that opens
+Settings › Runtimes. A person looking here for another coding program to add
+finds the page that adds one; an Agent is a role, and the program that runs it is
+a runtime.
 
 **Sources and precedence** folds full source paths and shadowed copies into
 one place. It names the actual checkout read, including a linked worktree,

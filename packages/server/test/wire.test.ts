@@ -1038,6 +1038,22 @@ test('the next session\'s options are served before any session exists', async (
   )
 })
 
+test('a fresh session-defaults read reaches the runtime as a fresh request, and an ordinary one does not', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const asked: (boolean | undefined)[] = []
+  const runtime = harness.runtime
+  const defaults = runtime.defaultSessionOptions.bind(runtime)
+  Object.assign(runtime, {
+    defaultSessionOptions: (cwd?: string, values?: Record<string, never>, request?: { fresh: boolean }) => { asked.push(request?.fresh); return defaults(cwd, values) },
+  })
+  await client.call('runtime/sessionDefaults', { runtime: FAKE_RUNTIME_ID })
+  await client.call('runtime/sessionDefaults', { runtime: FAKE_RUNTIME_ID, fresh: true })
+  assert.deepEqual(asked, [undefined, true])
+})
+
 test('routes: credentials stay one-way, compatibility greys with a reason, and create resolves a gateway', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))
