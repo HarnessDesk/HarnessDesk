@@ -16,6 +16,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **A command waiting for your answer no longer reads as running.** When an agent asks permission before a command, the strip above the composer says the command is waiting for approval instead of showing a spinner and a running clock.
 - **The host log stops growing.** `host.ndjson` is set aside at 10 MB, keeping the two files before it and nothing older, so a desk that runs for weeks no longer fills its disk with one log, and the diagnostics bundle no longer reads all of it to keep its last lines.
 - **An agent's proposed plan reads as written.** A plan from plan mode is drawn as Markdown, with its headings, lists and code, instead of a to-do list with one empty circle per raw line.
+- **Right change counts on a large file.** A few edits spread through a long file no longer read as thousands of changed lines on the file view's Changes toggle; the count follows the edits, as the Changes list already did.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
