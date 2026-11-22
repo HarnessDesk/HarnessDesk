@@ -2104,7 +2104,7 @@ Cost and warning notices stay visible before the role graph. **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
-two or three reviews. Its writer may edit and commit locally. After approval,
+two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
 **Approve publishing the reviewed change** hands the reviewed revision and
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.

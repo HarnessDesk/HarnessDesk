@@ -70,6 +70,12 @@ export interface FlowPolicyRule {
     readonly every?: readonly string[]
     readonly any?: readonly string[]
     readonly evidence?: readonly FlowEvidenceGuard[]
+    /**
+     * `open`: the round that just finished raised findings that are still open, and no person has declined.
+     * A rule that names it fires at most once in a run, and only while the run's round budget has room
+     * for the repair, its re-review and the handoff.
+     */
+    readonly findings?: 'open'
   }
   readonly then: FlowThen
 }

@@ -385,6 +385,10 @@ export interface FindingsGate {
   readonly byCheckout?: Readonly<Record<string, number>>
   readonly pending: boolean
   readonly unreadable: boolean
+  /** Open findings of the whole run that no person declined: raised, not resolved, not turned away as an exception. */
+  readonly open?: number
+  /** The same, by the round whose review raised them. */
+  readonly openByRound?: Readonly<Record<number, number>>
 }
 
 export { WAITING_FINDINGS, WAITING_EXCEPTION, WAITING_LEDGER } from '@harnessdesk/protocol'

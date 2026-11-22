@@ -37,6 +37,8 @@ move is real work and is not news to a person weighing an upgrade.
 - **A conversation keeps its model after a restart.** A chat you never picked a model for now reopens on the model and effort its last reply ran on, instead of the agent's current default. If that model is no longer offered, the conversation says so.
 - **Where your data lives, moving it and uninstalling.** Getting started now lists the folders HarnessDesk keeps, says that a backup (not a copied folder) is how to move to a new Mac, and lists what to move to the Trash to remove everything.
 >>>>>>> origin/development
+- **Findings left open by an approve go back to the writer.** In Write and review, a reviewer's approve that still lists open findings sends the writer back once to answer them, with a re-review before the handoff. The handoff card says how many findings are still open, and a finding you declined is not counted.
+- **A security finding is never quietly dropped by a review.** A regression or security finding a reviewer marks as not blocking now stops the run for you to admit or decline in Findings, instead of passing to the approval card unseen.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

@@ -4,7 +4,7 @@ import { flowModel } from '../flow-model'
 import type { BuilderDocument } from './document'
 
 const isUnconditional = (rule: FlowPolicy['rules'][number]): boolean => (
-  !rule.when?.every?.length && !rule.when?.any?.length && !rule.when?.evidence?.length
+  !rule.when?.every?.length && !rule.when?.any?.length && !rule.when?.evidence?.length && !rule.when?.findings
 )
 
 export interface BuilderFacts { readonly steps: number; readonly rules: number; readonly seats: number }
