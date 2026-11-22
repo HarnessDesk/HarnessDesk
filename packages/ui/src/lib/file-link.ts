@@ -11,7 +11,8 @@
 export interface FileLink { readonly path: string; readonly line?: number }
 
 const POSITION = /^(.*?)(?::([1-9]\d*)(?::[1-9]\d*)?(?:-[1-9]\d*(?::[1-9]\d*)?)?|#L([1-9]\d*)(?:C[1-9]\d*)?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?)$/
-const BARE_NAMES = /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LICENSE|NOTICE|AGENTS)$/i
+/** Single-segment names that are files without an extension: build files and dotfiles. */
+const BARE_NAMES = /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LICENSE|NOTICE|AGENTS|\.[A-Za-z0-9_][\w.-]*)$/i
 /**
  * Extensions a bare, line-less, single-segment name must carry to count as a
  * file. Without a line or a directory, `example.com` and `README.md` look

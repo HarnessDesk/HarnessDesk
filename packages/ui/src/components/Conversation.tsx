@@ -567,7 +567,8 @@ export const Conversation = ({
       const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
-        store.enterEditorFile(key, path, { view: 'source', line: target.line })
+        // A whole-file link asks for the top, even of a file already open and scrolled.
+        store.enterEditorFile(key, path, { view: 'source', line: target.line ?? 1 })
       }
     }
   }, [store, key, session])
