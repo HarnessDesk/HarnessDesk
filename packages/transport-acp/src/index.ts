@@ -679,6 +679,8 @@ export class AcpError extends Error {
     readonly details?: string,
     /** The child process exit code, when the failure came from process exit. */
     readonly exitCode?: number,
+    /** Structured error data for adapter interpretation; never appended to displayed details. */
+    readonly data?: unknown,
   ) {
     super(message)
     this.name = 'AcpError'
@@ -1250,7 +1252,7 @@ export class AcpConnection {
       if ('error' in message && message['error']) {
         const error = message['error'] as { message?: string; code?: number; data?: unknown }
         const said = error.message ?? 'agent error'
-        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said)))
+        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said), undefined, error['data']))
       } else {
         pending.resolve(message['result'])
       }

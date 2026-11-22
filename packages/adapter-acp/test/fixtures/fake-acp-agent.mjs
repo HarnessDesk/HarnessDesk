@@ -357,13 +357,15 @@ const runPrompt = async (id, params) => {
   // A prompt that says "spend the window" is refused the way a provider's spent window arrives over ACP: a bare
   // Internal error whose data is the provider's own JSON, stating when the window comes back.
   if (text.includes('spend the window')) {
+    const field = text.includes('top-level message') ? 'message' : text.includes('top-level details') ? 'details' : null
+    const reset = text.includes('absolute reset') ? { resetsAt: Date.now() + 6_840_000 } : { retryAfterMs: 6_840_000 }
     send({
       jsonrpc: '2.0',
       id,
       error: {
         code: -32603,
         message: 'Internal error',
-        data: { type: 'error', error: { type: 'GoUsageLimitError', message: 'Go usage limit exceeded' }, metadata: { limitName: '5 hour' }, retryAfterMs: 6_840_000 },
+        data: field ? { [field]: 'Usage limit reached', ...reset } : { type: 'error', error: { type: 'GoUsageLimitError', message: 'Go usage limit exceeded' }, metadata: { limitName: '5 hour' }, ...reset },
       },
     })
     return

@@ -79,10 +79,17 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
  * the agent's, read for one timestamp (`statedResetOf`). OpenCode's spent
  * window, for one, says when it comes back and has no meter to ask (#2331).
  */
-export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined =>
-  code === 'credits' || code === 'rateLimit'
-    ? statedResetOf(error instanceof Error ? said(error) : String(error), now)
-    : undefined
+export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined => {
+  if (code !== 'credits' && code !== 'rateLimit') return undefined
+  const text = error instanceof Error ? said(error) : String(error)
+  // The transport's readable details may omit sibling reset fields. Read only
+  // the scalar reset fields from the original data, without displaying them.
+  const data = error instanceof AcpError ? error.data : null
+  const fields = data && typeof data === 'object' ? Object.entries(data).filter(([key, value]) =>
+    /^(?:retry[-_]?after(?:_?ms)?|resets?_?at)$/i.test(key) && (typeof value === 'string' || typeof value === 'number'))
+    .map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 200) : value]) : []
+  return statedResetOf(text, now) ?? statedResetOf(JSON.stringify(Object.fromEntries(fields)), now)
+}
 
 /**
  * What a turn that failed on a usage limit says, in the host's own words. The

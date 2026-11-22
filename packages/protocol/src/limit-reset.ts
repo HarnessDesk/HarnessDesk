@@ -34,7 +34,7 @@ const LEAD = String.raw`(?:resets?|try(?:ing)?\s+again|retry|available\s+again|b
 const RELATIVE = new RegExp(String.raw`${LEAD}\s+in\s+(?:about\s+|approximately\s+|~\s*)?(${DURATION})`, 'i')
 const ISO = String.raw`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?`
 const ABSOLUTE_ISO = new RegExp(String.raw`${LEAD}\s+(?:at|on|after)\s+(${ISO})`, 'i')
-const CLOCK = new RegExp(String.raw`${LEAD}\s+(?:at|after)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:-])`, 'i')
+const CLOCK = new RegExp(String.raw`${LEAD}\s+(?:at|after)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:])`, 'i')
 /** `"retryAfterMs": 6840000`, the shape a provider error's JSON names it in milliseconds. */
 const FIELD_MS = /["']?retry_?after_?ms["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)/i
 /** `retry-after: 3600`, `"retry_after": 3600` — seconds, as the HTTP header counts them. */
@@ -63,14 +63,34 @@ const instantOf = (raw: string): number | undefined => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-/** The next time the wall clock reads this hour and minute here, today or tomorrow. */
-const nextClock = (hour: number, minute: number, meridiem: string | undefined, now: number): number | undefined => {
+/** Minutes east of UTC; null means local, undefined is an unresolved or invalid zone. */
+const clockOffset = (tail: string): number | null | undefined => {
+  const zone = /^\s*(?:\(\s*)?([a-z+-][a-z0-9_+/:\-]*)/i.exec(tail)?.[1]
+  if (!zone || /^(?:today|tomorrow|local|and|on|in|then|please)$/i.test(zone)) return null
+  if (/^(?:UTC|GMT)$/i.test(zone)) return 0
+  const offset = /^(?:UTC|GMT)?([+-])(\d{2})(?::?(\d{2}))?$/i.exec(zone)
+  if (!offset) return undefined
+  const hours = Number(offset[2]), minutes = Number(offset[3] ?? 0)
+  if (hours > 23 || minutes > 59) return undefined
+  return (offset[1] === '-' ? -1 : 1) * (hours * 60 + minutes)
+}
+
+/** The next occurrence in the stated zone, or on the local clock when none was stated. */
+const nextClock = (hour: number, minute: number, meridiem: string | undefined, now: number, tail: string): number | undefined => {
   if (minute > 59) return undefined
   let h = hour
   if (meridiem) {
     if (h < 1 || h > 12) return undefined
     h = (h % 12) + (meridiem.toLowerCase().startsWith('p') ? 12 : 0)
   } else if (h > 23) return undefined
+  const offset = clockOffset(tail)
+  if (offset === undefined) return undefined
+  if (offset !== null) {
+    const at = new Date(now + offset * 60_000)
+    at.setUTCHours(h, minute, 0, 0)
+    if (at.getTime() - offset * 60_000 <= now) at.setUTCDate(at.getUTCDate() + 1)
+    return at.getTime() - offset * 60_000
+  }
   const at = new Date(now)
   at.setHours(h, minute, 0, 0)
   if (at.getTime() <= now) at.setDate(at.getDate() + 1)
@@ -97,7 +117,7 @@ export const statedResetOf = (text: string | null | undefined, now: number): num
       const clock = CLOCK.exec(said)
       // A bare number ("resets at 5") could be anything; a clock time has minutes or a meridiem.
       return clock && (clock[2] !== undefined || clock[3] !== undefined)
-        ? nextClock(Number(clock[1]), Number(clock[2] ?? 0), clock[3], now) : undefined
+        ? nextClock(Number(clock[1]), Number(clock[2] ?? 0), clock[3], now, said.slice(clock.index + clock[0].length)) : undefined
     },
     () => { const at = FIELD_AT.exec(said); return at ? instantOf(at[1]!) : undefined },
     () => { const ms = FIELD_MS.exec(said); return ms ? now + Number(ms[1]) : undefined },

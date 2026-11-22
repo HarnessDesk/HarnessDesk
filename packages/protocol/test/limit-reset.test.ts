@@ -49,3 +49,20 @@ test('nothing believable is no reset at all', () => {
   assert.equal(statedResetOf('resets in 400 days', NOW), undefined, 'past a month is a misread, not a window')
   assert.equal(statedResetOf('the 5 hour window', NOW), undefined)
 })
+
+
+test('clock resets honor explicit UTC, GMT and numeric offsets', () => {
+  assert.equal(statedResetOf('resets at 5 PM UTC', NOW), Date.UTC(2026, 10, 22, 17))
+  assert.equal(statedResetOf('resets at 5 PM GMT', NOW), Date.UTC(2026, 10, 22, 17))
+  assert.equal(statedResetOf('resets at 5 PM +05:30', NOW), Date.UTC(2026, 10, 22, 11, 30))
+  assert.equal(statedResetOf('resets at 5 PM UTC-07:00', NOW), Date.UTC(2026, 10, 22, 0))
+  assert.equal(statedResetOf('resets at 17:30 -0800', NOW), Date.UTC(2026, 10, 22, 1, 30))
+  assert.equal(statedResetOf('resets at 17:30-0800', NOW), Date.UTC(2026, 10, 22, 1, 30))
+  assert.equal(statedResetOf('resets at 5 PM (GMT+02)', NOW), Date.UTC(2026, 10, 22, 15))
+})
+
+test('an unresolved or invalid clock zone never falls back to local time', () => {
+  for (const zone of ['PST', 'CEST', 'pst', 'Asia/Tokyo', 'Europe/Paris', 'UTC+25:00', '+05:99', '+bad']) {
+    assert.equal(statedResetOf(`resets at 5 PM ${zone}`, NOW), undefined, zone)
+  }
+})
