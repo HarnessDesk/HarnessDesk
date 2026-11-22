@@ -6648,3 +6648,13 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 - **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
 
 Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
+
+*Issue #2345.* The macOS Help menu held only Open Diagnostics Folder, so a person who could not find something had nowhere to look but Settings.
+
+- **Four items above the diagnostics folder.** **Documentation**, **Keyboard Shortcuts**, **What's New** and **Report an Issue…**, then a separator, then Open Diagnostics Folder. Keyboard Shortcuts goes through the same `harnessdesk:shortcut` channel as every other menu item (`shortcuts`, handled beside `settings`), so the renderer still owns one way into Settings.
+- **Links go to the project's own pages and nowhere else.** `packages/desktop/electron/help-links.mjs` is the whole list, held to `github.com/HarnessDesk/HarnessDesk` by its test. The menu hands a URL to the OS browser and makes no request of its own, so the data-boundaries inventory gains a mention and no row.
+- **What's New is the running version's release page for a packaged build.** A build run from a checkout has no release of its own, so it opens the changelog on `main`.
+- **Report an Issue opens the blank form.** Nothing is attached to it: no log, path, account or version, since the form is public.
+
+Rejected: a setup tour reopened from Help (a new surface, the issue names it as a later step), and a **What's New** dialog inside the app (a second copy of the changelog to keep in step).
