@@ -21,13 +21,13 @@ test('What\'s New is the running version\'s release, or the changelog for a buil
   assert.equal(helpLinks({ version: '1.2.3', packaged: false }).whatsNew, 'https://github.com/HarnessDesk/HarnessDesk/blob/main/CHANGELOG.md')
 })
 
-test('the Help menu lists documentation, shortcuts, what is new and a report, with diagnostics last', () => {
+test('the Help menu lists documentation, shortcuts, what is new and a report, with diagnostics last', async () => {
   const calls = []
   const opened = []
   const sandbox = { mainWindow: { webContents: { send: (...args) => calls.push(args) } },
     process: { platform: 'darwin' }, app: { getVersion: () => '1.2.3', isPackaged: true },
     shell: { openExternal: url => opened.push(url), openPath: () => {} }, helpLinks, join: (...parts) => parts.join('/'), stateDir: '/state',
-    updateMenuItem: null, commandLineTool: { available: false }, showAbout() {}, menuBarVisible: false,
+    showMainWindow: async () => {}, updateMenuItem: null, commandLineTool: { available: false }, showAbout() {}, menuBarVisible: false,
     Menu: { buildFromTemplate: template => template, setApplicationMenu: template => { sandbox.menu = template } } }
   const menu = source.slice(source.indexOf('const buildMenu = () => {'), source.indexOf('/**', source.indexOf('const buildMenu = () => {')))
   const send = source.slice(source.indexOf('const sendShortcut = (name) => {'), source.indexOf('/**', source.indexOf('const sendShortcut = (name) => {')))
@@ -36,9 +36,37 @@ test('the Help menu lists documentation, shortcuts, what is new and a report, wi
   assert.deepEqual(Array.from(help.submenu, item => item.label).filter(Boolean),
     ['Documentation', 'Keyboard Shortcuts', "What's New", 'Report an Issue…', 'Open Diagnostics Folder'])
   assert.equal(help.submenu.at(-2)?.type, 'separator')
-  help.submenu.find(item => item.label === 'Keyboard Shortcuts').click()
+  await help.submenu.find(item => item.label === 'Keyboard Shortcuts').click()
   assert.deepEqual(Array.from(calls, call => Array.from(call)), [['harnessdesk:shortcut', 'shortcuts']])
   for (const label of ['Documentation', "What's New", 'Report an Issue…']) help.submenu.find(item => item.label === label).click()
   const links = helpLinks({ version: '1.2.3', packaged: true })
   assert.deepEqual(Array.from(opened), [links.documentation, links.whatsNew, links.reportIssue])
+})
+
+
+test('Keyboard Shortcuts reopens a closed window and sends only once it is ready', async () => {
+  const calls = []
+  let ready
+  let shown = 0
+  const sandbox = { mainWindow: null,
+    showMainWindow: () => {
+      shown++
+      return new Promise(resolve => { ready = () => {
+        sandbox.mainWindow = { webContents: { send: (...args) => calls.push(args) } }
+        resolve()
+      } })
+    },
+    process: { platform: 'darwin' }, app: { getVersion: () => '1.2.3', isPackaged: true },
+    shell: {}, helpLinks, stateDir: '/state', updateMenuItem: null,
+    commandLineTool: { available: false }, showAbout() {}, menuBarVisible: false,
+    Menu: { buildFromTemplate: template => template, setApplicationMenu: template => { sandbox.menu = template } } }
+  const menu = source.slice(source.indexOf('const buildMenu = () => {'), source.indexOf('/**', source.indexOf('const buildMenu = () => {')))
+  const send = source.slice(source.indexOf('const sendShortcut = (name) => {'), source.indexOf('/**', source.indexOf('const sendShortcut = (name) => {')))
+  vm.runInNewContext(`${send}\n${menu}\nbuildMenu()`, sandbox)
+  sandbox.menu.find(item => item.role === 'help').submenu.find(item => item.label === 'Keyboard Shortcuts').click()
+  assert.equal(shown, 1)
+  assert.deepEqual(calls, [])
+  ready()
+  await Promise.resolve()
+  assert.deepEqual(Array.from(calls, call => Array.from(call)), [['harnessdesk:shortcut', 'shortcuts']])
 })

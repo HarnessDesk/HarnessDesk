@@ -564,7 +564,7 @@ const buildMenu = () => {
           label: 'Documentation',
           click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).documentation),
         },
-        { label: 'Keyboard Shortcuts', click: () => sendShortcut('shortcuts') },
+        { label: 'Keyboard Shortcuts', click: () => void showMainWindow().then(() => sendShortcut('shortcuts')) },
         {
           label: "What's New",
           click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).whatsNew),
