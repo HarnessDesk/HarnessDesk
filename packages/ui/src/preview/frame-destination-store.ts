@@ -203,6 +203,11 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'git/branches') return fixture.listBranches(query.root)
     if (method === 'runtime/installs') return null
     if (method === 'runtime/warm') return {ready:true}
+    if (method === 'terminal/stop') {
+      const { terminalId } = params as HostParams<'terminal/stop'>
+      ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode: 0 } })
+      return null
+    }
     if (method === 'terminal/open') return {terminalId:'frame-pty',runtime:seed.activeRuntime}
     const reading = await fixtureRequest(method, params as never)
     if (reading !== null && reading !== undefined) return reading

@@ -123,6 +123,12 @@ export class Terminals {
     await record.process.resize(size)
   }
 
+  /** Stop the provider-owned process, keeping its output available to attach. */
+  async stop(id: string): Promise<void> {
+    const record = this.#require(id)
+    if (record.exitCode === null) await record.process.kill()
+  }
+
   /** Kills the process if it is still running and forgets the terminal. */
   async close(id: string): Promise<void> {
     const record = this.#records.get(id)

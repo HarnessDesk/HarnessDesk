@@ -216,3 +216,19 @@ test('a terminal tells its shell which terminal draws it', async () => {
   ], 'a named command is drawn by the same terminal')
   await terminals.dispose()
 })
+
+test('stopping a saved command kills only its provider handle and retains terminal output', async () => {
+  const { processes, print } = fakeProcesses()
+  const terminals = new Terminals(() => {})
+  let killed = 0
+  const spawn = processes.spawn
+  processes.spawn = async params => { const process = await spawn(params); return { ...process, kill: async () => { killed++ } } }
+  const id = await terminals.open({ runtime: runtimeId('fake'), processes, cwd: '/project', size: { rows: 24, cols: 80 }, command: ['/bin/sh', '-c', 'pnpm dev'] })
+  print(0, 'Ready on localhost\n')
+  const stop = (terminals as unknown as { stop?: (id: string) => Promise<void> }).stop
+  assert.equal(typeof stop, 'function')
+  await stop!.call(terminals, id)
+  assert.equal(killed, 1)
+  assert.equal(Buffer.from(terminals.attach(id).scrollback, 'base64').toString(), 'Ready on localhost\n')
+  await terminals.dispose()
+})

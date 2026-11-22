@@ -10,6 +10,7 @@ import { useTheme } from '../state/theme'
 import { terminalAppearance } from '../design/adapters/terminal'
 import {
   Button,
+  Text,
   ToolPane,
   ToolPaneBody,
   ToolPaneNotice,
@@ -77,6 +78,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const term = useRef<Terminal | null>(null)
   const [exitCode, setExitCode] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [stopError, setStopError] = useState<string | null>(null)
   const terminalId = view.terminalId
   const terminalHintId = useId()
   const escapeToTabDeadline = useRef(0)
@@ -124,6 +126,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     let disposed = false
     setExitCode(null)
     setError(null)
+    setStopError(null)
 
     // Attach first: the scrollback redraws the dock before any live byte.
     void store.transport
@@ -205,6 +208,11 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
         </span>
         <div className={styles.terminalHost} ref={host} onKeyDownCapture={onKeyDownCapture} />
       </ToolPaneBody>
+      {view.command && exitCode === null && !error && <ToolPaneNotice placement="bottom">
+        <Text role="meta" truncate title={view.command.at(-1)}>{view.command.at(-1)}</Text>
+        {stopError && <Text role="meta" tone="warning">{stopError}</Text>}
+        <Button variant="destructive" size="sm" onClick={() => { setStopError(null); void store.transport.request('terminal/stop', { terminalId }).catch((thrown: unknown) => setStopError(thrown instanceof Error ? thrown.message : String(thrown))) }}>Stop command</Button>
+      </ToolPaneNotice>}
       {(exitCode !== null || error) && (
         <ToolPaneNotice placement="bottom">
           <span className="flex-1">

@@ -13,6 +13,7 @@ import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
 
 import { MemoryCitation } from './MemoryCitation'
+import { ProjectCommands } from './ProjectCommands'
 import { ProjectChecks } from './ProjectChecks'
 import { ProjectProvenance } from './ProjectProvenance'
 import {
@@ -143,6 +144,7 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
           <Note>Open this project to start its Agents, or to see each one’s page.</Note>
         )}
       </Section>
+      <ProjectCommands root={root} />
       <ProjectChecks root={root} />
       <ProjectProvenance root={root} />
       <ProjectGitRecord root={root} />

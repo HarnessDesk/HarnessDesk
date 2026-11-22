@@ -82,6 +82,11 @@ export const terminalMethods = {
     return null
   },
 
+  'terminal/stop': async (ctx, params) => {
+    await ctx.terminals.stop(params.terminalId)
+    return null
+  },
+
   'terminal/close': async (ctx, params) => {
     await ctx.terminals.close(params.terminalId)
     return null

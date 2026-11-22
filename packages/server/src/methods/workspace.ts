@@ -4,6 +4,7 @@ import {
   WORKSPACE_TEXT_LIMIT_BYTES,
 } from '@harnessdesk/protocol'
 
+import { readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { within, type Within } from '../seat-reads.js'
 import {
   PathUnresolvableError,
@@ -96,6 +97,18 @@ export const workspaceMethods = {
       },
       ...rest.map((entry) => ({ ...entry, git: null })),
     ]
+  },
+
+  'workspace/commands/read': async (ctx, params) => {
+    const cwd = await confine(params.root, ctx.workspaces.openRoots())
+    const project = await ctx.workspaces.realPath((await ctx.workspaces.repoOf(cwd))?.root ?? cwd)
+    return readProjectCommands(ctx.state, project)
+  },
+
+  'workspace/commands/set': async (ctx, params) => {
+    const cwd = await confine(params.root, ctx.workspaces.openRoots())
+    const project = await ctx.workspaces.realPath((await ctx.workspaces.repoOf(cwd))?.root ?? cwd)
+    return saveProjectCommands(ctx.state, project, { run: params.run })
   },
 
   'workspace/open': (ctx, params) => ctx.workspaces.open(params.path),

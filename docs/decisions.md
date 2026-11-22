@@ -6638,3 +6638,8 @@ The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no colum
 
 Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
 
+
+
+## A saved project command is a terminal command — 2026-11-22
+
+A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is passed as one shell argument to terminal/open, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
