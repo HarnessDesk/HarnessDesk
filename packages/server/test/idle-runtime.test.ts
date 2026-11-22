@@ -13,6 +13,10 @@ import { makeRepo } from './fixtures/evidence-desk.js'
 const silent = new Logger('test', { level: 'error', console: false })
 
 class IdleRuntime extends FakeRuntime {
+  /** Conversations that took a turn. */
+  readonly prompted = new Set<string>()
+  /** Like an agent that stores no unprompted conversation: an idle stop forgets one, and reopening it is refused. */
+  forgetsUnprompted = false
   starts = 0
   stops = 0
   nextFailure: string | null = null
@@ -53,7 +57,18 @@ class IdleRuntime extends FakeRuntime {
     this.releaseStop = null
   }
 
+  override emit(event: Parameters<FakeRuntime['emit']>[0]): void {
+    if (event.type === 'turn/started') this.prompted.add(String(event.sessionId))
+    super.emit(event)
+  }
+
+  override async resumeSession(id: Parameters<FakeRuntime['resumeSession']>[0], options?: Parameters<FakeRuntime['resumeSession']>[1]): ReturnType<FakeRuntime['resumeSession']> {
+    if (this.forgetsUnprompted && !this.sessions.has(id) && !this.prompted.has(String(id))) throw new Error(`No conversation ${String(id)} is listed.`)
+    return super.resumeSession(id, options)
+  }
+
   async stopForIdle(): Promise<boolean> {
+    if (this.forgetsUnprompted) for (const id of [...this.sessions.keys()]) if (!this.prompted.has(String(id))) this.sessions.delete(id)
     this.stops += 1
     const barrier = this.stopBarrier
     if (barrier) await barrier
@@ -69,7 +84,7 @@ const makeHost = async (runtime: FakeRuntime, idleStopMs = 25, seatRestMs = 25) 
     state: new StateStore(join(stateDir, 'state.json')),
     catalogRefreshMs: 0,
     idleStopMs,
-    ...{ seatRestMs },
+    ...{ seatRestMs, sessionRestMs: seatRestMs },
   })
   host.register(runtime)
   return { host, stateDir }
@@ -1345,4 +1360,37 @@ test('a revoked resume waiting for an idle stop cannot restart the runtime', asy
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(runtime.starts, startCount, 'revoked work cannot restart after the pending stop')
   } finally { releasePrepare(); runtime.continueStop(); await refused }
+})
+
+test('a released Seat lets go of its conversation and its runtime idle-stops (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('goal/release', { goal: d.goal.id, seat: d.seat.id })
+  assert.ok((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members.every(one => one.closed !== null))
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+})
+
+test('a Seat whose held card was abandoned rests like a finished one (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+  assert.equal((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
+})
+
+test('an abandoned-card Seat that never took a prompt keeps its conversation, which an agent may not have stored (#2321)', async (t) => {
+  const runtime = new IdleRuntime()
+  runtime.forgetsUnprompted = true
+  const d = await seated(t, runtime)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await pause(200)
+  assert.ok(d.record.live, 'an unprompted conversation is not let go')
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
+  assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
 })
