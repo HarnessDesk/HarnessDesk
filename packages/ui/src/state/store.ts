@@ -2722,6 +2722,19 @@ export class AppStore {
 
   #navigationQueue: Promise<void> = Promise.resolve()
   #navigationEpoch = 0
+  /**
+   * What each queued Back, Forward or leave-Settings step expects to find: the
+   * epoch and folder at the time it was asked for. A history step that moves
+   * to another folder moves every pending ticket with it, so the steps queued
+   * behind it carry on; a navigation from outside changes the epoch under
+   * them, and they stand down.
+   */
+  #historyTickets = new Set<{ epoch: number; project: string | null }>()
+  #historyTicket(): { ticket: { epoch: number; project: string | null }; stillSelected: () => boolean } {
+    const ticket = { epoch: this.#navigationEpoch, project: this.#snapshot.workspace?.path ?? null }
+    this.#historyTickets.add(ticket)
+    return { ticket, stillSelected: () => ticket.epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === ticket.project }
+  }
   /** The source before a provisional conversation replaced it; shared by overlapping opens. */
   #conversationWorkspaceSource: { navigation: number; path: string | null; workbench: Workbench } | null = null
 
@@ -2789,10 +2802,38 @@ export class AppStore {
         ? { ...entry, returnTo: { kind: 'conversation', session: null } } : entry
     return { current: clearReturn(history.current), back: history.back.filter(keep).map(clearReturn), forward: history.forward.filter(keep).map(clearReturn) }
   }
+  /**
+   * A history step to a conversation in another folder shows it in its own
+   * folder, as a click on its row would, and keeps the step's history: the
+   * window's Back and Forward run across projects (#2351). `here` means the
+   * conversation belongs to this folder, or its folder would not open, so the
+   * caller shows it in place.
+   */
+  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+    const cwd = this.#snapshot.sessions.get(key)?.cwd
+    if (!cwd || cwd === project) return 'here'
+    const source = { path: project, workbench: this.#snapshot.workbench }
+    const navigation = ++this.#navigationEpoch
+    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch, key, source)
+    if (selected !== null) {
+      if (selected !== this.#navigationEpoch) return 'superseded'
+      // Nothing from outside intervened: the steps still queued follow this one.
+      const folder = this.#snapshot.workspace?.path ?? null
+      for (const ticket of this.#historyTickets) { ticket.epoch = selected; ticket.project = folder }
+      this.#setWorkbench({ ...this.#snapshot.workbench, navigation: after })
+      this.closeFloatingSidebar()
+      return 'shown'
+    }
+    if (navigation === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project) {
+      // The folder would not open and nothing from outside intervened: the
+      // bump above was this step's own, so the steps behind it follow it.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'here'
+    }
+    return 'superseded'
+  }
   #enqueueHistory(direction: 'back' | 'forward'): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       while (stillSelected()) {
@@ -2806,8 +2847,8 @@ export class AppStore {
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2818,14 +2859,15 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
   leaveSettings(): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       let skipped = false
@@ -2848,8 +2890,8 @@ export class AppStore {
             skipped = true
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2860,7 +2902,10 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
@@ -6242,8 +6287,11 @@ export class AppStore {
     const current = held && held.handoff === this.#snapshot.draftHandoff ? findPane(this.#snapshot.layout, held.pane.id) : null
     const draft = current?.view.kind === 'conversation' && current.view.session === null ? current : null
     const view = selected ? { kind: 'conversation' as const, session: selected.conversation } : null
+    // Going to a conversation in another folder is one step of the window's
+    // history, not a jump into that folder's saved one: Back from it returns
+    // to where the person was, never to the folder's last New session (#2351).
     const target: Workbench = view ? { ...restored, main: onlyIn(restored.main, view),
-      navigation: visitDestination(restored.navigation, destinationOf(view)) }
+      navigation: visitDestination(this.#snapshot.workbench.navigation, destinationOf(view)) }
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
         navigation: visitDestination(restored.navigation, destinationOf({ kind: 'conversation', session: null })) }
         : restored
