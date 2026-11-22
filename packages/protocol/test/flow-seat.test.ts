@@ -20,6 +20,8 @@ test('the plain spellings read as they always did', () => {
     runtime: 'cursor', model: 'gpt-5.3-codex', effort: 'xhigh', thinking: true,
   })
   assert.deepEqual(parseSeat('codex/'), { runtime: 'codex' })
+  assert.deepEqual(parseSeat('claude-code/default'), { runtime: 'claude-code', effort: 'default' }, 'a model-less seat takes any effort word the runtime offers')
+  assert.deepEqual(parseSeat('cursor/some-vendor-level+thinking'), { runtime: 'cursor', effort: 'some-vendor-level', thinking: true })
   assert.equal(typeof parseSeat('=model'), 'string')
 })
 

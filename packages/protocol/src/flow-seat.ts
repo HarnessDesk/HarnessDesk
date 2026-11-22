@@ -26,10 +26,12 @@ export const parseSeat = (spec: string): FlowSeat | string => {
   if (!core) return 'a seat needs at least an agent, like "cursor" or "cursor=gpt-5.3-codex/xhigh"'
   // A model id may itself contain `/` (every OpenCode model is `provider/model`),
   // so the effort is what follows the LAST `/`, and only when it is a known
-  // effort level. Anything else stays part of the model.
+  // effort level. Anything else stays part of the model. With no `=MODEL` the
+  // slash is unambiguous, so a model-less `runtime/effort` takes whatever effort
+  // word the runtime offers (`claude-code/default`).
   const cut = core.lastIndexOf('/')
   const tail = cut === -1 ? '' : core.slice(cut + 1).trim()
-  const split = cut !== -1 && (tail === '' || isKnownEffort(tail))
+  const split = cut !== -1 && (tail === '' || !core.includes('=') || isKnownEffort(tail))
   const head = split ? core.slice(0, cut) : core
   const effort = split ? tail : undefined
   const equals = head.indexOf('=')

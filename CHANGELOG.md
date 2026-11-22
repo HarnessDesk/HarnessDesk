@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **Seat a model whose id has a slash.** `--seat reviewer=opencode=opencode-go/kimi-k3.1-pro` now seats that model instead of reading its last part as an effort level; the effort is the part after the last slash, and only when it is a known level.
+- **Seat a model whose id has a slash.** `--seat reviewer=opencode=opencode-go/kimi-k3.1-pro` now seats that model instead of reading its last part as an effort level; the effort is the part after the last slash, and only when it is a known level (a seat with no model takes any effort word).
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
