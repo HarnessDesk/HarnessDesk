@@ -2824,7 +2824,13 @@ export class AppStore {
       this.closeFloatingSidebar()
       return 'shown'
     }
-    return navigation === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project ? 'here' : 'superseded'
+    if (navigation === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project) {
+      // The folder would not open and nothing from outside intervened: the
+      // bump above was this step's own, so the steps behind it follow it.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'here'
+    }
+    return 'superseded'
   }
   #enqueueHistory(direction: 'back' | 'forward'): Promise<void> {
     const { ticket, stillSelected } = this.#historyTicket()

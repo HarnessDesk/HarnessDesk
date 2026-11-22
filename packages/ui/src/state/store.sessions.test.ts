@@ -1116,6 +1116,20 @@ describe('Back and Forward across conversations in different folders (#2351)', (
     expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
   })
 
+  it('a first Back whose folder will not open does not drop the queued second Back', async () => {
+    const C = sessionId('s-c2')
+    folders[String(C)] = '/synthetic/shop-north/session-c2'
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    await store.openSession(C, { runtime: RUNTIME })
+    const open = vi.mocked(store.transport.request).getMockImplementation()!
+    vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName, params: { path?: string }) =>
+      method === 'workspace/open' && params.path === folders[String(B)] ? null : open(method, params as never)) as never)
+    await Promise.all([store.navigateBack(), store.navigateBack()])
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+  })
+
   it('a navigation from outside still supersedes the queued Back', async () => {
     await store.openSession(A, { runtime: RUNTIME })
     await store.openSession(B, { runtime: RUNTIME })
