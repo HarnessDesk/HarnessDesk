@@ -12,6 +12,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
 - **Long turns read calmly.** A finished turn with more than three described steps folds to one line counting what it did (commands run, files edited and read, failures), like any other finished turn. Open it to see every step as before; short turns of one to three steps still stand open. A step you declined is no longer counted as run; it is shown as declined.
 - **"Revise this hunk…" reaches the message box.** On the review page it now puts the quoted hunk into the conversation's message box and puts the cursor there, instead of reporting that the box did not take it.
+- **A read-only seat reads without asking.** A reviewer seat held to read now runs its own read tools and read-only shell commands without a card for each one; writes, other shell commands and network access are still refused or put to the person.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

@@ -8,6 +8,8 @@ export {
   readOnlyShellCommand,
   withOptions,
   withFlowBoardToolProvenance,
+  withReadGuardAdmission,
+  noteReadGuardAdmission,
   classifyReplayed,
   commandsFor,
   firstPromptOf,
