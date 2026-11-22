@@ -16,8 +16,8 @@ export interface ChangeCounts {
  * spread through a 3,000-line file read as some 2,900 lines added and
  * removed. Myers' cost grows with the number of edits rather than with the
  * product of the two lengths, so the same file costs a few thousand steps
- * and the cap now only binds on a change that really does rewrite most of
- * a large file — where "every line" is close to the truth anyway.
+ * and the cap binds only on a span with many edits. There the exact table
+ * still answers when it fits, so no count is worse than it was before.
  */
 const SEARCH_BUDGET = 8_000_000
 
@@ -43,6 +43,28 @@ const editDistance = (a: readonly string[], b: readonly string[], limit: number)
   return null
 }
 
+/** The exact table's bound: the longest common subsequence costs lengths multiplied. */
+const TABLE_CELLS = 4_000_000
+
+/**
+ * Lines the two sides share, by the full longest-common-subsequence table, or
+ * null past its bound. Myers is the fast path when edits are few; this keeps
+ * the old exact answer for a span with many edits that still fits the table.
+ */
+const commonLines = (a: readonly string[], b: readonly string[]): number | null => {
+  if (a.length * b.length > TABLE_CELLS) return null
+  let previous = new Uint32Array(b.length + 1)
+  let next = new Uint32Array(b.length + 1)
+  for (const line of a) {
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = line === b[j - 1] ? previous[j - 1]! + 1 : Math.max(previous[j]!, next[j - 1]!)
+    }
+    ;[previous, next] = [next, previous]
+    next.fill(0)
+  }
+  return previous[b.length]!
+}
+
 /** Line counts for the draft toggle, without loading the editor engine. */
 export const countTextChanges = (original: string, current: string): ChangeCounts => {
   if (original === current) return { added: 0, removed: 0 }
@@ -57,8 +79,9 @@ export const countTextChanges = (original: string, current: string): ChangeCount
   const b = after.slice(first, endB)
   if (a.length === 0 || b.length === 0) return { added: b.length, removed: a.length }
   const distance = editDistance(a, b, Math.max(64, Math.floor(SEARCH_BUDGET / (a.length + b.length))))
-  // Past the budget, every line in the changed span counts.
-  if (distance === null) return { added: b.length, removed: a.length }
-  const common = (a.length + b.length - distance) / 2
+  // Many edits in a moderate span: the exact table still fits, as it always did.
+  const common = distance === null ? commonLines(a, b) : (a.length + b.length - distance) / 2
+  // Past both bounds, every line in the changed span counts.
+  if (common === null) return { added: b.length, removed: a.length }
   return { added: b.length - common, removed: a.length - common }
 }

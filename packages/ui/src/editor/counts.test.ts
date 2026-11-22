@@ -39,6 +39,16 @@ describe('countTextChanges', () => {
     expect(countTextChanges(text(before), text(after))).toEqual({ added: 5, removed: 4 })
   })
 
+  it('counts many interleaved edits exactly when the search budget runs out but the table fits', () => {
+    // 1,001 replacements among 2,000 lines, the first and last included so
+    // nothing trims: distance 2,002 against a band of 2,000, and 4,000,000
+    // table cells, exactly the table's bound.
+    const before = lines(2_000)
+    const after = before.map((line, index) => (index % 2 === 0 || index === 1_999 ? `edited ${index}` : line))
+    const replaced = after.filter((line, index) => line !== before[index]).length
+    expect(countTextChanges(text(before), text(after))).toEqual({ added: replaced, removed: replaced })
+  })
+
   it('still counts a large rewrite as every line, within bounded work', () => {
     const before = lines(3_000, 'old')
     const after = lines(3_000, 'new')
