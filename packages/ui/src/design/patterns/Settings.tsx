@@ -72,6 +72,9 @@ export const Dot = ({
 }) => {
   const light = (
     <span
+      // A named light is an image of its state: a bare span may not carry
+      // `aria-label`, and a screen reader skips it unless it has a role.
+      {...(props['aria-label'] && !props.role ? { role: 'img' } : {})}
       {...props}
       className={cx(styles.dot, tone && dotToneClass({ tone }), className)}
       data-slot="dot"
