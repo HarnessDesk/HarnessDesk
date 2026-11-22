@@ -1297,6 +1297,10 @@ the safety policy explicit and keeps the portal inside its conversation.
 The warning mark hangs in a gutter; title and body share one text column
 in both placements.
 
+The overlay leaves the conversation readable: its scrim tints without a
+blur and takes no pointer, only the surface does, and its layer sits under
+the menus so the Inbox and other popovers open above a waiting request.
+
 `placement="docked"` is the same question as a card in the chat stream:
 no scrim, no blur, no portal, not a dialog. The conversation scrolls the
 whole request while the composer remains available below it. It has
