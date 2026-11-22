@@ -266,6 +266,45 @@ against a throwaway home and fails if any catalogue row says the build "does
 not carry" a bridge — the class of defect that only exists after packaging,
 which no test and no dev launch can see.
 
+## Your data: where it lives, moving it, removing it
+
+HarnessDesk keeps everything on this Mac, in two folders:
+
+- `~/.harnessdesk` — the host's own state: the conversation index and its daily
+  snapshots, transcripts, work evidence, Teams, worktrees, downloaded agents,
+  your HarnessDesk account file and `logs/`. Setting `HARNESSDESK_HOME` moves
+  it. Settings › Storage measures part of it.
+- `~/Library/Application Support/HarnessDesk` — the window's own data: the
+  browser pane's cache, cookies and sign-ins.
+
+The agents keep their own sign-ins, settings and history in their own folders
+(for example `~/.codex` or `~/.claude`). HarnessDesk reads them and never moves
+or removes them.
+
+**Moving to a new Mac.** On the old Mac, Settings › General › Backup ›
+Export… writes one file. Install HarnessDesk on the new Mac, then choose
+Restore… and pick that file. Restoring adds what the file holds and replaces
+nothing. Sign in again afterwards: your HarnessDesk account and the agents'
+sign-ins are not in the file. Copying `~/.harnessdesk` across instead does not
+carry your account: its file is sealed with this Mac's keychain, and the new
+Mac cannot open it.
+
+**Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
+That removes the app and nothing else. To remove everything it kept, also move
+these to the Trash:
+
+- `~/.harnessdesk` (or your `HARNESSDESK_HOME`)
+- `~/Library/Application Support/HarnessDesk`
+- `~/Library/Caches/app.harnessdesk.desktop` and
+  `~/Library/Caches/app.harnessdesk.desktop.ShipIt` (the updater's download)
+- `~/Library/HTTPStorages/app.harnessdesk.desktop`
+- `~/Library/Preferences/app.harnessdesk.desktop.plist`
+- `~/.local/bin/harnessdesk`, if you chose Install command-line tool…
+
+Export a backup first if you might come back. Worktrees under
+`~/.harnessdesk/worktrees` can hold work that was never committed: look before
+you remove them.
+
 ## Troubleshooting
 
 **macOS keeps asking to install command line developer tools during agent
