@@ -148,28 +148,75 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
 
 /** An untracked file larger than this is listed but not read into a diff. */
 const UNTRACKED_DIFF_BYTES = 1024 * 1024
+/** At most this many untracked files, and this many bytes in all, are read for one diff; the rest are listed with no content. */
+const UNTRACKED_DIFF_FILES = 200
+const UNTRACKED_DIFF_TOTAL_BYTES = 4 * 1024 * 1024
+const UNTRACKED_READ_CONCURRENCY = 8
+
+const C_QUOTES: Readonly<Record<number, string>> = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' }
+/** A path as git writes it in a header: quoted, with octal bytes, when it holds a control character, quote, backslash or non-ASCII byte. */
+export const quoteGitPath = (path: string): string => {
+  const bytes = Buffer.from(path, 'utf8')
+  if (!bytes.some((byte) => byte < 0x20 || byte === 34 || byte === 92 || byte >= 0x7f)) return path
+  let out = '"'
+  for (const byte of bytes) {
+    const named = C_QUOTES[byte]
+    out += named ? `\\${named}` : byte < 0x20 || byte >= 0x7f ? `\\${byte.toString(8).padStart(3, '0')}` : String.fromCharCode(byte)
+  }
+  return `${out}"`
+}
+
+/** What git writes above a new file's hunk; alone, it is a file listed with no content. */
+const newFileHeader = (path: string): string => {
+  const a = quoteGitPath(`a/${path}`)
+  const b = quoteGitPath(`b/${path}`)
+  // A name with a space ends its +++ line with a tab, so patch(1) finds where it ends.
+  const named = b.startsWith('"') || !b.includes(' ') ? b : `${b}\t`
+  return `diff --git ${a} ${b}\nnew file mode 100644\n--- /dev/null\n+++ ${named}\n`
+}
 
 /**
  * The patch git would write for a new file, built here because `git diff`
- * never sees an untracked path. Null for what is not text worth showing: a
- * symlink, a directory, a binary, an empty file or one over the size cap.
+ * never sees an untracked path. Null for what is not a file; a header alone
+ * for one with nothing to show or past the caps. `reserve` says whether this
+ * file may still be read.
  */
-const untrackedPatch = async (root: string, path: string): Promise<string | null> => {
+const untrackedPatch = async (root: string, path: string, reserve: (size: number) => boolean): Promise<string | null> => {
   try {
     const full = resolve(root, path)
     const info = await lstat(full)
-    if (!info.isFile() || info.size === 0 || info.size > UNTRACKED_DIFF_BYTES) return null
+    if (!info.isFile()) return null
+    if (info.size === 0 || info.size > UNTRACKED_DIFF_BYTES || !reserve(info.size)) return newFileHeader(path)
     const bytes = await readFile(full)
-    if (bytes.includes(0)) return null
+    if (bytes.includes(0)) return newFileHeader(path)
     const text = bytes.toString('utf8')
     const lines = text.split('\n')
     const endsWithNewline = text.endsWith('\n')
     if (endsWithNewline) lines.pop()
     const body = lines.map((line) => `+${line}`).join('\n')
-    return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${body}\n${endsWithNewline ? '' : '\\ No newline at end of file\n'}`
+    return `${newFileHeader(path)}@@ -0,0 +1,${lines.length} @@\n${body}\n${endsWithNewline ? '' : '\\ No newline at end of file\n'}`
   } catch {
     return null
   }
+}
+
+/** Every untracked patch, read a few at a time and within the caps. */
+const untrackedPatches = async (root: string, names: readonly string[]): Promise<string[]> => {
+  let files = 0
+  let total = 0
+  const reserve = (size: number): boolean => {
+    if (files >= UNTRACKED_DIFF_FILES || total + size > UNTRACKED_DIFF_TOTAL_BYTES) return false
+    files += 1
+    total += size
+    return true
+  }
+  const out: (string | null)[] = new Array(names.length).fill(null)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (let at = next++; at < names.length; at = next++) out[at] = await untrackedPatch(root, names[at]!, reserve)
+  }
+  await Promise.all(Array.from({ length: Math.min(UNTRACKED_READ_CONCURRENCY, names.length) }, worker))
+  return out.filter((patch): patch is string => patch !== null)
 }
 
 export const diff = async (
@@ -193,8 +240,7 @@ export const diff = async (
     const listing = ['ls-files', '--others', '--exclude-standard', '-z']
     if (options.path) listing.push('--', options.path.replaceAll('\\', '/'))
     const names = (await git(root, listing)).split('\0').filter(Boolean)
-    const patches = await Promise.all(names.map((name) => untrackedPatch(root, name)))
-    return tracked + patches.filter((patch): patch is string => patch !== null).join('')
+    return tracked + (await untrackedPatches(root, names)).join('')
   } catch {
     return tracked
   }
