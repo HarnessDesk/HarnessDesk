@@ -2111,6 +2111,9 @@ and a few Flow cards with mini graphs; search and **All Flows** reveal the
 complete catalogue. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
+A role that names no model shows the model the agent's own configuration starts
+it with in the project, read from the agent's new-session defaults, and the
+agent's note on that model under **Model** when it gives one.
 A door only pre-fills the same form with a Flow, project, branch, pull request
 or current source. Changing Flow preserves the task and each Flow's edits.
 Just a Team uses the same dialog and keeps partial creation and seating

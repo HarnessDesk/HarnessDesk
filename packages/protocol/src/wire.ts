@@ -1216,6 +1216,12 @@ export interface HostMethods {
        * (a model narrowing its reasoning levels) narrows it here too.
        */
       readonly values?: Readonly<Record<string, OptionValue>>
+      /**
+       * Read the project's new-session defaults without the shared draft's
+       * sticky picks (a Composer or Settings choice already applied). For a
+       * display of what a session started with no picks would begin with.
+       */
+      readonly fresh?: boolean
     }
     result: readonly ConfigOption[]
   }

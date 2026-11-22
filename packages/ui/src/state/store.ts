@@ -3653,6 +3653,25 @@ export class AppStore {
     return this.transport.request('runtime/models', { runtime }).catch(() => [])
   }
 
+  /**
+   * The model a fresh conversation on this agent in `cwd` starts with when
+   * nothing names one: the agent's own configuration settles it, so it is
+   * read from the agent's new-session defaults (no composer pick applied),
+   * never from the catalogue's default, which that configuration can
+   * override (#2323). The agent's own note on the model travels with it.
+   * Null when the agent cannot say.
+   */
+  async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+    // `fresh`: a Composer or Settings pick already applied to the shared draft
+    // is not what a bare Seat starts with, so it must not be read back here.
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
+    const option = options ? findOption(options, 'model') : undefined
+    if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
+    // The note belongs to the selected choice; `description` describes the control.
+    const choice = option.choices.find(one => one.value === option.currentValue)
+    return { model: option.currentValue, note: choice?.description?.trim() || null }
+  }
+
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
   recycleRuntime(runtime: RuntimeId) { return this.transport.request('runtime/recycle', { runtime }) }
 
