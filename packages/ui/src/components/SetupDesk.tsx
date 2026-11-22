@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 
 import type { RuntimeId } from '@harnessdesk/protocol'
 
-import { accountsOnRuntime, hasCompletedTurn, readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useSnapshot, useStore } from '../state/context'
 import { Button, Card, Chip, ListRow, ListRows, Text } from '../design'
 import { RuntimeFace } from './RuntimeFace'
@@ -63,6 +63,7 @@ export const SetupDesk = ({
             accounts: info.capabilities.account,
             usage: snapshot.usage.filter((report) => report.runtime === info.id),
             completedTurn: hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(account, snapshot.usage, info.id)),
+            statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage),
           })
           const sentence =
             state === 'broken' && health?.state === 'unavailable'

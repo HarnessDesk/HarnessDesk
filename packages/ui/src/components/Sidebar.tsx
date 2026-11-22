@@ -46,7 +46,7 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
@@ -419,6 +419,7 @@ export const AccountFooter = ({
       accounts: info.capabilities.account,
       usage,
       completedTurn,
+      statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, usage),
     })
     const selected = workingAccount(usage)
     const state = selected ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState

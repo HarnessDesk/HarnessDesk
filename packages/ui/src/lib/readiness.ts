@@ -96,6 +96,12 @@ export interface ReadinessInput {
    * still say so.
    */
   readonly completedTurn?: boolean
+  /**
+   * When a limit a failed turn stated resets, while it holds
+   * (`statedLimitUntil`). It reads `limit` only when no usage report decides:
+   * a runtime that reports its usage is read from that report instead.
+   */
+  readonly statedLimitUntil?: number | null
 }
 
 /**
@@ -155,9 +161,12 @@ export const staleReading = (state: Readiness, stale: boolean, completedTurn: bo
  * The order of the checks is the order of what stops a session: an agent the
  * host cannot launch is broken whatever its credential says, an agent with no
  * credential cannot sign a request, and a spent plan window is the last thing
- * between a request and a reply. Nothing here is inferred from a failed
- * request — `limit` is the agent's own report, because a 429 from a proxy is
- * not the same fact as a plan window that is over.
+ * between a request and a reply. A limit is not inferred from a failed request
+ * alone — `limit` is the agent's own report, because a 429 from a proxy is
+ * not the same fact as a plan window that is over. The one failed request that
+ * counts is one that said when its limit resets, from an agent with no usage
+ * reading to ask instead (`statedLimitUntil`): it reads `limit` until that
+ * time and clears on its own after it (#2317).
  *
  * The credential check itself has two outcomes, not one: `input.account` null
  * or undefined is *no answer yet* — `unknown` — while an account that has
@@ -190,7 +199,45 @@ export const readinessOf = (input: ReadinessInput): Readiness => {
   }
   const decided = workingAccount(input.usage ?? [])
   if (decided !== null && isBlocked(decided)) return 'limit'
+  if (decided === null && input.statedLimitUntil != null) return 'limit'
   return 'ready'
+}
+
+/** The failures that say a usage limit was reached, and may say when it resets. */
+const LIMIT_CODES: ReadonlySet<string> = new Set(['credits', 'rateLimit'])
+
+/**
+ * Until when a failed turn on this runtime said its usage limit holds, or null.
+ *
+ * Only for a runtime with no usage reading: one that reports its usage is read
+ * from that report, which knows better than one refusal did. Only a stated
+ * time counts — a failure that named no reset leaves the runtime as it was,
+ * because a refusal with nothing more to it is not proof of a spent window
+ * (`readinessOf`). And only while it is the runtime's latest word: a turn that
+ * finished after it, in any conversation, says the runtime works again. Past
+ * the stated time it is null, so the reading clears without anyone asking;
+ * a surface that stays open re-reads it on its own clock (Settings › Runtimes
+ * on its 30-second one).
+ */
+export const statedLimitUntil = (
+  sessions: ReadonlyMap<SessionKey, Session> | undefined,
+  runtime: RuntimeId,
+  usage: readonly UsageReport[],
+  now: number = Date.now(),
+): number | null => {
+  if (!sessions || workingAccount(usage.filter((report) => report.runtime === runtime)) !== null) return null
+  let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
+  for (const session of sessions.values()) {
+    if (session.runtime !== runtime) continue
+    for (const turn of session.turns) {
+      if ((turn.status !== 'completed' && turn.status !== 'failed') || isNoticeTurn(turn)) continue
+      const at = turn.completedAt ?? turn.startedAt ?? 0
+      if (!latest || at >= latest.at) latest = { at, turn }
+    }
+  }
+  const error = latest?.turn.status === 'failed' ? latest.turn.error : null
+  if (!error?.code || !LIMIT_CODES.has(error.code) || error.resetsAt === undefined) return null
+  return error.resetsAt > now ? error.resetsAt : null
 }
 
 /**

@@ -47,7 +47,7 @@ import {
 } from '../lib/acp-registry'
 import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
-import { accountsOnRuntime, hasCompletedTurn, isBlocking, READINESS_LABEL, readinessOf, staleReading, worstReadiness, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
@@ -141,6 +141,19 @@ type AgentsView = Pick<
  * — it only speaks when no sibling has an account at all.
  */
 export const agentReadiness = (
+  siblings: readonly RuntimeInfo[],
+  view: AgentsView,
+  interval?: HostTimeInterval | null,
+  now: number = Date.now(),
+): Readiness => {
+  const reading = signedInReadiness(siblings, view, interval)
+  // A limit a failed turn stated, on a sibling with no usage reading, holds until its reset (#2317). It ranks
+  // as `limit` does in `worstReadiness`: below a broken agent or a sign-in, above everything else.
+  const stated = siblings.some((entry) => statedLimitUntil(view.sessions, entry.id, view.usage, now) !== null)
+  return stated ? worstReadiness([reading, 'limit']) : reading
+}
+
+const signedInReadiness = (
   siblings: readonly RuntimeInfo[],
   view: AgentsView,
   interval?: HostTimeInterval | null,
@@ -2399,9 +2412,10 @@ export const RuntimesSection = ({
   const listed = useMemo(
     () =>
       groups
-        .map((group) => ({ ...group, state: agentReadiness(group.siblings, snapshot, hostTime) }))
+        .map((group) => ({ ...group, state: agentReadiness(group.siblings, snapshot, hostTime, now) }))
         .filter((group) => agentMatches(group.siblings, snapshot, needle)),
-    [groups, snapshot, needle, hostTime?.lowerMs, hostTime?.upperMs],
+    // `now`: a limit a failed turn stated clears at its reset, on this page's own clock.
+    [groups, snapshot, needle, hostTime?.lowerMs, hostTime?.upperMs, now],
   )
   /* Split by what each agent needs from you. The reason anyone opens this
      page is usually one agent of many that will not take a turn, and sorting

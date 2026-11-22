@@ -6568,3 +6568,12 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## A limit a refusal stated is read until its reset, and its card is a person's card — 2026-11-22
+
+*Issue #2317.* OpenCode's window ran out under a Team's reviewer Seat. Settings › Runtimes still read Ready, because readiness took `limit` only from an agent's own usage report and OpenCode reports none; and the run read Running while the Seat's limit card waited for an answer, because the Goal plane's `waits` hook for its members always said no.
+
+- **A stated reset counts, for an agent with no usage reading.** `statedLimitUntil` finds the latest ended turn on the runtime, in any conversation; when it failed for a usage limit (`credits` or `rateLimit`) and stated its reset (`TurnError.resetsAt`, parsed from the refusal, never shown raw), the runtime reads `limit` until that time and clears after it. A later finished turn ends it. A runtime that reports its usage is read from that report instead.
+- **Without a stated time the old rule stands.** A limit is not inferred from a failed request alone: a 429 from a proxy is not a plan window that is over, and a refusal with no reset gives no end to the reading.
+- **A Seat's limit card is a card that needs the person.** While the incident is `asked`, the Goal plane's `waits` says yes for that Seat, so the Team's activity is Needs you and the card it holds sits under Needs you, through the same path any person wait takes; the room's header and the Seat's row read it from the card too. A card waiting for its reset waits on the clock, not the person, and does not count.
+- **Rejected:** a new run state for "waiting on a limit card" (the person's answer is what it waits for, and Needs you already says that), and reading `limit` from any failed turn (the rule above).
