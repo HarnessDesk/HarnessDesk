@@ -21,6 +21,12 @@ const loopLength = (execution: FlowExecution): number | null => {
   return null
 }
 
+const recordedRoundLimit = (execution: FlowExecution): number | null => {
+  const budget = execution.findings?.budget
+  const extra = execution.findings?.extraRound
+  return budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
+}
+
 /**
  * Where a run is, counted the way its Flow's summary and the start dialog's
  * "Review rounds, at most" count it: one write and its review are one round,
@@ -38,6 +44,7 @@ export const reviewRound = (execution: FlowExecution, limit: number | null, upTo
   // The budget holds every loop and one round more for the last repair or the handoff.
   // That last repair answers the final review, so it belongs to the final round
   // rather than opening one the limit does not allow.
+  limit ??= recordedRoundLimit(execution)
   if (limit === null) return { now, of: null }
   const of = Math.max(1, Math.floor((limit - 1) / length))
   return { now: Math.min(now, of), of }
@@ -46,7 +53,7 @@ export const teamRunFacts = (input: RunTimelineInput) => {
   const execution = input.execution
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
-  const limit = budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
+  const limit = recordedRoundLimit(execution)
   const closed = execution.findings?.closedRounds.length ?? execution.rounds.filter(one => one.state === 'closed').length
   const ids = new Set(execution.rounds.flatMap(one => one.cards))
   const facts = (input.evidence?.cards ?? []).filter(one => ids.has(one.card)).flatMap(one => one.facts)
