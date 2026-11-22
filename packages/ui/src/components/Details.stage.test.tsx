@@ -103,6 +103,33 @@ describe('Changes stage, unstage and discard', () => {
     expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('Trash')
   })
 
+  it('makes the verb agree with the number of tracked files', async () => {
+    const view = await open([modified])
+    await view.select('a.ts')
+    await view.click('Discard changes…')
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toMatch(/a\.ts\s*goes back to what is staged/)
+    await view.click('Keep')
+    await view.click('Discard all…')
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toMatch(/a\.ts\s*goes back to what is staged/)
+  })
+
+  it('says several tracked files go back, not goes', async () => {
+    const view = await open([modified, { path: 'src/b.ts', status: 'deleted', staged: false }])
+    await view.click('Discard all…')
+    const text = document.querySelector('[role="alertdialog"]')!.textContent!
+    expect(text).toContain('2 files go back to what is staged')
+    expect(text).not.toContain('goes back')
+  })
+
+  it('lists a file added with intent-to-add with the new files, which go to the Trash', async () => {
+    const intended: GitFileStatus = { path: 'draft.ts', status: 'added', staged: false }
+    const view = await open([modified, intended])
+    await view.click('Discard all…')
+    const text = document.querySelector('[role="alertdialog"]')!.textContent!
+    expect(text).toMatch(/a\.ts\s*goes back to what is staged/)
+    expect(text).toMatch(/draft\.ts\s*is a new file and moves to the Trash/)
+  })
+
   it('stages and discards every file from the section header, counting them', async () => {
     const view = await open([modified, fresh, { path: 'clash.ts', status: 'conflicted', staged: false }])
     await view.click('Stage all')

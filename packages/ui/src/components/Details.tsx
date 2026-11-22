@@ -521,14 +521,16 @@ const Changes = ({
 
 /** What is lost and where it goes — the file by name, and the one thing the desk cannot give back. */
 const DiscardBody = ({ files }: { files: readonly GitFileStatus[] }) => {
-  const fresh = files.filter((file) => file.status === 'untracked')
-  const tracked = files.filter((file) => file.status !== 'untracked')
+  // A file added with `git add -N` is `added` with nothing staged: the host trashes it like an untracked one.
+  const isNew = (file: GitFileStatus) => file.status === 'untracked' || (file.status === 'added' && !file.staged)
+  const fresh = files.filter(isNew)
+  const tracked = files.filter((file) => !isNew(file))
   const one = files.length === 1 ? files[0]!.path : null
   return (
     <>
       {tracked.length > 0 && (
         <p>
-          {tracked.length === 1 ? <strong>{tracked[0]!.path}</strong> : `${tracked.length} files`} goes back to what is staged.
+          {tracked.length === 1 ? <strong>{tracked[0]!.path}</strong> : `${tracked.length} files`} {tracked.length === 1 ? 'goes' : 'go'} back to what is staged.
           The changes made to {tracked.length === 1 ? 'it' : 'them'} are lost, and HarnessDesk cannot bring them back.
         </p>
       )}
