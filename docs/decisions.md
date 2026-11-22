@@ -6628,3 +6628,11 @@ Rejected: moving every session approval to the docked card (every caller, spec a
 `loadDraftOptions` now remembers the failure it last told per agent and says a failure once; a successful read clears it, so a new failure is told again. An effort (`thought_level`) the agent does not take as recommended falls back to the value it holds, which is a valid start; other controls (permissions, model) still refuse, because a start on a value the person did not choose would change what the agent may do.
 
 Not done: telling the failure only on the composer's agent or model picker. The notice is still a toast, once; moving it into the picker is a design change for the composer.
+## The details rail floats below 1100px — 2026-11-22
+
+*Issue #2353.* At about 900px the Conversation details rail kept a column of 288px, so the transcript got roughly half the window. The rail's old line was only the reading minimum beside it (480px plus the rail), which a 900px window cleared.
+
+The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no column. It floats over the conversation, opened from its existing button, and the transcript keeps the width. From 1100px up it docks as before. `railFloatsBeside(windowWidth, column)` is the one line for a page's rail and a work pane's, and it still floats a rail whose column cannot hold the reading minimum. The 1000px sidebar and panel lines (`panelFloats`, `sidebarFloats`) are unchanged.
+
+Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
+
