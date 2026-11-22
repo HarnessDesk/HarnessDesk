@@ -179,7 +179,7 @@ describe('conditionFor', () => {
     )
     expect(condition?.tone).toBe('danger')
     expect(condition?.title).toBe('Claude Code is out of quota')
-    expect(condition?.detail).toBe('Weekly is back in 2d — past sessions are still readable')
+    expect(condition?.detail).toBe('Weekly resets in 2d — past sessions are still readable')
     expect(condition?.handoff).toEqual({ runtime: id('codex'), name: 'OpenAI Codex' })
   })
 

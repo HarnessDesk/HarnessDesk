@@ -273,6 +273,7 @@ import {
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   isBlocked as usageBlocked,
+  overageCovering as usageOverageCovering,
   paceRankOf,
   reachedLaneOf,
   whenOutForChoice,
@@ -6478,7 +6479,8 @@ export class Host {
     for (const runtime of this.#spendingRuntimes(goal)) {
       const report = this.#usageService.cached(runtime)
       if (!report) { unknown = true; continue }
-      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100)) return 'spent'
+      // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
+      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100 && usageOverageCovering(lane, report.lanes) === null)) return 'spent'
       if (now - report.fetchedAt > report.staleAfterMs) unknown = true
       else if (report.error && report.lanes.length === 0 && !report.credits) unknown = true
     }

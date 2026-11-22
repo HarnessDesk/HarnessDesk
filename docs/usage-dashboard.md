@@ -397,7 +397,12 @@ milliseconds, clamped to the target month's last day rather than rolled into
 the one after when the start day does not exist there (the 31st into
 September). On-demand spend, when this account has it, draws as its own
 `layer: 'overage'` lane beside the request quota rather than folding into
-`credits` — the two would say the same thing twice. On-demand spend, whichever
+`credits` — the two would say the same thing twice. Past the included
+requests, an on-demand budget with room is what the next turn is billed to,
+so a spent request counter with on-demand room is not `reached`, and the
+on-demand lane is the headline (`overageCovering`): 503 of 500 requests with
+$0.56 of $10 on-demand spent still takes turns, and the card says so rather
+than "0% left". On-demand spend, whichever
 branch reports it, is also restated as `billing.overage.spent` — the one Paid
 figure a metered Cursor plan owes (below).
 

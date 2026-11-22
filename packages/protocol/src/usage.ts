@@ -485,6 +485,23 @@ export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
 
 /**
+ * The metered overage that carries the work once this allowance lane is spent:
+ * a `layer: 'overage'` lane of the same scope with room left, or null.
+ *
+ * An allowance with on-demand spend on top of it is not out when the allowance
+ * is: the next turn is billed to the overage. Cursor's request quota with an
+ * on-demand budget is the case — 503 of 500 requests is the included part spent
+ * while turns still run on the budget beside it (#2319). An overage lane whose
+ * usage is unknown carries nothing, because unknown is not room.
+ */
+export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null =>
+  lane.layer !== 'plan'
+    ? null
+    : (lanes.find((other) =>
+        other !== lane && other.layer === 'overage' && other.placeholder !== true &&
+        (other.scope ?? null) === (lane.scope ?? null) && (remainingOf(other) ?? 0) > 0) ?? null)
+
+/**
  * The binding lane: spent account-wide limits lead; otherwise an account pin
  * wins, then the shortest measurable account-wide window. Ties keep the
  * source's own order.
@@ -510,6 +527,9 @@ export const remainingOf = (lane: UsageLane): number | null =>
  * other is not known to be spent. When every scope is spent, the account waits
  * for the one with the earliest reported reset; scopes with no reported reset
  * sort last, with source order breaking ties.
+ *
+ * **A spent allowance with overage room on top is not spent.** The overage
+ * lane (`overageCovering`) is what the next turn draws on, so it leads.
  */
 export const bindingLane = (
   lanes: readonly UsageLane[],
@@ -540,7 +560,9 @@ export const bindingLane = (
   // stands in for it. Ties keep the provider's order. A monthly credit cap
   // has a reset and no window length, and must not lose to a 5-hour window
   // that refills weeks before it does.
-  const spent = wide.filter(isSpent)
+  const spentWide = wide.filter(isSpent)
+  const spent = spentWide.filter((lane) => overageCovering(lane, real) === null)
+  if (spent.length === 0 && spentWide.length > 0) return overageCovering(spentWide[0]!, real)!
   if (spent.length > 0) {
     return spent.reduce((best, lane) => {
       if (best.resetsAt !== null && lane.resetsAt !== null) return lane.resetsAt > best.resetsAt ? lane : best
@@ -591,10 +613,13 @@ export const reachedLaneOf = (report: Pick<UsageReport, 'lanes' | 'reached'>): U
  * because until then there is a model to switch to. `bindingLane` keeps that
  * rule and this reads it, so the chip, the headline and the host's seating
  * cannot disagree.
+ *
+ * A reached allowance that overage with room covers (`overageCovering`) is not
+ * a block either: the turn is billed to the overage.
  */
 export const isBlocked = (report: Pick<UsageReport, 'lanes' | 'reached'>): boolean => {
   const reached = reachedLaneOf(report)
-  if (reached && !reached.scope) return true
+  if (reached && !reached.scope && overageCovering(reached, report.lanes) === null) return true
   // A `reached` we cannot resolve is trusted as the source meant it.
   if (report.reached !== null && reached === null) return true
   const lane = bindingLane(report.lanes)
@@ -767,7 +792,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // Every account-wide limit counts, not only the headline: a healthy session
   // hiding a weekly that is low, or that runs out before its reset, is not
   // Ready. A scoped one counts only as the headline.
-  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane))
+  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null)
 
   // Short is the lane that runs dry first — whichever window would stop the account soonest. A kept reading has no
   // current rate: its figures were read before the refresh failed, so nothing is forecast from them.

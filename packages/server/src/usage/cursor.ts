@@ -35,7 +35,10 @@ import { WINDOW_MINUTES, type MeterReading, type UsageMeter } from './meter.js'
  * `docs/usage-dashboard.md`, "A request counter can outlive its plan"), and
  * is skipped. When it is live, the request lane is the primary one — the
  * card's headline and `reached` come from it alone — and the summary's plan
- * percent rides after it as the comparable scale, never the driver. The
+ * percent rides after it as the comparable scale, never the driver. The one
+ * exception is an on-demand budget with room: past the included requests the
+ * next turn is billed to it, so a spent counter is not `reached`, and the
+ * on-demand lane leads (`overageCovering`, #2319). The
  * subject the endpoint needs is the same one `cursorCookie` already reads out
  * of the session token, so no extra round trip fetches it.
  */
@@ -355,7 +358,11 @@ export class CursorMeter implements UsageMeter {
     // can be believed, unlike the included-allowance cents above.
     const onDemand = summary.individualUsage?.onDemand ?? summary.teamUsage?.onDemand
     const onDemandEnabled =
-      onDemand?.enabled === true && typeof onDemand.limit === 'number' && onDemand.limit > 0
+      onDemand?.enabled === true && typeof onDemand.limit === 'number' && Number.isFinite(onDemand.limit) && onDemand.limit > 0
+    // Remaining is authoritative when present; an omitted usage figure is not zero spent.
+    const onDemandUsed = onDemandEnabled && typeof onDemand!.remaining === 'number' && Number.isFinite(onDemand!.remaining)
+      ? Math.max(0, onDemand!.limit! - onDemand!.remaining)
+      : typeof onDemand?.used === 'number' && Number.isFinite(onDemand.used) ? onDemand.used : null
 
     // Whenever the account is not unlimited, the legacy endpoint might carry
     // this account's real, primary figure — see the module comment. A
@@ -382,7 +389,10 @@ export class CursorMeter implements UsageMeter {
       // only as the comparable scale, never the headline or the driver.
       lanes.push(...legacy.requestLanes)
       const spent = legacy.requestLanes.find((lane) => lane.usedPercent >= 100)
-      reached = spent?.id ?? null
+      // Past the included requests, an on-demand budget with room still pays for
+      // the next turn, so a spent counter there is no limit reached (#2319).
+      const onDemandRoom = onDemandEnabled && onDemandUsed !== null && onDemandUsed < (onDemand!.limit as number)
+      reached = spent && !(onDemandRoom && !spent.scope) ? spent.id : null
       if (usedPercent !== null && !unlimited) {
         lanes.push({
           id: 'plan',
@@ -401,9 +411,10 @@ export class CursorMeter implements UsageMeter {
           id: 'overage',
           label: 'On-demand usage',
           unit: 'usd',
-          used: (onDemand!.used ?? 0) / 100,
+          ...(onDemandUsed !== null ? { used: onDemandUsed / 100 } : {}),
           limit: (onDemand!.limit as number) / 100,
-          usedPercent: ((onDemand!.used ?? 0) / (onDemand!.limit as number)) * 100,
+          usedPercent: onDemandUsed === null ? 0 : (onDemandUsed / (onDemand!.limit as number)) * 100,
+          usageKnown: onDemandUsed !== null,
           windowMinutes: WINDOW_MINUTES.monthly,
           // The same `resetsAt` the requests lane above just used — never a
           // second date for the one account (NIT 1).
