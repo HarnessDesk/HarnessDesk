@@ -22,7 +22,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { burn, MARGIN_BAND, type BurnView } from './burn'
-import { formatReset, type Tone } from './limits'
+import { clockFormat, formatReset, type Tone } from './limits'
 
 /**
  * The arithmetic behind the Usage screen. Design: `docs/usage-dashboard.md`.
@@ -626,10 +626,10 @@ export const STANDING_TONE: Readonly<Record<UsageStandingStatus, 'success' | 'wa
  */
 export const formatWhen = (at: number, now: number): string => {
   const date = new Date(at)
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = clockFormat('time', date)
   if (new Date(now).toDateString() === date.toDateString()) return time
-  if (at - now < 6 * DAY) return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  if (at - now < 6 * DAY) return `${clockFormat('weekday', date)} ${time}`
+  return clockFormat('day', date)
 }
 
 /**

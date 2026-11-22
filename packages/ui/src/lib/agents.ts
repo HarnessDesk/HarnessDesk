@@ -542,15 +542,16 @@ export const seatCautions = (entry: AgentEntry | null | undefined, briefDigest: 
  * A seat passed over on the way to the one taken, with why — built from
  * `reasonWords` and `leftWords` rather than repeating either.
  */
-export const passedWords = (candidate: SeatCandidate): string => {
+/** Why a candidate was passed over, when the record says why; null when it only says that it was. */
+export const passedReason = (candidate: SeatCandidate): string | null => {
   const why = [
-    candidate.reason ? reasonWords(candidate.reason, candidate.runtimeName) : 'passed over',
+    candidate.reason ? reasonWords(candidate.reason, candidate.runtimeName) : null,
     candidate.left ? leftWords(candidate.left, candidate.runtimeName) : null,
-  ]
-    .filter((part): part is string => part !== null)
-    .join('. ')
-  return `${candidate.label} — ${why}`
+  ].filter((part): part is string => part !== null)
+  return why.length ? why.join('. ') : null
 }
+
+export const passedWords = (candidate: SeatCandidate): string => `${candidate.label} — ${passedReason(candidate) ?? 'passed over'}`
 
 /* --- an Agent's page ------------------------------------------------------- */
 

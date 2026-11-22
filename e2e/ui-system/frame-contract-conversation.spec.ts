@@ -163,7 +163,11 @@ for (const theme of WALL_THEMES) {
     await expect(panel).not.toContainText('reported for this draft')
     await expect(panel.getByText('No plan yet.', { exact: true })).toHaveCount(0)
     await expect(panel.locator('[aria-label="Plan"]')).toHaveCount(0)
-    await expect(panel.getByText('No usage yet', { exact: true })).toBeVisible()
+    // Before any usage is known the card head says nothing about context and
+    // no Context row stands in for it.
+    await expect(panel.getByText('No usage yet', { exact: true })).toHaveCount(0)
+    await expect(panel.locator('[aria-label="Conversation facts"] dt').filter({ hasText: /^Context$/ })).toHaveCount(0)
+    await expect(panel.getByRole('region', { name: 'Starts in', exact: true }).locator('[data-slot="tool-section-value"]')).toHaveCount(0)
   })
 
   {

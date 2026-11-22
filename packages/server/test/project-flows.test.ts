@@ -70,7 +70,7 @@ test('Write and review grants editing and reviews commits before the person appr
   assert.deepEqual(flow.roles.map(role => [role.id, role.kind]), [
     ['fixer', 'agent'], ['reviewer', 'agent'], ['referee', 'person'],
   ])
-  assert.equal(flow.rules.map(rule => rule.id).join(','), 'review-it,fix-again,hand-to-the-person')
+  assert.equal(flow.rules.map(rule => rule.id).join(','), 'review-it,fix-again,fix-open-findings,hand-to-the-person')
   const preview = await (await projectPreviews()).preview('/repo', source, { work: 'Fix the retry budget' })
   assert.deepEqual(preview.problems, [])
   assert.ok(preview.token)

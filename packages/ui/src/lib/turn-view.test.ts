@@ -12,6 +12,9 @@ import {
   liveActivity,
   splitTurn,
   totalsByFile,
+  shellWrittenPaths,
+  hasTurnFiles,
+  repositoryRootFor,
 } from './turn-view'
 import { describeGroup } from './group-items'
 
@@ -107,6 +110,42 @@ describe('totalsByFile', () => {
     ])
   })
 
+  test("a file edited three times shows the turn's net change, not the sum (#2297)", () => {
+    const totals = totalsByFile([
+      { path: '/p/cart.test.js', kind: { type: 'add' }, diff: 'one\ntwo\nthree\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-two\n+second draft\n three\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-second draft\n+final version\n three\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/cart.test.js', kind: 'update', added: 3, removed: 0 }])
+  })
+
+  test('an edit taken back leaves no row; lines the agent wrote once count once', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 1\n' },
+    ])).toEqual([])
+    expect(totalsByFile([
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 3\n' },
+    ])).toEqual([{ path: '/p/b.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+
+  test("the turn's own diff, when it has one, gives the counts and the files edits missed (#2297, #2298)", () => {
+    const turnDiff = [
+      'diff --git a/src/cart.js b/src/cart.js', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1 +1,2 @@', ' keep', '+added',
+      'diff --git a/scripts/seed.sh b/scripts/seed.sh', 'new file mode 100644', '--- /dev/null', '+++ b/scripts/seed.sh', '@@ -0,0 +1,2 @@', '+echo a', '+echo b',
+    ].join('\n')
+    const totals = totalsByFile(
+      [{ path: '/p/src/cart.js', kind: { type: 'update' }, diff: '@@ -1 +1,9 @@\n keep\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n' }],
+      turnDiff,
+      '/p',
+    )
+    expect(totals).toEqual([
+      { path: '/p/src/cart.js', kind: 'update', added: 1, removed: 0 },
+      { path: '/p/scripts/seed.sh', kind: 'add', added: 2, removed: 0 },
+    ])
+  })
+
   test('a file created and deleted in the same turn is not listed', () => {
     const totals = totalsByFile([
       { path: '/p/scratch.cjs', kind: { type: 'add' }, diff: 'x\n' },
@@ -182,6 +221,18 @@ describe('describeTurnWork', () => {
     expect(described.head).toBe('Worked for 25s')
     expect(described.receipt).toBe('edited 1 file, ran 1 command, read 2 files')
     expect(described.trouble).toBe(false)
+  })
+
+  test('a turn cut off by a quit reads as stopped, and its pending step is not counted as a failure', () => {
+    const work = [item('command', 'c1', { status: 'failed', actions: [{ type: 'unknown', command: 'sleep 60' }] })]
+    const cut = done(work, { status: 'failed', error: { message: 'Stopped before it finished.', code: 'interrupted' } })
+    const described = describeTurnWork(cut, work, started)
+    expect(described.head).toBe('Stopped after 25s')
+    expect(described.failed).toBe(0)
+    expect(described.trouble).toBe(false)
+    // An ordinary failed turn is unchanged.
+    const failed = done(work, { status: 'failed', error: { message: 'boom', code: 'unknown' } })
+    expect(describeTurnWork(failed, work, started).failed).toBe(1)
   })
 
   test('rewriting the task list is the plan changing, said once, never a tool call', () => {
@@ -349,7 +400,9 @@ describe('describeTurnWork', () => {
     ]
     const line = describeTurnWork(done(work), work, started)
     expect(line.trouble).toBe(false)
-    expect(line.receipt).toBe('ran 1 command, called 1 tool')
+    // The declined command never ran, so only its own count says it; the
+    // failed call did start, so it stays in the receipt and in `failed`.
+    expect(line.receipt).toBe('called 1 tool')
     expect(line.declined).toBe(1)
     expect(line.failed).toBe(1)
   })
@@ -384,9 +437,115 @@ describe('describeTurnWork', () => {
     ]
     const line = describeTurnWork(done(work), work, started)
     expect(line.informative).toBe(true)
+    expect(line.stands).toBe(true)
     expect(line.receipt).toBe(
       'Read the limiter and its refill arithmetic · Measure the refill rate over one millisecond · read 2 files',
     )
+  })
+
+  describe('a long described turn', () => {
+    const shell = (id: string, description: string, extra: Record<string, unknown> = {}): AgentItem =>
+      item('toolCall', id, { tool: 'Bash', args: { command: 'x', description }, status: 'completed', ...extra })
+    const sentences = [
+      'Run the tests',
+      'Check the cart module',
+      'Read the total rule',
+      'Run the tests again',
+      'Run only the cart tests',
+      'Run the whole suite',
+    ]
+    const build = (count: number): AgentItem[] => [
+      ...sentences.slice(0, count).map((sentence, index) => shell(`s${index}`, sentence)),
+      item('toolCall', 'r1', { tool: 'Read', args: { file_path: '/shop/src/cart.js' }, status: 'completed' }),
+      item('toolCall', 'e1', { tool: 'Edit', args: { file_path: '/shop/src/cart.js', old_string: 'a', new_string: 'b' }, status: 'completed' }),
+    ]
+
+    test('folds once finished, and its receipt is the count of everything rather than every sentence', () => {
+      const work = build(6)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.informative).toBe(true)
+      expect(line.stands).toBe(false)
+      // Every step counted by what it did, the described ones included; no
+      // sentence on the line — they are one click away, in the rows.
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
+      expect(line.receipt).not.toContain('Run the tests')
+    })
+
+    test('a few sentences still stand: three stand, a fourth folds', () => {
+      const three = build(3)
+      const four = build(4)
+      expect(describeTurnWork(done(three), three, started).stands).toBe(true)
+      expect(describeTurnWork(done(four), four, started).stands).toBe(false)
+    })
+
+    test('two described steps stand, and read back as their sentences', () => {
+      const work = build(2)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(true)
+      expect(line.receipt).toBe('Run the tests · Check the cart module · edited 1 file, read 1 file')
+    })
+
+    test('a running one does not decide a posture: its live steps are the component’s to show', () => {
+      const work = build(6)
+      const line = describeTurnWork(turn(work, { status: 'inProgress', startedAt: started }), work, started + 18_000)
+      expect(line.stands).toBe(false)
+      expect(line.informative).toBe(true)
+      expect(line.receipt).toBe('')
+    })
+
+    test('failed and declined counts survive the fold', () => {
+      const work = [
+        ...build(5),
+        shell('f1', 'Run the tests once more', { result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
+        shell('d1', 'Delete the build folder', { status: 'declined' }),
+      ]
+      const line = describeTurnWork(done(work, { status: 'failed' }), work, started)
+      expect(line.stands).toBe(false)
+      expect(line.failed).toBe(1)
+      expect(line.declined).toBe(1)
+      expect(line.trouble).toBe(true)
+      // The failed run started, so it is one of the six that ran; the declined
+      // one never did, so "ran" does not count it — it is said by `declined`.
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
+    })
+
+    test('at exactly four, the receipt is the count', () => {
+      const work = build(4)
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(false)
+      expect(line.receipt).toBe('edited 1 file, ran 4 commands, read 1 file')
+    })
+
+    test('an interrupted long turn folds too, in its warning posture', () => {
+      const work = build(6)
+      const line = describeTurnWork(done(work, { status: 'interrupted' }), work, started)
+      expect(line.head).toBe('Stopped after 25s')
+      expect(line.stands).toBe(false)
+      expect(line.receipt).toBe('edited 1 file, ran 6 commands, read 1 file')
+    })
+
+    test('a described plan write does not count toward the limit', () => {
+      const plan = item('toolCall', 'p1', {
+        tool: 'TodoWrite',
+        status: 'completed',
+        args: { description: 'Plan the fix', todos: [{ content: 'Fix the total', status: 'in_progress' }] },
+      })
+      const work = [...build(3), plan]
+      const line = describeTurnWork(done(work), work, started)
+      expect(line.stands).toBe(true)
+    })
+  })
+
+  test('a declined step is not counted as run, in the receipt or a group’s line', () => {
+    const work = [
+      item('command', 'c1', { status: 'completed', actions: [{ type: 'unknown', command: 'npm test' }] }),
+      item('command', 'c2', { status: 'completed', actions: [{ type: 'unknown', command: 'npm run lint' }] }),
+      item('command', 'c3', { status: 'declined', actions: [{ type: 'unknown', command: 'rm -rf build' }] }),
+    ]
+    const line = describeTurnWork(done(work), work, started)
+    expect(line.receipt).toBe('ran 2 commands')
+    expect(line.declined).toBe(1)
+    expect(describeGroup(work)).toBe('Ran 2 commands, 1 declined')
   })
 
   test('a turn of templated steps is not informative, and its tool calls count by what they did', () => {
@@ -504,5 +663,130 @@ describe('carry-on markers', () => {
     expect(carryOnAtBoundary(undefined, opens)).toBe(true)
     // A closing marker in this turn does not stand at its top boundary.
     expect(carryOnAtBoundary(plain, closes)).toBe(false)
+  })
+})
+
+describe('shellWrittenPaths', () => {
+  const turnWith = (command: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command })],
+  }) as never
+  const dirty = ['src/a.js', 'out.txt', 'notes.md', 'old.ts']
+  test('counts only dirty paths a writing command names, not the rest of the tree', () => {
+    expect(shellWrittenPaths(turnWith("cat > src/a.js <<'EOF'\nx\nEOF"), dirty)).toEqual(['src/a.js'])
+    expect(shellWrittenPaths(turnWith('pnpm test > out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('printf x &> ./out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('git checkout -- old.ts'), dirty)).toEqual(['old.ts'])
+    expect(shellWrittenPaths(turnWith('sed -i "" s/a/b/ src/a.js'), dirty)).toEqual(['src/a.js'])
+  })
+  test('a command that writes elsewhere charges the turn with none of the earlier dirt', () => {
+    expect(shellWrittenPaths(turnWith('rm tmp.log'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('pnpm test > /tmp/log.txt'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('ls > /dev/null'), dirty)).toEqual([])
+  })
+  test('reads and a path that only ends like a dirty one are not writes', () => {
+    expect(shellWrittenPaths(turnWith('cat src/a.js'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('cat > lib/src/a.js'), dirty)).toEqual([])
+  })
+})
+
+describe('shellWrittenPaths, directories and descriptors', () => {
+  const ran = (command: string, cwd: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command, cwd })],
+  }) as never
+  test('resolves a path from the command’s own directory against the repository root', () => {
+    const dirty = ['packages/app/generated.ts', 'other.ts']
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['packages/app/generated.ts'])
+    expect(shellWrittenPaths(ran('cat > ../../other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > /repo/other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/elsewhere'), dirty, '/repo')).toEqual([])
+  })
+  test('a redirect from a numbered descriptor writes, a duplication does not', () => {
+    const dirty = ['errors.log', 'output.txt']
+    expect(shellWrittenPaths(ran('pnpm test 2> errors.log', '/'), dirty)).toEqual(['errors.log'])
+    expect(shellWrittenPaths(ran('tool 1>> output.txt', '/'), dirty)).toEqual(['output.txt'])
+    expect(shellWrittenPaths(ran('tool 2>&1 | cat', '/'), dirty)).toEqual([])
+  })
+})
+
+describe('totalsByFile, a move inside one patch', () => {
+  test('keeps +1 −1 when one patch moves a line, and the row survives', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n-const moved = compute(1)\n keep\n+const moved = compute(1)\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+})
+
+describe('totalsByFile, other turn-diff shapes', () => {
+  const diffOf = (...parts: string[]) => parts.join('\n')
+  test('a rename is one row, and a suffix collision is not a match', () => {
+    const turnDiff = diffOf(
+      'diff --git a/src/old.ts b/src/new.ts', 'similarity index 90%', 'rename from src/old.ts', 'rename to src/new.ts', '--- a/src/old.ts', '+++ b/src/new.ts', '@@ -1 +1 @@', '-a', '+b',
+      'diff --git a/b/a/index.ts b/b/a/index.ts', '--- a/b/a/index.ts', '+++ b/b/a/index.ts', '@@ -1 +1 @@', '-x', '+y',
+    )
+    const totals = totalsByFile([
+      { path: '/p/src/old.ts', kind: { type: 'update', movePath: '/p/src/new.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+      { path: '/p/a/index.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-q\n+r\n' },
+    ], turnDiff, '/p')
+    expect(totals.map((row) => row.path)).toEqual(['/p/src/old.ts', '/p/a/index.ts', '/p/b/a/index.ts'])
+  })
+  test('a binary file has no counts', () => {
+    const turnDiff = diffOf('diff --git a/logo.png b/logo.png', 'index 1..2 100644', 'Binary files a/logo.png and b/logo.png differ')
+    expect(totalsByFile([], turnDiff, '/p')).toEqual([{ path: '/p/logo.png', kind: 'update', added: 0, removed: 0, binary: true }])
+  })
+  test('CRLF and LF edits of one line net out', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\r\n-const a = 1\r\n+const a = 2\r\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 2\n+const a = 1\n' },
+    ])).toEqual([])
+  })
+})
+
+describe('totalsByFile, the same line twice in one file', () => {
+  test('a later removal of an older copy of a line an edit added is a move, not the edit taken back', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,2 +1,3 @@\n marker\n+const same = 1\n tail\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -9,3 +9,2 @@\n before\n-const same = 1\n after\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+  test('a line written back somewhere else is a move too', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -9,3 +9,2 @@\n before\n-const same = 1\n after\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,2 +1,3 @@\n marker\n+const same = 1\n tail\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+  test('the very line an edit added, taken out again after the lines above it moved, still nets out', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -5,2 +5,3 @@\n marker\n+const same = 1\n tail\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,1 +1,3 @@\n top\n+import a from "a"\n+import b from "b"\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -7,3 +7,2 @@\n marker\n-const same = 1\n tail\n' },
+    ])).toEqual([{ path: '/p/a.ts', kind: 'update', added: 2, removed: 0 }])
+  })
+})
+
+describe('repositoryRootFor', () => {
+  test('a conversation below the root is read from the root, in its own spelling', () => {
+    expect(repositoryRootFor('/repo/pkg', { root: '/repo', resolvedRoot: '/repo/pkg' })).toBe('/repo')
+    expect(repositoryRootFor('/tmp/repo/pkg', { root: '/private/tmp/repo', resolvedRoot: '/private/tmp/repo/pkg' })).toBe('/tmp/repo')
+    expect(repositoryRootFor('/tmp/repo', { root: '/private/tmp/repo', resolvedRoot: '/private/tmp/repo' })).toBe('/tmp/repo')
+  })
+  test('without Git, the folder; without the admitted folder, Git’s root', () => {
+    expect(repositoryRootFor('/repo/pkg', null)).toBe('/repo/pkg')
+    expect(repositoryRootFor('/repo/pkg', { root: '/repo' })).toBe('/repo')
+  })
+  test('an aggregate-only file in a subdirectory conversation is named from the repository root', () => {
+    const turnDiff = 'diff --git a/pkg/generated.ts b/pkg/generated.ts\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/generated.ts\n@@ -0,0 +1 @@\n+x\n'
+    const root = repositoryRootFor('/repo/pkg', { root: '/repo', resolvedRoot: '/repo/pkg' })
+    expect(totalsByFile([], turnDiff, root)).toEqual([{ path: '/repo/pkg/generated.ts', kind: 'add', added: 1, removed: 0 }])
+  })
+})
+
+describe('hasTurnFiles', () => {
+  test('a turn whose only change is its own diff still has the card', () => {
+    expect(hasTurnFiles([], { diff: 'diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n' })).toBe(true)
+    expect(hasTurnFiles([], { diff: '  ' })).toBe(false)
+    expect(hasTurnFiles([], { diff: null })).toBe(false)
   })
 })

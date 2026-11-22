@@ -38,7 +38,7 @@ it('keeps the origin description and its Open action on Started by', () => {
   } finally { act(() => root.unmount()) }
 })
 
-it('gives up the middle of a long revision rather than overflowing, keeping the whole hash readable', () => {
+it('names a revision by its first seven characters and keeps the whole hash as the title', () => {
   const fixture = runFixture()
   const revision = 'f'.repeat(40)
   const container = document.createElement('div'), root = createRoot(container)
@@ -47,7 +47,8 @@ it('gives up the middle of a long revision rather than overflowing, keeping the 
     expect(container.textContent).not.toContain(`Revision ${revision}`)
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     const row = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Revision')
-    expect(row?.querySelector('[data-slot="middle-truncate"]')?.textContent).toContain(revision)
+    expect(row?.querySelector('[data-slot="summary-value"]')?.textContent).toBe('fffffff')
+    expect(row?.getAttribute('title')).toBe(revision)
   } finally { act(() => root.unmount()) }
 })
 
@@ -65,12 +66,28 @@ it('keeps the first glance concise and puts the complete brief behind an explici
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     expect(container.textContent).toContain(brief)
     const cost = [...container.querySelectorAll('[aria-label="Run record details"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Seat cost')
-    expect(cost?.querySelector('[data-slot="summary-value"]')?.textContent).toBe('Not recorded')
+    expect(cost).toBeUndefined()
   } finally { act(() => root.unmount()) }
 })
 
 
-it('shows a human state, actual round progress and explicit unknown elapsed time', () => {
+it('puts the flow file link on the Flow row and sets the brief as a paragraph, not a value in a key column', () => {
+  const fixture = runFixture()
+  const container = document.createElement('div'), root = createRoot(container)
+  try {
+    act(() => root.render(<TeamRunFacts input={{ ...fixture, execution: { ...fixture.execution, brief: 'Retry the checkout call.' } }} number={1} at={null} flowFile={<button>Flow file</button>} />))
+    const flow = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.getAttribute('title') === 'Flow')
+    expect(flow?.querySelector('[data-slot="summary-action"]')?.textContent).toBe('Flow file')
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
+    const details = container.querySelector('[aria-label="Run record details"]')!
+    expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Brief')
+    expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Flow file')
+    expect(details.textContent).not.toContain('Retry the checkout call.')
+    expect(container.querySelector('[data-slot="tool-prose"]')?.textContent).toBe('Retry the checkout call.')
+  } finally { act(() => root.unmount()) }
+})
+
+it('leaves the state to the card head and says no elapsed time it did not measure', () => {
   const fixture = runFixture()
   const execution = { ...fixture.execution, state: 'stalled' as const, startedAt: undefined, rounds: [fixture.execution.rounds[0]!],
     findings: { ...fixture.execution.findings!, budget: { rounds: 4, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } }
@@ -78,9 +95,9 @@ it('shows a human state, actual round progress and explicit unknown elapsed time
   try {
     act(() => root.render(<TeamRunFacts input={{ ...fixture, execution }} number={1} at={null} />))
     const value = (label: string) => [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === label)?.querySelector('[data-slot="summary-value"]')?.textContent
-    expect(value('State')).toBe('Needs you')
+    expect(value('State')).toBeUndefined()
     expect(value('Progress')).toBe('Round 1 of 4')
-    expect(value('Elapsed')).toBe('Time not recorded')
+    expect(value('Elapsed')).toBeUndefined()
     expect(value('Started')).toBeUndefined()
     expect(value('Rounds')).toBeUndefined()
   } finally { act(() => root.unmount()) }
@@ -94,4 +111,20 @@ it('keeps execution identity and the chooser available when there are multiple R
     expect(row?.textContent).toContain('Run 2')
     expect(row?.querySelector('button')?.textContent).toBe('Choose Run')
   } finally { act(() => root.unmount()) }
+})
+
+it('names a folder by its last part but says a Run target whole', () => {
+  const fixture = runFixture()
+  const container = document.createElement('div'), root = createRoot(container)
+  const atRow = () => [...container.querySelectorAll('[data-slot="summary-item"]')].find(row => row.textContent?.startsWith('At'))
+  try {
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="/work/acme/worktree-retry" />))
+    expect(atRow()?.textContent).toBe('Atworktree-retry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="abc1234 on branch feature/retry" />))
+    expect(atRow()?.textContent).toBe('Atabc1234 on branch feature/retry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at={'C:\\work\\retry'} />))
+    expect(atRow()?.textContent).toBe('Atretry')
+    act(() => root.render(<TeamRunFacts input={fixture} number={1} at="/work/acme/my retry" />))
+    expect(atRow()?.textContent).toBe('Atmy retry')
+  } finally {act(() => root.unmount())}
 })

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { currentTurn, type GitStatus } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { useWorkingTree } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -98,6 +99,7 @@ const InspectorFrame = ({
   tools,
   foot,
   showControls = true,
+  exportable = true,
   children,
 }: {
   find: string
@@ -106,6 +108,8 @@ const InspectorFrame = ({
   tools?: ReactNode
   foot: readonly [string, string]
   showControls?: boolean
+  /** False inside the Conversation card, whose "…" menu already exports the session: one action, one place. */
+  exportable?: boolean
   children: ReactNode
 }) => {
   const store = useStore()
@@ -115,7 +119,7 @@ const InspectorFrame = ({
       {showControls && <ToolBodyControls>
           <PanelFilter value={query} placeholder={find} onChange={onQuery} />
           {tools}
-          <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14}
+          {exportable && <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14}
             disabled={!session}
             aria-label="Export this session as Markdown"
             title="Export this session as Markdown"
@@ -126,7 +130,7 @@ const InspectorFrame = ({
             }}
           >
             <FileIcon size={14} />
-          </Button>
+          </Button>}
         </ToolBodyControls>}
 
       <PanelBody>{children}</PanelBody>
@@ -182,7 +186,7 @@ export const ChangesView = () => {
   )
 }
 
-export const TrajectoryView = ({ initialFilter = 'all' }: { initialFilter?: 'all' | 'timed' | 'events' }) => {
+export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { initialFilter?: 'all' | 'timed' | 'events'; embedded?: boolean }) => {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState(initialFilter)
   const [foot, onFoot] = useFoot()
@@ -194,6 +198,7 @@ export const TrajectoryView = ({ initialFilter = 'all' }: { initialFilter?: 'all
       query={query}
       onQuery={setQuery}
       foot={foot}
+      exportable={!embedded}
       tools={
         <Tabs value={filter} onValueChange={value => setFilter(value as typeof filter)}><TabsList aria-label="Trajectory filter">
           <TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="timed" title="Show only steps the runtime timed">Timed</TabsTrigger><TabsTrigger value="events">Events</TabsTrigger>
@@ -206,22 +211,35 @@ export const TrajectoryView = ({ initialFilter = 'all' }: { initialFilter?: 'all
   )
 }
 
-export const TrajectoryCard = ({ hideEmpty = false }: { hideEmpty?: boolean }) => {
+/**
+ * `embedded`: drawn under the Conversation card, whose menu already exports.
+ * Anywhere else — the Activity tool, a Team seat — this card is the only place
+ * to export from, so it keeps its own button.
+ */
+export const TrajectoryCard = ({ hideEmpty = false, embedded = false }: { hideEmpty?: boolean; embedded?: boolean }) => {
   const session = useActiveSession()
   if (hideEmpty && session?.itemsLoaded && !session.turns.some(turn => turn.items.length > 0 || turn.durationMs != null || turn.status !== 'completed')) return null
   const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns)
-  return <ToolSection label="Trajectory" value={elapsed || 'No timing yet'} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
-    <ToolBodySections><ToolFooterSuppressed><TrajectoryView /></ToolFooterSuppressed></ToolBodySections>
+  return <ToolSection label="Trajectory" value={elapsed || undefined} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
+    <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded={embedded} /></ToolFooterSuppressed></ToolBodySections>
   </ToolSection>
 }
+
+/** Past this many sub-agents a list is worth filtering; below it the filter only takes a row. */
+const FILTER_FROM = 6
 
 export const AgentsView = ({ includeSeat = true }: { readonly includeSeat?: boolean }) => {
   const session = useActiveSession()
   const hasAgents = hasSessionAgents(session)
+  const count = session ? new Set(allItems(session).flatMap(item => item.type === 'subagent' ? item.members.map(member => member.sessionId) : [])).size : 0
   const [query, setQuery] = useState('')
   const [foot, onFoot] = useFoot()
+  /* Without its seat this is the Conversation card's Sub-agents section: that
+     card's menu exports, and a short list needs no filter. */
+  const embedded = !includeSeat
   return (
-    <InspectorFrame find="Filter sub-agents" query={query} onQuery={setQuery} foot={foot} showControls={hasAgents}>
+    <InspectorFrame find="Filter sub-agents" query={query} onQuery={setQuery} foot={foot}
+      showControls={hasAgents && (!embedded || count >= FILTER_FROM || query !== '')} exportable={!embedded}>
       {includeSeat && <SeatRecordBlock />}
       <Agents query={query} onFoot={onFoot} />
     </InspectorFrame>
@@ -258,8 +276,6 @@ const Changes = ({
    * one that says nothing, because the reader has no way to know which of the
    * two they are looking at.
    */
-  const [git, setGit] = useState<GitStatus | null | undefined>(undefined)
-  const [treeDiff, setTreeDiff] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [fileDiff, setFileDiff] = useState<string>('')
 
@@ -269,59 +285,35 @@ const Changes = ({
   const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
 
   // Refresh git whenever the agent stops working, since that is when the tree
-  // has just changed and the user is most likely to look.
+  // has just changed and the user is most likely to look — and, without a turn,
+  // when the window comes back from the person's own editor or a quiet interval
+  // passes while it is in front (#2338). Nothing polls during a running turn.
+  // The whole tree's diff is what makes a per-file count possible without a
+  // request for every row.
   const busy = session?.status.type === 'active'
-  useEffect(() => {
-    if (!root) {
-      setGit(null)
-      return
-    }
-    let cancelled = false
-    void store.transport
-      .request('git/status', { root })
-      .then((status) => {
-        if (!cancelled) setGit(status)
-      })
-      .catch(() => {
-        if (!cancelled) setGit(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [root, busy, store, turnDiff])
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff], !busy)
 
-  // The whole tree's diff, once — which is what makes a per-file count
-  // possible without a request for every row.
-  useEffect(() => {
-    if (!root) return
-    let cancelled = false
-    void store.transport
-      .request('git/diff', { root, ...(staged ? { staged: true } : {}) })
-      .then((result) => {
-        if (!cancelled) setTreeDiff(result.diff)
-      })
-      .catch(() => setTreeDiff(''))
-    return () => {
-      cancelled = true
-    }
-  }, [root, staged, busy, store, turnDiff])
-
+  // One file's diff, re-read when the tree's diff moved under it.
+  const shown = useRef('')
   useEffect(() => {
     if (!root || !selected) {
       setFileDiff('')
       return
     }
     let cancelled = false
+    const key = JSON.stringify([root, selected, staged])
     void store.transport
       .request('git/diff', { root, path: selected, ...(staged ? { staged: true } : {}) })
       .then((result) => {
-        if (!cancelled) setFileDiff(result.diff)
+        if (cancelled) return
+        shown.current = key
+        setFileDiff(result.diff)
       })
-      .catch(() => setFileDiff(''))
+      .catch(() => { if (!cancelled && shown.current !== key) setFileDiff('') })
     return () => {
       cancelled = true
     }
-  }, [root, selected, staged, store])
+  }, [root, selected, staged, store, treeDiff])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {

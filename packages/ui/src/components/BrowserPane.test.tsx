@@ -7,7 +7,7 @@ import { sessionBrowserProfile, type Session, type SessionKey } from '@harnessde
 import type { DesktopBridge } from '../lib/desktop'
 import { StoreProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
-import { addBrowserTab, browserView, patchBrowserTab, type BrowserView, type PaneId } from '../state/layout'
+import { BLANK, addBrowserTab, browserView, patchBrowserTab, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
 import { BrowserPane, normaliseUrl, stepZoom, tabName, zoomPercent } from './BrowserPane'
@@ -77,6 +77,7 @@ const storeOf = (persistSession = true, focused = false) => {
     closeBrowserTab: vi.fn(),
     newBrowserTab: vi.fn(),
     reopenClosedBrowserTab: vi.fn(),
+    hasClosedBrowserTabsFor: vi.fn((_profile: string | null) => false),
     setBrowserDriven: vi.fn(),
     setBrowserDevice: vi.fn(),
     setBrowserPrefs: vi.fn(),
@@ -181,6 +182,26 @@ const click = (element: Element | null | undefined): void => {
     element?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 }
+
+describe('BrowserPane blank page', () => {
+  test('offers to reopen a closed page from the pane’s own profile, and does', () => {
+    const profile = sessionBrowserProfile('fixture', 'alpha')
+    const harness = storeOf()
+    harness.calls.hasClosedBrowserTabsFor.mockImplementation((asked) => asked === profile)
+    const view = { ...browserView(BLANK, profile), person: true as const }
+    mount(view, harness)
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Reopen closed page')
+    expect(button).toBeDefined()
+    expect(harness.calls.hasClosedBrowserTabsFor).toHaveBeenCalledWith(profile)
+    click(button)
+    expect(harness.calls.reopenClosedBrowserTab).toHaveBeenCalledWith('p1')
+  })
+
+  test('offers an address when nothing was closed', () => {
+    mount(browserView(BLANK))
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)
+  })
+})
 
 describe('BrowserPane', () => {
   it('covers a blank page with an empty state of its own, webview and all', () => {
@@ -1157,6 +1178,30 @@ describe('BrowserPane find', () => {
     mount({ ...view, active: view.tabs[0]!.id }, harness)
     expect(findField()).toBeNull()
   })
+})
+
+it('a tab the page opens in an agent’s pane does not make the pane the person’s', () => {
+  const store = new AppStore('ws://localhost:0/')
+  store.openBrowser('https://example.com/', { driven: true })
+  const handlers = new Set<(request: { url: string; profile: string | null }) => void>()
+  window.harnessdesk!.onBrowserOpenTab = handler => {
+    handlers.add(handler)
+    return () => { handlers.delete(handler) }
+  }
+  const pane = () => dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <MountProvider scope={{ area: 'right', id: pane().id, view: pane().view }}>
+        <BrowserPane />
+      </MountProvider>
+    </StoreProvider>,
+  ))
+  act(() => {
+    for (const handler of handlers) handler({ profile: null, url: 'https://example.com/popup' })
+  })
+  const view = pane().view as BrowserView
+  expect(view.tabs.map(tab => tab.url)).toContain('https://example.com/popup')
+  expect(view.person).toBeUndefined()
 })
 
 it('reopening the default browser across Teams mounts one bridge subscriber and opens one target tab', () => {

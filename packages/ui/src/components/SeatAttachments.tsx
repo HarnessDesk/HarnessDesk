@@ -47,9 +47,8 @@ export const SeatAttachments = ({
   }, [store, seat])
 
   if (!read || read.key !== seat) return null
-  const absence = (words: string) => presentation === 'content'
-    ? <KeyValue variant="panel" inset="row"><KeyValueRow label="Attachments">{words}</KeyValueRow></KeyValue>
-    : <PanelEmpty>{words}</PanelEmpty>
+  /* Always a labelled fact: a bare "Not recorded" centred in a card never says what was not. */
+  const absence = (words: string) => <KeyValue variant="panel" inset="row"><KeyValueRow label="Attachments">{words}</KeyValueRow></KeyValue>
   if ('problem' in read) {
     return absence(`Its attachments could not be read: ${read.problem}`)
   }

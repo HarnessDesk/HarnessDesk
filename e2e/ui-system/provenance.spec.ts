@@ -12,7 +12,10 @@ for (const theme of ['light', 'dark'] as const) {
     const facts = dialog.locator('[data-slot="key-value"][aria-label="Seat facts"]')
     await expect(facts).toBeVisible()
     await expect(facts).toContainText('topic at aaaaaaa')
-    await expect(facts).toContainText('/work/project')
+    // The folder is named by its last part; the whole path is its title.
+    const folder = facts.locator('dt').filter({ hasText: /^Folder$/ }).locator('xpath=following-sibling::dd[1]')
+    await expect(folder).toHaveText('project')
+    await expect(facts.locator('[title="/work/project"]')).toHaveCount(1)
     await expect(dialog.locator('[data-slot="tool-section"], [data-slot="tool-fold"]')).toHaveCount(0)
     await expect(dialog.locator('[data-slot="inspector-empty"]')).toHaveCount(0)
     await expect(dialog).toContainText('AttachmentsNot recorded')

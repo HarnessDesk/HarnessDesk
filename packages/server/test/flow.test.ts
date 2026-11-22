@@ -356,14 +356,13 @@ test('a seat is told a block its own agent will hold open', () => {
   assert.doesNotMatch(order, /\{\{blockMs\}\}/)
 })
 
-test('a model id with a slash in it is written as a map, not compactly', () => {
+test('a model id with a slash in it reads whole in the compact form, and a map says it too', () => {
   // A whole family of agents has them: Cline's catalogue is
-  // `deepseek/deepseek-v4-flash`, `zai/glm-5.3-flash`. The compact form
-  // splits the effort off after a `/`, so it cannot express one — and the two
-  // readings are genuinely ambiguous without the runtime's model list.
+  // `deepseek/deepseek-v4-flash`, `zai/glm-5.3-flash`, and every OpenCode
+  // model is `provider/model`. The effort is what follows the last `/` and
+  // only when it is a known effort level, so the id stays whole.
   const compact = parseSeat('cline=deepseek/deepseek-v4-flash')
-  assert.notEqual(typeof compact, 'string')
-  assert.equal((compact as { model?: string }).model, 'deepseek', 'the compact form reads it as a model and an effort')
+  assert.deepEqual(compact, { runtime: 'cline', model: 'deepseek/deepseek-v4-flash' })
 
   const flow = read(`
 name: Cheap seats
@@ -533,6 +532,7 @@ test("the writing and comparison shapes' card instructions render with no unreso
     const vars = {
       ...Object.fromEntries([...BUILT_IN_SLOTS, ...flow.inputs.map(input => input.id)].map(key => [key, 'Test value'])),
       'evidence.review.at': 'a'.repeat(40),
+      'findings.open': '2',
     }
     for (const step of [flow.seed, ...flow.rules.map(rule => rule.then)]) {
       const remainingSlots = slotsIn(renderFlowTemplate(`${step.title}\n${step.detail ?? ''}`, vars))

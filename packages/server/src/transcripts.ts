@@ -1029,8 +1029,17 @@ export class TranscriptStore {
     return held.itemsLoaded ? this.#enrichFromStored(session, held) : session
   }
 
-  #enrichFromStored(session: Session, stored: Pick<Stored, 'turns' | 'usage'> | null): Session {
+  #enrichFromStored(session: Session, stored: Pick<Stored, 'turns' | 'usage' | 'title' | 'preview'> | null): Session {
     if (!stored) return session
+    // A reopen that replayed nothing is as silent about the name and the
+    // opening ask the agent gave before as about the turns: an agent that
+    // names a conversation only in its listing has not been asked yet. The
+    // kept ones stand, or the first append after the reopen would differ
+    // from the stored body in its face and every later write be refused.
+    if (session.partialHistory) {
+      if (session.title == null && stored.title != null) session = { ...session, title: stored.title }
+      if (session.preview == null && stored.preview != null) session = { ...session, preview: stored.preview }
+    }
     // A backend that answers with no turns at all — an ACP agent restarted
     // out of its idle sessions serves the session but not its past — is not
     // making a claim about history the way a rollback is; the host watched

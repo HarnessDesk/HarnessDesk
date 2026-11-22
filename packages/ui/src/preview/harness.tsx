@@ -110,7 +110,7 @@ import {
   previewWorkspace,
   previewWorkspaces,
 } from './sidebar-fixture'
-import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktrees } from './git-fixture'
+import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktreeRemove, gitWorktreesFrom } from './git-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_CHECKS, PREVIEW_SEAT, PREVIEW_UNSEEN } from './evidence-fixture'
 import { terminalAttach } from './terminal-fixture'
 import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
@@ -941,6 +941,10 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
 
 /** The smallest store the mounted screens call. */
 class PreviewStore {
+  /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
+  readonly hasClosedBrowserTabs = false
+  hasClosedBrowserTabsFor(_profile: string | null): boolean { return false }
+
   /** Preview fixtures share the renderer's explicit synthetic clock. */
   hostTime(): { lowerMs: number; upperMs: number } {
     const now = Date.now()
@@ -2388,7 +2392,9 @@ class PreviewStore {
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
       if (method === 'git/status') return gitStatus()
-      if (method === 'git/worktrees') return gitWorktrees()
+      if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
+      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')
       if (method === 'audit/query') {
         return [{

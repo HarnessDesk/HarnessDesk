@@ -2323,11 +2323,25 @@ restart, when its conversation is already open and while a read is still
 loading it. An idle handle opened without a native read guard is reloaded
 with the ceiling; a running turn refuses that resume until it finishes.
 A peer holding read natively has already checked each call with its
-pre-tool guard; its permission requests retain their ordinary approval path.
+pre-tool guard, and a request the guard admitted is answered by the host with
+the request's allow-once option: the seat's grant is the approval, and a read
+seat no longer asks the person once per read. Always-allow is never chosen, a
+question is still the person's, and a call the guard did not admit (a fetch,
+for one) keeps its ordinary approval path. The admission cannot be read off the
+request, because the bundled bridge's compact requests carry no kind. The bridge
+records it itself: its PreToolUse hook notes each call it admits by tool use
+id, the permission callback for that same pending call reads the note back, and
+the bridge puts `readGuardAdmitted` in the request's metadata after removing
+any such claim the request arrived with. The host believes the marker only from
+a bridge it ships (`trustsBridgeProvenance` comes from the host's own template,
+and a user-supplied registry entry cannot set it) that also declared the native
+guard; any other peer's marker, or kind, earns no automatic answer. For such a
+peer the host answers only a desk read tool named by a shipped bridge's
+structured provenance.
 For asked ACP read seats, the host refuses write-kind, execution, mode-change
 and unknown-kind permission requests before they reach a person or an
-automatic approval policy. Read, search and think requests retain their
-ordinary approval path; fetch requests are refused because read does not
+automatic approval policy. Read, search and think requests from such a peer
+retain their ordinary approval path; fetch requests are refused because read does not
 grant network access. Trusted provenance from shipped bridges uses the shared
 desk-tool ceiling table rather than the generic ACP tool kind. A
 question-shaped request follows the same kind rule: edit, delete, move,
@@ -6375,6 +6389,87 @@ account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
 
+
+## A runtime that has completed a turn is proven ready — 2026-11-21
+
+A first-run sitting added Claude Code, sent one task and got a 105-second answer, and Settings › Runtimes still filed it under "Not checked yet" with its account "Unverified" (#2336). Both words came from reads that had not answered, or from a plan reading too old to trust, while a reply had plainly come back.
+
+- **One vocabulary, one more fact.** `readinessOf` takes `completedTurn`, read by `hasCompletedTurn` from the conversations the desk holds: a finished turn, not a failed or interrupted one and not the desk's own notice turn. It stands in for an account read that has not answered (`unknown` becomes `ready`). It never outranks what the agent says now: a dead host, a signed-out answer and a spent window still win.
+- **An old reading does not undo it.** `staleReading` is the one place the age of a plan reading changes a state. A proven agent stays `ready`; a `limit` taken from an old reading is `unknown` whether or not the agent is proven, because nothing says it is current. The Settings list, the agent's page and the account menu all go through it, where the account menu had its own copy.
+- **The account says what is not verified.** An account that has completed a turn is not "Unverified"; when its usage figures are old the row says "Usage not current", and still shows no reset or limit from them. An agent with no plan answer yet says Ready with a line that its plan shows once it answers.
+- **Only for one account (#2490).** No turn records which account answered, so the proof stands for a runtime only when it exposes one account, counting the identities its usage reports as well as those it lists. With several, a turn proves that some account works and every account keeps its own state, "Not checked yet" when its report is stale.
+- **Not done here.** Reading a runtime's account when it is added, the way OpenCode did, is a separate change: it is about the first read, not about what a finished turn proves.
+
+## A long finished turn of described steps folds to its count — 2026-11-21
+
+A finished turn's work folded only when every step was templated; one step
+the agent described in its own words (a shell call's `description`) kept the
+whole turn standing, one line per sentence. On a build-and-debug turn that is
+twelve to thirty lines of "Run the tests", "Check the cart module", "Run the
+tests again" between the question and the answer, and a side-by-side reading
+found the transcript busier than one folded to a single line.
+
+- **Folding by information still holds, past a few sentences too.** A finished
+  turn with more than `GROUP_THRESHOLD` (three) described steps folds, as a
+  templated turn does. One to three still stand: there the sentences are the
+  record and read at a glance. Past that a list of sentences is scrolled past
+  rather than read, which is the reason templated labels fold. The number is
+  the transcript's existing one, read one step later, not a second constant.
+- **The folded receipt is the count of everything.** "edited 2 files, ran 7
+  commands, read 2 files", described steps counted by what they did. Failed and
+  declined counts stay on the line as before. Leading with the turn's last
+  sentence was tried on frames and dropped: the last step is usually
+  housekeeping ("Review the change") and read as a headline the answer below
+  already gives.
+- **A watched turn folds when it finishes.** A running turn shows its live
+  steps whatever their number. One the person never touched takes the posture
+  its steps earn the moment it ends, so a long one folds under the person's
+  eyes — as a templated turn always has, because the answer arriving below it
+  is what they were waiting for. One they opened by hand while it ran stays
+  open: the open or closed choice is remembered, as before.
+- **Trouble does not hold a long turn open.** A failed or stopped turn with more
+  than three described steps folds too. Its warning ink, chevron and "1 failed"
+  or "1 declined" stay on the folded line, and each failed step keeps its
+  output behind its own row, as before.
+- **"Ran" means started.** The count no longer includes a declined step, in the
+  turn's receipt or a group's line: it never ran, and its own "declined" count
+  says it (a group, which has no count beside its line, says "1 declined" on
+  it). A failed step did start, so it stays in "ran 7 commands" and is said
+  again as "1 failed".
+- **A plan write is not a step toward the limit.** A task-list call the agent
+  titled does not count toward the three; the list is drawn as a list, and
+  three sentences beside it still read at a glance.
+- **Otherwise unchanged.** Opened, the steps draw exactly as a standing turn
+  draws them, templated runs between sentences still grouped. A turn with its
+  own plan still opens for the plan. A turn closed by hand while standing still
+  reads its sentences back as its receipt.
+- **Rejected:** keeping every described turn standing (the busy column this
+  replaces); folding every described turn (a two-step answer loses the
+  sentences that are its whole record); joining all sentences into the
+  receipt (twelve sentences on one line are the same list, cut at the edge).
+
+## A review quote returns the keyboard with the conversation
+
+"Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. The revise action now hands the focus back to the main area after selecting the work, as a click in the conversation does; selecting work stays free of that side effect. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.
+
+## A seat's compact spec reads an effort only from the last slash, and only a known level
+
+Every OpenCode model id is `provider/model`, so the first-slash reading made
+`opencode=opencode-go/kimi-k3.1-pro` a model `opencode-go` at effort
+`kimi-k3.1-pro`, and no such model could be seated from a command line or a
+seating file. The effort is now what follows the last `/`, and only when it is
+one of the levels `effortWord` names (`none` through `ultra`) or `default`,
+the runtime's own default that seats already name (`claude-code=opus/default`)
+— a spec with no
+`=MODEL` has nothing to disambiguate, so `claude-code/default` still takes any
+effort word the runtime offers; anything else
+stays part of the model, so both `opencode=opencode-go/kimi-k3.1-pro` and
+`…/kimi-k3.1-pro/high` read as intended. A vendor level the table does not
+know cannot be told from the end of a model id, so a seat that needs one is
+written as a map, and a model whose id ends in a known level is written as a
+map too: `seatWritesCompactly` re-reads every spec it writes, so neither can
+read back as a different seat.
+
 ## An ACP agent asks through a form, drawn as the question card — 2026-11-21
 
 ACP's way for an agent to ask the person something is `elicitation/create` in
@@ -6439,7 +6534,10 @@ question ends is a cancel: dismissing the card, as Esc does in the agent's own
 terminal; a stop or interrupt; a question answered in words instead; and an
 unattended Seat's question past its wait, where the host stops the run and
 never answers on anyone's behalf. A decline there would let the agent read
-"skipped" and carry on.
+"skipped" and carry on. A stop tells the agent at once, on every way a stop is
+sent, so a prompt that waits on the form ends; the card stays the desk's, as
+a stopped turn's question does, so a late answer to an unattended Seat is
+still heard in a turn of its own.
 
 A request-scoped form, one an agent sends while signing in or being set up
 with a `requestId` in place of a session, has no conversation to put its card
@@ -6452,3 +6550,62 @@ Rejected: drawing the schema as a generic form (the `elicitation` approval).
 It shows the schema rather than the question, and both agents send one
 question per field, which the card already draws well. URL mode, which sends
 the person to a page, is not offered.
+
+## A process that died or was cut off is not a conversation that ended — 2026-11-21
+
+Two ways a turn ends without the agent finishing it were both read as the end of
+the conversation. Killing Claude Code's process mid-turn left the bridge's session
+evicted, so Try again and every later message failed with `Resource not found`;
+and a turn cut off by quitting came back as an unexplained "1 failed".
+
+The conversation's history is on disk, so neither is final. The Claude bridge
+(`packages/claude-acp`) notices on the next prompt that its session or process is
+gone and resumes a fresh process from the saved history before sending, with the
+controls the conversation had; the dying turn says "Claude Code stopped
+unexpectedly… Send a message to continue" instead of the underlying agent's
+"Internal error… start a new session", and the dead turn's Background tasks list
+is cleared. The shared ACP adapter marks a replayed history whose last item is a step
+with no result, and nothing after it, as a cut-off turn (`error.code:
+'interrupted'`, "Stopped before it finished. Send a message to continue."), but
+only for an agent whose config sets `replayShowsCutOff` — the Claude bridge
+replays its whole record in order; an agent with a lossy or reordered replay
+could end on a step that did finish, so it is never called cut off. The
+transcript heads such a turn "Stopped after …" without counting the pending step
+as a failure, and draws its reason as a neutral notice, not the red failure
+card. A resume puts back the model and permission mode the person had chosen
+(through one helper shared with a reconfigure), and sends that arrive while a
+resume runs wait on that one resume. A person never makes a new chat to recover. Orphaned child shells of a
+killed process are not reaped here: nothing names their pids once the process is
+gone.
+
+## Changes follow the working tree on focus and a slow interval, not a host watch
+
+Changes and the review page re-read git only when an agent turn ended, so an edit in the person's own editor, a `git restore` or a `git add` in a terminal never showed until the window was reloaded (#2338). The host has no watch of the working tree: it watches agent rosters and git metadata for its own planes, and the other git screens (History, the Explorer, the turn card) already re-read on window focus. A recursive watch over a worktree that holds its dependencies is the expensive kind, and it would need a wire notification, a subscription lifecycle per open root and a limit, for a screen that is read a few times an hour. So the two screens share one hook, `useWorkingTree`, built on `useTreeRefresh`: a look on window focus and on `visibilitychange` to visible, and every ten seconds only while the page is visible and the window has focus, covering a git command in the app's own terminal, where focus never leaves. Each look reads `git/status` first, and the whole-tree diffs are refetched only when the status changed, a turn ended or the view changed, the window just came back, or on every third poll (an edit to a file that was already modified moves the diff and not the status, so a return always re-reads it, and a formatter or `sed` run in the app's own terminal, where the window never leaves the front, shows within thirty seconds). A poll that finds nothing new costs one status read, and every third one a diff read as well. Nothing polls during a running turn, because its end already re-reads. A failed read after a good one keeps what was shown; only a first read or a new root clears it. The review page reads only while it is the page in view, and a page that becomes active again re-reads its diff, since the tree may have moved while it was away; an unchanged status keeps its object so a quiet tree does not redraw. **Rule:** a screen that shows the working tree refreshes through `useWorkingTree`; a host watch is the answer only if a second consumer needs changes while the window is in the background.
+
+## A restart reopens a conversation on the model it last ran on — 2026-11-21
+
+A conversation the person never gave a model still runs on one, and the agent hands back its own current default when a conversation is reopened. After a restart a chat that ran on Sonnet came back on Opus at its highest effort, and the next reply ran there, so a cheap chat turned expensive with nothing said (#2349). The picks a quiet release holds lived in memory and went with the process, which is exactly the case they were made for.
+
+- **The host writes down what each turn started on.** The model and the thought-level choices the conversation showed when a turn began go to `session-picks.json` in the state directory, one entry per conversation, beside `names.json`. It is the same exception the transcript, the archive and names earned: the desk keeps what the agent does not and never shadows what it does. Rejected: pinning only what the person picked (the case in the report is the one nobody picked), and asking the agent to remember (it does not; that is the bug).
+- **A pick made in this process still wins.** What a quiet release held is put back first; the file is read only when nothing is held, which is the reopen after a restart. A forgotten conversation forgets its entry.
+- **A preference, not an order.** A value the agent now refuses or no longer lists is not forced. For the model, the conversation gets a warning notice that names the model it last ran on and the one it is on now, instead of switching without a word. Effort is dropped quietly, because it follows the model.
+- **Said once, and never over a configured model.** After the warning the entry is rewritten to the model the conversation is on, so a reopen does not repeat it. A model the reopen itself names (its options, its route, a seat's or role's configured model) is skipped when the stored picks go back, so a configuration is not undone by a remembered pick. The entry is forgotten on every delete path and pruned at startup when the desk knows the conversation is gone; archiving keeps it.
+- **Recorded at a turn, not at a click.** A model chosen and never used is not what the conversation ran on, and a reopen between two events would otherwise overwrite the record with the agent's default. Rejected: writing on every options event.
+
+## A security or regression finding waits for a person, blocking or not — 2026-11-21
+
+*Issue #2313.* A reviewer approved a change while listing a security finding it had marked `blocking: false`. The first review freezes only the blocking set, and only a later *blocking* regression or security claim waited for a person, so the finding was advisory and the run reached the person card as if it had never been raised.
+
+A regression or security finding the review series does not already hold as a blocker now waits for a person on any review, first or later, whatever its `blocking` flag says. The run stops with "Review the new regression or security finding before continuing", and the person admits it as a blocker or declines it in Findings. An ordinary finding stays advisory, and a blocking one on the first review stays in the baseline rather than also waiting.
+
+Rejected: forcing such a finding to `blocking: true` when it is raised (it would change what the reviewer's flag means and leave a blocker no rule routes to the writer), and leaving the category to the reviewer's judgement (the reviewer's own flag is what dropped it).
+
+## An approve with open findings goes back to the writer once — 2026-11-21
+
+*Issue #2313.* The built-in Write and review Flow routed `approve` straight to the person, so findings a reviewer raised and left open were never read by the writer; a person had to relay them by hand.
+
+The rule language gained `findings: open`, and the Flow has a rule before the handoff: an approve whose review raised findings that are still open and not declined opens one more writer round (its brief tells the writer to read them with `list_findings`), then the re-review, then the handoff. That repair counts against the run's round budget, which must hold the repair, its re-review and the handoff, or the run goes to the handoff directly. The rule fires once per run. The handoff card says how many findings are still open (`{{findings.open}}`), so a spent budget or a second approve hands over a counted list, never a silent one.
+
+A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
+
+Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).

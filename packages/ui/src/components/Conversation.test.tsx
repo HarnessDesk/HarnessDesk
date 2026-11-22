@@ -133,6 +133,7 @@ const rig = (
     readSeatAttachments: vi.fn(async () => null),
     loadAccounts: vi.fn(),
     agentCatalog: vi.fn(async () => []),
+    acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
@@ -405,11 +406,8 @@ it('folder facts remain readable in Details when the shell title folds', () => {
   render(rig(session()).store)
   const facts = container.querySelector('[aria-label="Conversation facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/repo')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/repo')
-  expect(path.className).toContain('whitespace-nowrap')
-  expect(path.className).toContain('overflow-hidden')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folder.getAttribute('title')).toBe('/repo')
   expect(container.querySelector('header [aria-label="Conversation status"]')).toBeNull()
 })
 
@@ -472,7 +470,8 @@ it('puts the reason where the composer would be, in the agent’s own words', ()
   expect(refusal.textContent).not.toContain('/repo')
   expect(refusal.querySelector('[title="/repo"] .sr-only')?.textContent).toBe('repo')
   const folderFact = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  expect(folderFact.querySelector('dd .sr-only')?.textContent).toBe('/repo')
+  expect(folderFact.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folderFact.getAttribute('title')).toBe('/repo')
   expect(container.textContent).toContain('Open a copy in another folder')
   expect(container.textContent).toContain('Archive')
   // Nothing to type into: there is nowhere for it to go.
@@ -1087,7 +1086,7 @@ it('reattaches transcript follow after returning from editor main', async () => 
 })
 
 it('a transcript path:line targets its own conversation, while external and modified links retain navigation', async () => {
-  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com)' }] }] }))
+  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com) [whole](src/file.ts) [ignore](.gitignore)' }] }] }))
   const enter = vi.fn(() => true); store.enterEditorFile = enter
   render(store); await act(async () => {})
   const notes = [...container.querySelectorAll('a')].find(a => a.textContent === 'notes')!
@@ -1102,6 +1101,12 @@ it('a transcript path:line targets its own conversation, while external and modi
   const website = [...container.querySelectorAll('a')].find(a => a.textContent === 'website')!
   act(() => website.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
   expect(enter).toHaveBeenCalledTimes(1)
+  // A whole-file link asks for the top, so a file already open and scrolled moves there too.
+  for (const [text, path] of [['whole', '/repo/src/file.ts'], ['ignore', '/repo/.gitignore']] as const) {
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === text)!
+    act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+    expect(enter).toHaveBeenLastCalledWith(KEY, path, { view: 'source', line: 1 })
+  }
 })
 
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {
@@ -1140,6 +1145,90 @@ it('offers two installed runtimes and registers each through the Add page path',
   await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Gamma"]')!.click())
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'gamma' })
   expect(offer()).toBeNull()
+})
+
+const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id, name, version: '1.0.0', run: 'npx' as const, available: true, registered: false,
+  installed: { path: `/usr/local/bin/${id}`, version: '1.0.0', channelLabel: 'your PATH' },
+  ...over,
+})
+
+it('offers an installed registry agent beside the template agents and adds it by registry id', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockResolvedValue({
+    fetchedAt: 1,
+    agents: [
+      registryAgent('delta', 'Delta'),
+      registryAgent('beta', 'Beta'),
+      registryAgent('epsilon', 'Epsilon', { installed: undefined }),
+      registryAgent('zeta', 'Zeta', { registered: true }),
+    ],
+  })
+  vi.mocked(store.addAgent).mockImplementation(async (request) => runtimeId(request.registry?.id ?? request.template!))
+  render(store, null)
+  await act(async () => {})
+  const offer = () => container.querySelector('[aria-label="Installed on this Mac"]')!
+  expect(offer().textContent).toContain('Delta')
+  expect(offer().textContent).toContain('Beta')
+  expect(offer().querySelectorAll('button[aria-label="Add Beta"]')).toHaveLength(1)
+  expect(offer().textContent).not.toContain('Epsilon')
+  expect(offer().textContent).not.toContain('Zeta')
+  await act(async () => offer().querySelector<HTMLButtonElement>('button[aria-label="Add Delta"]')!.click())
+  expect(store.addAgent).toHaveBeenCalledWith({ registry: { id: 'delta' } })
+  expect(offer().textContent).not.toContain('Delta')
+})
+
+it('keeps template offers when the registry answers after the deadline', async () => {
+  vi.useFakeTimers()
+  try {
+    const { store } = rig(null)
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.acpRegistry).mockReturnValue(new Promise(() => {}))
+    render(store, null)
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
+    expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
+  } finally { vi.useRealTimers() }
+})
+
+it('hides a registry offer once the runtime list contains its id', async () => {
+  const { store } = rig(null, new Map(), { runtimes: [harness.runtime('delta', 'Delta')], activeRuntime: runtimeId('delta') })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it('offers a registry agent whose same-key template is not itself offered', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('delta', 'Delta'), requires: { command: 'delta', found: false } }])
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not keep a timed-out or unreadable registry answer for the next draft', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.acpRegistry).mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'offline' })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(1)
+  act(() => root.render(null))
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('delta', 'Delta')] })
+  render(store, null)
+  await act(async () => {})
+  expect(store.acpRegistry).toHaveBeenCalledTimes(2)
+  expect(container.querySelector('button[aria-label="Add Delta"]')).not.toBeNull()
+})
+
+it('does not let a failed registry read hide the template offers', async () => {
+  const { store } = rig(null)
+  vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+  vi.mocked(store.acpRegistry).mockRejectedValue(new Error('offline'))
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('[aria-label="Installed on this Mac"]')?.textContent).toContain('Beta')
 })
 
 it.each(['nothing installed', 'already added', 'bridge only'])('offers nothing when detection finds %s', async (kind) => {
@@ -1242,19 +1331,13 @@ it('omits legacy history-source copy for multiple accounts', () => {
     .not.toContain('Sessions you start in')
 })
 
-it('draft Details names the folder with its full path on hover (#1720)', () => {
+it('draft Details names the folder by its last part, with its full path on hover (#1720)', () => {
   render(rig(null, new Map(), { workspace: { path: '/work/long/project/first-run-1720', name: 'first-run-1720' } as AppSnapshot['workspace'] }).store, null)
   const facts = container.querySelector('[aria-label="Conversation facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/work/long/project/first-run-1720')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/first-run-1720')
-  expect(path.querySelector('[data-part="head"]')?.className).toContain('truncate')
-  expect(path.className).toContain('whitespace-nowrap')
-  const head = path.querySelector('[data-part="head"]')!
-  Object.defineProperties(head, { scrollWidth: { configurable: true, value: 300 }, clientWidth: { configurable: true, value: 120 } })
-  act(() => path.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
-  expect(path.title).toBe('/work/long/project/first-run-1720')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('first-run-1720')
+  expect(folder.querySelector('[data-slot="middle-truncate"]')).toBeNull()
+  expect(folder.getAttribute('title')).toBe('/work/long/project/first-run-1720')
   expect(container.textContent).not.toContain('reported for this draft')
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
 })

@@ -152,7 +152,7 @@ it('withholds a countdown for an unsupported Host and a reset-straddling interva
   for (const interval of [null, { lowerMs: hostNow, upperMs: hostNow + 100 }]) {
     act(() => root.render(<HostTimeProvider interval={interval}><UsageSection limits={reading} name="Codex" /></HostTimeProvider>))
     expect(container.querySelector('[data-slot="usage-meter-row"]')?.textContent).toContain('—')
-    if (interval === null) expect(container.textContent).toContain('Currentness unverified')
+    if (interval === null) expect(container.textContent).toContain('Usage not current')
   }
 })
 
@@ -165,7 +165,7 @@ it.each(['missing', 'straddled'])('retains dated windows but withholds currentne
   act(() => root.render(<HostTimeProvider interval={interval}><UsageSection limits={reading} name="Codex" /></HostTimeProvider>))
   expect(container.textContent).toContain('5-hour')
   expect(container.textContent).toContain('40%')
-  expect(container.textContent).toContain('Currentness unverified')
+  expect(container.textContent).toContain('Usage not current')
   expect(container.textContent).not.toContain('resets')
   vi.restoreAllMocks()
 })
@@ -177,7 +177,7 @@ it('shows undated limits as unverified even with a verified Host clock', () => {
   act(() => root.render(<HostTimeProvider interval={{ lowerMs: now, upperMs: now + 1 }}><UsageSection limits={reading} name="Codex" /></HostTimeProvider>))
   expect(container.textContent).toContain('5-hour')
   expect(container.textContent).toContain('40%')
-  expect(container.textContent).toContain('Currentness unverified')
+  expect(container.textContent).toContain('Usage not current')
   expect(container.textContent).not.toContain('New turns will fail')
   expect(container.textContent).not.toContain('in 2 h')
 })

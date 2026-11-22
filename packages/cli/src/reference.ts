@@ -116,7 +116,7 @@ export const FLOW_OPTIONS: readonly OptionDoc[] = [
     flag: '--seat',
     value: 'ROLE=RUNTIME[=MODEL][/EFFORT][+thinking]',
     description:
-      'Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent\'s id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. The preview shows each override beside the file\'s own seat.',
+      'Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent\'s id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. A model id may contain `/`, as every OpenCode model does (`opencode=opencode-go/kimi-k3.1-pro`); only a known effort level after the last `/` is read as the effort. The preview shows each override beside the file\'s own seat.',
   },
   {
     flag: '--unattended',

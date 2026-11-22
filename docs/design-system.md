@@ -1374,6 +1374,14 @@ Exact command text and its output, drawn as one readable plate.
 
 The fixed, viewport-bounded surface shared by the search palette.
 
+A palette is mounted only while it is open and its field takes focus as it
+mounts, before the dialog records what had focus — so the dialog's own
+return would hand focus back to that removed field, which lands on the
+page. The panel therefore owns focus return: it reads the opener on its
+first render and, once the panel is gone, gives focus back to it only if
+focus fell to the page. A command that closed the palette by opening a
+surface of its own (a dialog whose field took focus) keeps that focus.
+
 ### `CommandPaletteSearch`
 
 `packages/ui/src/design/patterns/CommandPalette.tsx`
@@ -3031,6 +3039,10 @@ Prose and a missing-fact note stand on the card's row edge; a note takes second-
 
 A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
 
+A strip of tabs takes the last line of its own. Beside a filter it would
+squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
+Events); on its own line the filter keeps the first line with its button.
+
 ### `TopBarToolButton`
 
 `packages/ui/src/design/patterns/TopBar.tsx`
@@ -3092,7 +3104,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1997 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1996 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3132,7 +3144,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 11 | 2 | 0 |
+| `width-720` | 12 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3199,4 +3211,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 704 | 162 | 10 |
+| **total** | 705 | 162 | 10 |

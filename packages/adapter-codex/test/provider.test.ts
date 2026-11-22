@@ -171,6 +171,40 @@ test('a multi-line array next to a plain OpenAI profile is read past, not refuse
   assert.equal(await codexProvider(nested, {}), 'openai', 'an inline table nested inside the array is still just skipped over')
 })
 
+/*
+ * Found running a Team on the built-in "Write and review" Flow: the Codex app
+ * writes `[desktop] worktree-repository-preferences = [{ hostId = "…", … }]`
+ * on one line, and the `{` check ran before an array was followed to its
+ * close, so the same array that is read past across several lines made the
+ * whole configuration unknown on one — and the reviewer could never be
+ * proven independent of the writer.
+ */
+test('an array of inline tables on one line is read past like the same array across lines', async (t) => {
+  const home = folder(t, 'codex-provider-home-')
+  writeFileSync(join(home, 'config.toml'), [
+    'model = "gpt-5.5"',
+    '[desktop]',
+    'worktree-repository-preferences = [{ hostId = "local", commonDir = "/work/acme/.git", root = "/work/acme", preference = "worktree" }]',
+  ].join('\n'))
+  assert.equal(await codexProvider(home, {}), 'openai', 'an app-written array of inline tables in an unrelated table is not a reason to refuse')
+
+  const refused: readonly string[] = [
+    // A tracked key holding one is still a shape none of them is written in.
+    'model_provider = [{ name = "ollama" }]',
+    'profile = [{ name = "x" }]',
+    // One that never closes is not read past.
+    '[desktop]\nprefs = [{ hostId = "local" ]',
+    '[desktop]\nprefs = [{ hostId = "local" }',
+    // A bare inline table is still refused.
+    '[desktop]\nprefs = { hostId = "local" }',
+  ]
+  for (const text of refused) {
+    const refusedHome = folder(t, 'codex-provider-home-')
+    writeFileSync(join(refusedHome, 'config.toml'), text + '\n')
+    assert.equal(await codexProvider(refusedHome, {}), null, text)
+  }
+})
+
 test('an array on a tracked key, or one that never closes, stays unknown', async (t) => {
   const trackedKey = folder(t, 'codex-provider-home-')
   writeFileSync(join(trackedKey, 'config.toml'), 'profile = [\n  "x",\n]\n')

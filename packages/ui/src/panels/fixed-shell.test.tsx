@@ -117,7 +117,7 @@ it('draft Details opens without a legacy payload and the panel toggle closes it'
   expect(container.querySelector('[data-slot="summary-card"]')?.getAttribute('data-surface')).toBe('panel')
   expect(container.querySelector('[data-slot="tool-section"][aria-label="Starts in"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="tool-section"][aria-label="Plan"]')).toBeNull()
-  expect(container.querySelector('[data-slot="tool-body"]')?.textContent).toContain('No usage yet')
+  expect(container.querySelector('[data-slot="tool-body"]')?.textContent).not.toContain('No usage yet')
   expect(dockViews(store.getSnapshot().workbench.right)).toHaveLength(0)
   expect(button('Toggle rail')?.getAttribute('aria-pressed')).toBe('true')
   act(() => button('Toggle rail')?.click())
@@ -410,7 +410,7 @@ it('standalone Team previews own their bar and Details registries through select
   await act(async()=>root.render(scenes(false)))
   expect(container.querySelector('[data-fixture="first"]')).toBeNull()
   await act(async()=>openRail(two))
-  expect(two.querySelector('[data-slot="tool-body"]')?.textContent).toContain('Settled')
+  expect(two.querySelector('[data-slot="tool-body"]')?.textContent).toContain('Done')
   expect(two.querySelector('[data-slot="run-inspector"]')).toBeNull()
 })
 

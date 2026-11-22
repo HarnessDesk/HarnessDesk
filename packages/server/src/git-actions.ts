@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { readGit } from './git-read.js'
@@ -338,6 +341,97 @@ export const fetch = async (root: string): Promise<{ summary: string }> => {
 export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
   withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
 
+/**
+ * The subject git itself would have written had it been handed the name.
+ * The merge is pinned to the commit the name resolved to, so a branch that
+ * moves underneath cannot change what lands — but handed a bare commit id,
+ * git writes "Merge commit '<sha>'", and the history then shows forty hex
+ * characters where the person picked a branch. A name that is not a branch
+ * (a tag, a commit id) keeps git's own wording.
+ *
+ * The subject comes from `git fmt-merge-msg`, fed the line `git merge` itself
+ * would have fed it, so " into <branch>" follows the person's
+ * `merge.suppressDest` exactly as their own merge would. `--no-log`: a
+ * configured `merge.log` is appended by `git merge` to the message it is given.
+ */
+const mergeMessage = async (root: string, ref: string, revision: string, branch: string | null): Promise<string | null> => {
+  let full: string
+  try {
+    full = (await git(root, ['rev-parse', '--symbolic-full-name', ref])).trim()
+  } catch {
+    return null
+  }
+  const kind = full.startsWith('refs/heads/') ? 'branch' : full.startsWith('refs/remotes/') ? 'remote-tracking branch' : null
+  if (!kind) return null
+  const name = full.slice(kind === 'branch' ? 'refs/heads/'.length : 'refs/remotes/'.length)
+  const dir = await mkdtemp(join(tmpdir(), 'hd-merge-msg-'))
+  try {
+    const sources = join(dir, 'FETCH_HEAD')
+    await writeFile(sources, `${revision}\t\t${kind} '${name}' of .\n`)
+    const into = branch ? await intoName(root, branch) : null
+    const subject = (
+      await personGit(root, ['fmt-merge-msg', '--no-log', ...(into ? ['--into-name', into] : []), '-F', sources])
+    ).split('\n')[0]!.trim()
+    return subject.length > 0 ? subject : null
+  } catch {
+    return null
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
+ * Words as git splits a config value of options (`split_cmdline`): runs of
+ * whitespace part them, single quotes keep everything, double quotes keep
+ * everything but a backslash, which takes the next character literally, as it
+ * does unquoted. An unclosed quote is git refusing the value: null.
+ */
+const splitOptions = (value: string): string[] | null => {
+  const words: string[] = []
+  let word: string | null = null
+  let quote: string | null = null
+  for (let at = 0; at < value.length; at += 1) {
+    let c = value[at]!
+    if (quote === null && /\s/.test(c)) {
+      if (word !== null) words.push(word)
+      word = null
+      continue
+    }
+    word ??= ''
+    if (quote === null && (c === "'" || c === '"')) quote = c
+    else if (c === quote) quote = null
+    else {
+      if (c === '\\' && quote !== "'") {
+        at += 1
+        if (at >= value.length) return null
+        c = value[at]!
+      }
+      word += c
+    }
+  }
+  if (quote !== null) return null
+  if (word !== null) words.push(word)
+  return words
+}
+
+/**
+ * The `--into-name` a destination's `branch.<name>.mergeOptions` gives `git merge`,
+ * which names the destination in the subject instead of the branch itself. The
+ * last one wins, as on git's own command line.
+ */
+const intoName = async (root: string, branch: string): Promise<string | null> => {
+  const options = await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')
+  const words = splitOptions(options)
+  if (words === null) return null
+  let into: string | null = null
+  words.forEach((word, at) => {
+    if (word.startsWith('--into-name=')) into = word.slice('--into-name='.length)
+    else if (word === '--into-name' && words[at + 1]) into = words[at + 1]!
+    else if (word === '--no-into-name') into = null
+  })
+  return into
+}
+
 const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
@@ -345,10 +439,11 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   if (expectedBranch !== undefined && branch !== expectedBranch) {
     throw new Error('The destination branch changed. Close this question and check Changes before merging.')
   }
+  const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', revision])
+    await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {

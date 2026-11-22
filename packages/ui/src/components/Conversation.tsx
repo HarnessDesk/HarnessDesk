@@ -64,7 +64,7 @@ import {
   Dot, Dialog, Field, FormStack, Input, ActionError,
   ConfirmDialog,
   ComposerDock, ConversationShell, ConversationThread, ConversationDock,
-  ConversationEmptyState,
+  ConversationEmptyState, ConversationEmptyAside,
   InlineParts,
   Menu,
   MenuItem,
@@ -80,7 +80,7 @@ import {
   type Tone,
 } from '../design'
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
-import { carryOnAtBoundary, splitTurn } from '../lib/turn-view'
+import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
@@ -175,7 +175,11 @@ const ConversationEmpty = ({
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
   const installed = useInstalledAgents(store, snapshot.runtimes)
+  /* The answer can land seconds after first paint, so the strip takes no
+     height of its own: it hangs in the pane's bottom padding, and the words
+     above it stay where they were drawn. */
   const installedOffer = installed.offers.length > 0 ? (
+    <ConversationEmptyAside>
     <InlineParts role="group" aria-label="Installed on this Mac">
       <Text as="span" role="meta">Installed on this Mac</Text>
       {installed.offers.map(template => (
@@ -186,6 +190,7 @@ const ConversationEmpty = ({
         </Button></InlineParts>
       ))}
     </InlineParts>
+    </ConversationEmptyAside>
   ) : null
 
   if (session && unavailableSessionMessage) {
@@ -567,7 +572,8 @@ export const Conversation = ({
       const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
-        store.enterEditorFile(key, path, { view: 'source', line: target.line })
+        // A whole-file link asks for the top, even of a file already open and scrolled.
+        store.enterEditorFile(key, path, { view: 'source', line: target.line ?? 1 })
       }
     }
   }, [store, key, session])
@@ -737,7 +743,7 @@ export const Conversation = ({
                   {view.trailing.map((item) => (
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
-                  {view.changes.length > 0 && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
+                  {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
                       turn={turn}
@@ -1015,7 +1021,7 @@ export const GitControl = ({
           </>
   return menu ? <Submenu label="Folder actions" icon={<FolderIcon size={16} />} icons="all">{menuBody(menuClose!)}</Submenu>
     : <>
-    <Popover title="Folder actions" icons="all" align="right" label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }}>
+    <Popover title="Folder actions" icons="all" align="right" label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} triggerEdge="end">
       {close => <Menu close={close}>{menuBody(close)}</Menu>}
     </Popover>
     {creatingBranch && <BranchCreateDialog root={cwd} onDone={() => {}} onClose={() => setCreatingBranch(false)} />}

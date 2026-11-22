@@ -1,4 +1,4 @@
-import type { AccountStatus, RuntimeHealth } from '@harnessdesk/protocol'
+import { isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked, workingAccount } from './usage'
@@ -85,7 +85,69 @@ export interface ReadinessInput {
    * decides is `workingAccount`'s question, not the caller's.
    */
   readonly usage?: readonly UsageReport[]
+  /**
+   * Whether this agent has completed a turn here. A reply came back, so it
+   * started, was signed in and accepted a request: that is the proof a
+   * question about who is signed in could only guess at. It stands in for an
+   * account answer that has not arrived (`unknown` becomes `ready`), and a
+   * reading of the plan window that is too old to trust no longer takes the
+   * agent back to `unknown` (`staleReading`). It never outranks what the
+   * agent reports now: a dead host, a spent window or a signed-out answer
+   * still say so.
+   */
+  readonly completedTurn?: boolean
 }
+
+/**
+ * Whether an agent has completed a turn, from the conversations held. Only a
+ * finished turn counts: one that failed or was interrupted proves nothing, and
+ * neither does the desk's own notice turn.
+ *
+ * The proof is any finished turn on this runtime, and the conversation records
+ * no account identity, so it cannot say which account answered. It therefore
+ * stands for the runtime only when the runtime has one account (`accounts`
+ * is how many it exposes): with several, a turn proves that some account works,
+ * never that a given one does, and each keeps its own state. It only stands in
+ * while the account read is unanswered or its usage reading is old; a
+ * signed-out or spent answer the agent gives now still outranks it.
+ */
+export const hasCompletedTurn = (
+  sessions: ReadonlyMap<SessionKey, Session> | undefined,
+  runtime: RuntimeId,
+  accounts: number,
+): boolean => {
+  if (!sessions || accounts > 1) return false
+  for (const session of sessions.values()) {
+    if (session.runtime !== runtime) continue
+    if (session.turns.some((turn) => turn.status === 'completed' && !isNoticeTurn(turn))) return true
+  }
+  return false
+}
+
+/**
+ * How many accounts a runtime exposes, for `hasCompletedTurn`: the larger of
+ * the accounts it lists and the distinct identities its usage reports name, so
+ * a runtime that reports two identities is never taken for a single one.
+ */
+export const accountsOnRuntime = (
+  status: Pick<AccountStatus, 'accounts'> | null | undefined,
+  usage: readonly Pick<UsageReport, 'runtime' | 'account'>[],
+  runtime: RuntimeId,
+): number => {
+  const named = new Set<string>()
+  for (const report of usage) if (report.runtime === runtime && report.account?.trim()) named.add(report.account.trim())
+  return Math.max(status?.accounts.length ?? 0, named.size)
+}
+
+/**
+ * What an agent reads as when its plan window was last read too long ago to
+ * trust. The age of a reading says nothing about whether the agent works, so
+ * an agent that has completed a turn stays `ready`. A limit read from it is
+ * the other way round: nothing proves it is current, so it is never drawn as
+ * one, proven or not.
+ */
+export const staleReading = (state: Readiness, stale: boolean, completedTurn: boolean): Readiness =>
+  stale && (state === 'limit' || state === 'ready' && !completedTurn) ? 'unknown' : state
 
 /**
  * Whether a turn sent to this agent right now would start.
@@ -116,14 +178,15 @@ export const readinessOf = (input: ReadinessInput): Readiness => {
   if (input.health?.state === 'unavailable') return 'broken'
   if (input.health?.state === 'starting') return 'starting'
   if (input.accounts !== false) {
-    if (!input.account) return 'unknown'
+    // A reply that came back is the answer a missing account read cannot give.
+    if (!input.account && !input.completedTurn) return 'unknown'
     // An agent nobody has asked yet has not said it is signed out, and the
     // only thing that asks it is a session (#1759). So it reads as an agent
     // with no account surface always has — on to the plan window below, and
     // ready if nothing else stands in the way; the agent itself says if it
     // needs a sign-in. Not `unknown`, which waits for an answer that here
     // never comes without a session.
-    if (input.account.accounts.length === 0 && !input.account.unchecked) return 'signin'
+    if (input.account && input.account.accounts.length === 0 && !input.account.unchecked) return 'signin'
   }
   const decided = workingAccount(input.usage ?? [])
   if (decided !== null && isBlocked(decided)) return 'limit'

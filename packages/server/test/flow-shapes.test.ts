@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import type { AgentEntry } from '@harnessdesk/protocol'
+import { parseClientMessage, type AgentEntry } from '@harnessdesk/protocol'
 
 import { Agents } from '../src/agents.js'
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
@@ -37,6 +37,15 @@ test('Write and review has one independent reviewer and enough rounds for three 
   assert.deepEqual(flow.roles.find(one => one.id === 'reviewer' && one.kind === 'agent')?.kind === 'agent'
     ? (flow.roles.find(one => one.id === 'reviewer') as import('@harnessdesk/protocol').FlowAgentRole).independentOf : [], ['fixer'])
   assert.equal(flow.budget?.rounds, 7)
+})
+
+test('every shipped starting point crosses the Shape Editor wire as it compiles', async () => {
+  const agents = await agentsOf()
+  for (const name of SHIPPED) {
+    const compiled = compileShape(await readFile(join(builtinFlowRoot(), `${name}.yml`), 'utf8'), agents)
+    assert.ok(compiled.document.format === 'agents')
+    assert.doesNotThrow(() => parseClientMessage({ id: 1, method: 'authoring/shape/render', params: { policy: compiled.document.flow } }), name)
+  }
 })
 
 test('Write and review previews against shipped Agents, including its reviewed merge option', async () => {

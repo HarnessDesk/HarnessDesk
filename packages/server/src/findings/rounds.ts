@@ -11,6 +11,12 @@ import { ciVerdict, DEFAULT_QUESTION_WAIT, questionWaitMs, type EvidenceRecord, 
 
 // ------------------------------------------------------------ the decision
 
+/** The most rounds a run may close: its budget, or further if a person authorized extra rounds past a stop. */
+export const roundLimit = (state: {
+  readonly budget: { readonly rounds: number }
+  readonly extraRound: { readonly after: number; readonly count?: number } | null
+}): number => Math.max(state.budget.rounds, state.extraRound ? state.extraRound.after + (state.extraRound.count ?? 1) : 0)
+
 export interface LoopSample {
   readonly closed: number
   readonly limit: number
@@ -158,8 +164,9 @@ export function rejectedRepairs(records: readonly EvidenceRecord[], finding: Fin
  * One review round of a series, closed. The first review freezes the
  * series's blocking set — the blocking findings it raised and any unresolved
  * blocking finding carried into the Goal — and nothing later adds to it: a
- * later ordinary claim is advisory, and a later regression or security claim
- * waits for a person as a pending exception. Neither changes `initial`.
+ * later ordinary claim is advisory, and a regression or security claim the
+ * baseline does not already hold (blocking or not, on any review) waits for
+ * a person as a pending exception. Neither changes `initial`.
  */
 export function closeSeries(
   series: FindingSeries,
@@ -177,9 +184,11 @@ export function closeSeries(
   const initial = first
     ? [...new Set([...closed.carried.filter((one) => one.blocking && !one.lifecycle.confirmed).map((one) => one.id), ...blocking.map((one) => one.id)])]
     : series.initial
-  const pending = first
-    ? series.pending
-    : [...series.pending, ...blocking.filter((one) => one.category !== 'ordinary' && !known.has(one.id)).map((one) => one.id)]
+  // A regression or security claim waits for a person on any review, blocking or not: the reviewer's own
+  // `blocking: false` must never be what quietly drops one. On the first review the blocking ones are
+  // already in the baseline, so only the rest wait.
+  const claims = closed.raised.filter((one) => one.problem === null && !one.lifecycle.confirmed && one.category !== 'ordinary' && !known.has(one.id) && !initial.includes(one.id))
+  const pending = [...series.pending, ...claims.map((one) => one.id)]
   return {
     ...series,
     reviewedAt: closed.at ?? series.reviewedAt,

@@ -198,6 +198,14 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
   })
 }
 
+/** An asynchronous search result and the search it answers. */
+type Answer<T> = { readonly search: string; readonly value: T }
+const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
+const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
+const NO_CONTENT: Answer<ReadonlyMap<string, TranscriptHit>> = { search: '', value: new Map() }
+/** Content search also answers to whether tool output was included. */
+const contentSearch = (needle: string, includeTools: boolean): string => `${includeTools ? 'tools' : 'text'}:${needle}`
+
 export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -210,14 +218,22 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // composer. Keyed by id, the highlight follows the entry through every
   // reshuffle, and Enter runs the row that is actually highlighted.
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [files, setFiles] = useState<readonly FileMatch[]>([])
-  const [searchResults, setSearchResults] = useState<readonly SessionSummary[]>([])
+  // Each asynchronous answer carries the search it answers. Typing moves the
+  // query at once while its answers are still a debounce and a round trip
+  // away; an answer to an earlier search is not shown, or the palette ranks
+  // rows that matched words no longer typed above the ones that match now.
+  const [foundFiles, setFiles] = useState<Answer<readonly FileMatch[]>>(NO_FILES)
+  const [foundSessions, setSearchResults] = useState<Answer<readonly SessionSummary[]>>(NO_SESSIONS)
   // Transcript-content matches keyed by `${runtime}-${id}`: the backend's own
   // matching line, which beats re-deriving one from title and preview.
-  const [contentHits, setContentHits] = useState<ReadonlyMap<string, TranscriptHit>>(new Map())
+  const [foundContent, setContentHits] = useState<Answer<ReadonlyMap<string, TranscriptHit>>>(NO_CONTENT)
   const [includeTools, setIncludeTools] = useState(() => {
     try { return localStorage.getItem('hd-palette-tools-v1') === 'true' } catch { return false }
   })
+  const searched = query.trim()
+  const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
+  const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
+  const contentHits = foundContent.search === contentSearch(searched, includeTools) ? foundContent.value : NO_CONTENT.value
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
@@ -237,8 +253,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   useEffect(() => {
     const needle = query.trim()
     if (needle.length < 2) {
-      setSearchResults([])
-      setContentHits(new Map())
+      setSearchResults(NO_SESSIONS)
+      setContentHits(NO_CONTENT)
       return
     }
     let cancelled = false
@@ -253,7 +269,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         ),
       ).then((pages) => {
         if (!cancelled) {
-          setSearchResults(pages.flat().sort((a, b) => b.updatedAt - a.updatedAt))
+          setSearchResults({ search: needle, value: pages.flat().sort((a, b) => b.updatedAt - a.updatedAt) })
         }
       })
       void store.transport
@@ -261,10 +277,13 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         .then((hits) => {
           if (cancelled) return
           const matches = Array.isArray(hits) ? hits : []
-          setContentHits(new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])))
+          setContentHits({
+            search: contentSearch(needle, includeTools),
+            value: new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])),
+          })
         })
         .catch(() => {
-          if (!cancelled) setContentHits(new Map())
+          if (!cancelled) setContentHits(NO_CONTENT)
         })
     }, 120)
     return () => {
@@ -279,7 +298,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const root = snapshot.workspace?.path
     const needle = query.trim()
     if (!root || needle.length < 2) {
-      setFiles([])
+      setFiles(NO_FILES)
       return
     }
     let cancelled = false
@@ -292,10 +311,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           ...(snapshot.activeRuntime ? { runtime: snapshot.activeRuntime } : {}),
         })
         .then((found) => {
-          if (!cancelled) setFiles(Array.isArray(found) ? found : [])
+          if (!cancelled) setFiles({ search: needle, value: Array.isArray(found) ? found : [] })
         })
         .catch(() => {
-          if (!cancelled) setFiles([])
+          if (!cancelled) setFiles(NO_FILES)
         })
     }, 80)
     return () => {
@@ -774,8 +793,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             {...(includeTools ? { 'data-active': '' } : {})}
             onClick={() => {
               const checked = !includeTools
+              // Content answers carry whether tool output was included, so the
+              // old answer stops showing as soon as the choice changes.
               setIncludeTools(checked)
-              setContentHits(new Map())
               try { localStorage.setItem('hd-palette-tools-v1', String(checked)) } catch { /* Viewer storage can be unavailable. */ }
             }}
           >

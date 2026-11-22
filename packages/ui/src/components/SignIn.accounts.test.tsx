@@ -304,6 +304,17 @@ it('warns the agent’s own account too — the fold takes the second row either
   expect(detail().textContent).toContain('grace@example.com')
 })
 
+it('lists a runtime that has completed a turn under Signed in, whatever its account read says (#2336)', async () => {
+  const sessions = new Map([['codex-7f3a91:s1', { id: 's1', runtime: 'codex-7f3a91', turns: [{ id: 't1', items: [], status: 'completed' }] }]])
+  await mount({ accountsByRuntime: { codex: status([{ label: 'ada@example.com' }], ['browser']) }, sessions } as never, 'codex-7f3a91')
+
+  const rail = container.querySelector('nav[aria-label="Runtimes"]')
+  expect(rail?.querySelector('[role="group"][aria-label="Not ready"]')).toBeNull()
+  const connected = rail?.querySelector('[role="group"][aria-label="Signed in"]')
+  expect(connected?.textContent).toContain('Ready')
+  expect(rail?.textContent).not.toContain('Starting')
+})
+
 it('a starting account is not counted as connected, and the rail does not call it accountless', async () => {
   // The detail pane said "Starting"; the rail said "Runs without one" and the
   // header counted it as connected. Two answers to one question, in one view.

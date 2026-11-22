@@ -85,9 +85,34 @@ export const formatReset = (at: number | null, now = Date.now()): string | null 
   if (at === null) return null
   const date = new Date(at)
   const sameDay = new Date(now).toDateString() === date.toDateString()
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = clockFormat('time', date)
   if (sameDay) return time
-  return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
+  return `${clockFormat('weekday', date)} ${time}`
+}
+
+const CLOCK_PARTS = {
+  time: { hour: 'numeric', minute: '2-digit' },
+  weekday: { weekday: 'short' },
+  day: { month: 'short', day: 'numeric' },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>
+
+/**
+ * `toLocaleTimeString` builds a formatter on every call, and the usage views
+ * call it for every lane of every report each time they are drawn. Kept per
+ * kind and per the zone's offsets (on the day, and in January and July of its
+ * year), so a laptop that changes zone formats in the new one.
+ */
+const clockFormatters = new Map<string, Intl.DateTimeFormat>()
+export const clockFormat = (kind: keyof typeof CLOCK_PARTS, date: Date): string => {
+  const year = date.getFullYear()
+  const zone = [date, new Date(year, 0, 1), new Date(year, 6, 1)].map(at => at.getTimezoneOffset()).join(',')
+  const key = `${kind}:${zone}`
+  let format = clockFormatters.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(undefined, CLOCK_PARTS[kind])
+    clockFormatters.set(key, format)
+  }
+  return format.format(date)
 }
 
 const toneFor = (remaining: number): Tone => (remaining <= 0 ? 'bad' : remaining < 20 ? 'warn' : 'good')

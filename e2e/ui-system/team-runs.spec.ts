@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
 import { FRAME } from '../../packages/ui/src/design/frame'
-import { closeTeamDetails, selectTeamPage, teamBar, teamDetails } from './team-frame-actions'
+import { closeTeamDetails, expectTeamRunState, selectTeamPage, teamBar, teamDetails } from './team-frame-actions'
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 800, 720]) {
@@ -25,7 +25,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(runs.getByRole('searchbox', { name: 'Filter Runs' })).toHaveCount(0)
       await expect(runs.getByRole('button', { name: 'Pause every trigger' })).toHaveCount(0)
       const facts=await teamDetails(frame)
-      await expect(facts.locator('[data-slot="summary-item"]').filter({hasText:/^State/})).toContainText('Running')
+      await expectTeamRunState(facts, 'Running')
       await closeTeamDetails(frame)
       await expect(runs).toContainText('interrupting its turns and checks')
       const geometry = await runs.evaluate(el => {
@@ -47,7 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('menuitem', { name: 'Pause every trigger', exact: true }).click()
       const paused=await teamDetails(frame)
       await expect(paused.locator('[data-slot="summary-item"]').filter({hasText:/^Trigger/})).toContainText('Paused')
-      await expect(paused.locator('[data-slot="summary-item"]').filter({hasText:/^State/})).toContainText('Running')
+      await expectTeamRunState(paused, 'Running')
       await closeTeamDetails(frame)
       await teamBar(frame).getByRole('button', { name: 'More', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Resume every trigger', exact: true }).click()

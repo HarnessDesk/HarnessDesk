@@ -10,6 +10,7 @@ import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
+import { useWorkingTree } from '../lib/tree-refresh'
 
 
 /**
@@ -67,30 +68,14 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
-  const [git, setGit] = useState<GitStatus | null>(null)
-  const [treeRead, setTreeRead] = useState<{ readonly staged: boolean; readonly diff: string } | null>(null)
-  const treeDiff = treeRead?.staged === staged ? treeRead.diff : ''
   const sections = useRef<Map<string, HTMLElement>>(new Map())
 
-  useEffect(() => {
-    if (!active || !root) return
-    let cancelled = false
-    void store.transport
-      .request('git/status', { root })
-      .then((status) => {
-        if (!cancelled) setGit(status)
-      })
-      .catch(() => { if (!cancelled) setGit(null) })
-    void store.transport
-      .request('git/diff', { root, ...(staged ? { staged: true } : {}) })
-      .then((result) => {
-        if (!cancelled) setTreeRead({ staged, diff: result.diff })
-      })
-      .catch(() => { if (!cancelled) setTreeRead({ staged, diff: '' }) })
-    return () => {
-      cancelled = true
-    }
-  }, [active, root, staged, store])
+  // The page is read when it opens and again whenever the tree may have
+  // changed outside a turn: the window coming back, or a quiet interval while
+  // it is in front. Only the page being looked at reads (#2338).
+  const read = useWorkingTree(root, staged, active, null)
+  const git = read.git ?? null
+  const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 
   /** Each path's own diff, cut once from the tree's. */
   const diffs = useMemo(() => {
@@ -123,6 +108,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const reviseHunk = (path: string, hunk: DiffHunk): void => {
     const quoted = hunk.text.length > QUOTE_CAP ? `${hunk.text.slice(0, QUOTE_CAP)}\n…` : hunk.text
     if (!store.selectWork(returnTo)) return
+    // The composer takes a hand-over only while its own pane holds the focus,
+    // and a review opened from a docked panel left that panel holding it.
+    store.focusView(null)
     void handOverToComposer({ text: `Please revise this hunk of ${path}:\n\`\`\`diff\n${quoted}\n\`\`\`\n` }).then(received => {
       if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
     })

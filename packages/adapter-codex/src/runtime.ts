@@ -78,7 +78,7 @@ import { CodexTasks } from './tasks.js'
 import { loginParamsFor, mapAccount, mapLoginStart, signInMethods } from './mapping/account.js'
 import { mapThrown } from './mapping/errors.js'
 import { threadIdsOf } from './mapping/items.js'
-import { mapNotification, mapRateLimits } from './mapping/notifications.js'
+import { keepObservedCap, mapNotification, mapRateLimits } from './mapping/notifications.js'
 import { mapAccountActivity } from './mapping/account-usage.js'
 import {
   CODEX_CEILINGS,
@@ -466,7 +466,7 @@ export class CodexRuntime implements AgentRuntime {
         for (const seen of this.#reviewTurns.see(notification)) {
           this.#track(seen)
           const childrenMoved = this.#noteChildWork(seen)
-          for (const event of mapNotification(seen, this.#id)) this.#emit(this.#withSubagents(this.#deSpeak(event)))
+          for (const event of mapNotification(seen, this.#id)) this.#emit(this.#withSubagents(this.#deSpeak(this.#withObservedCap(event))))
           if (childrenMoved || (seen.method === 'turn/completed' && this.#sessions.has(seen.params.threadId))) this.#reconsiderSubagents()
         }
       }),
@@ -1118,6 +1118,14 @@ export class CodexRuntime implements AgentRuntime {
       }
     }
     return [...seen.values()]
+  }
+
+  /** A rolling limits update keeps the credit cap the last reading saw; see `keepObservedCap`. */
+  #withObservedCap(event: AgentEvent): AgentEvent {
+    if (event.type !== 'limits/updated') return event
+    const limits = keepObservedCap(this.#lastRateLimits, event.limits)
+    this.#lastRateLimits = limits
+    return limits === event.limits ? event : { ...event, limits }
   }
 
   async getRateLimits(): Promise<RateLimits | null> {

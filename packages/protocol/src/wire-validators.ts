@@ -775,6 +775,11 @@ const flowPolicyRoleValidator: Validator<FlowPolicyRole> = (value, path = '') =>
   }
   throw new ValidationError(`${path}.kind`, 'expected agent, check or person')
 }
+/** A rule guard on the findings the round left: `open` is the only value a policy may name. */
+const flowFindingsGuardValidator: Validator<'open'> = (value, path = '') => {
+  if (value !== 'open') throw new ValidationError(path, 'expected "open"')
+  return value
+}
 const flowPolicyRuleValidator: Validator<FlowPolicyRule> = goalShape({
   id: flowRoleId,
   on: flowRoleId,
@@ -782,6 +787,7 @@ const flowPolicyRuleValidator: Validator<FlowPolicyRule> = goalShape({
     every: optional(flowWordList(64, atMost(200, isFilled))),
     any: optional(flowWordList(64, atMost(200, isFilled))),
     evidence: optional(flowWordList(32, flowEvidenceGuardValidator)),
+    findings: optional(flowFindingsGuardValidator),
   })),
   then: flowThenValidator,
 }) as Validator<FlowPolicyRule>

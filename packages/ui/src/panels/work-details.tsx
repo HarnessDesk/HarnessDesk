@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { allItems, type Session } from '@harnessdesk/protocol'
 import { SummaryList, SummaryItem, ToolBody, ToolBodySections, ToolFooterSuppressed, ToolSection, Checklist, ChecklistItem, ToolProse, ToolFold, Chip, BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '../design'
-import { AgentIcon, BranchIcon, FolderIcon, ShieldIcon, UsageIcon } from '../components/Icons'
+import { AgentIcon, BranchIcon, FolderIcon, ShieldIcon } from '../components/Icons'
+import { folderName } from '../lib/projects'
 import { useSnapshot, useRuntime } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
 import { ceilingTitle, seatCeilingOf } from '../lib/ceilings'
@@ -32,18 +33,23 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
   const shown = session ? seatCeilingOf(session.settings, [...snapshot.flowRuns.values()].flat(), String(session.runtime), String(session.id)) : null
   const context = describeContext(session?.usage, agentName), todos = sessionPlan(session) ?? []
   const agents = new Set((session ? allItems(session) : []).flatMap(item => item.type === 'subagent' ? item.members.map(member => member.sessionId) : [])).size
+  /* The head carries the one fact no row says — how full the context is — so
+     the rows below never repeat it, and nothing stands there before it is known. */
+  const fill = context?.fill ? `${context.fill.percent}% full` : context?.total ? `${formatTokens(context.total.totalTokens)} tokens` : undefined
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
-    <ToolSection label={session ? 'Conversation' : 'Starts in'} fold value={context?.fill ? `${context.fill.percent}% full` : branch ?? agentName} action={session ? <DropdownMenu icons="none"><DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} /><DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => { downloadMarkdown(exportFilename(session), sessionToMarkdown(session)); store.notice('info', 'Session exported as Markdown.') }} /></DropdownMenuContent></DropdownMenu> : undefined}>
+    <ToolSection label={session ? 'Conversation' : 'Starts in'} fold value={fill} action={session ? <DropdownMenu icons="none"><DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} /><DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => { downloadMarkdown(exportFilename(session), sessionToMarkdown(session)); store.notice('info', 'Session exported as Markdown.') }} /></DropdownMenuContent></DropdownMenu> : undefined}>
       <SummaryList surface="panel" keys="icon" aria-label="Conversation facts">
-        <SummaryItem kind="name" label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}>{agentName}</SummaryItem>
+        <SummaryItem label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}>{agentName}</SummaryItem>
         {shown && <SummaryItem label="Ceiling" icon={<ShieldIcon />}>
           <span title={ceilingTitle(shown.ceiling, shown.note)}>{`${ceilingWords(shown.ceiling.level)} · ${shown.ceiling.hold === 'held' ? 'Held' : 'Asked, not held'}`}</span>
         </SummaryItem>}
-        <SummaryItem label="Folder" icon={<FolderIcon />} kind="name" action={placeAction}>
-          {cwd ?? 'Not chosen'}
+        {/* A folder is named by its last part — a path cut in its middle says
+            nothing — and the whole path is the row's title. A branch is said
+            whole and wraps: its start and its end matter equally. */}
+        <SummaryItem label="Folder" icon={<FolderIcon />} action={placeAction} title={cwd ?? undefined}>
+          {cwd ? folderName(cwd) : 'Not chosen'}
         </SummaryItem>
-        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} kind="path">{branch}</SummaryItem>}
-        <SummaryItem label="Context" icon={<UsageIcon />}>{context?.fill ? `${context.fill.percent}% full` : context?.total ? `${formatTokens(context.total.totalTokens)} tokens` : context ? 'Window not reported' : 'No usage yet'}</SummaryItem>
+        {branch && <SummaryItem label="Branch" icon={<BranchIcon />}>{branch}</SummaryItem>}
       </SummaryList>
       {(shown || context || armed) && <ToolFold label="Details">
         {armed && <ToolProse>Source folder; the worktree is made when the message goes.</ToolProse>}
@@ -55,8 +61,8 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
     {todos.length > 0 && <ToolSection label="Plan" fold value={`${todos.length} ${todos.length === 1 ? 'step' : 'steps'}`}>
       <Checklist surface="panel">{todos.map((todo, index) => <ChecklistItem key={index} state={todoState(todo)}>{sanitizeText(todo.label)}</ChecklistItem>)}</Checklist>
     </ToolSection>}
-    {session && <SeatRecordBlock />}
+    {session && <SeatRecordBlock besideConversation />}
     {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
-    {session && <><BackgroundTasksView card /><TrajectoryCard hideEmpty /></>}
+    {session && <><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

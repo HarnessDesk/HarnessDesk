@@ -275,14 +275,18 @@ export const useQueue = (): SessionQueue | null => {
  * and compose events work within room columns (#381). Standalone room mounts
  * without an enclosing workbench mount evaluate as focused by default.
  */
+export const isFocusedPane = (pane: PaneScope | null, workbench: AppSnapshot['workbench']): boolean => {
+  if (!pane) return true
+  if (workbench.navigation.current.kind !== 'work'
+    && (pane.view.kind === 'conversation' || pane.view.kind === 'room')) return false
+  const focused = focusedMount(workbench)
+  const rootId = pane.paneId.includes(':') ? pane.paneId.split(':')[0] : pane.paneId
+  return focused === pane.keyboardMountId || focused === rootId || focused === pane.paneId || rootId === 'team-room'
+}
+
 export const useIsFocusedPane = (): boolean => {
   const pane = useContext(PaneContext)
   const snapshot = useSnapshot()
   if (useContext(KeyboardHereContext) === false) return false
-  if (!pane) return true
-  if (snapshot.workbench.navigation.current.kind !== 'work'
-    && (pane.view.kind === 'conversation' || pane.view.kind === 'room')) return false
-  const focused = focusedMount(snapshot.workbench)
-  const rootId = pane.paneId.includes(':') ? pane.paneId.split(':')[0] : pane.paneId
-  return focused === pane.keyboardMountId || focused === rootId || focused === pane.paneId || rootId === 'team-room'
+  return isFocusedPane(pane, snapshot.workbench)
 }

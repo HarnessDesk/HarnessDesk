@@ -6,8 +6,8 @@ const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=
 /**
  * Approval keys are scoped to the visible surface and never consume typing or
  * a spent key. A number typed into the card's own field (a typed answer) is
- * part of that answer, in either placement. Escape in the overlay dismisses
- * from anywhere in it, an empty field included; a field with words in it
+ * part of that answer, in either placement. Escape dismisses from anywhere in
+ * the card, in either placement, an empty field included; a field with words in it
  * takes the first Escape itself (it prevents the key) and only gives up focus.
  */
 export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: boolean, docked: boolean,
@@ -17,8 +17,11 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
     if (!enabled) return
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || scope.current?.closest('[inert]')) return
+      /* A docked card's keys are its own, so only from inside it. A field inside
+         it still hands Escape to the card (the keys below leave every other key
+         to the field), as the overlay does. */
       if (docked && (!(event.target instanceof Node) || !scope.current?.contains(event.target) ||
-        event.target instanceof Element && event.target.closest(TYPING) || Date.now() < typedThrough.current)) return
+        Date.now() < typedThrough.current)) return
       if (event.key === 'Escape' && deny) { event.preventDefault(); deny(); return }
       if (event.target instanceof Element && event.target.closest(TYPING)) return
       const action = actions.find(action => String(action.shortcut) === event.key && !action.disabled)

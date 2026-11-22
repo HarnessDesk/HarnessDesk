@@ -691,9 +691,10 @@ and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
 `transcripts/` (legacy files retained after the list-only seed),
 `plugins/`, `worktrees/`, `chats/` (the default location for fresh per-conversation
-folders when no project is chosen), `logs/` (`host.ndjson`),
+folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),
 `audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `archive.json`,
-`names.json`, `team/`, `acp-registry.json`, `downloads/`,
+`names.json`, `session-picks.json` (the model and effort each conversation's
+last turn ran on), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).

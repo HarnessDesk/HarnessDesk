@@ -57,6 +57,8 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
 const NO_LIST = process.env.FAKE_ACP_NO_LIST === '1'
+// FAKE_ACP_LIST_FAILS=once fails only the first `session/list`, a transient error.
+let listFailedOnce = 0
 /**
  * FAKE_ACP_GREY_ON_LOAD=<option id>,<option id>… is the peer that cannot
  * honour a control once a stored conversation is opened again, such as a
@@ -866,7 +868,7 @@ const runPrompt = async (id, params) => {
     // Named the way an agent names a conversation — its own summary, not the
     // words the user typed. What the client shows must be this.
     const named = text.replace(/<context[^>]*>[\s\S]*?<\/context>/g, '').trim().slice(0, 40)
-    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
+    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: process.env.FAKE_ACP_PLACEHOLDER_TITLE ? `Session ${state.id}` : `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
     // Stored the way Claude Code stores it: one entry per content block —
     // text as text, an image as the block itself, bytes and all.
     entry.turns.push(
@@ -875,6 +877,16 @@ const runPrompt = async (id, params) => {
         .map((block) => (block.type === 'text' ? block.text : block)),
     )
     entry.updatedAt = new Date().toISOString()
+    // FAKE_ACP_LATE_TITLE=<name> plays an agent that names a conversation
+    // after its turn and never says so: the listing has no title while the
+    // turn runs, then carries <name>, with no `session_info_update`.
+    if (process.env.FAKE_ACP_LATE_TITLE) {
+      entry.title = ''
+      setTimeout(() => {
+        const later = readStore()
+        if (later[state.id]) { later[state.id].title = process.env.FAKE_ACP_LATE_TITLE; writeStore(later) }
+      }, 10)
+    }
     store[state.id] = entry
     writeStore(store)
   }
@@ -1639,6 +1651,7 @@ const handlers = {
   },
   'session/prompt': (id, params) => void runPrompt(id, params),
   'session/list': (id, params) => {
+    if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {
       return send({
         jsonrpc: '2.0',
@@ -1646,11 +1659,13 @@ const handlers = {
         error: { code: -32601, message: '"Method not found": session/list', data: { method: 'session/list' } },
       })
     }
-    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
+    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'once' && !listFailedOnce++) || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
       return send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { details: 'the index is locked' } } })
     }
     const rows = Object.values(readStore())
       .filter((entry) => !UNLISTED.has(entry.sessionId))
+      // FAKE_ACP_LIST_BY_CWD=1 plays an agent that lists only the folder it is asked about.
+      .filter((entry) => process.env.FAKE_ACP_LIST_BY_CWD !== '1' || !params?.cwd || entry.cwd === params.cwd)
       .map((entry) => ({
         sessionId: entry.sessionId,
         cwd: entry.cwd,

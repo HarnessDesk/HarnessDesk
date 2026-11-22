@@ -9,7 +9,7 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
@@ -29,13 +29,14 @@ const BRIDGE = fileURLToPath(new URL('../src/main.js', import.meta.url))
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
 const WORKDIR = scratch('claude-acp-')
 
-const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger']): AcpRuntime =>
+const make = (extra: Record<string, string> = {}, toolServer?: AcpAgentConfig['toolServer'], logger?: AcpAgentConfig['logger'], config: Partial<AcpAgentConfig> = { replayShowsCutOff: true }, trusted = false): AcpRuntime =>
   new AcpRuntime({
     id: 'claude-code',
     name: 'Claude Code',
+    ...config,
     command: process.execPath,
     args: [BRIDGE],
-    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : {}),
+    ...(toolServer ? { toolServer, trustsBridgeProvenance: true } : trusted ? { trustsBridgeProvenance: true } : {}),
     ...(logger ? { logger } : {}),
     env: {
       HOME: scratch('claude-home-'),
@@ -66,7 +67,7 @@ test('read ceiling capability is advertised only by the enforcing Claude bridge 
 })
 
 test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
-  const runtime = make()
+  const runtime = make({}, undefined, undefined, undefined, true)
   const tape = record(runtime)
   let session: AgentSession
   let approvals = 0
@@ -90,10 +91,10 @@ test('held read permissions pass through the real bridge after its native guard'
     ] as const) {
       assert.equal(await ask(runtime, session, `permission ${JSON.stringify({ tool, input })}`, tape), 'permission allowed.', tool)
     }
-    assert.equal(approvals, 3, 'compact AIR requests still take the ordinary approval path')
+    assert.equal(approvals, 0, 'what the native guard admitted, in the compact form that omits the kind, is the seat grant and asks nobody')
     assert.equal(await ask(runtime, session, 'permission {"tool":"Write","input":{"file_path":"/tmp/denied.txt","content":"denied"}}', tape), 'native guard denied.')
     assert.equal(await ask(runtime, session, 'permission {"tool":"mcp__harnessdesk__commit_work","input":{}}', tape), 'native guard denied.')
-    assert.equal(approvals, 3, 'native writes never reach approval')
+    assert.equal(approvals, 0, 'native writes never reach approval')
   } finally {
     await runtime.dispose()
   }
@@ -1955,4 +1956,192 @@ test('a reopened conversation interrupted before a Lead message reads once, with
   } finally {
     await runtime.dispose()
   }
+})
+
+test('a held read session records the guard admission of a pending call, and nothing else does', async () => {
+  const admitted = async (held: boolean, tool: string, input: Record<string, unknown>) => {
+    const store: ToolCallStore = new Map()
+    const pending = pendingPermission()
+    // The hook is what admits a call; the permission callback only reads that back.
+    await readCeilingHook({ tool_name: tool, tool_input: input, tool_use_id: 'call1' })
+    const call = recordToolCalls(() => pending.promise, 's1', store, () => held)(tool, input, { ...permissionOptions('call1'), mcpServer: undefined })
+    const recorded = recordedAt(store)?.readGuardAdmitted === true
+    pending.resolve(allowed)
+    await call
+    return recorded
+  }
+  assert.equal(await admitted(true, 'Read', { file_path: '/tmp/a' }), true)
+  assert.equal(await admitted(true, 'Bash', { command: 'git status --short' }), true)
+  assert.equal(await admitted(true, 'Write', { file_path: '/tmp/a', content: 'x' }), false, 'a write is never admitted')
+  assert.equal(await admitted(true, 'Bash', { command: 'touch changed.txt' }), false, 'a shell command off the allowlist is never admitted')
+  assert.equal(await admitted(false, 'Read', { file_path: '/tmp/a' }), false, 'a session without the read ceiling records no admission')
+})
+
+test('the guard admission reaches the host only from the bridge record, never from what a request carries', () => {
+  const request = { sessionId: 's1', toolCall: { toolCallId: 'call1' } }
+  const forged = { ...request, _meta: { harnessdesk: { readGuardAdmitted: true, other: 1 } } }
+  const marker = (value: unknown) => (value as { _meta?: { harnessdesk?: { readGuardAdmitted?: unknown; other?: unknown } } })._meta?.harnessdesk
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.readGuardAdmitted, undefined, 'a supplied claim is removed')
+  assert.equal(marker(withReadGuardAdmission(forged, null))?.other, 1, 'the rest of the metadata is kept')
+  assert.equal(marker(withReadGuardAdmission(forged, { toolName: 'Bash', mcpServer: undefined }))?.readGuardAdmitted, undefined)
+  assert.equal(marker(withReadGuardAdmission(request, { toolName: 'Read', mcpServer: undefined, readGuardAdmitted: true }))?.readGuardAdmitted, true)
+  assert.equal(withReadGuardAdmission(request, null), request, 'a request with nothing to say is returned as it came')
+})
+
+test('a conversation whose CLI process died mid-turn says why and starts a fresh process on the next send', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  const done = await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  assert.ok(done.type === 'turn/completed')
+  assert.equal(done.turn.status, 'failed')
+  const message = done.turn.error?.message ?? ''
+  assert.match(message, /Claude Code stopped/)
+  assert.doesNotMatch(message, /new session|Internal error/i)
+  const answer = await ask(runtime, session, 'still there?', tape)
+  assert.match(answer, /resumed=/, 'the next send resumed the same conversation in a new process')
+})
+
+test('a turn cut off by a quit reads as stopped, not failed, when the conversation is reopened', async t => {
+  const config = scratch('claude-config-')
+  const id = '5b2c3d4e-6f70-4b81-9ca2-1d3e4f5a6b72'
+  storedSession(config, id, WORKDIR, [
+    said('run the long loop'),
+    {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_cut_off', name: 'Bash', input: { command: 'sleep 60' } }] },
+    },
+  ])
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  const turns = (await runtime.readSession(session.id)).turns
+  assert.equal(turns.at(-1)?.status, 'failed')
+  assert.equal(turns.at(-1)?.error?.code, 'interrupted')
+  assert.match(turns.at(-1)?.error?.message ?? '', /Stopped before it finished/)
+  const call = turns.at(-1)!.items.find(item => item.type === 'toolCall')
+  assert.ok(call && 'status' in call && call.status !== 'inProgress', 'the cut-off step is not left spinning')
+})
+
+const reopenedTurns = async (t: import('node:test').TestContext, id: string, entries: Record<string, unknown>[], config?: Partial<AcpAgentConfig>) => {
+  const dir = scratch('claude-config-')
+  storedSession(dir, id, WORKDIR, entries)
+  const runtime = make({ CLAUDE_CONFIG_DIR: dir }, undefined, undefined, config)
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.resumeSession(id as AgentSession['id'])
+  return (await runtime.readSession(session.id)).turns
+}
+
+const pendingTool = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_pending', name: 'Bash', input: { command: 'sleep 60' } }] } }
+
+test('a pending step the agent went on past is not a cut-off turn', async t => {
+  const turns = await reopenedTurns(t, '6c3d4e5f-7081-4c92-8db3-2e4f5a6b7c83', [
+    said('run the loop'),
+    pendingTool,
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'It finished.' }] } },
+  ])
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('an agent that does not vouch for its replay never has a turn called cut off', async t => {
+  const turns = await reopenedTurns(t, '7d4e5f60-8192-4da3-9ec4-3f5a6b7c8d94', [said('run the long loop'), pendingTool], {})
+  assert.equal(turns.at(-1)?.status, 'completed')
+  assert.equal(turns.at(-1)?.error, undefined)
+})
+
+test('a switched model survives the process dying, and the next send runs on it', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  await ask(runtime, session, 'hello', tape)
+  await session.setOption('model', 'sonnet')
+  assert.match(await ask(runtime, session, 'on sonnet', tape), /model=sonnet/)
+  const turn = await session.send([{ type: 'text', text: 'bridge die mid turn' }])
+  await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
+  const answer = await ask(runtime, session, 'still on sonnet?', tape)
+  assert.match(answer, /resumed=/)
+  assert.match(answer, /model=sonnet/)
+})
+
+const deadSession = async (t: import('node:test').TestContext, options: { ceiling?: 'read'; resumedMode?: string; ceilingFailures?: number } = {}) => {
+  const id = 'revive-concurrent'
+  const modelOption = (value: string) => ({
+    id: 'model', name: 'Model', category: 'model', type: 'select' as const,
+    currentValue: value, options: ['default', 'sonnet'].map(model => ({ value: model, name: model })),
+  })
+  const calls = { resumed: 0, prompts: 0, modes: [] as string[], models: [] as string[] }
+  let ceilingFailures = options.ceilingFailures ?? 0
+  const setPermissionMode = async () => {
+    if (ceilingFailures > 0) { ceilingFailures -= 1; throw new Error('permission mode refused') }
+  }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
+    const configOptions = [modelOption('sonnet')]
+    this.sessions[id] = { configOptions, modes: { currentModeId: 'plan' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'closeSession', async function (this: ClaudeAcpAgent) { delete this.sessions[id]; return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
+    calls.resumed += 1
+    await gate
+    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode } } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions: [modelOption('default')] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'setSessionConfigOption', async function (this: ClaudeAcpAgent, { value }: { value: string }) { calls.models.push(value); return { configOptions: [modelOption(value)] } })
+  t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => { calls.prompts += 1; return { stopReason: 'end_turn' } })
+  const client = { sessionUpdate: async () => {}, extNotification: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-revive-state-'), log: () => {} })
+  await agent.newSession({ cwd: WORKDIR, mcpServers: [], ...(options.ceiling ? { _meta: { harnessdesk: { ceiling: options.ceiling } } } : {}) })
+  await agent.prompt({ sessionId: id, prompt: [] })
+  delete agent.sessions[id] // the process died and the agent below dropped the session
+  return { agent, id, calls, release }
+}
+
+test('sends that find the process gone wait on one resume', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  const first = agent.prompt({ sessionId: id, prompt: [] })
+  const second = agent.prompt({ sessionId: id, prompt: [] })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  release()
+  await Promise.all([first, second])
+  assert.equal(calls.resumed, 1)
+  assert.equal(calls.prompts, 3, 'the first send and both after the resume')
+})
+
+test('a resumed process gets back the model and permission mode the person had chosen', async t => {
+  const { agent, id, calls, release } = await deadSession(t)
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.deepEqual(calls.models, ['sonnet'])
+  assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a resumed read-ceiling conversation in plan mode is put back in plan after the ceiling forces default', async t => {
+  // The resumed transcript already reports plan, but the ceiling has just set the query to default.
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', resumedMode: 'plan' })
+  release()
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a revived read-ceiling query that fails enforcement is closed, so the next send revives and enforces again', async t => {
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', ceilingFailures: 1 })
+  release()
+  await assert.rejects(agent.prompt({ sessionId: id, prompt: [] }), /permission mode refused/)
+  assert.equal(agent.sessions[id], undefined, 'the query the ceiling never reached is not left live')
+  assert.equal(calls.prompts, 1, 'only the send before the process died reached the agent')
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.equal(calls.resumed, 2, 'the next send revived again rather than reuse the unenforced query')
+  assert.equal(calls.prompts, 2)
 })

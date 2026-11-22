@@ -298,8 +298,11 @@ const BrowserTabPage = ({
   zoom,
   register,
   agentPages = false,
+  emptyAction,
 }: {
   agentPages?: boolean
+  /** What a blank page offers instead of empty space: the one next thing to do. */
+  emptyAction?: { readonly label: string; readonly run: () => void }
   tab: BrowserTab
   active: boolean
   partition: string
@@ -594,7 +597,9 @@ const BrowserTabPage = ({
           description={agentPages ? 'Pages the runtime opens appear here.' : inline
             ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the marked tab happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
-        />
+        >
+          {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
+        </ToolPaneEmptyState>
       )}
       {failure && (
         <ToolPaneEmptyState
@@ -1035,6 +1040,19 @@ const BrowserPaneContent = () => {
     desktop()?.browserReady?.({ profile, webContentsId: id })
   })
 
+  // An agent closing its browser leaves a pane the person is using standing.
+  // The shell has let go of its guest, so it is named again: otherwise the next
+  // `browser_open` would wait on a guest this pane never reports twice.
+  const [, announceAgain] = useState(0)
+  useEffect(() => {
+    if (!inline) return
+    return desktop()?.onBrowserClose?.((closed) => {
+      if (closed.profile !== profile) return
+      reported.current = null
+      announceAgain((count) => count + 1)
+    })
+  }, [inline, profile])
+
   useEffect(() => {
     if (!inline) return
     const bridge = desktop()
@@ -1051,7 +1069,7 @@ const BrowserPaneContent = () => {
   useEffect(() => {
     if (!paneId) return
     return desktop()?.onBrowserOpenTab?.((request) => {
-      if (request.profile === profile) store.newBrowserTab(paneId, request.url)
+      if (request.profile === profile) store.newBrowserTab(paneId, request.url, { fromPage: true })
     })
   }, [paneId, profile, store])
 
@@ -1069,8 +1087,11 @@ const BrowserPaneContent = () => {
     setTyping(false)
     // One path to a navigation: the tab's URL changes and the page's effect
     // loads it. Loading here as well raced that and aborted one of the two.
-    if (url === tab?.url) act((element) => element.reload())
-    else store.noteBrowserUrl(paneId, view.active, url)
+    if (url === tab?.url) {
+      // Submitting the address bar is use, even when it only reloads.
+      store.claimBrowser(paneId)
+      act((element) => element.reload())
+    } else store.navigateBrowserTab(paneId, view.active, url)
   }
 
   const saveScreenshot = useCallback(async () => {
@@ -1383,6 +1404,12 @@ const BrowserPaneContent = () => {
   const busy = view ? (loading[view.active] ?? false) : false
   const arrows = view ? (canGo[view.active] ?? { back: false, forward: false }) : { back: false, forward: false }
   const tabs = useMemo(() => view?.tabs ?? [], [view])
+  // A blank page is never the whole answer: bring a page back when one was
+  // closed, else put the caret where an address goes.
+  const blankAction = mount?.embedded || !paneId ? undefined
+    : store.hasClosedBrowserTabsFor(profile)
+      ? { label: 'Reopen closed page', run: () => store.reopenClosedBrowserTab(paneId) }
+      : { label: 'Enter an address', run: () => addressBox.current?.focus() }
   /* The strip is a sortable order: a tab is its own grip, ⌥← / ⌥→ moves the
      focused one, and every move is said out loud once the layout has it. */
   const sortable = useSortable({
@@ -1956,6 +1983,7 @@ const BrowserPaneContent = () => {
             key={`${profile ?? 'default'}:${entry.id}`}
             tab={entry}
             agentPages={mount.embedded}
+            emptyAction={blankAction}
             active={entry.id === view.active}
             partition={partition}
             onReady={onReady}

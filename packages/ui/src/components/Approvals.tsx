@@ -207,7 +207,7 @@ const UserInputBody = ({
                   event.preventDefault()
                   field.blur()
                   // Back to the card, so the next Escape is the card's.
-                  field.closest<HTMLElement>('[role="dialog"]')?.focus()
+                  field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
                 } else if (event.key === 'Enter' && approval.questions.length === 1 && field.value.trim() !== '') {
                   event.preventDefault()
                   onSend()

@@ -1,4 +1,4 @@
-import { forwardRef, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -9,22 +9,44 @@ import { Separator } from '../ui/separator'
 import { Keycap, NavigationList, Search, Text } from './Settings'
 import styles from './CommandPalette.module.css'
 
-type PanelProps = Omit<ComponentProps<typeof DialogContent>, 'bleed' | 'inset' | 'placement' | 'viewportBounded' | 'width'>
+type PanelProps = Omit<ComponentProps<typeof DialogContent>, 'bleed' | 'finalFocus' | 'inset' | 'placement' | 'viewportBounded' | 'width'>
 
-/** The fixed, viewport-bounded surface shared by the search palette. */
+/**
+ * The fixed, viewport-bounded surface shared by the search palette.
+ *
+ * A palette is mounted only while it is open and its field takes focus as it
+ * mounts, before the dialog records what had focus — so the dialog's own
+ * return would hand focus back to that removed field, which lands on the
+ * page. The panel therefore owns focus return: it reads the opener on its
+ * first render and, once the panel is gone, gives focus back to it only if
+ * focus fell to the page. A command that closed the palette by opening a
+ * surface of its own (a dialog whose field took focus) keeps that focus.
+ */
 export const CommandPalettePanel = forwardRef<HTMLDivElement, PanelProps>(
-  ({ className, ...props }, ref) => (
-    <DialogContent
-      {...props}
-      ref={ref}
-      bleed
-      inset="dialog"
-      placement="top"
-      viewportBounded
-      width="wide"
-      className={cn(styles.surface, className)}
-    />
-  ),
+  ({ className, ...props }, ref) => {
+    const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
+    useLayoutEffect(() => () => {
+      queueMicrotask(() => {
+        const active = document.activeElement
+        if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && (!active || active === document.body)) {
+          opener.focus({ preventScroll: true })
+        }
+      })
+    }, [opener])
+    return (
+      <DialogContent
+        {...props}
+        ref={ref}
+        finalFocus={false}
+        bleed
+        inset="dialog"
+        placement="top"
+        viewportBounded
+        width="wide"
+        className={cn(styles.surface, className)}
+      />
+    )
+  },
 )
 CommandPalettePanel.displayName = 'CommandPalettePanel'
 

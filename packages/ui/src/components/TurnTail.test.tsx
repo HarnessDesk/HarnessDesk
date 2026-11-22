@@ -225,3 +225,19 @@ describe('the remedy beside a failed turn', () => {
     expect((await renderFailed(failedTurn('network'), null)).button, 'its runtime is not installed').toBeNull()
   })
 })
+
+it('draws a stopped turn as a neutral notice, not a failure, with no retry', async () => {
+  const stopped = await render({
+    id: turnId('t-stopped'),
+    items: [],
+    status: 'failed',
+    diff: null,
+    error: { message: 'Stopped before it finished. Send a message to continue.', code: 'interrupted' },
+  } as Turn)
+
+  expect(stopped?.getAttribute('data-tone')).toBe('neutral')
+  expect(stopped?.getAttribute('role')).toBe('status')
+  expect(stopped?.textContent).toBe('Stopped before it finished. Send a message to continue.')
+  expect(container.querySelector('button[aria-label="Ask the runtime to try again"]')).toBeNull()
+  expect(container.querySelector('[data-tone="danger"]')).toBeNull()
+})

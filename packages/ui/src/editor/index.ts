@@ -28,6 +28,7 @@ export {
   countChanges,
   countDrawn,
   countFileChange,
+  changeLines,
   drawnWhole,
   linesIn,
   parseDiff,

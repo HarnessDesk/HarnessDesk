@@ -38,7 +38,7 @@ const info = {
 
 const PANE = 'pane-1' as never
 
-const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info) => {
+const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: 'overlay' | 'docked' = 'overlay') => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -60,7 +60,7 @@ const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info) => {
         <PaneProvider
           scope={{ paneId: PANE, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}
         >
-          <Approvals />
+          <Approvals placement={placement} />
         </PaneProvider>
       </StoreProvider>,
     )
@@ -459,6 +459,28 @@ it('Escape in a field with words in it only leaves the field; the next Escape di
 
 it('Escape in an empty field dismisses at once', () => {
   const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  press(field, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', () => {
+  const store = mount(oneTyped(), info, 'docked')
+  const field = fields()[0]!
+  act(() => field.focus())
+  typeInto(field, 'jane/typed')
+  expect(press(field, 'Escape').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  expect(document.activeElement).toBe(card)
+  expect(field.value).toBe('jane/typed')
+  press(card, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('docked: Escape in an empty field dismisses at once', () => {
+  const store = mount(oneTyped(), info, 'docked')
   const field = fields()[0]!
   act(() => field.focus())
   press(field, 'Escape')
