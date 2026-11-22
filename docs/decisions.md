@@ -6374,3 +6374,17 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+## A seat's compact spec reads an effort only from the last slash, and only a known level
+
+Every OpenCode model id is `provider/model`, so the first-slash reading made
+`opencode=opencode-go/kimi-k3.1-pro` a model `opencode-go` at effort
+`kimi-k3.1-pro`, and no such model could be seated from a command line or a
+seating file. The effort is now what follows the last `/`, and only when it is
+one of the levels `effortWord` names (`none` through `ultra`); anything else
+stays part of the model, so both `opencode=opencode-go/kimi-k3.1-pro` and
+`…/kimi-k3.1-pro/high` read as intended. A vendor level the table does not
+know cannot be told from the end of a model id, so a seat that needs one is
+written as a map, and a model whose id ends in a known level is written as a
+map too: `seatWritesCompactly` re-reads every spec it writes, so neither can
+read back as a different seat.
