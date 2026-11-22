@@ -11,7 +11,7 @@
   --approval-text-inset: calc(var(--hd-space-4) + var(--hd-space-2));
   /* Under the menus, so the Inbox and every other popover opened while a
      request waits is drawn over it and takes a pointer, not behind it. */
-  z-index: var(--hd-z-drawer);
+  z-index: var(--hd-z-drawer); /* desk: dialog layer → drawer layer, under the menus so the Inbox opens above a waiting request (#2358) */
   pointer-events: none;
 }
 
@@ -35,7 +35,7 @@
   bottom: var(--shared-composer-h, 0px);
   z-index: var(--hd-z-dialog);
   display: grid;
-  place-items: end center;
+  place-items: end center; /* desk: center → end center, the request sits at the pane's bottom edge and leaves the transcript readable (#2358) */
   padding: var(--hd-space-6);
   pointer-events: none;
   container: hd-approval / inline-size;
