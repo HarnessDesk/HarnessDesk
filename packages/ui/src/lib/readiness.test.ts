@@ -289,6 +289,24 @@ describe('a limit a failed turn stated (#2317)', () => {
     expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }, { runtime: 'codex', turns: [done('t9', NOW - 30_000)] }), opencode, [], NOW)).toBe(RESET)
   })
 
+  it('keeps the stated limit when a failed refresh has no actual reading', () => {
+    const sessions = held({ runtime: 'opencode', turns: [spent] })
+    for (const lanes of [[], [lane({ id: 'unknown', usedPercent: 0, usageKnown: false })], [lane({ id: 'placeholder', usedPercent: 0, placeholder: true })]]) {
+      const usage = [report(null, { runtime: opencode, error: { message: 'Meter unavailable' }, lanes })]
+      const until = statedLimitUntil(sessions, opencode, usage, NOW)
+      expect(until).toBe(RESET)
+      expect(readinessOf({ registered: true, health: { state: 'ready' }, account: null, accounts: false, usage, statedLimitUntil: until })).toBe('limit')
+      expect(statedLimitUntil(sessions, opencode, usage, RESET)).toBeNull()
+    }
+  })
+
+  it('still gives actual readings precedence, including kept figures and prepaid balances', () => {
+    const sessions = held({ runtime: 'opencode', turns: [spent] })
+    const kept = report(null, { runtime: opencode, error: { message: 'Refresh failed' }, lanes: [lane({ id: 'weekly', usedPercent: 40 })] })
+    const balance = report(null, { runtime: opencode, credits: { remaining: 10 } as UsageReport['credits'] })
+    for (const reading of [kept, balance]) expect(statedLimitUntil(sessions, opencode, [reading], NOW)).toBeNull()
+  })
+
   it('leaves a runtime that reports its usage to that reading', () => {
     const metered = [report(null, { runtime: opencode, lanes: [lane({ id: 'weekly', usedPercent: 40 })] })]
     expect(statedLimitUntil(held({ runtime: 'opencode', turns: [spent] }), opencode, metered, NOW)).toBeNull()

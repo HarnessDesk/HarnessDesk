@@ -1,4 +1,4 @@
-import { isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { hasReading, isNoticeTurn, type AccountStatus, type RuntimeHealth, type RuntimeId, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked, workingAccount } from './usage'
@@ -199,7 +199,7 @@ export const readinessOf = (input: ReadinessInput): Readiness => {
   }
   const decided = workingAccount(input.usage ?? [])
   if (decided !== null && isBlocked(decided)) return 'limit'
-  if (decided === null && input.statedLimitUntil != null) return 'limit'
+  if ((decided === null || !hasReading(decided)) && input.statedLimitUntil != null) return 'limit'
   return 'ready'
 }
 
@@ -225,7 +225,9 @@ export const statedLimitUntil = (
   usage: readonly UsageReport[],
   now: number = Date.now(),
 ): number | null => {
-  if (!sessions || workingAccount(usage.filter((report) => report.runtime === runtime)) !== null) return null
+  if (!sessions) return null
+  const selected = workingAccount(usage.filter((report) => report.runtime === runtime))
+  if (selected !== null && hasReading(selected)) return null
   let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
   for (const session of sessions.values()) {
     if (session.runtime !== runtime) continue

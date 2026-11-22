@@ -412,6 +412,7 @@ export const AccountFooter = ({
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
     const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
+    const stated = statedLimitUntil(snapshot.sessions, info.id, usage, now)
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking
@@ -421,10 +422,11 @@ export const AccountFooter = ({
       accounts: info.capabilities.account,
       usage,
       completedTurn,
-      statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, usage, now),
+      statedLimitUntil: stated,
     })
     const selected = workingAccount(usage)
-    const state = selected ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
+    // An empty report's age cannot qualify a limit taken from the latest turn.
+    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === snapshot.activeRuntime
     const answered = status !== null

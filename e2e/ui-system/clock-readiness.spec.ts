@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
-for (const surface of ['setup', 'signin', 'footer'] as const) {
-  test(`a stated limit expires on the open ${surface} surface without a snapshot update`, async ({ page }) => {
+for (const reading of ['none', 'error-only'] as const) for (const surface of ['setup', 'signin', 'footer'] as const) {
+  test(`a stated limit expires on the open ${surface} surface with ${reading} usage without a snapshot update`, async ({ page }) => {
     await page.clock.install()
     if (surface === 'signin') await page.route('**/src/preview/main.tsx*', async route => {
       const response = await route.fetch()
@@ -10,7 +10,7 @@ for (const surface of ['setup', 'signin', 'footer'] as const) {
       await route.fulfill({ response, body: source.replace('previewStore(signInSeed(scene))', 'window.__hdPreview.store') })
     })
     await page.goto('/preview.html')
-    await page.evaluate(() => {
+    await page.evaluate((reading) => {
       const { store } = (window as unknown as { __hdPreview: { store: {
         getSnapshot(): import('../../packages/ui/src/state/store').AppSnapshot
         patch(value: Partial<import('../../packages/ui/src/state/store').AppSnapshot>): void
@@ -21,11 +21,14 @@ for (const surface of ['setup', 'signin', 'footer'] as const) {
         createdAt: 1, updatedAt: Date.now(), itemsLoaded: true,
         turns: [{ id: 'failed-limit', status: 'failed', items: [], completedAt: Date.now(),
           error: { code: 'credits', message: 'Usage limit reached.', resetsAt: Date.now() + 60_000 } }] }
-      store.patch({ runtimes: [info], activeRuntime: info.id, usage: [],
+      store.patch({ runtimes: [info], activeRuntime: info.id, usage: reading === 'none' ? [] : [{
+        runtime: info.id, account: 'dev@example.com', plan: null, lanes: [], credits: null, spend: null, reached: null,
+        source: { kind: 'runtime', label: 'Runtime meter' }, fetchedAt: 0, staleAfterMs: 0, error: { message: 'Meter unavailable' },
+      }],
         healthByRuntime: { [info.id]: { state: 'ready' } },
         accountsByRuntime: { [info.id]: { accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] } },
         sessions: new Map([['stated-limit', session]]) as unknown as typeof snapshot.sessions })
-    })
+    }, reading)
     if (surface === 'setup') {
       const spent = page.locator('[data-frame-id="setup-survey"]').getByText('Its plan window is spent; it comes back when the window resets.')
       await expect(spent).toHaveCount(1)
