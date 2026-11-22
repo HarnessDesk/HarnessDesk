@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } from '@harnessdesk/protocol'
 
 import { runtimeLabel } from '../lib/accounts'
+import { projectGroupRootOf } from '../lib/projects'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
@@ -582,7 +583,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       keywords: `${project.folders.join(' ')} project folder`,
       run: () => {
         close()
-        void store.openWorkspace(project.root)
+        const openEntry = snapshot.workspaces.find(workspace => projectGroupRootOf(workspace) === project.root)
+        void store.openWorkspace(openEntry?.path ?? project.root)
       },
     }))
 

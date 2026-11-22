@@ -49,8 +49,8 @@ const history = [
   summary('b1', '/work/notes', 100),
 ]
 
-const mount = async (openWorkspace = vi.fn(async () => true)): Promise<void> => {
-  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history, historyIdentity: history } as AppSnapshot
+const mount = async (openWorkspace = vi.fn(async () => true), overrides: Partial<AppSnapshot> = {}): Promise<void> => {
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history, historyIdentity: history, ...overrides } as AppSnapshot
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -103,4 +103,18 @@ it('offers a Projects filter that holds only projects', async () => {
   const rows = [...document.body.querySelectorAll('[aria-label="Command palette"] [role="option"]')].map((one) => one.textContent ?? '')
   expect(rows).toHaveLength(2)
   expect(rows.every((text) => /conversations?/.test(text))).toBe(true)
+})
+
+
+for (const kind of ['folder', 'repository']) it(`reopens the recorded alias for an already open ${kind}`, async () => {
+  const openWorkspace = vi.fn(async () => true)
+  const opened = { path: '/links/notes', name: 'notes', lastOpenedAt: 1,
+    ...(kind === 'folder' ? { realPath: '/work/notes' } : { checkoutRoot: '/work/notes' }) }
+  const unrelated = { path: '/links/other', realPath: '/work/other', name: 'other', lastOpenedAt: 2 }
+  await mount(openWorkspace, { workspaces: [unrelated, opened] })
+  type('notes')
+  const option = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Command palette"] [role="option"]')].find(one => one.textContent?.includes('1 conversation'))
+  expect(option).toBeDefined()
+  act(() => option!.click())
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/links/notes')
 })
