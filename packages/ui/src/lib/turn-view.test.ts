@@ -12,6 +12,9 @@ import {
   liveActivity,
   splitTurn,
   totalsByFile,
+  shellWrittenPaths,
+  hasTurnFiles,
+  repositoryRootFor,
 } from './turn-view'
 import { describeGroup } from './group-items'
 
@@ -104,6 +107,42 @@ describe('totalsByFile', () => {
     ).toEqual([
       { path: '/p/new.txt', kind: 'add', added: 3, removed: 0 },
       { path: '/p/gone.txt', kind: 'delete', added: 0, removed: 3 },
+    ])
+  })
+
+  test("a file edited three times shows the turn's net change, not the sum (#2297)", () => {
+    const totals = totalsByFile([
+      { path: '/p/cart.test.js', kind: { type: 'add' }, diff: 'one\ntwo\nthree\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-two\n+second draft\n three\n' },
+      { path: '/p/cart.test.js', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-second draft\n+final version\n three\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/cart.test.js', kind: 'update', added: 3, removed: 0 }])
+  })
+
+  test('an edit taken back leaves no row; lines the agent wrote once count once', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 1\n' },
+    ])).toEqual([])
+    expect(totalsByFile([
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 1\n+const value = 2\n' },
+      { path: '/p/b.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const value = 2\n+const value = 3\n' },
+    ])).toEqual([{ path: '/p/b.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+
+  test("the turn's own diff, when it has one, gives the counts and the files edits missed (#2297, #2298)", () => {
+    const turnDiff = [
+      'diff --git a/src/cart.js b/src/cart.js', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1 +1,2 @@', ' keep', '+added',
+      'diff --git a/scripts/seed.sh b/scripts/seed.sh', 'new file mode 100644', '--- /dev/null', '+++ b/scripts/seed.sh', '@@ -0,0 +1,2 @@', '+echo a', '+echo b',
+    ].join('\n')
+    const totals = totalsByFile(
+      [{ path: '/p/src/cart.js', kind: { type: 'update' }, diff: '@@ -1 +1,9 @@\n keep\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n+x\n' }],
+      turnDiff,
+      '/p',
+    )
+    expect(totals).toEqual([
+      { path: '/p/src/cart.js', kind: 'update', added: 1, removed: 0 },
+      { path: '/p/scripts/seed.sh', kind: 'add', added: 2, removed: 0 },
     ])
   })
 
@@ -612,5 +651,130 @@ describe('carry-on markers', () => {
     expect(carryOnAtBoundary(undefined, opens)).toBe(true)
     // A closing marker in this turn does not stand at its top boundary.
     expect(carryOnAtBoundary(plain, closes)).toBe(false)
+  })
+})
+
+describe('shellWrittenPaths', () => {
+  const turnWith = (command: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command })],
+  }) as never
+  const dirty = ['src/a.js', 'out.txt', 'notes.md', 'old.ts']
+  test('counts only dirty paths a writing command names, not the rest of the tree', () => {
+    expect(shellWrittenPaths(turnWith("cat > src/a.js <<'EOF'\nx\nEOF"), dirty)).toEqual(['src/a.js'])
+    expect(shellWrittenPaths(turnWith('pnpm test > out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('printf x &> ./out.txt'), dirty)).toEqual(['out.txt'])
+    expect(shellWrittenPaths(turnWith('git checkout -- old.ts'), dirty)).toEqual(['old.ts'])
+    expect(shellWrittenPaths(turnWith('sed -i "" s/a/b/ src/a.js'), dirty)).toEqual(['src/a.js'])
+  })
+  test('a command that writes elsewhere charges the turn with none of the earlier dirt', () => {
+    expect(shellWrittenPaths(turnWith('rm tmp.log'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('pnpm test > /tmp/log.txt'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('ls > /dev/null'), dirty)).toEqual([])
+  })
+  test('reads and a path that only ends like a dirty one are not writes', () => {
+    expect(shellWrittenPaths(turnWith('cat src/a.js'), dirty)).toEqual([])
+    expect(shellWrittenPaths(turnWith('cat > lib/src/a.js'), dirty)).toEqual([])
+  })
+})
+
+describe('shellWrittenPaths, directories and descriptors', () => {
+  const ran = (command: string, cwd: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command, cwd })],
+  }) as never
+  test('resolves a path from the command’s own directory against the repository root', () => {
+    const dirty = ['packages/app/generated.ts', 'other.ts']
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['packages/app/generated.ts'])
+    expect(shellWrittenPaths(ran('cat > ../../other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > /repo/other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/elsewhere'), dirty, '/repo')).toEqual([])
+  })
+  test('a redirect from a numbered descriptor writes, a duplication does not', () => {
+    const dirty = ['errors.log', 'output.txt']
+    expect(shellWrittenPaths(ran('pnpm test 2> errors.log', '/'), dirty)).toEqual(['errors.log'])
+    expect(shellWrittenPaths(ran('tool 1>> output.txt', '/'), dirty)).toEqual(['output.txt'])
+    expect(shellWrittenPaths(ran('tool 2>&1 | cat', '/'), dirty)).toEqual([])
+  })
+})
+
+describe('totalsByFile, a move inside one patch', () => {
+  test('keeps +1 −1 when one patch moves a line, and the row survives', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n-const moved = compute(1)\n keep\n+const moved = compute(1)\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+})
+
+describe('totalsByFile, other turn-diff shapes', () => {
+  const diffOf = (...parts: string[]) => parts.join('\n')
+  test('a rename is one row, and a suffix collision is not a match', () => {
+    const turnDiff = diffOf(
+      'diff --git a/src/old.ts b/src/new.ts', 'similarity index 90%', 'rename from src/old.ts', 'rename to src/new.ts', '--- a/src/old.ts', '+++ b/src/new.ts', '@@ -1 +1 @@', '-a', '+b',
+      'diff --git a/b/a/index.ts b/b/a/index.ts', '--- a/b/a/index.ts', '+++ b/b/a/index.ts', '@@ -1 +1 @@', '-x', '+y',
+    )
+    const totals = totalsByFile([
+      { path: '/p/src/old.ts', kind: { type: 'update', movePath: '/p/src/new.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+      { path: '/p/a/index.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-q\n+r\n' },
+    ], turnDiff, '/p')
+    expect(totals.map((row) => row.path)).toEqual(['/p/src/old.ts', '/p/a/index.ts', '/p/b/a/index.ts'])
+  })
+  test('a binary file has no counts', () => {
+    const turnDiff = diffOf('diff --git a/logo.png b/logo.png', 'index 1..2 100644', 'Binary files a/logo.png and b/logo.png differ')
+    expect(totalsByFile([], turnDiff, '/p')).toEqual([{ path: '/p/logo.png', kind: 'update', added: 0, removed: 0, binary: true }])
+  })
+  test('CRLF and LF edits of one line net out', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\r\n-const a = 1\r\n+const a = 2\r\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 2\n+const a = 1\n' },
+    ])).toEqual([])
+  })
+})
+
+describe('totalsByFile, the same line twice in one file', () => {
+  test('a later removal of an older copy of a line an edit added is a move, not the edit taken back', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,2 +1,3 @@\n marker\n+const same = 1\n tail\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -9,3 +9,2 @@\n before\n-const same = 1\n after\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+  test('a line written back somewhere else is a move too', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -9,3 +9,2 @@\n before\n-const same = 1\n after\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,2 +1,3 @@\n marker\n+const same = 1\n tail\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+  test('the very line an edit added, taken out again after the lines above it moved, still nets out', () => {
+    expect(totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -5,2 +5,3 @@\n marker\n+const same = 1\n tail\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,1 +1,3 @@\n top\n+import a from "a"\n+import b from "b"\n' },
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -7,3 +7,2 @@\n marker\n-const same = 1\n tail\n' },
+    ])).toEqual([{ path: '/p/a.ts', kind: 'update', added: 2, removed: 0 }])
+  })
+})
+
+describe('repositoryRootFor', () => {
+  test('a conversation below the root is read from the root, in its own spelling', () => {
+    expect(repositoryRootFor('/repo/pkg', { root: '/repo', resolvedRoot: '/repo/pkg' })).toBe('/repo')
+    expect(repositoryRootFor('/tmp/repo/pkg', { root: '/private/tmp/repo', resolvedRoot: '/private/tmp/repo/pkg' })).toBe('/tmp/repo')
+    expect(repositoryRootFor('/tmp/repo', { root: '/private/tmp/repo', resolvedRoot: '/private/tmp/repo' })).toBe('/tmp/repo')
+  })
+  test('without Git, the folder; without the admitted folder, Git’s root', () => {
+    expect(repositoryRootFor('/repo/pkg', null)).toBe('/repo/pkg')
+    expect(repositoryRootFor('/repo/pkg', { root: '/repo' })).toBe('/repo')
+  })
+  test('an aggregate-only file in a subdirectory conversation is named from the repository root', () => {
+    const turnDiff = 'diff --git a/pkg/generated.ts b/pkg/generated.ts\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/generated.ts\n@@ -0,0 +1 @@\n+x\n'
+    const root = repositoryRootFor('/repo/pkg', { root: '/repo', resolvedRoot: '/repo/pkg' })
+    expect(totalsByFile([], turnDiff, root)).toEqual([{ path: '/repo/pkg/generated.ts', kind: 'add', added: 1, removed: 0 }])
+  })
+})
+
+describe('hasTurnFiles', () => {
+  test('a turn whose only change is its own diff still has the card', () => {
+    expect(hasTurnFiles([], { diff: 'diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n' })).toBe(true)
+    expect(hasTurnFiles([], { diff: '  ' })).toBe(false)
+    expect(hasTurnFiles([], { diff: null })).toBe(false)
   })
 })

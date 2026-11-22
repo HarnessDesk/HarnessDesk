@@ -2,7 +2,7 @@ import { unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, FileChange, ItemStatus, Turn } from '@harnessdesk/protocol'
 
 import { elapsedSince, instant } from './clock'
-import { countFileChange } from '../editor'
+import { changeLines, countChanges, splitByFile } from '../editor'
 import { readToolResult } from './tool-result'
 import { planOf } from './todos'
 import { GROUP_THRESHOLD, describedTitle, editedPathOf, isDeclined, isDescribed, isPlanCall, isSilentReasoning, toolCallVerb } from './group-items'
@@ -159,29 +159,304 @@ export interface FileTotal {
   readonly kind: FileChange['kind']['type']
   readonly added: number
   readonly removed: number
+  /** A binary file has no line counts to show. */
+  readonly binary?: true
 }
 
-export const totalsByFile = (changes: readonly FileChange[]): FileTotal[] => {
-  const byPath = new Map<string, FileTotal & { readonly first: FileChange['kind']['type'] }>()
-  for (const change of changes) {
-    /* By the rule the file view draws with (`countFileChange`), so these
-       totals and the badge on the change itself agree. This counted an added
-       or deleted file's non-empty lines, so a blank line in one was drawn
-       and not counted (review, round 2). */
-    const { added, removed } = countFileChange(change)
-    const previous = byPath.get(change.path)
-    byPath.set(change.path, {
-      path: change.path,
-      kind: change.kind.type,
-      first: previous?.first ?? change.kind.type,
-      added: (previous?.added ?? 0) + added,
-      removed: (previous?.removed ?? 0) + removed,
-    })
+/**
+ * Where one patch's added and removed lines sit, read from its hunk headers,
+ * and how it moves every line it did not touch; `null` for a patch without
+ * numbered hunks, which says what it changed but not where.
+ */
+interface Placed {
+  /** Each removed line's old line number, in order. */
+  readonly removedAt: readonly number[]
+  /** Each added line's new line number, and the run of changes it belongs to. */
+  readonly addedAt: readonly { readonly line: number; readonly run: number }[]
+  /** Each run of adjacent changes: the old lines it spans, and where it starts in the new file. */
+  readonly runs: readonly { readonly oldFrom: number; readonly oldTo: number; readonly newAt: number }[]
+  /** Where an untouched old line, or an insertion point before one, is after the patch. */
+  readonly after: (old: number) => number
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:[ \r]|$)/
+
+const placeOf = (change: FileChange, expected: { added: number; removed: number }): Placed | null => {
+  if (change.kind.type === 'add' && !/^@@ /m.test(change.diff)) {
+    // A new file's whole content: its lines are 1 to N, and nothing was there before.
+    return { removedAt: [], addedAt: Array.from({ length: expected.added }, (_, at) => ({ line: at + 1, run: 0 })), runs: [{ oldFrom: 1, oldTo: 1, newAt: 1 }], after: (old) => old + expected.added }
   }
-  // A scratch file made and removed in the same turn left nothing behind.
-  return [...byPath.values()]
-    .filter((file) => !(file.first === 'add' && file.kind === 'delete'))
-    .map(({ first: _first, ...file }) => file)
+  const removedAt: number[] = []
+  const addedAt: { line: number; run: number }[] = []
+  const runs: { oldFrom: number; oldTo: number; newAt: number }[] = []
+  const context = new Map<number, number>()
+  const hunks: { oldEnd: number; newEnd: number }[] = []
+  let oldLine = 0, newLine = 0, oldLeft = 0, newLeft = 0
+  let run: { oldFrom: number; oldTo: number; newAt: number } | null = null
+  const close = (): void => {
+    if (run) { run.oldTo = oldLine; runs.push(run); run = null }
+  }
+  for (const raw of change.diff.split('\n')) {
+    if (oldLeft > 0 || newLeft > 0) {
+      const mark = raw[0]
+      if (mark === '\\') continue
+      if (mark === '-' && oldLeft > 0) {
+        run ??= { oldFrom: oldLine, oldTo: oldLine, newAt: newLine }
+        removedAt.push(oldLine)
+        oldLine += 1; oldLeft -= 1
+      } else if (mark === '+' && newLeft > 0) {
+        run ??= { oldFrom: oldLine, oldTo: oldLine, newAt: newLine }
+        addedAt.push({ line: newLine, run: runs.length })
+        newLine += 1; newLeft -= 1
+      } else if ((mark === ' ' || raw === '' || raw === '\r') && oldLeft > 0 && newLeft > 0) {
+        close()
+        context.set(oldLine, newLine)
+        oldLine += 1; newLine += 1; oldLeft -= 1; newLeft -= 1
+      } else return null
+      if (oldLeft === 0 && newLeft === 0) { close(); hunks.push({ oldEnd: oldLine, newEnd: newLine }) }
+      continue
+    }
+    const header = HUNK_HEADER.exec(raw)
+    if (!header) continue
+    oldLeft = header[2] === undefined ? 1 : Number(header[2])
+    newLeft = header[4] === undefined ? 1 : Number(header[4])
+    // An empty side names the line before the change, not the first in it.
+    oldLine = Number(header[1]) + (oldLeft === 0 ? 1 : 0)
+    newLine = Number(header[3]) + (newLeft === 0 ? 1 : 0)
+    if (oldLeft === 0 && newLeft === 0) return null
+  }
+  if (oldLeft > 0 || newLeft > 0) return null
+  // Placed only when it reads the same lines `changeLines` counts.
+  if (removedAt.length !== expected.removed || addedAt.length !== expected.added) return null
+  const after = (old: number): number => {
+    const kept = context.get(old)
+    if (kept !== undefined) return kept
+    const inRun = runs.find((one) => old >= one.oldFrom && old <= one.oldTo)
+    if (inRun) return inRun.newAt
+    let shift = 0
+    for (const hunk of hunks) if (hunk.oldEnd <= old) shift = hunk.newEnd - hunk.oldEnd
+    return old + shift
+  }
+  return { removedAt, addedAt, runs, after }
+}
+
+/** A line the turn has added so far, or one it has removed, and where it is now: `null` once no patch says. */
+interface Held { readonly text: string; at: number | null }
+
+/** Net `+N −M` over every edit to one file, in order. See `totalsByFile`. */
+class NetCount {
+  added = 0
+  removed = 0
+  seen = 0
+  #added: Held[] = []
+  #removed: Held[] = []
+
+  /* A line the agent added and a later edit took out again is no change, and
+     one it took out and a later edit wrote back is none either. Lines inside
+     one patch never cancel each other: a removal and an addition of the same
+     text in one patch is a move, which git counts as +1 −1.
+
+     Where both patches say where their lines are, only the same line
+     cancels: a later removal of the very line an edit added, or an addition
+     written back into the place a line was taken from. Text alone cannot say
+     that when the file holds the same line twice, and a line moved there
+     would vanish from the count. A patch that does not say where is matched
+     by text, and only lines with some text in the second direction: a `}`
+     or a blank line removed here and added there is a move. */
+  take(change: FileChange): void {
+    const { added, removed } = changeLines(change)
+    this.seen += added.length + removed.length
+    const placed = placeOf(change, { added: added.length, removed: removed.length })
+    const takenAdded = new Set<number>()
+    const takenRemoved = new Set<number>()
+    const priorAdded = this.#added.filter((held) => {
+      const at = placed && held.at !== null
+        ? removed.findIndex((text, index) => !takenRemoved.has(index) && placed.removedAt[index] === held.at && text === held.text)
+        : removed.findIndex((text, index) => !takenRemoved.has(index) && text === held.text)
+      if (at < 0) return true
+      takenRemoved.add(at)
+      this.added -= 1
+      return false
+    })
+    const priorRemoved = this.#removed.filter((held) => {
+      const at = placed && held.at !== null
+        ? added.findIndex((text, index) => {
+            if (takenAdded.has(index) || text !== held.text) return false
+            const run = placed.runs[placed.addedAt[index]!.run]
+            return run !== undefined && held.at! >= run.oldFrom && held.at! <= run.oldTo
+          })
+        : added.findIndex((text, index) => !takenAdded.has(index) && text === held.text && text.trim().length > 2)
+      if (at < 0) return true
+      takenAdded.add(at)
+      this.removed -= 1
+      return false
+    })
+    // What is left stands, each line where this patch moved it.
+    for (const held of [...priorAdded, ...priorRemoved]) held.at = placed && held.at !== null ? placed.after(held.at) : null
+    removed.forEach((text, index) => {
+      if (takenRemoved.has(index)) return
+      const old = placed?.removedAt[index]
+      priorRemoved.push({ text, at: old === undefined ? null : placed!.after(old) })
+      this.removed += 1
+    })
+    added.forEach((text, index) => {
+      if (takenAdded.has(index)) return
+      priorAdded.push({ text, at: placed?.addedAt[index]?.line ?? null })
+      this.added += 1
+    })
+    this.#added = priorAdded
+    this.#removed = priorRemoved
+  }
+}
+
+/**
+ * Whether a turn has a files card: an edit the agent reported, or a diff of
+ * its own, which also lists what a shell command wrote when no edit did.
+ */
+export const hasTurnFiles = (changes: readonly FileChange[], turn: Pick<Turn, 'diff'>): boolean =>
+  changes.length > 0 || (turn.diff ?? '').trim().length > 0
+
+/**
+ * The repository's root, spelled the way the conversation's folder is: what a
+ * turn's diff and the working tree's paths are written from. A conversation
+ * may run in a folder below it, and its folder may be spelled through a link
+ * Git resolves (`/tmp` for `/private/tmp`), so the root is the folder with
+ * the part Git found it below taken off its end. Without Git's answer, the
+ * folder is all there is.
+ */
+export const repositoryRootFor = (
+  cwd: string,
+  status: { readonly root: string; readonly resolvedRoot?: string } | null,
+): string => {
+  if (!status) return cwd
+  const root = status.root.replace(/\/$/, '')
+  const resolved = status.resolvedRoot?.replace(/\/$/, '')
+  const folder = cwd.replace(/\/$/, '')
+  if (resolved === undefined) return root
+  if (resolved === root) return folder
+  if (!resolved.startsWith(`${root}/`)) return root
+  const below = resolved.slice(root.length + 1)
+  return folder.endsWith(`/${below}`) ? folder.slice(0, folder.length - below.length - 1) : root
+}
+
+/**
+ * One row per file the turn changed, with the turn's *net* change in it.
+ *
+ * The turn's own aggregated diff (`turn.diff`, which Review's "This turn"
+ * reads too) is the first source: its per-file counts are the same numbers
+ * Review shows, and a file in it that no edit item reported — one a shell
+ * command wrote — gets its row here as well. Without one, the counts come
+ * from the agent's edits, cancelling the lines a later edit took out again,
+ * so a file edited three times is not three times its change (#2297).
+ */
+export const totalsByFile = (
+  changes: readonly FileChange[],
+  turnDiff: string | null | undefined = null,
+  root: string | null = null,
+): FileTotal[] => {
+  const byPath = new Map<string, { first: FileChange['kind']['type']; kind: FileChange['kind']['type']; moved: string | null; net: NetCount }>()
+  for (const change of changes) {
+    const held = byPath.get(change.path) ?? { first: change.kind.type, kind: change.kind.type, moved: null, net: new NetCount() }
+    held.kind = change.kind.type
+    if (change.kind.type === 'update' && change.kind.movePath) held.moved = change.kind.movePath
+    held.net.take(change)
+    byPath.set(change.path, held)
+  }
+  type Row = FileTotal & { readonly moved: string | null }
+  const rows: Row[] = []
+  for (const [path, { first, kind, moved, net }] of byPath) {
+    // A scratch file made and removed in the same turn left nothing behind.
+    if (first === 'add' && kind === 'delete') continue
+    // Edited and edited back: nothing changed, which git would not list.
+    if (kind === 'update' && net.seen > 0 && net.added === 0 && net.removed === 0 && !moved) continue
+    rows.push({ path, kind, moved, added: net.added, removed: net.removed })
+  }
+  const plain = ({ moved: _moved, ...row }: Row): FileTotal => row
+  const aggregate = turnDiff && turnDiff.trim().length > 0 ? splitByFile(turnDiff).filter((file) => file.path) : []
+  if (aggregate.length === 0) return rows.map(plain)
+  /* Paths are compared as root-joined absolute paths, never by suffix: the
+     aggregate names files relative to the repository, and `a/index.ts` is not
+     `b/a/index.ts`. A rename is one file under two names, so a row matches the
+     entry that names either of its ends. */
+  const absolute = (path: string): string => (root && !path.startsWith('/') ? `${root.replace(/\/$/, '')}/${path}` : path)
+  const ends = (file: { path: string; diff: string }): string[] => {
+    const from = /^rename from (.+)$/m.exec(file.diff)?.[1]
+    return [file.path, ...(from ? [from] : [])].map(absolute)
+  }
+  const covered = new Set<number>()
+  const merged: FileTotal[] = rows.map((row) => {
+    const mine = [row.path, ...(row.moved ? [row.moved] : [])].map(absolute)
+    const at = aggregate.findIndex((entry) => ends(entry).some((end) => mine.includes(end)))
+    if (at < 0) return plain(row)
+    covered.add(at)
+    return plain({ ...row, ...countOf(aggregate[at]!.diff) })
+  })
+  aggregate.forEach((file, at) => {
+    if (covered.has(at)) return
+    const kind = /^new file mode /m.test(file.diff) ? 'add' : /^deleted file mode /m.test(file.diff) ? 'delete' : 'update'
+    merged.push({ path: absolute(file.path), kind, ...countOf(file.diff) })
+  })
+  return merged
+}
+
+const BINARY = /^(?:Binary files .* differ|GIT binary patch)$/m
+const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
+  BINARY.test(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
+
+/**
+ * A command that can write files: a redirect that is not to a descriptor,
+ * `/dev/null` or a temporary directory (`>`, `>>`, `&>`), `tee`, `sed -i`, a
+ * move, copy, remove or touch, or a checkout, restore, apply, reset, stash or
+ * clean of the tree. This only says a command is *able* to; which files it
+ * changed is decided by what the command names (`shellWrittenPaths`).
+ */
+const WRITING_COMMAND = new RegExp([
+  String.raw`(?:^|[^<>&|-])(?:&|\d+)?>>?(?!&)\s*(?!/dev/null|/tmp/|/var/|/private/)[^\s&|>]`,
+  String.raw`\btee\s+(?:-a\s+)?(?!/dev/null|/tmp/)[^\s|]`,
+  String.raw`\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i`,
+  String.raw`\b(?:mv|cp|rm|touch)\s`,
+  String.raw`\bgit\s+(?:checkout|restore|apply|reset|stash|clean)\b`,
+].join('|'))
+
+/**
+ * Which of the working tree's changed paths this turn's own shell commands
+ * name. The renderer has no snapshot of what was already dirty when the turn
+ * began, so a count of "everything dirty" would charge the person's earlier
+ * work, and the previous turn's, to this one. A path written out in a command
+ * that can write is evidence that is this turn's. Build output and files a
+ * script writes by itself are not named, and are not counted.
+ */
+export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: string | null = null): string[] => {
+  const base = root ? root.replace(/\/$/, '') : null
+  const strip = (text: string): string => text.replace(/(^|[\s'"=:>])\.\//g, '$1')
+  const commands = turn.items
+    .flatMap((item) => (item.type === 'command' ? [{ text: unwrapGitCommand(item.command), cwd: item.cwd }] : []))
+    .filter(({ text }) => WRITING_COMMAND.test(text))
+    .map(({ text, cwd }) => {
+      // The command's directory below the repository root, which its relative
+      // paths are written from; null when it ran outside the repository.
+      const below = base && cwd === base ? '' : base && cwd.startsWith(`${base}/`) ? cwd.slice(base.length + 1).replace(/\/$/, '') : null
+      return { text: strip(text), below }
+    })
+  if (commands.length === 0) return []
+  const named = (text: string, path: string): boolean => {
+    for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) {
+      const before = text[at - 1]
+      const after = text[at + path.length]
+      if ((before === undefined || /[\s'"=:>]/.test(before)) && (after === undefined || /[\s'";|&)]/.test(after))) return true
+    }
+    return false
+  }
+  return dirty.filter((path) => commands.some(({ text, below }) => {
+    if (base && named(text, `${base}/${path}`)) return true
+    if (below === null) return base === null ? named(text, path) : false
+    if (below === '') return named(text, path)
+    // From a subdirectory a path is named relative to it (`generated.ts`),
+    // or climbs back out of it (`../other.ts`).
+    if (path.startsWith(`${below}/`)) return named(text, path.slice(below.length + 1))
+    const depth = below.split('/').length
+    return named(text, `${'../'.repeat(depth)}${path}`)
+  }))
 }
 
 /** What the agent is doing right now, for the live line under "Working for". */

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { splitSessionKey, type FileChange, type Turn } from '@harnessdesk/protocol'
+import { splitSessionKey, type FileChange, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
 import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
-import { totalsByFile } from '../lib/turn-view'
+import { repositoryRootFor, shellWrittenPaths, totalsByFile } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'
 import { closedTurnFilesKey } from '../state/snapshot'
 import { Button, Card, ChangeStats, Chip, CodeText, IconTile, MiddleTruncate, Separator, Text } from '../design'
@@ -69,6 +69,29 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     window.addEventListener('focus', read)
     return () => { live = false; window.removeEventListener('focus', read) }
   }, [store, key, turn, root, workspaces, sessionState])
+  /* Git is asked for two things. The repository's root: the turn's own diff
+     and the working tree's paths are both written from it, and a
+     conversation may run in a folder below it. And, only when the turn has no
+     diff of its own to list them from, the files the tree differs in that
+     this card does not list — worth saying only for the paths a shell command
+     of this turn names: the tree may have been dirty before the turn, and
+     that is not this turn's work (#2298). */
+  const hasTurnDiff = (turn.diff ?? '').trim().length > 0
+  const ranCommand = useMemo(() => turn.items.some((item) => item.type === 'command'), [turn])
+  const [status, setStatus] = useState<GitStatus | null>(null)
+  useEffect(() => {
+    if (!key || turn.status === 'inProgress' || (!hasTurnDiff && !ranCommand)) { setStatus(null); return }
+    let live = true
+    store.transport.request('git/status', { root })
+      .then((next) => { if (live) setStatus(next) })
+      .catch(() => { if (live) setStatus(null) })
+    return () => { live = false }
+  }, [store, key, turn.status, root, hasTurnDiff, ranCommand, workspaces, sessionState])
+  const repository = useMemo(() => repositoryRootFor(root, status), [root, status])
+  const tree = useMemo(
+    () => (status && !hasTurnDiff ? [...new Set(status.files.map((file) => file.path))] : null),
+    [status, hasTurnDiff],
+  )
   const [busy, setBusy] = useState(false)
   const [reverted, setReverted] = useState(false)
   const [stoppedPartway, setStoppedPartway] = useState(false)
@@ -76,7 +99,13 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   // Offered only once the host has refused for this reason; never up front,
   // because most turns have nothing unrecoverable in them.
   const [partly, setPartly] = useState(false)
-  const files = useMemo(() => totalsByFile(changes), [changes])
+  const files = useMemo(() => totalsByFile(changes, turn.diff, repository), [changes, turn.diff, repository])
+  const uncovered = useMemo(() => {
+    if (!tree) return []
+    const base = repository.endsWith('/') ? repository : `${repository}/`
+    const listed = new Set(files.flatMap((file) => [file.path, relativeTo(file.path, repository)]))
+    return shellWrittenPaths(turn, tree, repository).filter((path) => !listed.has(path) && !listed.has(`${base}${path}`))
+  }, [tree, turn, files, repository])
   if (files.length === 0 || closed) return null
 
   const added = files.reduce((sum, file) => sum + file.added, 0)
@@ -203,6 +232,11 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
           </Button>
         </span>
       </div>
+      {uncovered.length > 0 && !committed && (
+        <Text as="p" role="meta" ink="muted" className={styles.files}>
+          {uncovered.length} more {uncovered.length === 1 ? 'file' : 'files'} changed by shell commands in this turn. Undo puts back only the edits listed here; Review shows the rest.
+        </Text>
+      )}
       {!one && <Separator className={styles.rule} />}
       {!one && (
         <ul className={styles.files}>
@@ -225,7 +259,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
                     {file.kind === 'add' && <Text role="meta" className={styles.kind}>new</Text>}
                   </CodeText>
                   {locationChip(file.path)}
-                  <ChangeStats added={file.added} removed={file.removed} />
+                  {file.binary ? <Text role="meta">binary</Text> : <ChangeStats added={file.added} removed={file.removed} />}
                 </Button>
               </li>
             )
