@@ -1346,7 +1346,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * forbids the mode.
    */
   async #restorePicks(sessionId: string, stored: StoredControlsWithRuntime, picks: { model?: string; mode?: string }): Promise<void> {
-    await this.#forceReadPermissionMode(sessionId, stored.values)
+    try {
+      await this.#forceReadPermissionMode(sessionId, stored.values)
+    } catch (error) {
+      // A respawned query that failed enforcement must not outlive the
+      // failure: left open, the next send would find a live session, skip
+      // revival and prompt a query the read ceiling never reached. Closed,
+      // that send revives again and enforcement is tried again.
+      if (this.sessions[sessionId]) await super.closeSession({ sessionId })
+      throw error
+    }
     const resumed = this.sessions[sessionId]
     if (!resumed) return
     // Under the read ceiling the query was just set to default, which the

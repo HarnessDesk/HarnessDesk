@@ -2042,13 +2042,17 @@ test('a switched model survives the process dying, and the next send runs on it'
   assert.match(answer, /model=sonnet/)
 })
 
-const deadSession = async (t: import('node:test').TestContext, options: { ceiling?: 'read'; resumedMode?: string } = {}) => {
+const deadSession = async (t: import('node:test').TestContext, options: { ceiling?: 'read'; resumedMode?: string; ceilingFailures?: number } = {}) => {
   const id = 'revive-concurrent'
   const modelOption = (value: string) => ({
     id: 'model', name: 'Model', category: 'model', type: 'select' as const,
     currentValue: value, options: ['default', 'sonnet'].map(model => ({ value: model, name: model })),
   })
   const calls = { resumed: 0, prompts: 0, modes: [] as string[], models: [] as string[] }
+  let ceilingFailures = options.ceilingFailures ?? 0
+  const setPermissionMode = async () => {
+    if (ceilingFailures > 0) { ceilingFailures -= 1; throw new Error('permission mode refused') }
+  }
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
@@ -2060,7 +2064,7 @@ const deadSession = async (t: import('node:test').TestContext, options: { ceilin
   t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
     calls.resumed += 1
     await gate
-    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode: async () => {} } } as unknown as (typeof this.sessions)[string]
+    this.sessions[id] = { configOptions: [modelOption('default')], modes: { currentModeId: options.resumedMode ?? 'default' }, query: { setPermissionMode } } as unknown as (typeof this.sessions)[string]
     return { sessionId: id, configOptions: [modelOption('default')] }
   })
   t.mock.method(ClaudeAcpAgent.prototype, 'setSessionMode', async function (this: ClaudeAcpAgent, { modeId }: { modeId: string }) { calls.modes.push(modeId); return {} })
@@ -2099,4 +2103,15 @@ test('a resumed read-ceiling conversation in plan mode is put back in plan after
   release()
   await agent.prompt({ sessionId: id, prompt: [] })
   assert.deepEqual(calls.modes, ['plan'])
+})
+
+test('a revived read-ceiling query that fails enforcement is closed, so the next send revives and enforces again', async t => {
+  const { agent, id, calls, release } = await deadSession(t, { ceiling: 'read', ceilingFailures: 1 })
+  release()
+  await assert.rejects(agent.prompt({ sessionId: id, prompt: [] }), /permission mode refused/)
+  assert.equal(agent.sessions[id], undefined, 'the query the ceiling never reached is not left live')
+  assert.equal(calls.prompts, 1, 'only the send before the process died reached the agent')
+  await agent.prompt({ sessionId: id, prompt: [] })
+  assert.equal(calls.resumed, 2, 'the next send revived again rather than reuse the unenforced query')
+  assert.equal(calls.prompts, 2)
 })
