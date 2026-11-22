@@ -1069,7 +1069,7 @@ const BrowserPaneContent = () => {
   useEffect(() => {
     if (!paneId) return
     return desktop()?.onBrowserOpenTab?.((request) => {
-      if (request.profile === profile) store.newBrowserTab(paneId, request.url)
+      if (request.profile === profile) store.newBrowserTab(paneId, request.url, { fromPage: true })
     })
   }, [paneId, profile, store])
 

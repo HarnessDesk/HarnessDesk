@@ -231,6 +231,15 @@ describe('the browser pane', () => {
       expect(browser().view.person).toBe(true)
     })
 
+    it('leaves a pane the agent’s when its page opens a tab on its own', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      store.newBrowserTab(browser().id, 'https://a.test/popup', { fromPage: true })
+      expect(browser().view.tabs.map(tab => tab.url)).toContain('https://a.test/popup')
+      expect(browser().view.person).toBeUndefined()
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(false)
+    })
+
     it('marks a pane the person’s when they submit its unchanged address', () => {
       store.openBrowser('https://a.test/', { driven: true })
       expect(browser().view.person).toBeUndefined()

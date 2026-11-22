@@ -1180,6 +1180,30 @@ describe('BrowserPane find', () => {
   })
 })
 
+it('a tab the page opens in an agent’s pane does not make the pane the person’s', () => {
+  const store = new AppStore('ws://localhost:0/')
+  store.openBrowser('https://example.com/', { driven: true })
+  const handlers = new Set<(request: { url: string; profile: string | null }) => void>()
+  window.harnessdesk!.onBrowserOpenTab = handler => {
+    handlers.add(handler)
+    return () => { handlers.delete(handler) }
+  }
+  const pane = () => dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <MountProvider scope={{ area: 'right', id: pane().id, view: pane().view }}>
+        <BrowserPane />
+      </MountProvider>
+    </StoreProvider>,
+  ))
+  act(() => {
+    for (const handler of handlers) handler({ profile: null, url: 'https://example.com/popup' })
+  })
+  const view = pane().view as BrowserView
+  expect(view.tabs.map(tab => tab.url)).toContain('https://example.com/popup')
+  expect(view.person).toBeUndefined()
+})
+
 it('reopening the default browser across Teams mounts one bridge subscriber and opens one target tab', () => {
   const store = new AppStore('ws://localhost:0/')
   store.openTeamRoom('fixture-a')

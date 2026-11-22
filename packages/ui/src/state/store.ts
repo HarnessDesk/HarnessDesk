@@ -5753,8 +5753,17 @@ export class AppStore {
     )
   }
 
-  newBrowserTab(paneId: PaneId, url?: string): void {
-    this.#patchBrowser(paneId, (view) => claimBrowser(addBrowserTab(view, url ?? BLANK)))
+  /**
+   * A tab the person added makes the browser theirs. One a page opened
+   * (`target=_blank`, `window.open`, handed back by the shell) does not: an
+   * agent's page can open those on its own, and using a page's content was
+   * never what marks a browser the person's.
+   */
+  newBrowserTab(paneId: PaneId, url?: string, options: { fromPage?: boolean } = {}): void {
+    this.#patchBrowser(paneId, (view) => {
+      const added = addBrowserTab(view, url ?? BLANK)
+      return options.fromPage ? added : claimBrowser(added)
+    })
   }
 
   selectBrowserTab(paneId: PaneId, tabId: string): void {
