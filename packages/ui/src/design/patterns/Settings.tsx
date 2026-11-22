@@ -728,7 +728,10 @@ const TEXT_ROLE = {
 
 const TEXT_ROLE_INK = {
   wordmark: 'text-(--hd-foreground)',
-  page: undefined,
+  /* A page's title is the strongest line on it, so it never takes a muted
+     container's ink: an empty pane's heading inherited the pane's tertiary
+     colour and read fainter than the sentence under it. */
+  page: 'text-(--hd-foreground)',
   section: 'text-(--hd-foreground)',
   subject: 'text-(--hd-foreground)',
   member: 'text-(--hd-foreground)',
