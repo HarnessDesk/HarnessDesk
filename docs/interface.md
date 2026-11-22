@@ -2271,6 +2271,11 @@ purpose from the runtime, model and earned seating or ceiling facts. It opens
 that exact Agent's existing page. A failed or pending seat check stays
 explicit; an unreadable definition stays inspectable with its full issue.
 
+The line under the title ends by pointing at **Add a runtime**, a link that opens
+Settings › Runtimes. A person looking here for another coding program to add
+finds the page that adds one; an Agent is a role, and the program that runs it is
+a runtime.
+
 **Sources and precedence** folds full source paths and shadowed copies into
 one place. It names the actual checkout read, including a linked worktree,
 and never relabels retained records as coming from a newly selected folder.

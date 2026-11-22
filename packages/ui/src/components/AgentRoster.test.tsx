@@ -10,6 +10,7 @@ import { runtimeId, type AgentEntry, type RuntimeInfo, type SeatPlan } from '@ha
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { ShellProvider, type ShellActions } from '../panels/views'
 import { AgentsRosterSection } from './AgentRoster'
 
 /**
@@ -576,4 +577,16 @@ it('keeps project identities out of catalogue headings and discloses sources and
   expect(disclosure.getAttribute('aria-expanded')).toBe('true')
   expect(container.querySelector('[title="/w/123e4567-e89b-12d3-a456-426614174000/.harnessdesk/agents"]')).not.toBeNull()
   expect(container.textContent).toContain('Shadowed')
+})
+
+it('points a person who came to add a coding program to Settings › Runtimes', () => {
+  const store = mount()
+  const openRuntimes = vi.fn()
+  const actions: ShellActions = { chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }
+  act(() => root.render(<StoreProvider store={store}><ShellProvider actions={actions}><RosterHarness /></ShellProvider></StoreProvider>))
+  expect(container.textContent).toContain('Reusable roles for your Teams.')
+  const add = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Add a runtime')
+  expect(add).toBeDefined()
+  act(() => add!.click())
+  expect(openRuntimes).toHaveBeenCalledTimes(1)
 })
