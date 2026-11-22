@@ -260,3 +260,25 @@ test('history reaches into the set-aside files right after a rotation', async ()
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('history taken while appends are still rotating sees each line once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-history-race-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 400 })
+    for (let i = 0; i < 40; i += 1) log.info(`line ${i}`)
+    // Asked before any append has finished: it waits its turn behind them.
+    const pending = log.history(500)
+    for (let i = 40; i < 60; i += 1) log.info(`line ${i}`)
+    const seen = (await pending)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { message: string }).message)
+    assert.equal(new Set(seen).size, seen.length, 'no line is read twice')
+    assertTail(seen, 40)
+    await log.flush()
+    assertTail(await keptInOrder(file), 60)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

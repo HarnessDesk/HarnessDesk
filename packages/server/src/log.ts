@@ -122,6 +122,22 @@ const appendRotating = async (sink: Sink, path: string, text: string, limit: num
   sink.bytes += size
 }
 
+/** The newest `lines` or more lines of `file` and its set-aside files, oldest first. */
+const readHistory = async (file: string, lines: number): Promise<string> => {
+  const parts: string[] = []
+  let count = 0
+  for (let n = 0; n <= LOG_FILES_KEPT && count < lines; n += 1) {
+    const text = await readFile(n === 0 ? file : rotatedLogName(file, n), 'utf8').catch((error: unknown) => {
+      if (missing(error)) return null
+      throw error
+    })
+    if (text === null) continue
+    parts.unshift(text.endsWith('\n') || text === '' ? text : `${text}\n`)
+    count += text.split('\n').filter(Boolean).length
+  }
+  return parts.join('')
+}
+
 export class Logger {
   readonly #level: number
   readonly #file: string | null
@@ -166,21 +182,17 @@ export class Logger {
    * than the one file. Empty when console-only or nothing was written.
    */
   async history(lines = 500): Promise<string> {
-    if (!this.#file) return ''
-    const parts: string[] = []
-    let count = 0
-    for (let n = 0; n <= LOG_FILES_KEPT && count < lines; n += 1) {
-      const text = await readFile(n === 0 ? this.#file : rotatedLogName(this.#file, n), 'utf8').catch(
-        (error: unknown) => {
-          if (missing(error)) return null
-          throw error
-        },
-      )
-      if (text === null) continue
-      parts.unshift(text.endsWith('\n') || text === '' ? text : `${text}\n`)
-      count += text.split('\n').filter(Boolean).length
-    }
-    return parts.join('')
+    const file = this.#file
+    if (!file) return ''
+    // In the file's own queue, so no rotation can move a file between two reads
+    // and hand the same lines back twice.
+    const sink = sinkFor(file)
+    const read = sink.queue.then(() => readHistory(file, lines))
+    sink.queue = read.then(
+      () => undefined,
+      () => undefined,
+    )
+    return read
   }
 
   /** Resolves once every queued line has hit disk. Used before exit. */
