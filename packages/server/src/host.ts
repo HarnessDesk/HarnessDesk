@@ -7900,7 +7900,8 @@ export class Host {
     const file = this.#logger.file
     if (file) {
       try {
-        const raw = await readFile(file, 'utf8')
+        // The current file and, right after a rotation, the ones set aside before it.
+        const raw = await this.#logger.history(500)
         log = redactLog(raw, redact)
       } catch {
         // A missing log is a fact worth shipping as-is.
