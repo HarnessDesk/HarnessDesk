@@ -52,6 +52,14 @@ describe('the shortcut table', () => {
     expect(shortcutFor(chord('n'))?.action).toBe('new-session')
     expect(appSource).toMatch(/case 'new-team':[\s\S]*?projectRootOf\((?:snapshot\.)?workspace\)/)
   })
+  it('finds in the conversation on ⌘F, and yields to a surface that has its own find', () => {
+    expect(shortcutFor(chord('f'))?.action).toBe('find')
+    expect(chordOf(row('find'))).toBe('⌘F')
+    // The browser pane takes ⌘F in the capture phase and the editor marks it handled.
+    expect(shortcutFor({ ...chord('f'), defaultPrevented: true })).toBeNull()
+    expect(shortcutFor({ ...chord('f'), shiftKey: true })).toBeNull()
+    expect(appSource).toMatch(/case 'find':[\s\S]*?dispatchEvent\(new CustomEvent\(FIND_EVENT\)\)/)
+  })
   it('carries Back and Forward on ⌘[ and ⌘]', () => {
     expect(row('nav-back').key).toBe('[')
     expect(row('nav-forward').key).toBe(']')

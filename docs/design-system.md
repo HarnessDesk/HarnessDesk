@@ -1860,6 +1860,22 @@ The retained frame's containing block, shared by standing and floating modes.
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
 
+### `FindBar`
+
+`packages/ui/src/design/patterns/FindBar.tsx`
+
+The find bar: a query, a count, the way between matches and the way out.
+
+It sits in the flow under whatever heads the thing being searched, never
+floating over it, because a floating bar covers the very text it just found.
+Enter walks forward, ⇧Enter back and Escape closes — the three keys every
+find bar has taught people — so the pattern answers them and the screen only
+says what each one does to its own content. The browser pane and a
+conversation wear the same bar; what they look for is theirs.
+
+The count reads `n/total`, "No results" for a query nothing matches, and
+nothing at all before there is a query. It is a polite live region.
+
 ### `FixedShell`
 
 `packages/ui/src/design/patterns/FixedShell.tsx`

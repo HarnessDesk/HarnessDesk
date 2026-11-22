@@ -24,6 +24,7 @@ import { runtimeLabel } from '../lib/accounts'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
+import { askFindIn } from '../lib/transcript-find'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
 import { handOverToComposer } from '../lib/compose'
 import { availableCommands } from '../state/commands'
@@ -599,6 +600,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             : {}),
         run: () => {
           close()
+          // A hit found by the words typed opens on those words.
+          if (content || hit) askFindIn(sessionKey(summary.runtime, summary.id), needle)
           void store.openSession(summary.id, { runtime: summary.runtime })
         },
       }

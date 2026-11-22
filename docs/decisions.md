@@ -6568,3 +6568,15 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## ⌘F finds in the conversation, by what is on screen and what a fold hides — 2026-11-22
+
+*Issue #2350.* ⌘F did nothing in a conversation; find existed only in the Browser pane, and a long transcript could be searched only by scrolling.
+
+⌘F is a window chord (`find`, under Finding things) that the conversation the keyboard is in answers with a find bar under its header, the same bar the Browser pane wears (`ToolPaneBar` find). It counts what the reader can see, Enter and ⇧Enter walk the matches and wrap, Escape closes, and the current match is the one scrolled to. The browser pane keeps ⌘F while it is the pane in use (its capture handler runs first), and an editor that handles the chord itself marks it handled, so neither is searched twice.
+
+- **The match list is read from the rendered text, painted with the CSS Custom Highlight API.** The transcript's markup is never touched, there is nothing to unwrap on close, and a streamed token or a fold opening only re-reads the list. A match that spans two elements (a word split by inline code) is not found; matching is within one run of text.
+- **A fold holding a match opens, and only that fold.** A closed fold is not mounted, so the DOM cannot say what it hides. While the bar holds a query, the turn's work fold, a step group, a tool or command row, a diff row and a long or collapsed note ask the item model (`itemSearchText`) and open when their items contain the query. The open state is derived, not stored: closing the bar, or changing the query, puts every fold back the way the reader left it. Rejected: opening every fold while the bar is open (a long transcript becomes a wall of output), and searching the model only (the count and the highlight would stop agreeing with the page).
+- **Moving to a match stops the transcript following its end**, so a streaming turn does not carry the reader off the match.
+- **A search hit opens on its words.** Choosing a conversation in ⌘K that was found by a transcript or preview match opens it with the bar already holding the typed words, scrolled to the first match once the transcript has loaded. A hit found only by its title opens as before.
+- **Not in the native menu.** The chord lives in the shortcut table, which also prints the Keyboard shortcuts page. A menu accelerator would be taken by the menu before the Browser pane could claim it.

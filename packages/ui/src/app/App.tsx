@@ -17,6 +17,7 @@ import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { shortcutFor } from '../lib/shortcuts'
+import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
 import { Workbench } from '../panels/Workbench'
@@ -218,6 +219,11 @@ export const App = () => {
           return
         case 'palette':
           setPaletteOpen((value) => !value)
+          return
+        case 'find':
+          // The conversation the keyboard is in opens its own bar; where there
+          // is none, nothing answers and the key is spent harmlessly.
+          window.dispatchEvent(new CustomEvent(FIND_EVENT))
           return
       }
     },
