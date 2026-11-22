@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { keptReading, laneRunsOutAt, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { bindingLane, keptReading, laneRunsOutAt, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -100,6 +100,17 @@ test('with two account-wide windows spent, it is back when the last of them rese
   )
   assert.equal(standing.status, 'out')
   assert.equal(standing.backAt, NOW + 4 * HOUR)
+})
+
+test('with a monthly cap and a 5-hour window both spent, the cap that refills last binds', () => {
+  const monthly = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR })
+  const lanes = [lane({ usedPercent: 100, resetsAt: NOW + 4 * HOUR }), lane({ id: 'weekly', label: 'Weekly', usedPercent: 82, windowMinutes: 10_080 }), monthly]
+  assert.equal(bindingLane(lanes)?.id, 'monthly-credits')
+})
+
+test('spent windows with no reset still bind by their length', () => {
+  const lanes = [lane({ usedPercent: 100, resetsAt: null }), lane({ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: null })]
+  assert.equal(bindingLane(lanes)?.id, 'weekly')
 })
 
 test('a spent window that gives no reset leaves the account without a Back time', () => {
