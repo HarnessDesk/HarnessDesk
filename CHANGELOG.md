@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The host log stops growing.** `host.ndjson` is set aside at 10 MB, keeping the two files before it and nothing older, so a desk that runs for weeks no longer fills its disk with one log, and the diagnostics bundle no longer reads all of it to keep its last lines.
+
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 
 - **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
