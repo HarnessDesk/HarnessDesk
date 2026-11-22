@@ -114,7 +114,7 @@ import {
 } from './sidebar-projects-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_UNSEEN } from './evidence-fixture'
 import { captureHealth, commitProvenance, provenanceDetail, provenanceSeat, PROVENANCE_ROOT, PROVENANCE_SHA } from './provenance-fixture'
-import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
+import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_SCHEDULED_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
 import { GOAL_INTAKE_SCENES, mentionDefinition, requestDefinition, requestHistoryPage, sceneArmPreview, sceneGoalStatus, triggerDecisionsPage, triggerFiring, triggerHistoryPage, triggerProjectView, triggerView, TRIGGER_ARM_SCENES, type GoalIntakeScene, type TriggerArmScene } from './intake-fixture'
 import { FLOW_EXECUTION_SCENES, sceneFlowExecution, type FlowExecutionScene } from './flow-fixture'
 import { COMPOSER_SESSION_KEY, composerStore } from './composer-fixture'
@@ -1219,6 +1219,11 @@ const PreviewContent = () => {
         <div className="col-span-full"><Frame id="goal-triggered" title="Goal — opened by a trigger">
           <div className="h-[540px]">
             <TeamStandaloneFrame key={goalScene} room={PREVIEW_TRIGGER_GOAL.goal.id} />
+          </div>
+        </Frame></div>
+        <div className="col-span-full"><Frame id="goal-scheduled" title="Goal — opened by a schedule, named by its local run time">
+          <div className="h-[540px]">
+            <TeamStandaloneFrame room={PREVIEW_SCHEDULED_GOAL.goal.id} />
           </div>
         </Frame></div>
         {/* A front-door start's own header meta: a pinned revision ("at
