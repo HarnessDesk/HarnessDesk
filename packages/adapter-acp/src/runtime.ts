@@ -5607,7 +5607,7 @@ class AcpSession implements AgentSession {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
-        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code) : describeAcp(error)
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
         this.#failTurn(turn, message, code, statedLimitReset(error, code))
         if (control) throw error
       })

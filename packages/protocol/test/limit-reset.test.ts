@@ -14,6 +14,13 @@ test('a relative reset in the agent’s words: "resets in 1h 54m" (#2331)', () =
   assert.equal(statedResetOf('Your limit will reset in about 3 days', NOW), NOW + 72 * HOUR)
 })
 
+test('a compact duration with its parts run together: "1h54m", "1d3h"', () => {
+  assert.equal(statedResetOf('Usage limit reached. It resets in 1h54m.', NOW), NOW + HOUR + 54 * MIN)
+  assert.equal(statedResetOf('weekly limit reached, resets in 1d3h', NOW), NOW + 27 * HOUR)
+  // A unit is still a whole word: "5 months" is not five minutes.
+  assert.equal(statedResetOf('resets in 5 months', NOW), undefined)
+})
+
 test('an absolute reset: an ISO time, or a clock time today or tomorrow', () => {
   assert.equal(statedResetOf('Your quota resets at 2026-11-22T01:19:00Z.', NOW), Date.UTC(2026, 10, 22, 1, 19))
   const clock = statedResetOf('Usage limit reached. Your limit resets at 5pm.', NOW)!

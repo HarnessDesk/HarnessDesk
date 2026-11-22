@@ -91,5 +91,30 @@ export const statedLimitReset = (error: unknown, code: AgentError['code'], now =
  * (`statedLimitReset`) and its kind, and never shown. When the limit resets
  * travels on the turn beside this sentence, for the transcript to say.
  */
-export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit'): string =>
-  code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', error?: unknown): string => {
+  const text = error === undefined ? '' : error instanceof Error ? said(error) : String(error)
+  // A billing or balance refusal is not a window that comes back: its own reason says what to do (#2511).
+  if (code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)) return billingWords(agent, text)
+  return code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+}
+
+/** A `credits` failure that is about the account's money, not a usage window. */
+const BILLING = /billing|credit balance|out of credits|insufficient[_ ](?:quota|credits?|balance|funds)|exceeded your current quota/i
+/** Words that make it a usage window after all, however the provider names its billing. */
+const SPENT_WINDOW = /usage limit|rate[- ]?limit|too many requests|resets?\s+(?:in|at)|try\s+again\s+in|\bwindow\b/i
+
+/**
+ * A billing refusal in the agent's own reason, cleaned: the provider's `"message"` when the refusal is its JSON,
+ * else the first line that names the billing problem, with any record after it cut, control characters gone and at
+ * most 200 characters. With no such sentence it is the host's own, never the raw refusal.
+ */
+const billingWords = (agent: string, text: string): string => {
+  const quoted = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.){1,400})"/g)]
+    .map((match) => match[1]!.replace(/\\[nrt]/g, ' ').replace(/\\(.)/g, '$1'))
+  for (const raw of [...quoted, ...text.split('\n')]) {
+    const plain = raw.replace(/^\s*(?:internal\s+)?error\s*:\s*/i, '').replace(/\s*:?\s*[{[][\s\S]*$/, '')
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)
+    if (plain && BILLING.test(plain)) return `${agent} was refused for billing: ${/[.!?]$/.test(plain) ? plain : `${plain}.`}`
+  }
+  return `${agent} was refused for its account’s billing or credit balance.`
+}

@@ -23,8 +23,11 @@ const UNIT_MS: Readonly<Record<string, number>> = {
   s: 1000, sec: 1000, secs: 1000, second: 1000, seconds: 1000,
 }
 
-/** "1h 54m", "2 hours and 5 minutes", "45 seconds", "1d3h". */
-const DURATION = String.raw`(?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+`
+/**
+ * "1h 54m", "2 hours and 5 minutes", "45 seconds", "1h54m", "1d3h". A unit ends where no letter follows it — not at
+ * a word boundary, which never falls between a unit's letter and the next part's digit — so "5 months" stays unread.
+ */
+const DURATION = String.raw`(?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+`
 /** The words that introduce when a limit comes back. */
 const LEAD = String.raw`(?:resets?|try(?:ing)?\s+again|retry|available\s+again|back|refreshes|renews)`
 
