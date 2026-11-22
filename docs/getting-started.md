@@ -288,18 +288,28 @@ evidence beside what is already there, but the preferences in the file replace
 the ones on this Mac (theme, defaults, conversation folder and so on), so
 restore onto a fresh install rather than one you have set up. Sign in again
 afterwards: your HarnessDesk account and the agents' sign-ins are not in the
-file. Neither is any key HarnessDesk stored for you — a custom endpoint, a
-gateway account or a provider key — so enter each one again on the new Mac;
-the settings that use them come back, the keys do not. Copying `~/.harnessdesk`
-across instead does not carry your account either: its file is sealed with
-this Mac's keychain, and the new Mac cannot open it.
+file. Neither is any key HarnessDesk stored for you — a custom endpoint or a
+provider key — so enter each one again on the new Mac; the settings that use
+them come back, the keys do not. Gateway accounts do not come back at all:
+add each one again, then enter its key. Copying `~/.harnessdesk` across
+instead does not carry your account either: its file is sealed with this
+Mac's keychain, and the new Mac cannot open it.
+
+An agent HarnessDesk downloaded for you comes back listed but cannot start,
+because the backup holds its entry and not the program, which lives in
+`acp-agents/` under your HarnessDesk home. Remove it and add it again on the
+new Mac. Agents you installed yourself only need to be installed there too.
 
 The backup does not carry files on disk: the worktrees in `worktrees/` under
 your HarnessDesk home (`~/.harnessdesk` unless `HARNESSDESK_HOME` names
 another) and the folders of conversations started without a project (`chats/`
 in the same home, or the folder chosen under Settings › General ›
 Conversation folders). Commit and push any work in them, or copy those
-folders across yourself, before you retire the old Mac.
+folders across yourself, before you retire the old Mac. Paths are restored
+exactly as they were, so copy the folders to the same place on the new Mac;
+if that place differs (another user name, say), choose the conversation
+folder again under Settings › General, and expect conversations restored from
+the backup to point at the old folders.
 
 **Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
 That removes the app and nothing else. To remove everything it kept, also move
