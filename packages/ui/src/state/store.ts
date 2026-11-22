@@ -2810,6 +2810,11 @@ export class AppStore {
    * caller shows it in place.
    */
   async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+    // A page hides work without leaving it. Revealing that same conversation
+    // must retain its docks and terminals, even when its checkout differs
+    // from the selected project; reopening the folder restores another layout.
+    const retained = focusedPane(this.#snapshot.layout).view
+    if (retained.kind === 'conversation' && retained.session === key) return 'here'
     const cwd = this.#snapshot.sessions.get(key)?.cwd
     if (!cwd || cwd === project) return 'here'
     const source = { path: project, workbench: this.#snapshot.workbench }
