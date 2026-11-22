@@ -12,7 +12,7 @@ export interface FileLink { readonly path: string; readonly line?: number }
 
 const POSITION = /^(.*?)(?::([1-9]\d*)(?::[1-9]\d*)?(?:-[1-9]\d*(?::[1-9]\d*)?)?|#L([1-9]\d*)(?:C[1-9]\d*)?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?)$/
 /** Single-segment names that are files without an extension: build files and dotfiles. */
-const BARE_NAMES = /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LICENSE|NOTICE|AGENTS|\.[A-Za-z0-9_][\w.-]*)$/i
+const BARE_NAMES = /^(?:Makefile|GNUmakefile|Dockerfile|Containerfile|BUILD|WORKSPACE|Gemfile|Rakefile|Podfile|Brewfile|Procfile|Justfile|Jenkinsfile|Vagrantfile|CODEOWNERS|README|LICENSE|NOTICE|AGENTS|\.[A-Za-z0-9_][\w.-]*)$/i
 /**
  * Extensions a bare, line-less, single-segment name must carry to count as a
  * file. Without a line or a directory, `example.com` and `README.md` look
@@ -20,7 +20,7 @@ const BARE_NAMES = /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LIC
  * missing file in the editor. A line (`zoom.us:3`) or a directory
  * (`docs/zoom.us`) already says it is a path.
  */
-const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|[cm]?[jt]sx?|py|pyi|rb|rs|go|java|kt|kts|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|cs|fs|php|lua|dart|scala|sh|bash|zsh|fish|ps1|sql|graphql|gql|proto|css|scss|sass|less|html?|vue|svelte|astro|xml|svg|csv|tsv|patch|diff)$/i
+const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|[cm]?[jt]sx?|py|pyi|rb|rs|go|java|kt|kts|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|cs|fs|php|lua|dart|scala|sh|bash|zsh|fish|ps1|sql|graphql|gql|proto|css|scss|sass|less|html?|vue|svelte|astro|xml|svg|csv|tsv|patch|diff|mod|sum|bazel|bzl|gradle|cmake|nix|hcl|tfvars|plist|xcconfig|gemspec|podspec|cabal)$/i
 /**
  * Extensions that are also top-level domains: `example.rs`, `example.sh`
  * and `example.md` are sites as often as files. A host is written in lower
