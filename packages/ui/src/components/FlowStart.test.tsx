@@ -816,6 +816,20 @@ it('late preview cannot re-enable Start after source changes', async () => {
   expect(container.textContent).toContain('There is no usable Agent called')
 })
 
+it('shows a seat refusal one line per candidate, and its first sentence as the status (#2316)', async () => {
+  const refusal = 'No seat could be opened for “code-reviewer”.\nOpenCode: cannot confirm that OpenCode uses a different provider from the writer\nCursor: Cursor uses the same provider as the writer'
+  const theStore = store({ entries: [ENTRY('a')], source: () => 'version: 2\nname: A\n',
+    preview: () => ({ ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer.seat[0]', text: refusal }] }) })
+  const onStatus = vi.fn()
+  await act(async () => { root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} onStatus={onStatus}
+    initial={{ source: 'version: 2\nname: A\n', vars: {} }} /></StoreProvider>) })
+  await act(async () => {})
+  const item = [...container.querySelectorAll('li')].find(one => one.textContent?.includes('No seat could be opened'))!
+  expect(item.className).toContain('whitespace-pre-line')
+  expect(item.textContent).toContain('“code-reviewer”.\nOpenCode:')
+  expect(onStatus).toHaveBeenLastCalledWith('No seat could be opened for “code-reviewer”.')
+})
+
 const previewWithRule = (messaging: FlowPreview['messaging']): FlowPreview => ({
   token: 't', messaging,
   compiled: {
