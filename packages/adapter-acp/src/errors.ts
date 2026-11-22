@@ -83,3 +83,13 @@ export const statedLimitReset = (error: unknown, code: AgentError['code'], now =
   code === 'credits' || code === 'rateLimit'
     ? statedResetOf(error instanceof Error ? said(error) : String(error), now)
     : undefined
+
+/**
+ * What a turn that failed on a usage limit says, in the host's own words. The
+ * agent's refusal is untrusted and, for an ACP agent, often a provider's raw
+ * JSON under a bare "Internal error" (#2317): it is read for its reset
+ * (`statedLimitReset`) and its kind, and never shown. When the limit resets
+ * travels on the turn beside this sentence, for the transcript to say.
+ */
+export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit'): string =>
+  code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`

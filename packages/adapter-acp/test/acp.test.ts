@@ -1602,6 +1602,9 @@ test('a spent window fails the turn as a limit and carries the reset its refusal
     assert.equal(turn.error?.code, 'credits')
     const resetsAt = turn.error?.resetsAt ?? 0
     assert.ok(resetsAt >= before + 6_840_000 && resetsAt <= Date.now() + 6_840_000, `the stated reset, ${resetsAt}`)
+    // The refusal is a provider's JSON under "Internal error": the turn says it in the host's words instead (#2317).
+    assert.match(turn.error?.message ?? '', /reached its usage limit\.$/)
+    assert.doesNotMatch(turn.error?.message ?? '', /Internal error|GoUsageLimitError|[{}]/)
   } finally {
     await runtime.dispose()
   }

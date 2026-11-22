@@ -1581,7 +1581,9 @@ next limit asks again. An unanswered card spends nothing new: at a known reset i
 waits and retries once on the same account, and with no reset known the
 conversation stays stopped. The reset is the meter's, or, when the meter knows
 none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
-a provider's retry time), read for that time and never shown raw. Wait until
+a provider's retry time), read for that time and never shown raw. The failed
+turn itself says the limit in the desk's words ("… reached its usage limit. It
+resets at 4:19 PM."), never the agent's refusal text. Wait until
 reset is not offered when no reset time is known. A same-agent switch keeps the thread where the accounts share their
 history; otherwise the work continues in a new conversation that takes the
 place of the old one in the list. Every switch, wait and stop is marked in the

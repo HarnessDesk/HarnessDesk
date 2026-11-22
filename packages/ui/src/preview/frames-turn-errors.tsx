@@ -29,6 +29,7 @@ const ASK = 'Make the checkout client retry a 502 before giving up.'
 const CASES: readonly (readonly [string, TurnError])[] = [
   ['auth', { message: 'Authentication required. Sign in again to continue.', code: 'auth' }],
   ['credits', { message: 'You have reached your usage limit. It resets later today.', code: 'credits' }],
+  ['credits, reset stated', { message: 'Alpha reached its usage limit.', code: 'credits', resetsAt: Date.now() + 2 * 60 * 60 * 1000 }],
   ['rateLimit', { message: 'Too many requests. Wait a moment, then send again.', code: 'rateLimit' }],
   ['versionGate', { message: 'This model requires a newer version of the agent.', code: 'versionGate' }],
   ['runtimeUnavailable', { message: 'Alpha exited mid-turn.', code: 'runtimeUnavailable' }],

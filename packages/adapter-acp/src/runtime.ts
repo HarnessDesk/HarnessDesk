@@ -127,7 +127,7 @@ import {
 import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAuthRefusal, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -5606,7 +5606,9 @@ class AcpSession implements AgentSession {
       .catch((error: unknown) => {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
-        this.#failTurn(turn, describeAcp(error), code, statedLimitReset(error, code))
+        // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code) : describeAcp(error)
+        this.#failTurn(turn, message, code, statedLimitReset(error, code))
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
