@@ -57,6 +57,8 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
 const NO_LIST = process.env.FAKE_ACP_NO_LIST === '1'
+// FAKE_ACP_LIST_FAILS=once fails only the first `session/list`, a transient error.
+let listFailedOnce = 0
 /**
  * FAKE_ACP_GREY_ON_LOAD=<option id>,<option id>… is the peer that cannot
  * honour a control once a stored conversation is opened again, such as a
@@ -1596,7 +1598,7 @@ const handlers = {
         error: { code: -32601, message: '"Method not found": session/list', data: { method: 'session/list' } },
       })
     }
-    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
+    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'once' && !listFailedOnce++) || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
       return send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { details: 'the index is locked' } } })
     }
     const rows = Object.values(readStore())

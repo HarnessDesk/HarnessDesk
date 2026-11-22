@@ -70,6 +70,24 @@ test('the title is announced once and the agent is asked once when it had alread
   assert.equal(await listCalls(log), 1)
 })
 
+test('a listing that fails once is retried, and the name is found then', async (t) => {
+  const dir = await scratch(t)
+  const log = join(dir, 'sequence.log')
+  const runtime = new AcpRuntime({
+    id: 'flaky', name: 'Flaky', command: process.execPath, args: [FAKE], titleRetryMs: 30,
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_LIST_LOG: log, FAKE_ACP_LIST_FAILS: 'once' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const titles: (string | null)[] = []
+  runtime.subscribe((event: AgentEvent) => { if (event.type === 'session/title') titles.push(event.title) })
+  const session = await runtime.createSession({ cwd: '/tmp/acp-flaky' })
+  await session.send([{ type: 'text', text: 'hello' }])
+  await until(() => titles.length > 0, 'the retried name')
+  assert.deepEqual(titles, ['A chat about hello'])
+  assert.equal(await listCalls(log), 2)
+})
+
 for (const how of ['close', 'dispose'] as const) {
   test(`a conversation ${how === 'close' ? 'closed' : 'disposed'} before its name arrived is never named`, async (t) => {
     const dir = await scratch(t)

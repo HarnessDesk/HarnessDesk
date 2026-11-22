@@ -2681,7 +2681,9 @@ export class AcpRuntime implements AgentRuntime {
       }
     } catch (error) {
       this.#config.logger?.debug?.('a title could not be read after the turn', { session: String(id), error: describeAcp(error) })
-      return
+      // A listing that failed may succeed on the one retry: without it the
+      // asked mark would keep every later turn from looking again.
+      if (!retry) return
     }
     // The listing took time: the conversation may have been closed or the
     // runtime stopped, and neither is given a name.
