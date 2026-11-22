@@ -85,6 +85,11 @@ export const PREVIEW_GOALS: readonly GoalView[] = [
   view('goal-trigger', 'Fix the retry bug', 'working', 'open', {
     origin: { kind: 'trigger', trigger: 'review-pr', event: 'e1' },
   }),
+  // A schedule's Goal: the host writes the slot as a UTC instant, and the
+  // name reads it as this machine's short local time.
+  view('goal-scheduled', `Scheduled run at ${new Date(at - 60_000).toISOString()}, from trigger nightly-check`, 'needs-you', 'open', {
+    origin: { kind: 'trigger', trigger: 'nightly-check', event: 'tick' },
+  }),
   // A person's own front-door start, whose reservation names the v2 run the
   // "flow scene" Dial's `flowExecutions` entries are keyed under — the same
   // linkage `TeamRoomPane`'s own `run` computation reads, so its header can
@@ -99,3 +104,5 @@ export const PREVIEW_GOAL = PREVIEW_GOALS[1]!
 export const PREVIEW_FLOW_GOAL = PREVIEW_GOALS.find((one) => one.goal.id === 'goal-flow')!
 /** The one Goal a trigger opened, for the intake preview scenes. */
 export const PREVIEW_TRIGGER_GOAL = PREVIEW_GOALS.find((one) => one.goal.id === 'goal-trigger')!
+/** The one Goal a schedule opened, named by its local run time. */
+export const PREVIEW_SCHEDULED_GOAL = PREVIEW_GOALS.find((one) => one.goal.id === 'goal-scheduled')!
