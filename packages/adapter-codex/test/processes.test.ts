@@ -113,6 +113,24 @@ test('a silent command waits for startup acknowledgement, not output or exit', a
   assert.deepEqual(exits, [0])
 })
 
+test('environment overrides ride on command/exec, and none are sent when there are none', async () => {
+  const withEnv = controlled()
+  const spawn = withEnv.processes.spawn({
+    cwd: '/w', command: ['sh'], tty: true, env: { TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+  })
+  withEnv.ready.resolve({})
+  await spawn
+  assert.deepEqual(withEnv.calls[0]?.params['env'], { TERM: 'xterm-256color', COLORTERM: 'truecolor' })
+  withEnv.exit.resolve({ exitCode: 0, stdout: '', stderr: '' })
+
+  const without = controlled()
+  const plain = without.processes.spawn({ cwd: '/w', command: ['true'], tty: false })
+  without.ready.resolve({})
+  await plain
+  assert.equal('env' in without.calls[0]!.params, false, 'the server environment stays untouched')
+  without.exit.resolve({ exitCode: 0, stdout: '', stderr: '' })
+})
+
 test('a fast exit wins even when the startup check finds no running command', async () => {
   const fake = controlled()
   const spawn = fake.processes.spawn({ cwd: '/w', command: ['true'], tty: false })

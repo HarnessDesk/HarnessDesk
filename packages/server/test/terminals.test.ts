@@ -190,3 +190,29 @@ test('an OSC 8 file link keeps its text, and a charset escape leaves nothing beh
   // two-byte escape, and it used to reach the chip whole.
   assert.equal(plainTerminalText(`${ESC}(B${ESC}[mplain`), 'plain')
 })
+
+test('a terminal tells its shell which terminal draws it', async () => {
+  // TERM arrived unset, because the runtime inherits a desktop app's
+  // environment, and every program that asks the terminal what it is failed.
+  const spawned: Parameters<RuntimeProcesses['spawn']>[0][] = []
+  const processes: RuntimeProcesses = {
+    spawn: (options) => {
+      spawned.push(options)
+      return Promise.resolve({
+        write: async () => {},
+        resize: async () => {},
+        kill: async () => {},
+        onOutput: () => () => {},
+        onExit: () => () => {},
+      })
+    },
+  }
+  const terminals = new Terminals(() => {})
+  await terminals.open({ runtime: runtimeId('fake'), processes, cwd: '/w', size: { cols: 80, rows: 24 } })
+  await terminals.open({ runtime: runtimeId('fake'), processes, cwd: '/w', size: { cols: 80, rows: 24 }, command: ['npm', 'test'] })
+  assert.deepEqual(spawned.map((options) => options.env), [
+    { TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+    { TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+  ], 'a named command is drawn by the same terminal')
+  await terminals.dispose()
+})
