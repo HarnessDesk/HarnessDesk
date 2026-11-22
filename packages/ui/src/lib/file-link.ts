@@ -21,6 +21,14 @@ const BARE_NAMES = /^(?:Makefile|Dockerfile|Containerfile|GNUmakefile|README|LIC
  * (`docs/zoom.us`) already says it is a path.
  */
 const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml|ini|cfg|conf|env|lock|[cm]?[jt]sx?|py|pyi|rb|rs|go|java|kt|kts|swift|m|mm|c|cc|cpp|cxx|h|hh|hpp|cs|fs|php|lua|dart|scala|sh|bash|zsh|fish|ps1|sql|graphql|gql|proto|css|scss|sass|less|html?|vue|svelte|astro|xml|svg|csv|tsv|patch|diff)$/i
+/**
+ * Extensions that are also top-level domains: `example.rs`, `example.sh`
+ * and `example.md` are sites as often as files. A host is written in lower
+ * case, so a bare name with one of these counts as a file only when its own
+ * spelling rules a host out — an uppercase letter or an underscore, as in
+ * `README.md` or `run_tests.sh`. `./main.rs` or `main.rs:1` still opens.
+ */
+const DOMAIN_EXTENSIONS = /\.(?:md|rs|py|sh|cc|mm|fish)$/i
 
 export const fileLink = (href: string): FileLink | null => {
   let value: string
@@ -39,7 +47,10 @@ export const fileLink = (href: string): FileLink | null => {
   const named = /[/.]/.test(path) || BARE_NAMES.test(path)
   if (!named) return null
   // A line-less name with no directory is a file only when its extension says so.
-  if (line === undefined && !path.includes('/') && !BARE_NAMES.test(path) && !FILE_EXTENSIONS.test(path)) return null
+  if (line === undefined && !path.includes('/') && !BARE_NAMES.test(path)) {
+    if (!FILE_EXTENSIONS.test(path)) return null
+    if (DOMAIN_EXTENSIONS.test(path) && !/[A-Z_]/.test(path)) return null
+  }
   return line === undefined ? { path } : { path, line }
 }
 /** A relative link follows the owning checkout, never the browser URL. */
