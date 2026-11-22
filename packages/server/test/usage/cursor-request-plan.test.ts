@@ -397,3 +397,28 @@ test('a spent request counter whose on-demand budget is spent too is still a lim
   assert.equal(reading.reached, 'requests')
   assert.equal(isBlocked(reading), true)
 })
+
+for (const [name, onDemand, used, blocked] of [
+  ['no used value and no remaining budget', { remaining: 0 }, 10, true],
+  ['no used value and some remaining budget', { remaining: 250 }, 7.5, false],
+  ['remaining overrides a contradictory used value', { used: 0, remaining: 0 }, 10, true],
+  ['neither used nor remaining is known', {}, undefined, true],
+] as const) {
+  test(`on-demand room: ${name}`, async () => {
+    const meter = new CursorMeter({
+      databasePath: cursorDatabase(TOKEN),
+      fetch: answeringByUrl({
+        'https://cursor.com/api/usage-summary': { status: 200, body: withOnDemand({ enabled: true, limit: 1000, ...onDemand }) },
+        'https://cursor.com/api/usage': { status: 200, body: LEGACY_PAST_LIMIT },
+      }),
+    })
+    const reading = await meter.read()
+    assert.ok(reading)
+    const overage = reading.lanes.find(lane => lane.id === 'overage')!
+    assert.equal(overage.used, used)
+    assert.equal(overage.usageKnown !== false, used !== undefined)
+    if (used !== undefined) assert.equal(overage.usedPercent, used * 10)
+    assert.equal(reading.reached, blocked ? 'requests' : null)
+    assert.equal(isBlocked(reading), blocked)
+  })
+}

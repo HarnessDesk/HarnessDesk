@@ -792,7 +792,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // Every account-wide limit counts, not only the headline: a healthy session
   // hiding a weekly that is low, or that runs out before its reset, is not
   // Ready. A scoped one counts only as the headline.
-  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane))
+  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null)
 
   // Short is the lane that runs dry first — whichever window would stop the account soonest. A kept reading has no
   // current rate: its figures were read before the refresh failed, so nothing is forecast from them.

@@ -358,7 +358,11 @@ export class CursorMeter implements UsageMeter {
     // can be believed, unlike the included-allowance cents above.
     const onDemand = summary.individualUsage?.onDemand ?? summary.teamUsage?.onDemand
     const onDemandEnabled =
-      onDemand?.enabled === true && typeof onDemand.limit === 'number' && onDemand.limit > 0
+      onDemand?.enabled === true && typeof onDemand.limit === 'number' && Number.isFinite(onDemand.limit) && onDemand.limit > 0
+    // Remaining is authoritative when present; an omitted usage figure is not zero spent.
+    const onDemandUsed = onDemandEnabled && typeof onDemand!.remaining === 'number' && Number.isFinite(onDemand!.remaining)
+      ? Math.max(0, onDemand!.limit! - onDemand!.remaining)
+      : typeof onDemand?.used === 'number' && Number.isFinite(onDemand.used) ? onDemand.used : null
 
     // Whenever the account is not unlimited, the legacy endpoint might carry
     // this account's real, primary figure — see the module comment. A
@@ -387,7 +391,7 @@ export class CursorMeter implements UsageMeter {
       const spent = legacy.requestLanes.find((lane) => lane.usedPercent >= 100)
       // Past the included requests, an on-demand budget with room still pays for
       // the next turn, so a spent counter there is no limit reached (#2319).
-      const onDemandRoom = onDemandEnabled && (onDemand!.used ?? 0) < (onDemand!.limit as number)
+      const onDemandRoom = onDemandEnabled && onDemandUsed !== null && onDemandUsed < (onDemand!.limit as number)
       reached = spent && !(onDemandRoom && !spent.scope) ? spent.id : null
       if (usedPercent !== null && !unlimited) {
         lanes.push({
@@ -407,9 +411,10 @@ export class CursorMeter implements UsageMeter {
           id: 'overage',
           label: 'On-demand usage',
           unit: 'usd',
-          used: (onDemand!.used ?? 0) / 100,
+          ...(onDemandUsed !== null ? { used: onDemandUsed / 100 } : {}),
           limit: (onDemand!.limit as number) / 100,
-          usedPercent: ((onDemand!.used ?? 0) / (onDemand!.limit as number)) * 100,
+          usedPercent: onDemandUsed === null ? 0 : (onDemandUsed / (onDemand!.limit as number)) * 100,
+          usageKnown: onDemandUsed !== null,
           windowMinutes: WINDOW_MINUTES.monthly,
           // The same `resetsAt` the requests lane above just used — never a
           // second date for the one account (NIT 1).
