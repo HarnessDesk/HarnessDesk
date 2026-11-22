@@ -56,17 +56,40 @@ const mapWindow = (window: CodexProtocol.v2.RateLimitWindow | null): UsageWindow
  * hours away — while turns kept failing until the month turned. It has no
  * window length to report, only the reset.
  */
+const MONTHLY_CREDITS = 'Monthly credits'
+
 const mapIndividualLimit = (
   limit: CodexProtocol.v2.SpendControlLimitSnapshot | null | undefined,
 ): UsageWindow | null =>
   limit && Number.isFinite(limit.remainingPercent)
     ? {
-        label: 'Monthly credits',
+        label: MONTHLY_CREDITS,
         usedPercent: Math.max(0, Math.min(100, 100 - limit.remainingPercent)),
         windowMinutes: null,
         resetsAt: Number.isFinite(limit.resetsAt) && limit.resetsAt > 0 ? resetMillis(limit.resetsAt) : null,
       }
     : null
+
+/**
+ * A rolling `account/rateLimits/updated` is sparse: Codex's contract says a
+ * nullable value it leaves out does not clear one already seen. The monthly
+ * credit cap is one of those, so an update without it keeps the cap the last
+ * reading carried, until that cap's own reset has passed. A full
+ * `account/rateLimits/read` replaces the reading outright, so a cap that
+ * really went away is gone at the next one. Without this, the first rolling
+ * update after a full read dropped a spent cap and the member read as
+ * available while every turn was still refused.
+ */
+export const keepObservedCap = (
+  previous: RateLimits | null,
+  next: RateLimits,
+  now: number = Date.now(),
+): RateLimits => {
+  if (next.windows?.some((window) => window.label === MONTHLY_CREDITS)) return next
+  const cap = previous?.windows?.find((window) => window.label === MONTHLY_CREDITS)
+  if (!cap || (cap.resetsAt !== null && cap.resetsAt <= now)) return next
+  return { ...next, windows: [...(next.windows ?? []), cap] }
+}
 
 /**
  * A balance that is there, as a number. Codex sends it as a string, and read
