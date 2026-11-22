@@ -1101,4 +1101,27 @@ describe('Back and Forward across conversations in different folders (#2351)', (
     expect(shown()).toEqual([KEY_B])
     expect(store.getSnapshot().workspace?.path).toBe(folders[String(B)])
   })
+
+  it('two Backs in a row cross two folders: the first switch does not cancel the queued second step', async () => {
+    const C = sessionId('s-c')
+    folders[String(C)] = '/synthetic/shop-north/session-c'
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    await store.openSession(C, { runtime: RUNTIME })
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(C)])
+
+    await Promise.all([store.navigateBack(), store.navigateBack()])
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(shown()).toEqual([KEY_A])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+  })
+
+  it('a navigation from outside still supersedes the queued Back', async () => {
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    const back = store.navigateBack()
+    store.openDestination({ kind: 'settings', route: { kind: 'general' } } as never)
+    await back
+    expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
+  })
 })
