@@ -406,11 +406,8 @@ it('folder facts remain readable in Details when the shell title folds', () => {
   render(rig(session()).store)
   const facts = container.querySelector('[aria-label="Conversation facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/repo')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/repo')
-  expect(path.className).toContain('whitespace-nowrap')
-  expect(path.className).toContain('overflow-hidden')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folder.getAttribute('title')).toBe('/repo')
   expect(container.querySelector('header [aria-label="Conversation status"]')).toBeNull()
 })
 
@@ -473,7 +470,8 @@ it('puts the reason where the composer would be, in the agent’s own words', ()
   expect(refusal.textContent).not.toContain('/repo')
   expect(refusal.querySelector('[title="/repo"] .sr-only')?.textContent).toBe('repo')
   const folderFact = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  expect(folderFact.querySelector('dd .sr-only')?.textContent).toBe('/repo')
+  expect(folderFact.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
+  expect(folderFact.getAttribute('title')).toBe('/repo')
   expect(container.textContent).toContain('Open a copy in another folder')
   expect(container.textContent).toContain('Archive')
   // Nothing to type into: there is nowhere for it to go.
@@ -1333,19 +1331,13 @@ it('omits legacy history-source copy for multiple accounts', () => {
     .not.toContain('Sessions you start in')
 })
 
-it('draft Details names the folder with its full path on hover (#1720)', () => {
+it('draft Details names the folder by its last part, with its full path on hover (#1720)', () => {
   render(rig(null, new Map(), { workspace: { path: '/work/long/project/first-run-1720', name: 'first-run-1720' } as AppSnapshot['workspace'] }).store, null)
   const facts = container.querySelector('[aria-label="Conversation facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
-  const path = folder.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
-  expect(path.querySelector('.sr-only')?.textContent).toBe('/work/long/project/first-run-1720')
-  expect(path.querySelector('[data-part="tail"]')?.textContent).toBe('/first-run-1720')
-  expect(path.querySelector('[data-part="head"]')?.className).toContain('truncate')
-  expect(path.className).toContain('whitespace-nowrap')
-  const head = path.querySelector('[data-part="head"]')!
-  Object.defineProperties(head, { scrollWidth: { configurable: true, value: 300 }, clientWidth: { configurable: true, value: 120 } })
-  act(() => path.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
-  expect(path.title).toBe('/work/long/project/first-run-1720')
+  expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('first-run-1720')
+  expect(folder.querySelector('[data-slot="middle-truncate"]')).toBeNull()
+  expect(folder.getAttribute('title')).toBe('/work/long/project/first-run-1720')
   expect(container.textContent).not.toContain('reported for this draft')
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
 })

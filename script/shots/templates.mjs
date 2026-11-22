@@ -70,18 +70,17 @@ try {
       await expect(page.locator('[data-left-column]').getByRole('button', { name: 'storefront', exact: true })).toHaveAttribute('title', /^The folder this app is working in/)
       await expect(page.getByRole('button', { name: 'More ways to start', exact: true })).toBeVisible()
       if (template === 'fix-and-review') {
-        const branch = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
-          .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) }).locator('[data-slot="middle-truncate"]')
+        const row = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
+          .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) })
+        const branch = row.locator('[data-slot="summary-value"]')
         const details = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
         const openedDetails = !(await branch.isVisible())
         if (openedDetails) await details.click()
         await expect(branch).toBeVisible()
-        await expect(branch.locator(':scope > .sr-only')).toHaveText(TEMPLATE_PUBLISH_BRANCH)
-        const parts = branch.locator('[data-part]')
-        await expect(parts).toHaveCount(2)
-        await expect(parts.nth(0)).toBeVisible()
-        await expect(parts.nth(1)).toBeVisible()
-        expect((await parts.allTextContents()).join('')).toBe(TEMPLATE_PUBLISH_BRANCH)
+        // A branch is said whole and wraps; nothing in the middle is cut out.
+        await expect(branch).toHaveText(TEMPLATE_PUBLISH_BRANCH)
+        await expect(row.locator('[data-slot="middle-truncate"]')).toHaveCount(0)
+        expect(await branch.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
         if (openedDetails) await details.click()
       }
       await photograph('00-project')
@@ -237,8 +236,10 @@ try {
         await fold.click()
         await expect(fold).toHaveAttribute('aria-expanded', 'true')
         await expect(done.first()).toBeVisible()
-        const runFacts = page.locator('[data-frame-region="rail"] [aria-label="Team Run facts"]')
-        await expect(runFacts.locator('[data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^State$/ }) })).toContainText('Settled')
+        // The Run card's head says the settled Run is done; no State row repeats it.
+        const runCard = page.locator('[data-frame-region="rail"] section[aria-label="Run"]').first()
+        await expect(runCard.getByRole('button', { name: 'Run', exact: true }).locator('[data-slot="tool-section-value"]')).toHaveText('Done')
+        await expect(runCard.locator('[aria-label="Team Run facts"] dt').filter({ hasText: /^State$/ })).toHaveCount(0)
         if (opened) await toggle.click()
       }
       const boardTitle = title => page.getByRole('heading', { level: 4, name: new RegExp(`^#\\d+ ${title}$`) })

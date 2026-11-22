@@ -1072,8 +1072,9 @@ with one line: **Describe a task.** The
 folder control shares the toolbar's centre line and spacing. It shows
 **No folder** until a folder is chosen, then its name with the full path
 on hover; worktree choices remain beside it. Choosing a folder keeps the box's
-height. Details shows **Not chosen** or the folder name (full path on hover),
-and **No usage yet**. Drafts omit unreported permissions and branches and an
+height. Details shows **Not chosen** or the folder name (full path on hover);
+the card's head says how full the context is once usage is known, and says
+nothing before. Drafts omit unreported permissions and branches and an
 empty Plan card. The sidebar has no global empty-state text: Projects retains its heading,
 filter, options and + even without projects. Each project owns its empty row. Neither pane names
 another client or a history source.

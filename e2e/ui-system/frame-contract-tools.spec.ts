@@ -417,8 +417,10 @@ for (const theme of WALL_THEMES) {
       const more = (await top.getByRole('button', { name: 'More', exact: true }).boundingBox())!
       expect(more.x + more.width + FRAME.bar.pad).toBe(1440)
       // Folded Seat records retain their facts, but have no laid-out key column yet.
+      // A draft knows its runtime and folder; context is no row (the head says it once known).
       const keys = details.locator('[data-slot="summary-item"] dt:visible')
-      expect(await keys.count()).toBeGreaterThanOrEqual(3)
+      expect(await keys.count()).toBeGreaterThanOrEqual(destination === 'draft' ? 2 : 3)
+      await expect(details.getByLabel('Conversation facts', { exact: true }).locator('dt').filter({ hasText: /^Context$/ })).toHaveCount(0)
       // An icon-row list keys each row by its glyph; a labelled list by the panel column.
       const keyed = (nodes: Element[]) => nodes.map(node => ({ width: Math.round(node.getBoundingClientRect().width), icon: node.closest('[data-keys="icon"]') !== null }))
       const expected = (list: { icon: boolean }[]) => list.map(({ icon }) => ({ width: icon ? FRAME.summaryKey.icon : FRAME.summaryKey.panel, icon }))
