@@ -5,7 +5,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -1654,4 +1654,23 @@ it('keeps a menu view live while its conversation is open', () => {
     act(() => viewRow()!.click())
     expect(showView).toHaveBeenCalledWith('board')
   } finally { registerView(original) }
+})
+
+
+it('opens loopback transcript links in the owning conversation browser', async () => {
+  const urls = ['http://localhost:5733/', 'http://127.0.0.2:5733/page', 'http://[::1]:5733/']
+  const { store } = rig(session({ turns: [{ id: turnId('local-links'), status: 'completed', items: [{ id: itemId('local-message'), type: 'assistantMessage', text: urls.map((url, at) => `[Local ${at}](${url})`).join(' ') }] }] }))
+  const open = vi.fn(); store.openBrowser = open
+  render(store); await act(async () => {})
+  for (const [at, url] of urls.entries()) {
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === `Local ${at}`)!
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    act(() => link.dispatchEvent(click))
+    expect(click.defaultPrevented, url).toBe(true)
+    expect(open).toHaveBeenLastCalledWith(url, { profile: sessionBrowserProfile('codex', 's-1') })
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+    act(() => link.dispatchEvent(modified))
+    expect(modified.defaultPrevented).toBe(false)
+  }
+  expect(open).toHaveBeenCalledTimes(urls.length)
 })

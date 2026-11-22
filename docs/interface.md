@@ -1969,6 +1969,8 @@ and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
 other conversations' pages alone.
 
+An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last

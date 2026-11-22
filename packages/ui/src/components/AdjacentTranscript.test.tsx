@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { AdjacentTranscript } from './AdjacentTranscript'
@@ -77,4 +77,24 @@ it('starts at the tail, follows growth and late layout only while pinned, and re
     height = 900; render(makeSession('Different again', sessionId('another'))); expect(thread.scrollTop).toBe(800)
     selection.removeAllRanges()
   } finally { act(() => root.unmount()); host.remove(); scrollHeight.mockRestore(); clientHeight.mockRestore(); vi.unstubAllGlobals() }
+})
+
+
+it('opens a local server offered by the adjacent conversation in its own browser profile', () => {
+  const store = new AppStore('ws://localhost:0/'), runtime = runtimeId('other'), id = sessionId('secondary'), key = sessionKey(runtime, id)
+  const open = vi.spyOn(store, 'openBrowser').mockImplementation(() => {})
+  const session = { runtime, id, cwd: '/project', turns: [{ id: 'turn', status: 'completed', items: [{ id: 'answer', type: 'assistantMessage', text: '[Local app](http://localhost:5733/)' }] }] } as unknown as Session
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    act(() => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'secondary', view: { kind: 'conversation', session: key }, sessionKey: key }}><AdjacentTranscript session={session} /></PaneProvider></StoreProvider>))
+    const link = host.querySelector<HTMLAnchorElement>('a')!
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    act(() => { link.dispatchEvent(click) })
+    expect(click.defaultPrevented).toBe(true)
+    expect(open).toHaveBeenCalledWith('http://localhost:5733/', { profile: sessionBrowserProfile(runtime, id) })
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+    act(() => { link.dispatchEvent(modified) })
+    expect(modified.defaultPrevented).toBe(false)
+    expect(open).toHaveBeenCalledTimes(1)
+  } finally { act(() => root.unmount()); host.remove() }
 })

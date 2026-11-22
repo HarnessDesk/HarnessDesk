@@ -1,3 +1,4 @@
+import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
@@ -6,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { useInstalledAgents } from '../lib/first-run'
-import { allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
+import { splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -568,7 +569,15 @@ export const Conversation = ({
     if (element && link && element.contains(link)) {
       setPinned(false)
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !key || !sessionPresent) return
-      const target = fileLink(link.getAttribute('href') ?? '')
+      const href = link.getAttribute('href') ?? ''
+      const localUrl = loopbackUrl(href)
+      if (localUrl) {
+        event.preventDefault()
+        const owner = splitSessionKey(key)
+        store.openBrowser(localUrl, { profile: sessionBrowserProfile(owner.runtime, owner.id) })
+        return
+      }
+      const target = fileLink(href)
       const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
