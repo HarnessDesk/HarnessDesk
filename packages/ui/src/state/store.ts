@@ -9382,7 +9382,11 @@ export class AppStore {
       }
       else {
         this.#patch({ workspace })
-        if (!preserveLayout && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, draft)
+        // The source's panes follow a conversation only into a folder with no
+        // layout of its own; one that has saved panes gets them back, with the
+        // draft kept in main, rather than being overwritten by the copy.
+        const saved = preserveLayout && Boolean(this.#layouts?.[workspace.path])
+        if ((!preserveLayout || saved) && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft)
       }
       const selected = this.#navigationEpoch
       await this.loadWorkspaces()

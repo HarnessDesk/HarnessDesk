@@ -1139,4 +1139,24 @@ describe('the Browser pane of a conversation started in its own worktree (#2328)
     expect(JSON.stringify(back[0]!.view)).toContain('http://localhost:5173/cart')
     expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: true })
   })
+
+  it('keeps the saved panes of a worktree that already has a layout, not the draft\'s', async () => {
+    const A = sessionId('worktree-second')
+    const saved = { kind: 'browser', tabs: [{ id: 'saved-tab', url: 'http://localhost:5173/saved' }], active: 'saved-tab', driven: 'saved-tab' }
+    const draftPane = { kind: 'pane', id: 'saved-draft', view: { kind: 'conversation', session: null } }
+    answers['app/state/get'] = { layouts: { [TREE]: { main: { root: draftPane, focused: 'saved-draft' },
+      right: { views: [{ id: 'saved-browser', view: saved }], active: 'saved-browser' } } } }
+    await store.loadPreferences()
+    answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+    answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation(String(A), TREE)
+    answers['session/read'] = conversation(String(A), TREE)
+    store.newDraft()
+    store.openBrowser('http://localhost:5173/draft')
+    expect(await store.newSession({ isolated: true })).toBe(sessionKey(AGENT, A))
+    const urls = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser').map(one => JSON.stringify(one.view))
+    expect(urls.some(one => one.includes('/saved'))).toBe(true)
+    expect(urls.some(one => one.includes('/draft'))).toBe(false)
+  })
 })
