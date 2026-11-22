@@ -6648,6 +6648,7 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 - **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
 
 Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+
 ## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
 
 *Issue #2345.* The macOS Help menu held only Open Diagnostics Folder, so a person who could not find something had nowhere to look but Settings.
@@ -6658,6 +6659,7 @@ Rejected: showing the line only on the selected row (a line that moves with the 
 - **Report an Issue opens the blank form.** Nothing is attached to it: no log, path, account or version, since the form is public.
 
 Rejected: a setup tour reopened from Help (a new surface, the issue names it as a later step), and a **What's New** dialog inside the app (a second copy of the changelog to keep in step).
+
 ## The Agents page points at Add a runtime — 2026-11-22
 
 *Issue #2334.* A new person who wanted to add OpenCode clicked **Agents** in the sidebar, found roles ("Reusable roles for your Teams"), and had to go on to the gear, Runtimes and Add a runtime.
