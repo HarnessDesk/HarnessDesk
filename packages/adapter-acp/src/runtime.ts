@@ -4282,20 +4282,22 @@ export class AcpRuntime implements AgentRuntime {
    * Whether a permission request from a read seat is already inside the
    * ceiling, so asking the person adds nothing.
    *
-   * A peer holding read natively checked the call with its pre-tool guard
-   * before it asked, and the guard refuses everything but reads, the narrow
-   * read-only shell list and the desk's read tools: what reaches here from it
-   * is already admitted. For any other peer the host trusts only what it can
-   * prove: a desk read tool named by a bridge HarnessDesk ships. A kind the
+   * Two claims are trusted, and both only from a bridge HarnessDesk ships
+   * (`trustsBridgeProvenance`, set by the host for its own bridge configs,
+   * never by the peer): a desk read tool named by the bridge's provenance, and
+   * the bridge's own record that its read-ceiling guard admitted this exact
+   * call (`readGuardAdmitted`, added from the bridge's record of the one
+   * pending call and stripped from anything a request arrives with). The
+   * latter also needs the peer to have declared the native guard. A kind the
    * agent claims for itself never earns this, and a question is the person's.
    */
   #admittedByReadCeiling(request: AcpPermissionRequest): boolean {
     if (questionOf(request)) return false
     const tool = this.trustsBridgeProvenance ? flowBoardToolOf(request) : null
     if (tool) return READ_PERMISSION_TOOLS.has(tool.tool)
-    if (!this.#readCeiling) return false
-    const kind = request.toolCall.kind
-    return kind === 'read' || kind === 'search' || kind === 'think' || kind === 'execute'
+    if (!this.#readCeiling || !this.trustsBridgeProvenance) return false
+    const marker = request._meta?.['harnessdesk'] as { readGuardAdmitted?: unknown } | undefined
+    return marker?.readGuardAdmitted === true
   }
 
   async #onAgentRequest(connection: AcpConnection, method: string, params: unknown): Promise<unknown> {
