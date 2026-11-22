@@ -28,6 +28,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **Stopped chats stay stopped after restart.** Finished counts no longer include retained stopped chats after reopening the desk. The Work list and recap keep their stopped status.
 
+- **Browser tools keep working while HarnessDesk is hidden.** An agent that opened, read or clicked a page while you were in another app used to fail every browser step with "The browser profile did not become visible in time" and go looking for a browser of its own. The driven tab still comes forward, and the step now runs on it.
+
 - **Keep reading while the Lead replies.** Holding a long scroll gesture no longer lets an arriving reply pull the conversation back to the bottom. A pending upward scroll is noticed before the new reply follows it.
 - **Keep words after a clipped reply.** Quoted words and citations following incomplete Lead output no longer lose their opening fragment.
 - **Continue after withheld earlier content.** Rejected text and tool content in the Lead's saved context are replaced with a durable placeholder, and the conversation shows one notice. Later requests stop re-sending that content.
