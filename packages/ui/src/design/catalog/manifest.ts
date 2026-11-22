@@ -764,7 +764,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'ComparisonSummary': ['ComparisonSummary'],
   'ComposerTrack': ['ComposerTrack'],
   'ConfirmDialog': ['ConfirmDialog'],
-  'ConversationEmptyState': ['ConversationEmptyState', 'ConversationEmptyAside'],
+  'ConversationEmptyState': ['ConversationEmptyState', 'ConversationEmptyAside', 'ConversationEmptySection'],
   'CopyButton': ['CopyButton', 'copyButtonIconMarkup'],
   'DashboardBands': ['DashboardAccountActivity', 'DashboardAccountBody', 'DashboardAccountFoot', 'DashboardAccountHead', 'DashboardAccounts', 'DashboardAgentReading', 'DashboardBurn', 'DashboardColumns', 'DashboardFact', 'DashboardFigure', 'DashboardLanes', 'DashboardMoney', 'DashboardOverviewStats', 'DashboardPlanName', 'DashboardPlanReading', 'DashboardReadingNote', 'DashboardStats', 'DashboardTable'],
   'DialogForm': ['ChoiceList', 'Fieldset'],

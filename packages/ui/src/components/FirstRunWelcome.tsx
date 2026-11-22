@@ -107,7 +107,7 @@ export const FirstRunWelcome = ({
   // With nothing ready yet, the one line under the list names the moves that would make it so.
   const moves = [
     ...snapshot.runtimes.filter(info => states.get(info.id) === 'signin').map(info => `sign in to ${info.presentation.name}`),
-    ...installed.offers.map(offer => `add ${offer.name}`),
+    ...installed.offers.length > 0 ? [`add ${installed.offers.map(offer => offer.name).join(' or ')}`] : [],
   ]
 
   return (
