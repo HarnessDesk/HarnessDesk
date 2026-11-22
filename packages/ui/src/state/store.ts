@@ -3599,11 +3599,14 @@ export class AppStore {
    * Null when the agent cannot say.
    */
   async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
-    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}) }).catch(() => null)
+    // `fresh`: a Composer or Settings pick already applied to the shared draft
+    // is not what a bare Seat starts with, so it must not be read back here.
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
     const option = options ? findOption(options, 'model') : undefined
-    return typeof option?.currentValue === 'string' && option.currentValue
-      ? { model: option.currentValue, note: option.description?.trim() || null }
-      : null
+    if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
+    // The note belongs to the selected choice; `description` describes the control.
+    const choice = option.choices.find(one => one.value === option.currentValue)
+    return { model: option.currentValue, note: choice?.description?.trim() || null }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }

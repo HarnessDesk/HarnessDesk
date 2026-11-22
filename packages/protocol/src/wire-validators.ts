@@ -1238,6 +1238,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     runtime: isString,
     cwd: optional(isString),
     values: optional(recordOf(optionValueValidator)),
+    fresh: optional(isBoolean),
   }),
   'runtime/options/set': shape({ runtime: isString, optionId: isString, value: optionValueValidator }),
   'runtime/skills': shape({ runtime: isString, cwd: optional(isString) }),
