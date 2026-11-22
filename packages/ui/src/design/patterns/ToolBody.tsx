@@ -122,8 +122,9 @@ export const ToolGroup = ({ label, heading, children, ...props }: { label: strin
 /** Prose and a missing-fact note stand on the card's row edge; a note takes second-line type. */
 export const ToolProse = ({ children, variant = 'prose' }: { children: ReactNode; variant?: 'prose' | 'note' }) => <SectionBody data-slot="tool-prose" spacing={variant === 'note' ? 'inline' : 'tool-prose'}><Text role={variant === 'note' ? 'meta' : 'prose'} ink="secondary">{children}</Text></SectionBody>
 
-/** A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card. */
-/*
+/**
+ * A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
+ *
  * A strip of tabs takes the last line of its own. Beside a filter it would
  * squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
  * Events); on its own line the filter keeps the first line with its button.
