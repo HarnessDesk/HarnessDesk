@@ -2323,11 +2323,25 @@ restart, when its conversation is already open and while a read is still
 loading it. An idle handle opened without a native read guard is reloaded
 with the ceiling; a running turn refuses that resume until it finishes.
 A peer holding read natively has already checked each call with its
-pre-tool guard; its permission requests retain their ordinary approval path.
+pre-tool guard, and a request the guard admitted is answered by the host with
+the request's allow-once option: the seat's grant is the approval, and a read
+seat no longer asks the person once per read. Always-allow is never chosen, a
+question is still the person's, and a call the guard did not admit (a fetch,
+for one) keeps its ordinary approval path. The admission cannot be read off the
+request, because the bundled bridge's compact requests carry no kind. The bridge
+records it itself: its PreToolUse hook notes each call it admits by tool use
+id, the permission callback for that same pending call reads the note back, and
+the bridge puts `readGuardAdmitted` in the request's metadata after removing
+any such claim the request arrived with. The host believes the marker only from
+a bridge it ships (`trustsBridgeProvenance` comes from the host's own template,
+and a user-supplied registry entry cannot set it) that also declared the native
+guard; any other peer's marker, or kind, earns no automatic answer. For such a
+peer the host answers only a desk read tool named by a shipped bridge's
+structured provenance.
 For asked ACP read seats, the host refuses write-kind, execution, mode-change
 and unknown-kind permission requests before they reach a person or an
-automatic approval policy. Read, search and think requests retain their
-ordinary approval path; fetch requests are refused because read does not
+automatic approval policy. Read, search and think requests from such a peer
+retain their ordinary approval path; fetch requests are refused because read does not
 grant network access. Trusted provenance from shipped bridges uses the shared
 desk-tool ceiling table rather than the generic ACP tool kind. A
 question-shaped request follows the same kind rule: edit, delete, move,
@@ -6374,3 +6388,55 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
+
+## A long finished turn of described steps folds to its count — 2026-11-21
+
+A finished turn's work folded only when every step was templated; one step
+the agent described in its own words (a shell call's `description`) kept the
+whole turn standing, one line per sentence. On a build-and-debug turn that is
+twelve to thirty lines of "Run the tests", "Check the cart module", "Run the
+tests again" between the question and the answer, and a side-by-side reading
+found the transcript busier than one folded to a single line.
+
+- **Folding by information still holds, past a few sentences too.** A finished
+  turn with more than `GROUP_THRESHOLD` (three) described steps folds, as a
+  templated turn does. One to three still stand: there the sentences are the
+  record and read at a glance. Past that a list of sentences is scrolled past
+  rather than read, which is the reason templated labels fold. The number is
+  the transcript's existing one, read one step later, not a second constant.
+- **The folded receipt is the count of everything.** "edited 2 files, ran 7
+  commands, read 2 files", described steps counted by what they did. Failed and
+  declined counts stay on the line as before. Leading with the turn's last
+  sentence was tried on frames and dropped: the last step is usually
+  housekeeping ("Review the change") and read as a headline the answer below
+  already gives.
+- **A watched turn folds when it finishes.** A running turn shows its live
+  steps whatever their number. One the person never touched takes the posture
+  its steps earn the moment it ends, so a long one folds under the person's
+  eyes — as a templated turn always has, because the answer arriving below it
+  is what they were waiting for. One they opened by hand while it ran stays
+  open: the open or closed choice is remembered, as before.
+- **Trouble does not hold a long turn open.** A failed or stopped turn with more
+  than three described steps folds too. Its warning ink, chevron and "1 failed"
+  or "1 declined" stay on the folded line, and each failed step keeps its
+  output behind its own row, as before.
+- **"Ran" means started.** The count no longer includes a declined step, in the
+  turn's receipt or a group's line: it never ran, and its own "declined" count
+  says it (a group, which has no count beside its line, says "1 declined" on
+  it). A failed step did start, so it stays in "ran 7 commands" and is said
+  again as "1 failed".
+- **A plan write is not a step toward the limit.** A task-list call the agent
+  titled does not count toward the three; the list is drawn as a list, and
+  three sentences beside it still read at a glance.
+- **Otherwise unchanged.** Opened, the steps draw exactly as a standing turn
+  draws them, templated runs between sentences still grouped. A turn with its
+  own plan still opens for the plan. A turn closed by hand while standing still
+  reads its sentences back as its receipt.
+- **Rejected:** keeping every described turn standing (the busy column this
+  replaces); folding every described turn (a two-step answer loses the
+  sentences that are its whole record); joining all sentences into the
+  receipt (twelve sentences on one line are the same list, cut at the edge).
+
+## A review quote returns the keyboard with the conversation
+
+"Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. The revise action now hands the focus back to the main area after selecting the work, as a click in the conversation does; selecting work stays free of that side effect. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.

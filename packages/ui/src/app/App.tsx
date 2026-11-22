@@ -11,6 +11,7 @@ import type { RuntimeId } from '@harnessdesk/protocol'
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
+import { afterPaint } from '../lib/after-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
@@ -327,7 +328,7 @@ export const App = () => {
     const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile)) ?? (() => {})
     const offFocus = bridge?.onBrowserFocus?.(({ profile, request }) => {
       store.focusDrivenBrowserTab(profile)
-      requestAnimationFrame(() => requestAnimationFrame(() => bridge.browserFocused?.(request)))
+      afterPaint(() => bridge.browserFocused?.(request))
     }) ?? (() => {})
     // A download a page started lands in the Downloads folder; the notice
     // says so, and offers the file. Listened for here rather than in the

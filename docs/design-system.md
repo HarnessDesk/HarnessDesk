@@ -1374,6 +1374,14 @@ Exact command text and its output, drawn as one readable plate.
 
 The fixed, viewport-bounded surface shared by the search palette.
 
+A palette is mounted only while it is open and its field takes focus as it
+mounts, before the dialog records what had focus — so the dialog's own
+return would hand focus back to that removed field, which lands on the
+page. The panel therefore owns focus return: it reads the opener on its
+first render and, once the panel is gone, gives focus back to it only if
+focus fell to the page. A command that closed the palette by opening a
+surface of its own (a dialog whose field took focus) keeps that focus.
+
 ### `CommandPaletteSearch`
 
 `packages/ui/src/design/patterns/CommandPalette.tsx`

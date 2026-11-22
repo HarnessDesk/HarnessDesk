@@ -79,6 +79,7 @@ const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): voi
     openFile: vi.fn(),
     notice: vi.fn(),
     selectWork,
+    focusView: vi.fn(),
   } as unknown as AppStore
   mountedStore = store
   act(() => {

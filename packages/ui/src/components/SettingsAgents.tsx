@@ -1354,6 +1354,15 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     }
   }, [destinationActive, store])
 
+  /* A failed read is asked again in place: the sheet goes back to its reading
+     state and the row that said why is replaced by the answer. */
+  const retryRegistry = async (): Promise<void> => {
+    const owns = capture()
+    setRegistry(null)
+    const next = await store.acpRegistry()
+    if (owns()) setRegistry(next)
+  }
+
   const add = async (key: string): Promise<void> => {
     const owns=capture()
     setBusy(key)
@@ -1503,6 +1512,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                 ? 'Nothing in the registry matches'
                 : 'The registry lists nothing to add')
             }
+            control={registry.unavailable
+              ? <Button size="sm" variant="secondary" onClick={() => void retryRegistry()}>Try again</Button>
+              : undefined}
           />
         </Rows>
       )}

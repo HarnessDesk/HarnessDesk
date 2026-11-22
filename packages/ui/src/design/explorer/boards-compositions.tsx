@@ -207,7 +207,7 @@ import {
   ToolbarGap,
   toast,
 } from '../ui'
-import { ConversationEmptyState } from '../patterns/ConversationEmptyState'
+import { ConversationEmptyAside, ConversationEmptyState } from '../patterns/ConversationEmptyState'
 import { entriesFromSilent, NotReportingList } from '../../components/usage/NotReporting'
 import { PlansTable, ShapeFilters } from '../../components/usage/PlansTable'
 import type { SilentAgent } from '../../components/usage/shared'
@@ -1298,6 +1298,7 @@ const EmptyBoard = () => (
             <Text as="p" role="prose" className="m-0">
               Describe a task.
             </Text>
+            <ConversationEmptyAside><Text as="span" role="meta">A line that arrives late hangs below</Text></ConversationEmptyAside>
           </ConversationEmptyState>
         </div>
         <div className="flex h-64 flex-col rounded-(--hd-radius-lg) border border-(--hd-border)">
