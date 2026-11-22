@@ -287,3 +287,17 @@ it('shows a detached Discard refusal and requires a fresh review', async () => {
   expect(button('Review again')).toBeDefined()
   expect(container.textContent).toContain('Worktree kept')
 })
+
+it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
+  const codex = runtime('codex', 'OpenAI Codex', { archiveHistory: true })
+  const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
+  const row = { ...summary('w', 'codex', worktree), repo: { root: '/repo/shop-east', worktree: true } } as SessionSummary
+  await mount([codex], { codex: [row] })
+
+  expect(document.body.textContent).toContain('shop-east · last active')
+  expect(document.body.textContent).not.toContain('session-0f9e8d7c')
+  expect(document.body.querySelector(`[title="${worktree}"]`)?.textContent).toBe('shop-east')
+  // The project's name finds it too, though its folder does not carry it.
+  type('shop-east')
+  expect(document.body.textContent).toContain('Conversation w')
+})

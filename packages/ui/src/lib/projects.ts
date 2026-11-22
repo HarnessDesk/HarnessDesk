@@ -90,6 +90,16 @@ export const isWorktreeSession = (summary: SessionSummary): boolean =>
 export const folderName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
 
 /**
+ * The project a conversation belongs to, named the way a row beside other
+ * projects needs it: the checkout git named (a worktree's main checkout), or
+ * the checkout a worktree kept inside its repository hangs off, and only then
+ * the folder it ran in. A worktree's own folder (`session-…`) names nothing a
+ * person chose (#2357); it belongs on the row's hover.
+ */
+export const projectNameOf = (summary: Pick<SessionSummary, 'cwd' | 'repo'>): string =>
+  folderName(summary.repo?.root ?? checkoutOf(summary.cwd) ?? summary.cwd)
+
+/**
  * A folder, the way a person reads one beside the work it holds: the project's
  * own short name when it is the project (`widgets`), that name plus the way
  * down when it is inside it (`widgets/packages/ui`), and otherwise a

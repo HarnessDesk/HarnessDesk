@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RuntimeId, RuntimeInfo, SessionId, SessionSummary, WorktreeChanges } from '@harnessdesk/protocol'
 
-import { folderName } from '../lib/projects'
+import { projectNameOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { DeleteSession } from './DeleteSession'
@@ -96,7 +96,8 @@ export const ArchiveSection = () => {
       (summary) =>
         sessionLabel(summary.title, summary.preview).toLowerCase().includes(needle) ||
         (summary.preview ?? '').toLowerCase().includes(needle) ||
-        summary.cwd.toLowerCase().includes(needle),
+        summary.cwd.toLowerCase().includes(needle) ||
+        projectNameOf(summary).toLowerCase().includes(needle),
     )
   }, [needle, sessions])
 
@@ -149,13 +150,13 @@ export const ArchiveSection = () => {
                     mark={<FolderIcon size={16} />}
                     title={sessionLabel(summary.title, summary.preview)}
                     titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
-                    desc={`${folderName(summary.cwd)} · last active ${new Date(
+                    desc={<><span title={summary.cwd}>{projectNameOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
                       month: 'short',
                       day: 'numeric',
                       year: 'numeric',
-                    })}`}
+                    })}`}</>}
                     truncateDesc
                     control={
                       <>

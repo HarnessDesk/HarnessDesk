@@ -225,3 +225,23 @@ it('never shows an answer to an earlier search under a newer one', async () => {
   await act(async () => { late?.([HIT]) })
   expect(palette()).not.toContain('The forgotten thread')
 })
+
+it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
+  const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
+  const listed: SessionSummary = { ...LISTED_ACP, cwd: worktree, title: 'Fix the cart badge', repo: { root: '/repo/shop-east', worktree: true } }
+  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [listed] } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
+    loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
+  const host = { close: () => {}, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => {
+    root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>)
+  })
+  type('cart badge')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  const palette = document.body.querySelector('[aria-label="Command palette"]')!
+  const option = [...palette.querySelectorAll('[role="option"]')].find(node => node.textContent?.includes('Fix the cart badge'))
+  expect(option?.textContent).toContain('shop-east')
+  expect(option?.textContent).not.toContain('session-0f9e8d7c')
+  expect(option?.getAttribute('title') ?? option?.querySelector('[title]')?.getAttribute('title')).toBe(worktree)
+})

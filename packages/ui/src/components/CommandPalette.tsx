@@ -25,6 +25,7 @@ import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
+import { projectNameOf } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
 import { availableCommands } from '../state/commands'
 import { useSnapshot, useStore } from '../state/context'
@@ -128,6 +129,8 @@ interface Entry {
   /** Query matches in the visible label, rather than a secondary transcript line. */
   readonly labelMatches?: readonly HighlightSpan[]
   readonly title?: string
+  /** Shown on hover like `title`, but never matched: a full path would match nearly any query. */
+  readonly where?: string
   readonly disabled?: string
   readonly hint?: string
   /** Transcript match ranking remains useful when a title hit suppresses its duplicate snippet. */
@@ -570,7 +573,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const needle = query.trim()
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime
-      const folder = summary.cwd.split('/').filter(Boolean).at(-1) ?? summary.cwd
+      const folder = projectNameOf(summary)
       const live = snapshot.sessions.get(sessionKey(summary.runtime, summary.id))
       // Share the sidebar's indexed title authority, with a live title or
       // first ask filling in metadata the index has not received yet.
@@ -590,8 +593,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         ...(labelMatches.length > 0 ? { labelMatches } : {}),
         ...(content ? { contentMatch: true } : {}),
         hint: `${brandOf(agent)} · ${folder}`,
+        where: summary.cwd,
         icon: <SessionIcon size={14} />,
-        keywords: `${folder} ${agent} ${summary.preview ?? ''}`,
+        keywords: `${folder} ${summary.cwd.split('/').filter(Boolean).at(-1) ?? ''} ${agent} ${summary.preview ?? ''}`,
         ...(content && labelMatches.length === 0
           ? { matchLine: content.line, matchStart: content.start, matchEnd: content.end }
           : hit
@@ -820,7 +824,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   onMouseEnter={() => setActiveId(entry.id)}
                   onClick={() => run(index)}
                   icon={entry.icon}
-                  title={entry.disabled ?? entry.title}
+                  title={entry.disabled ?? entry.title ?? entry.where}
                   disabled={Boolean(entry.disabled)}
                   aria-disabled={entry.disabled ? true : undefined}
                   label={entry.labelMatches?.length ? (
