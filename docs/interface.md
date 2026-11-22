@@ -567,6 +567,14 @@ it, the item shows the mark alone. **View › Show Menu Bar Icon** restores a
 hidden item and remembers that choice for this desk. Other worker desks keep
 their own visibility defaults.
 
+The macOS **Help** menu is the one place to look when something cannot be found:
+**Documentation** (the project's docs), **Keyboard Shortcuts** (opens
+Settings › Keyboard shortcuts), **What's New** (the release notes of the
+running version, or the changelog for a build run from a checkout), **Report an
+Issue…** (the project's new-issue form, with nothing attached) and, after a
+separator, **Open Diagnostics Folder**. The three links only open the
+project's own pages in your browser.
+
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,

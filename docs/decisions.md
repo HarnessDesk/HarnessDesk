@@ -6568,3 +6568,14 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
+
+*Issue #2345.* The macOS Help menu held only Open Diagnostics Folder, so a person who could not find something had nowhere to look but Settings.
+
+- **Four items above the diagnostics folder.** **Documentation**, **Keyboard Shortcuts**, **What's New** and **Report an Issue…**, then a separator, then Open Diagnostics Folder. Keyboard Shortcuts goes through the same `harnessdesk:shortcut` channel as every other menu item (`shortcuts`, handled beside `settings`), so the renderer still owns one way into Settings.
+- **Links go to the project's own pages and nowhere else.** `packages/desktop/electron/help-links.mjs` is the whole list, held to `github.com/HarnessDesk/HarnessDesk` by its test. The menu hands a URL to the OS browser and makes no request of its own, so the data-boundaries inventory gains a mention and no row.
+- **What's New is the running version's release page for a packaged build.** A build run from a checkout has no release of its own, so it opens the changelog on `main`.
+- **Report an Issue opens the blank form.** Nothing is attached to it: no log, path, account or version, since the form is public.
+
+Rejected: a setup tour reopened from Help (a new surface, the issue names it as a later step), and a **What's New** dialog inside the app (a second copy of the changelog to keep in step).

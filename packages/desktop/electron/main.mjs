@@ -29,6 +29,7 @@ import { leadRuntimes } from './lead-runtime.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { isAppNavigation } from './navigation.mjs'
+import { helpLinks } from './help-links.mjs'
 
 /**
  * The macOS shell.
@@ -559,6 +560,20 @@ const buildMenu = () => {
     {
       role: 'help',
       submenu: [
+        {
+          label: 'Documentation',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).documentation),
+        },
+        { label: 'Keyboard Shortcuts', click: () => sendShortcut('shortcuts') },
+        {
+          label: "What's New",
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).whatsNew),
+        },
+        {
+          label: 'Report an Issue…',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).reportIssue),
+        },
+        { type: 'separator' },
         {
           label: 'Open Diagnostics Folder',
           click: () => void shell.openPath(join(stateDir, 'logs')),

@@ -399,7 +399,7 @@ as complete.
 
 Local is not the same as offline. Apart from the agents themselves, the forge
 reads above, and what you open yourself — a page in the browser pane, a
-`git fetch` from the Git panel — the following are its maintenance requests, read from the host and shell on
+`git fetch` from the Git panel, or a **Help** menu link (**Documentation**, **What's New**, **Report an Issue…**), which your own browser opens and the app never fetches — the following are its maintenance requests, read from the host and shell on
 2026-10-25. The optional account and Lead requests are listed in their own
 sections.
 None of them carries source, a prompt, a transcript, a diff, or anything the

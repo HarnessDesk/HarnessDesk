@@ -195,6 +195,10 @@ export const App = () => {
         case 'settings':
           openSettingsAt('general', null)
           return
+        case 'shortcuts':
+          // Help › Keyboard Shortcuts: the page that prints the table above.
+          openSettingsAt('shortcuts', null)
+          return
         case 'sign-in':
           setSignInOpen((subject as RuntimeId | undefined) ?? true)
           return
