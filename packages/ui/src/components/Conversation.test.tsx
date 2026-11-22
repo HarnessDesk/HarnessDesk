@@ -1088,7 +1088,7 @@ it('reattaches transcript follow after returning from editor main', async () => 
 })
 
 it('a transcript path:line targets its own conversation, while external and modified links retain navigation', async () => {
-  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com)' }] }] }))
+  const { store } = rig(session({ turns: [{ id: turnId('links'), status: 'completed', items: [{ id: itemId('links-message'), type: 'assistantMessage', text: '[notes](src/file.ts:2) [website](https://example.com) [whole](src/file.ts) [ignore](.gitignore)' }] }] }))
   const enter = vi.fn(() => true); store.enterEditorFile = enter
   render(store); await act(async () => {})
   const notes = [...container.querySelectorAll('a')].find(a => a.textContent === 'notes')!
@@ -1103,6 +1103,12 @@ it('a transcript path:line targets its own conversation, while external and modi
   const website = [...container.querySelectorAll('a')].find(a => a.textContent === 'website')!
   act(() => website.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
   expect(enter).toHaveBeenCalledTimes(1)
+  // A whole-file link asks for the top, so a file already open and scrolled moves there too.
+  for (const [text, path] of [['whole', '/repo/src/file.ts'], ['ignore', '/repo/.gitignore']] as const) {
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === text)!
+    act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+    expect(enter).toHaveBeenLastCalledWith(KEY, path, { view: 'source', line: 1 })
+  }
 })
 
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {

@@ -18,6 +18,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **An agent's proposed plan reads as written.** A plan from plan mode is drawn as Markdown, with its headings, lists and code, instead of a to-do list with one empty circle per raw line.
 - **Right change counts on a large file.** A few edits spread through a long file no longer read as thousands of changed lines on the file view's Changes toggle; the count follows the edits, as the Changes list already did.
 - **A signed-in desk checks your account only while Mobile is on.** With Mobile off, the desk reads your account when it starts and when you sign in, instead of once a minute, so an idle desk no longer keeps the account service busy. Turning Mobile on resumes the minute-by-minute check that notices a phone unlinked elsewhere.
+- **File links in answers open without a line number.** A link to a whole file (`src/cart.js`, `README.md`) or to a range (`src/cart.js:12-20`, `#L12-L20`) used to do nothing when clicked; it now opens the file in Source, at the first line of a range or the top of a whole file.
 
 - **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
 

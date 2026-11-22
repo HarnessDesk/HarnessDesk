@@ -134,8 +134,10 @@ text quote with its file and known line range into that composer's draft,
 opens Conversation and focuses the draft without sending it.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes. A transcript file link opens Source
-at its line. **Pop out** from the Changes tool's file view transfers the
+selected and the first file in Changes. A transcript file link opens Source:
+`path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
+`path#L12-L20`) at its first line, and a bare `path` at the top of the file.
+**Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 
 ### Two kinds of tab, and one row where possible
