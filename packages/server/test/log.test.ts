@@ -235,3 +235,28 @@ test('a file already past its limit is set aside on the first write', async () =
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('history reaches into the set-aside files right after a rotation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-log-history-'))
+  try {
+    const file = join(dir, 'host.ndjson')
+    const log = new Logger('host', { file, console: false, fileLimitBytes: 400 })
+    for (let i = 0; i < 40; i += 1) log.info(`line ${i}`)
+    await log.flush()
+
+    const read = async (lines: number): Promise<string[]> =>
+      (await log.history(lines))
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { message: string }).message)
+    // Asking for more than the current file holds brings in older files, oldest first.
+    const recent = await read(500)
+    assert.deepEqual(recent, await keptInOrder(file))
+    // Asking for a few stops at the current file once it has enough.
+    const current = await messages(file)
+    assert.deepEqual(await read(1), current)
+    assert.equal(await new Logger('console-only', { console: false }).history(), '')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

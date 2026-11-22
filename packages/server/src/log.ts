@@ -1,4 +1,4 @@
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 
 /**
@@ -156,6 +156,31 @@ export class Logger {
   }
   error(message: string, details?: unknown): void {
     this.#write('error', message, details)
+  }
+
+  /**
+   * The newest part of the NDJSON log as text, oldest line first, reaching into
+   * the set-aside files until it holds at least `lines` lines or they run out.
+   * Right after a rotation `host.ndjson` holds a line or two, so a reader that
+   * wants the recent past — the diagnostics bundle — reads through this rather
+   * than the one file. Empty when console-only or nothing was written.
+   */
+  async history(lines = 500): Promise<string> {
+    if (!this.#file) return ''
+    const parts: string[] = []
+    let count = 0
+    for (let n = 0; n <= LOG_FILES_KEPT && count < lines; n += 1) {
+      const text = await readFile(n === 0 ? this.#file : rotatedLogName(this.#file, n), 'utf8').catch(
+        (error: unknown) => {
+          if (missing(error)) return null
+          throw error
+        },
+      )
+      if (text === null) continue
+      parts.unshift(text.endsWith('\n') || text === '' ? text : `${text}\n`)
+      count += text.split('\n').filter(Boolean).length
+    }
+    return parts.join('')
   }
 
   /** Resolves once every queued line has hit disk. Used before exit. */
