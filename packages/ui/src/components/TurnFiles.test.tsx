@@ -412,6 +412,15 @@ it('says so when a shell command changed files the card does not list, and what 
   expect(container.textContent).toContain('Undo puts back only the edits listed here')
 })
 
+it('counts a file once when it is both staged and unstaged (#2298)', async () => {
+  gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [
+    { path: 'scripts/seed.sh', status: 'added', staged: true },
+    { path: 'scripts/seed.sh', status: 'modified', staged: false },
+  ] }
+  await rig([], THREE_EDITS, SHELL_TURN)
+  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
+})
+
 it('does not charge earlier dirty files to a turn whose command wrote elsewhere (#2298)', async () => {
   gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'].map((path) => ({ path, status: 'modified', staged: false })) }
   const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'rm tmp.log' } as never] }

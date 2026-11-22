@@ -81,7 +81,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     if (!key || turn.status === 'inProgress' || hasTurnDiff || !ranCommand) { setTree(null); return }
     let live = true
     store.transport.request('git/status', { root })
-      .then((status) => { if (live) setTree(status ? status.files.map((file) => file.path) : null) })
+      .then((status) => { if (live) setTree(status ? [...new Set(status.files.map((file) => file.path))] : null) })
       .catch(() => { if (live) setTree(null) })
     return () => { live = false }
   }, [store, key, turn.status, root, hasTurnDiff, ranCommand, workspaces, sessionState])
@@ -97,7 +97,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     if (!tree) return []
     const base = root.endsWith('/') ? root : `${root}/`
     const listed = new Set(files.flatMap((file) => [file.path, relativeTo(file.path, root)]))
-    return shellWrittenPaths(turn, tree).filter((path) => !listed.has(path) && !listed.has(`${base}${path}`))
+    return shellWrittenPaths(turn, tree, root).filter((path) => !listed.has(path) && !listed.has(`${base}${path}`))
   }, [tree, turn, files, root])
   if (files.length === 0 || closed) return null
 

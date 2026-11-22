@@ -567,6 +567,34 @@ describe('shellWrittenPaths', () => {
   })
 })
 
+describe('shellWrittenPaths, directories and descriptors', () => {
+  const ran = (command: string, cwd: string) => ({
+    id: 't', status: 'completed', items: [item('command', 'c', { command, cwd })],
+  }) as never
+  test('resolves a path from the command’s own directory against the repository root', () => {
+    const dirty = ['packages/app/generated.ts', 'other.ts']
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['packages/app/generated.ts'])
+    expect(shellWrittenPaths(ran('cat > ../../other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > /repo/other.ts', '/repo/packages/app'), dirty, '/repo')).toEqual(['other.ts'])
+    expect(shellWrittenPaths(ran('cat > generated.ts', '/elsewhere'), dirty, '/repo')).toEqual([])
+  })
+  test('a redirect from a numbered descriptor writes, a duplication does not', () => {
+    const dirty = ['errors.log', 'output.txt']
+    expect(shellWrittenPaths(ran('pnpm test 2> errors.log', '/'), dirty)).toEqual(['errors.log'])
+    expect(shellWrittenPaths(ran('tool 1>> output.txt', '/'), dirty)).toEqual(['output.txt'])
+    expect(shellWrittenPaths(ran('tool 2>&1 | cat', '/'), dirty)).toEqual([])
+  })
+})
+
+describe('totalsByFile, a move inside one patch', () => {
+  test('keeps +1 −1 when one patch moves a line, and the row survives', () => {
+    const totals = totalsByFile([
+      { path: '/p/a.ts', kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n-const moved = compute(1)\n keep\n+const moved = compute(1)\n' },
+    ])
+    expect(totals).toEqual([{ path: '/p/a.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+})
+
 describe('totalsByFile, other turn-diff shapes', () => {
   const diffOf = (...parts: string[]) => parts.join('\n')
   test('a rename is one row, and a suffix collision is not a match', () => {

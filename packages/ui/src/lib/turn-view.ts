@@ -171,10 +171,16 @@ class NetCount {
   take(change: FileChange): void {
     const { added, removed } = changeLines(change)
     this.seen += added.length + removed.length
+    /* What earlier patches left standing. Lines inside this patch never cancel
+       each other: a removal and an addition of the same text in one patch is
+       a move, which git counts as +1 −1. */
+    const priorAdded = new Map(this.#added)
+    const priorRemoved = new Map(this.#removed)
     for (const text of removed) {
-      const held = this.#added.get(text) ?? 0
+      const held = priorAdded.get(text) ?? 0
       if (held > 0) {
-        this.#added.set(text, held - 1)
+        priorAdded.set(text, held - 1)
+        this.#added.set(text, (this.#added.get(text) ?? 0) - 1)
         this.added -= 1
       } else {
         this.#removed.set(text, (this.#removed.get(text) ?? 0) + 1)
@@ -182,9 +188,10 @@ class NetCount {
       }
     }
     for (const text of added) {
-      const held = this.#removed.get(text) ?? 0
+      const held = priorRemoved.get(text) ?? 0
       if (held > 0 && text.trim().length > 2) {
-        this.#removed.set(text, held - 1)
+        priorRemoved.set(text, held - 1)
+        this.#removed.set(text, (this.#removed.get(text) ?? 0) - 1)
         this.removed -= 1
       } else {
         this.#added.set(text, (this.#added.get(text) ?? 0) + 1)
@@ -266,7 +273,7 @@ const countOf = (diff: string): { added: number; removed: number; binary?: true 
  * changed is decided by what the command names (`shellWrittenPaths`).
  */
 const WRITING_COMMAND = new RegExp([
-  String.raw`(?:^|[^<>&|\d-])&?>>?(?!&)\s*(?!/dev/null|/tmp/|/var/|/private/)[^\s&|>]`,
+  String.raw`(?:^|[^<>&|-])(?:&|\d+)?>>?(?!&)\s*(?!/dev/null|/tmp/|/var/|/private/)[^\s&|>]`,
   String.raw`\btee\s+(?:-a\s+)?(?!/dev/null|/tmp/)[^\s|]`,
   String.raw`\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i`,
   String.raw`\b(?:mv|cp|rm|touch)\s`,
@@ -281,12 +288,19 @@ const WRITING_COMMAND = new RegExp([
  * that can write is evidence that is this turn's. Build output and files a
  * script writes by itself are not named, and are not counted.
  */
-export const shellWrittenPaths = (turn: Turn, dirty: readonly string[]): string[] => {
-  const texts = turn.items
-    .flatMap((item) => (item.type === 'command' ? [unwrapGitCommand(item.command)] : []))
-    .filter((text) => WRITING_COMMAND.test(text))
-    .map((text) => text.replace(/(^|[\s'"=:>])\.\//g, '$1'))
-  if (texts.length === 0) return []
+export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: string | null = null): string[] => {
+  const base = root ? root.replace(/\/$/, '') : null
+  const strip = (text: string): string => text.replace(/(^|[\s'"=:>])\.\//g, '$1')
+  const commands = turn.items
+    .flatMap((item) => (item.type === 'command' ? [{ text: unwrapGitCommand(item.command), cwd: item.cwd }] : []))
+    .filter(({ text }) => WRITING_COMMAND.test(text))
+    .map(({ text, cwd }) => {
+      // The command's directory below the repository root, which its relative
+      // paths are written from; null when it ran outside the repository.
+      const below = base && cwd === base ? '' : base && cwd.startsWith(`${base}/`) ? cwd.slice(base.length + 1).replace(/\/$/, '') : null
+      return { text: strip(text), below }
+    })
+  if (commands.length === 0) return []
   const named = (text: string, path: string): boolean => {
     for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) {
       const before = text[at - 1]
@@ -295,7 +309,16 @@ export const shellWrittenPaths = (turn: Turn, dirty: readonly string[]): string[
     }
     return false
   }
-  return dirty.filter((path) => texts.some((text) => named(text, path)))
+  return dirty.filter((path) => commands.some(({ text, below }) => {
+    if (base && named(text, `${base}/${path}`)) return true
+    if (below === null) return base === null ? named(text, path) : false
+    if (below === '') return named(text, path)
+    // From a subdirectory a path is named relative to it (`generated.ts`),
+    // or climbs back out of it (`../other.ts`).
+    if (path.startsWith(`${below}/`)) return named(text, path.slice(below.length + 1))
+    const depth = below.split('/').length
+    return named(text, `${'../'.repeat(depth)}${path}`)
+  }))
 }
 
 /** What the agent is doing right now, for the live line under "Working for". */
