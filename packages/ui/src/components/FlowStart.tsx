@@ -146,7 +146,8 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
           }
         }
         setPreview(dry)
-        onStatus?.(startable(dry) ? null : dry.problems.find(one => one.level === 'error')?.text ?? 'Resolve the dry-run requirements first.')
+        // A status line carries a refusal's first sentence; the banner above lists its candidates line by line.
+        onStatus?.(startable(dry) ? null : dry.problems.find(one => one.level === 'error')?.text.split('\n')[0] ?? 'Resolve the dry-run requirements first.')
         if (startable(dry)) reportChoice({ source: text, token: dry.token!, vars: nextVars, ...options })
       } catch (error) {
         if (mine !== sequence.current) return
@@ -283,7 +284,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         <Banner tone="danger" title="This flow will not run yet">
           <NoteList>
             {errors.map((one) => (
-              <li key={`${one.at}-${one.text}`}>
+              <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">
                 <code>{one.at}</code> — {one.text}
               </li>
             ))}

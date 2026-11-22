@@ -3836,7 +3836,12 @@ export class Host {
       try {
         const board = this.#team.stateFor(seat.board)
         const cards = this.#seatHeldCards.cardsFor(seat, board, (card) => this.#flows.bindingOf(seat.board!, card)?.session)
-        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done')
+        // Abandoned is finished too, as the flow engine reads it: a stopped or superseded card holds no more work for this Seat.
+        // But only for a conversation that took a prompt, the guard `#personalConversationQuiet` keeps: some agents
+        // store nothing for a conversation never prompted, and a later open or send of it would fail as unlisted.
+        // A conversation with no handle has nothing left to drop, and its turns are no longer loaded to read.
+        const accepted = !record?.live || record.session.turns.some(turn => turn.status !== 'failed' && !isNoticeTurn(turn))
+        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done' || (card.state === 'abandoned' && accepted))
         changedAt = Math.max(changedAt, ...cards.map((card) => card.updatedAt))
       } catch {
         quiet = false // An unreadable board is never permission to drop a handle.
@@ -3940,7 +3945,12 @@ export class Host {
     const delay = this.options.sessionRestMs ?? SEAT_REST_MS
     if (this.#disposed || delay <= 0 || runtime.health().state !== 'ready' ||
       !runtime.info.capabilities.resume || !runtime.stopForIdle) return
-    const seats = new Set<string>(this.#evidence.seats.all().map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    // An open Seat rests by its own rule (`#restSeats`). A closed one — released,
+    // stopped with its run, or switched away from — is no Seat any more: its
+    // conversation rests by the same rule as anyone's, or it would hold its
+    // agent's process until the desk restarts (#2321).
+    const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
+      .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)
@@ -14161,14 +14171,16 @@ const approvalKey = (runtime: string, sessionId: string, approvalId: string): st
  * choice by the label the agent offered, anything typed as it was typed.
  * Null when nothing was chosen.
  */
-const questionWords = (
+export const questionWords = (
   approval: Extract<Approval, { type: 'userInput' }>,
   decision: Extract<ApprovalDecision, { type: 'answers' }>,
 ): { readonly question: string; readonly answer: string } | null => {
   const asked = approval.questions.map((one) => {
     const chosen = (decision.answers[one.id] ?? []).map((value) => value.trim()).filter(Boolean)
       .map((value) => one.options.find((option) => option.id === value)?.label ?? value)
-    return { question: one.question, answer: chosen.join(', ') }
+    // A typed answer, after any chosen, only where the question took one.
+    const typed = one.text ? decision.text?.[one.id]?.trim() : undefined
+    return { question: one.question, answer: [...chosen, ...(typed ? [typed] : [])].join(', ') }
   })
   if (asked.every((one) => one.answer === '')) return null
   return {

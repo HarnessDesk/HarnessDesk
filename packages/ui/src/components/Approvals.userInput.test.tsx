@@ -38,7 +38,7 @@ const info = {
 
 const PANE = 'pane-1' as never
 
-const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info) => {
+const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: 'overlay' | 'docked' = 'overlay') => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -60,7 +60,7 @@ const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info) => {
         <PaneProvider
           scope={{ paneId: PANE, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}
         >
-          <Approvals />
+          <Approvals placement={placement} />
         </PaneProvider>
       </StoreProvider>,
     )
@@ -314,4 +314,175 @@ it('selects only one option at a time when multiSelect is false', () => {
     type: 'answers',
     answers: { q1: ['prod'] },
   })
+})
+
+const typedQuestion = (multiSelect: boolean): Approval => ({
+  id: 'user-input-typed',
+  sessionId: SESSION,
+  requestedAt: Date.now(),
+  type: 'userInput',
+  tool: 'question',
+  questions: [
+    {
+      id: 'env',
+      question: 'Which environment?',
+      multiSelect,
+      text: true,
+      options: [
+        { id: 'dev', label: 'Development' },
+        { id: 'prod', label: 'Production' },
+      ],
+    },
+    { id: 'name', question: 'What should the branch be called?', multiSelect: false, text: true, options: [] },
+    { id: 'plain', question: 'Proceed?', multiSelect: false, options: [{ id: 'yes', label: 'Yes' }] },
+  ],
+}) as unknown as Approval
+
+const fields = () => Array.from(container.querySelectorAll<HTMLInputElement>('[data-slot="approval-typed-answer"]'))
+const button = (label: string) => buttonsOf().find((candidate) => candidate.textContent?.includes(label))!
+const typeInto = (field: HTMLInputElement, value: string) => {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('offers a field for a typed answer only where the agent takes one, worded for whether there are choices', () => {
+  mount(typedQuestion(false))
+  expect(fields().map((field) => [field.getAttribute('aria-label'), field.placeholder])).toEqual([
+    ['Which environment? — your own answer', 'Type your own answer'],
+    ['What should the branch be called? — your answer', 'Type your answer'],
+  ])
+})
+
+it('for one answer, typing clears the choice and choosing clears the typing; Send carries what is left', () => {
+  const store = mount(typedQuestion(false))
+  act(() => button('Production').click())
+  expect(button('Production').hasAttribute('data-selected')).toBe(true)
+
+  typeInto(fields()[0]!, 'A fresh sandbox')
+  expect(button('Production').hasAttribute('data-selected')).toBe(false)
+  expect(fields()[0]!.value).toBe('A fresh sandbox')
+
+  act(() => button('Development').click())
+  expect(fields()[0]!.value).toBe('')
+
+  typeInto(fields()[0]!, 'Staging, then production')
+  typeInto(fields()[1]!, '  jane/typed-answers ')
+  act(() => button('Yes').click())
+  act(() => button('Send').click())
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', {
+    type: 'answers',
+    answers: { plain: ['yes'] },
+    text: { env: 'Staging, then production', name: 'jane/typed-answers' },
+  })
+})
+
+it('for several answers, the typed one is kept beside the chosen ones', () => {
+  const store = mount(typedQuestion(true))
+  act(() => button('Development').click())
+  typeInto(fields()[0]!, 'Preview')
+  act(() => button('Production').click())
+  expect(button('Development').hasAttribute('data-selected')).toBe(true)
+  expect(fields()[0]!.value).toBe('Preview')
+  act(() => button('Send').click())
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', {
+    type: 'answers',
+    answers: { env: ['dev', 'prod'] },
+    text: { env: 'Preview' },
+  })
+})
+
+it('leaves out a blank typed answer, so Send without typing is what it always was', () => {
+  const store = mount(typedQuestion(false))
+  act(() => button('Development').click())
+  typeInto(fields()[1]!, '   ')
+  act(() => button('Send').click())
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'answers', answers: { env: ['dev'] } })
+  expect(store.respondToApproval.mock.calls[0]![2]).not.toHaveProperty('text')
+})
+
+it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', () => {
+  const store = mount(typedQuestion(false))
+  const field = fields()[1]!
+  act(() => field.focus())
+  for (const key of ['1', '2', 'Enter']) {
+    const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    act(() => {
+      field.dispatchEvent(press)
+    })
+    expect(press.defaultPrevented).toBe(false)
+  }
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  // Outside the field, the number still answers.
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
+  })
+  expect(store.respondToApproval).toHaveBeenCalledOnce()
+})
+
+const oneTyped = (): Approval => {
+  const asked = typedQuestion(false) as Extract<Approval, { type: 'userInput' }>
+  return { ...asked, questions: [asked.questions[1]!] } as Approval
+}
+const press = (target: EventTarget, key: string) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  act(() => { target.dispatchEvent(event) })
+  return event
+}
+
+it('Enter in the field sends a card of one question, once something is typed', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  expect(press(field, 'Enter').defaultPrevented).toBe(false)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  typeInto(field, ' jane/typed ')
+  expect(press(field, 'Enter').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', {
+    type: 'answers', answers: {}, text: { name: 'jane/typed' },
+  })
+})
+
+it('Escape in a field with words in it only leaves the field; the next Escape dismisses', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  typeInto(field, 'jane/typed')
+  expect(press(field, 'Escape').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  expect(document.activeElement).not.toBe(field)
+  expect(field.value).toBe('jane/typed')
+  press(document.activeElement ?? document.body, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('Escape in an empty field dismisses at once', () => {
+  const store = mount(oneTyped())
+  const field = fields()[0]!
+  act(() => field.focus())
+  press(field, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', () => {
+  const store = mount(oneTyped(), info, 'docked')
+  const field = fields()[0]!
+  act(() => field.focus())
+  typeInto(field, 'jane/typed')
+  expect(press(field, 'Escape').defaultPrevented).toBe(true)
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  expect(document.activeElement).toBe(card)
+  expect(field.value).toBe('jane/typed')
+  press(card, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+})
+
+it('docked: Escape in an empty field dismisses at once', () => {
+  const store = mount(oneTyped(), info, 'docked')
+  const field = fields()[0]!
+  act(() => field.focus())
+  press(field, 'Escape')
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
 })

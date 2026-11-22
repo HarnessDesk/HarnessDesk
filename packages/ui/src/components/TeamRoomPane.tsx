@@ -726,6 +726,8 @@ export const TeamRoomPane = ({
       }
     })
   }, [peers, seats, snapshot.runtimes, snapshot.sessions, team])
+  /* Seats Details still lists, none of them open: not the same fact as a Team nobody has joined (#2322). */
+  const everySeatStopped = allSeats.length > 0 && members.length === 0
   const modelRuntimes = [...new Set(members.map(peer => peer.runtime))].sort()
   const modelScope = JSON.stringify([room, snapshot.activeRuntime, snapshot.models.map(model => [model.id, model.displayName]), members.map(peer => [peer.runtime, peer.sessionId, peer.model ?? null])])
   const [seatModels, setSeatModels] = useState<{ scope: string; catalogs: ReadonlyMap<RuntimeId, readonly ModelInfo[]> } | null>(null)
@@ -1393,6 +1395,7 @@ export const TeamRoomPane = ({
                   key={room}
                   room={room}
                   members={peers === null ? null : roster}
+                  stopped={everySeatStopped}
                   defaultAudience={shown}
                   tileLabels={new Map(grid.tiles.map((key, index) => [key, comparisonLetters.get(key) ?? String.fromCharCode(65 + index)]))}
                   draftState={roomDraft}
@@ -1432,7 +1435,7 @@ export const TeamRoomPane = ({
               )
             })()
           ) : (
-            <Room onOpenCard={openRecordedCard} onMessaging={toggleMessaging} messagingReason={record ? RECORD_REASON : undefined} composerRef={chatComposer} room={room} draftState={roomDraft} trouble={composerTrouble} onTrouble={setComposerTrouble} members={roster} loaded={peers !== null} onShow={show} pendingApproval={pendingApproval} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} />
+            <Room onOpenCard={openRecordedCard} onMessaging={toggleMessaging} messagingReason={record ? RECORD_REASON : undefined} composerRef={chatComposer} room={room} draftState={roomDraft} trouble={composerTrouble} onTrouble={setComposerTrouble} members={roster} stopped={everySeatStopped} loaded={peers !== null} onShow={show} pendingApproval={pendingApproval} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} />
           )}
         </div>
       </div>
@@ -1714,7 +1717,7 @@ const RoomLiveLine = ({
           variant="link"
           size="inline"
           disabled={!kept.canContinue}
-          title={kept.refusal ?? `Sends “${kept.answer}” to the Seat for card #${kept.card} again.`}
+          title={kept.refusal ?? `Sends “${sanitizeText(kept.answer)}” to the Seat for card #${kept.card} again.`}
           onClick={() => void store.continueFlowAnswer(flowExecution.id)}
         >
           Continue with this answer
@@ -1849,6 +1852,7 @@ const Room = ({
   trouble,
   onTrouble: setTrouble,
   members,
+  stopped,
   loaded,
   onShow,
   pendingApproval,
@@ -1872,6 +1876,8 @@ const Room = ({
    * resolved once in the pane and shared from there.
    */
   readonly members: readonly Member[]
+  /** The Team has Seats and every one of them has stopped; see `RoomComposer`'s own `stopped`. */
+  readonly stopped: boolean
   /**
    * Whether the host has answered about the roster at all. An empty list from
    * a request still in flight is not the same fact as an empty room, and the
@@ -2152,6 +2158,7 @@ const Room = ({
             room={room}
             draftState={draftState}
             members={loaded ? members : null}
+            stopped={stopped}
             messaging={messaging}
             onMessaging={onMessaging}
             messagingReason={messagingReason}

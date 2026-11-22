@@ -996,6 +996,17 @@ tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
 on this viewer.
 
+**A question from the agent opens the question card**, its choices as rows
+and **Send** to answer. When the agent takes an answer of the person's own, a
+field sits under the choices, **Type your own answer**, or **Type your answer**
+on a question with no choices. For a question with one answer, typing and
+choosing replace each other; for one with several, the typed answer goes
+after the chosen ones. A blank field sends nothing. Number keys answer the
+card only from outside a field, so digits typed into one stay text. Enter in
+the field sends a card of one question once something is typed, and does
+nothing on a card of several. Escape in a field with words in it leaves the
+field and keeps the words; the next Escape dismisses the card.
+
 ### Git writes and the Git record
 
 A gateway push arrives as the ordinary docked approval, titled **Push
@@ -1812,6 +1823,11 @@ pixels. A 400px reading column is protected in this order:
   700px with a 280px panel, main and panel stand side by side with 419px for
   reading (the 1px divider between them is counted). When the panel covers main, that conversation is out of reach as it
   is under the floating sidebar; putting the panel away gives it back.
+- **The details rail floats under 1100px.** Below `FRAME.fold.railFloats` (1100px) the
+  Conversation details rail takes no column: opened from its button it floats over the
+  conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
+  the thread as before, and it still floats whenever its column would leave the thread under
+  its reading minimum.
 - **A header folds by its own width, not the window's**, so a narrow pane in
   a wide window folds the same way. At 520px the branch's name, the status's
   word and the tasks chip's words fold to their marks — still read out, and
@@ -1858,7 +1874,8 @@ Projects list active Goals alongside loose conversations; completed work stays
 on the Teams page. A running Goal names its activity on hover; a waiting row
 carries the Needs you dot. These signals describe activity, not an evidence verdict. Opening a Goal shows Work, Tasks and Chat; its Seats are in Details.
 Membership comes from its open Seats. Releasing a Seat closes that membership
-record without deleting the conversation or checkout.
+record without deleting the conversation or checkout; that conversation then
+rests like any other quiet one.
 Finishing a Run keeps its Seats listed and their conversations available for
 follow-ups. When a runtime can reopen its conversations and stop its process
 on idle, a finished Seat lets go of its live conversation after ten quiet
@@ -1967,7 +1984,10 @@ A Seat with no page shows **Nothing open yet** and
 **Pages the runtime opens appear here.** Every conversation owns its tabs, cookies
 and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
-other conversations' pages alone.
+other conversations' pages alone. A conversation's panels, its Browser pane and
+pages included, are saved under its own folder: one started in a worktree moves
+the window to that worktree on its first message, so switching to another
+conversation and back finds its pages where they were.
 
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
@@ -2294,7 +2314,8 @@ offers the runtime's own choices. The command and its working folder, files a
 change would touch, or access it would open appear beside them; the answer is
 the same as the approval in the chat, so whichever you answer first wins. A
 question with one single choice offers its options; one needing a form leaves
-to its conversation. A step a Flow addressed to you offers the words its role
+to its conversation, and so does one that takes a typed answer, whose field
+is on the card there while its choices still answer from the row. A step a Flow addressed to you offers the words its role
 declares, a note the next step reads, and a sentence saying what each answer does before you give
 it (a review step asks you to pick an attempt on the board). A refusal stays on
 the row, beside the answer it refused.

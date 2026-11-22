@@ -2279,12 +2279,14 @@ it('sends an enabled kept answer through the store verb with its run id', async 
   const execution: FlowExecution = {
     version: 2, id: 'run-1', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled',
     rounds: [], operations: [], legacyRun: null, reason: 'Card #1: your answer could not be handed to its Seat after two attempts: it started another turn first. It is kept on this run.',
-    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main', at: 1, canContinue: true, refusal: null },
+    // A kept answer carries what was typed and the agent's labels: shown as sanitized text, like any transcript words.
+    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main, \x1b[31mtyped\x1b[0m\x07', at: 1, canContinue: true, refusal: null },
   }
   const { store } = rig(undefined, undefined, {}, GOAL, new Map([['run-1', execution]]))
   await render(store)
   const overviewButton = container.querySelector<HTMLButtonElement>('[data-slot="team-overview"] [data-kind="stall"] button')
   expect(overviewButton).not.toBeNull()
+  expect(overviewButton!.title).toBe('Sends “main, typed” to the Seat for card #1 again.')
   act(() => overviewButton!.click())
   expect(store.continueFlowAnswer).toHaveBeenCalledWith('run-1')
   vi.mocked(store.continueFlowAnswer).mockClear()
@@ -2733,9 +2735,10 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
 })
 
 /**
- * Inside the card too, a field's keys are the field's. No card draws one
- * today, and that is exactly why this is pinned: the first question with a
- * free-text answer would otherwise turn a typed "1" into a command approved.
+ * Inside the card too, a field's number keys are the field's: a typed "1" in a
+ * free-text answer must never approve a command. Escape is not one of them: in
+ * an empty field it dismisses, as the overlay does, and Approvals.userInput.test
+ * pins that.
  */
 it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside the docked card never answers it', async (kind) => {
   const { store, respondToApproval } = triggerRig(PENDING)
@@ -2747,7 +2750,7 @@ it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside th
   if (kind === 'contenteditable') field.setAttribute('contenteditable', 'true')
   card.append(field)
   act(() => field.focus())
-  for (const key of ['1', '2', 'Escape']) press(field, key)
+  for (const key of ['1', '2']) press(field, key)
   expect(respondToApproval).not.toHaveBeenCalled()
   // The control: the same key on the card itself answers.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 650)) })
@@ -3622,6 +3625,19 @@ it('lists Flow Seats from the Goal when the older roster is empty, and defaults 
  expect(memberList().querySelectorAll('[data-slot="hover-card-trigger"]')).toHaveLength(2)
  expect(container.textContent).not.toContain('No agents in this Team yet')
  expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
+})
+
+it('says every Seat has stopped, not that the Team has no agents, when Details still lists its Seats (#2322)', async () => {
+ const view = { ...GOAL, members: [], pastMembers: [
+  { id:'writer-seat', session:{runtime:'codex',sessionId:'c1'}, role:'writer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Writer'} },
+  { id:'reviewer-seat', session:{runtime:'claude',sessionId:'k1'}, role:'reviewer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Reviewer'} },
+ ] } as unknown as GoalView
+ const execution = {version:2,id:'overview-run',goal:ROOM,state:'stopped',reason:null,legacyRun:null,operations:[],rounds:[],document:{format:'agents',flow:{...FLOW_DOCUMENT.flow,name:'Build and review',roles:[],rules:[]}}} as unknown as FlowExecution
+ const {store}=rig([],undefined,{members:[],intents:[]},view,new Map([[execution.id,execution]]))
+ await render(store)
+ await pickTeamPage('Chat')
+ expect(container.textContent).toContain('Every Seat in this Team has stopped. Add one from Seats in Details.')
+ expect(container.textContent).not.toContain('No agents in this Team yet')
 })
 
 it('opens Overview when the cached Run arrives, and preserves a later choice of Chat', async () => {

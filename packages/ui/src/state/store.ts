@@ -2647,6 +2647,9 @@ export class AppStore {
     }
   }
 
+  /** The failure last told for each agent's new-session options, so the same one is told once. */
+  readonly #draftOptionsFailure = new Map<RuntimeId, string>()
+
   /** The agent a failure belongs to, as a possessive from its presentation name. */
   #agentPossessive(runtime: RuntimeId | null): string {
     const name = this.#snapshot.runtimes.find(entry => entry.id === runtime)?.presentation.name
@@ -2662,10 +2665,20 @@ export class AppStore {
   async loadDraftOptions(): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    let failed = false
     const options = await this.newSessionDefaultsFor(runtime).catch(error => {
-      if (this.#snapshot.activeRuntime === runtime && !explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])) this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${describe(error)}`)
+      failed = true
+      // Said once for a failure, not again each time something re-reads the same options: a health change, a
+      // folder switch or a settings load would otherwise bring the same toast back over any conversation (#2332).
+      const failure = describe(error)
+      if (this.#snapshot.activeRuntime === runtime && !explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])
+        && this.#draftOptionsFailure.get(runtime) !== failure) {
+        this.#draftOptionsFailure.set(runtime, failure)
+        this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${failure}`)
+      }
       return []
     })
+    if (!failed) this.#draftOptionsFailure.delete(runtime)
     if (this.#snapshot.activeRuntime !== runtime) return
     this.#patch({ draftOptions: options.length > 0 ? options : null, draftValues: this.#draftsByRuntime[runtime] ?? {} })
   }
@@ -4577,14 +4590,21 @@ export class AppStore {
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
       let reveal = options.reveal !== false
-      if (reveal && !cwd) {
+      // A conversation's view state is saved under its own folder, the one a
+      // later open of it restores. One started in a worktree, or in a folder
+      // the host chose, moves the window there now with the draft's tools, so
+      // a page opened beside it is still there after a switch away (#2328).
+      if (reveal && session.cwd !== (this.#snapshot.workspace?.path ?? null)) {
         // Adopt the host's folder without replacing the draft and its tools.
         // A newer navigation owns the screen and the host's workspace scope.
+        // A folder that will not open leaves a chosen folder's conversation
+        // shown where it started, as it always was; only a host-chosen one
+        // waits for its folder.
         const selected = navigation === this.#navigationEpoch
           ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
-            undefined, undefined, undefined, { preserveLayout: true })
+            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
           : null
-        reveal = selected !== null && selected === this.#navigationEpoch
+        reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
       }
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)
@@ -8278,7 +8298,9 @@ export class AppStore {
     if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
     const accepted = kept(saved, options, this.#draftOptionsByRuntime[runtime])
     for (const [id, value] of Object.entries(draftRecommendations(options, accepted))) {
-      if (!(id in accepted) && findOption(options, id)?.currentValue !== value) {
+      // An effort the agent will not take as recommended falls back to the value it holds now: the start
+      // is still valid, and no setting the person could change would fix it (#2332).
+      if (!(id in accepted) && findOption(options, id)?.currentValue !== value && findOption(options, id)?.category !== 'thought_level') {
         throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
       }
     }
@@ -9375,7 +9397,11 @@ export class AppStore {
       }
       else {
         this.#patch({ workspace })
-        if (!preserveLayout && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, draft)
+        // The source's panes follow a conversation only into a folder with no
+        // layout of its own; one that has saved panes gets them back, with the
+        // draft kept in main, rather than being overwritten by the copy.
+        const saved = preserveLayout && Boolean(this.#layouts?.[workspace.path])
+        if ((!preserveLayout || saved) && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft)
       }
       const selected = this.#navigationEpoch
       await this.loadWorkspaces()

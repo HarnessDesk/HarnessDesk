@@ -153,6 +153,7 @@ import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
 import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
+import { TypedAnswerFrames } from './frames-typed-answers'
 import { EndCardFrames } from './frames-end-card'
 import { EmptyBrowserFrames } from './frames-empty-browser'
 import { SubagentFlowFrames } from './frames-subagent-flow'
@@ -1482,6 +1483,8 @@ createRoot(container).render(
           ? <EndCardFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
+          : new URLSearchParams(window.location.search).has('typed-answers')
+          ? <TypedAnswerFrames />
           : new URLSearchParams(window.location.search).has('empty-browser')
           ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')

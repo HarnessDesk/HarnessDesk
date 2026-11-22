@@ -3202,7 +3202,11 @@ not retained; an unobserved page is read afresh through the host barrier.
 Both existing intervals stay ten minutes: a finished Seat first releases
 its handle after its quiet interval, then a wholly unused runtime stops after
 its idle interval. A Seat that never held work, or one still holding unfinished
-work, keeps its handle. That first change still left a continuously working
+work, keeps its handle. An abandoned card is finished work, as the flow engine
+reads it. A closed Seat (released, stopped with its Run, or switched away from)
+is no Seat any more, so its conversation rests by the rule any quiet
+conversation does; before #2321 neither reaper looked at it, and its agent's
+process stayed up until the desk restarted. That first change still left a continuously working
 shared runtime retaining finished threads' children until a quiet opportunity
 arrived. It chose the measured release boundary without interrupting work or
 changing any configured server.
@@ -6481,13 +6485,54 @@ so an ACP agent here could never ask. The client now advertises form mode.
 A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
 several answers) becomes one question on the card every runtime's questions
 already use; a yes-or-no field becomes a question with those two answers. The
-answers go back as the form's content. An optional field the card cannot fill,
-such as the free-text "Other" both agents add, is left out. So is an array
-bounded tighter than the card can keep: the card lets the person pick any
-number of answers, so a `minItems` above one or a `maxItems` below the number
-of choices would let it send content the agent's own schema refuses. A form with a
-required field the card cannot fill is withdrawn whole (a cancel), with a
-notice in the transcript: nobody was shown it, so nobody declined it. Sending
+answers go back as the form's content.
+
+Typed answers. Both agents follow a choice field with an optional free-text
+field (the "Other"). The card pairs the two into one question, with a field
+for an answer of the person's own under its choices, and the typed text goes
+back in the free-text field. The pairing rule: an optional choice field, then
+right after it an optional free-text field whose key or title reads as an
+"other" (other, custom, own, specify), or after choices one of which is an
+"Other". That is an assumption about how agents build forms, read from the
+forms they send, not something the schema says. Any text field that does not
+fit it is a question of its own, with its own title and description, answered
+only by typing: a comment beside a severity is not the severity's "Other". A
+required choice field is never paired, because a typed answer alone would
+leave its key out of the content and break the agent's own schema; its
+"Other" becomes a question of its own. A required free-text field is never
+paired either, since pairing would let the person leave it empty. A secret
+field (`format: "password"` or `writeOnly`) is never asked on the card, whose
+field shows what is typed and whose answer is written to the transcript:
+optional, it is left out; required, the form is withdrawn.
+
+Codex marks the "Other" as `isOther`, and its typed answer goes after the
+chosen labels; a secret question stays option-only for the same reason. The
+protocol carries this as `text: true` on the question and a `text` map beside
+`answers` on the decision. The host checks typed text against the question it
+stored before any path takes the answer, the held and stopped ones included,
+and refuses text for a question that takes none, so a wrong answer stays
+undelivered rather than half-sent. On the card, for a question with one
+answer, typing clears the choice and choosing clears the typing, so it never
+sends both. Number keys never answer from inside a field. Enter in the field
+sends a card of one question once something is typed; with several questions
+it does nothing, since it would send the others unanswered. Escape in a field
+with words in it only leaves the field, so a slip of the key never throws the
+words away; the next Escape dismisses. A schema's `maxLength`, `pattern` or
+`format` is not enforced on the card. One decision carries at most 64 typed answers
+(`TYPED_ANSWERS_MAX`), and what is asked is bounded to match, so a card shown
+as answerable is never refused on send: a form with more questions taking a
+typed answer is withdrawn like any form the card cannot fill, and past that
+many a Codex question keeps its choices only.
+
+An array bounded tighter than the card can keep is a field the card cannot
+fill: the card lets the person pick any number of answers, so a `minItems`
+above one or a `maxItems` below the number of choices would let it send
+content the agent's own schema refuses.
+
+A form with a required field the card cannot fill (a number, say) is
+withdrawn whole (a cancel), with a notice in the transcript: nobody was shown
+it, so nobody declined it. An optional one is left out. A question that came
+as a permission request rather than a form keeps its options only. Sending
 the card with nothing chosen is a decline, "no answer". Every other way a
 question ends is a cancel: dismissing the card, as Esc does in the agent's own
 terminal; a stop or interrupt; a question answered in words instead; and an
@@ -6568,3 +6613,28 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## An approval over a conversation leaves the conversation readable, under the menus — 2026-11-21
+
+*Issue #2358.* A request for approval drew a full-pane scrim with a 2px blur and caught every pointer, so the person could not scroll back to see what the agent was doing, which is what they decide from; and its layer sat above the menus, so the Inbox, the other way into approvals, opened behind it.
+
+The overlay placement in `ApprovalDialog` now tints without blurring, takes no pointer on the scrim or its viewport (a wheel and a click reach the conversation), and keeps the surface alone solid to the pointer, aligned to the pane's bottom edge. Its scope sits at `--hd-z-drawer`, under `--hd-z-popover`, so any menu opened while a request waits is drawn over it. The pane-local portal, the keys (digits, Escape in the focused pane) and the docked placement are unchanged.
+
+Rejected: moving every session approval to the docked card (every caller, spec and key rule would change, and the docked card's keys answer only from inside it); the fix is in the shared pattern and the layer token, not in a screen.
+
+## A failed read of an agent's start values is told once, and a refused effort is not a failure — 2026-11-21
+
+*Issue #2332.* The new-session defaults are re-read whenever an agent's health, the folder, the settings or its catalogue change, and each failed read raised the same window-wide toast, over whichever conversation was open and again after it was dismissed. One of its causes, an agent that would not accept its own recommended Effort, told the person to visit Settings, where there was nothing to choose.
+
+`loadDraftOptions` now remembers the failure it last told per agent and says a failure once; a successful read clears it, so a new failure is told again. An effort (`thought_level`) the agent does not take as recommended falls back to the value it holds, which is a valid start; other controls (permissions, model) still refuse, because a start on a value the person did not choose would change what the agent may do.
+
+Not done: telling the failure only on the composer's agent or model picker. The notice is still a toast, once; moving it into the picker is a design change for the composer.
+
+## The details rail floats below 1100px — 2026-11-22
+
+*Issue #2353.* At about 900px the Conversation details rail kept a column of 288px, so the transcript got roughly half the window. The rail's old line was only the reading minimum beside it (480px plus the rail), which a 900px window cleared.
+
+The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no column. It floats over the conversation, opened from its existing button, and the transcript keeps the width. From 1100px up it docks as before. `railFloatsBeside(windowWidth, column)` is the one line for a page's rail and a work pane's, and it still floats a rail whose column cannot hold the reading minimum. The 1000px sidebar and panel lines (`panelFloats`, `sidebarFloats`) are unchanged.
+
+Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
+

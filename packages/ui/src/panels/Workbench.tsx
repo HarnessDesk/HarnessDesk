@@ -249,7 +249,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
    * is the one it is drawn at, beside the standing sidebar; only the thread's minimum counts the floating one.
    */
   const drawnSidebar = column || floating ? workbench.sidebar.size : 0
-  const railFloating = pageActive ? railOpen && railFloatsBeside(snapshot.windowWidth - drawnSidebar - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0))
+  const railFloating = pageActive ? railOpen && railFloatsBeside(snapshot.windowWidth, snapshot.windowWidth - drawnSidebar - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0))
     : workRailFloats(workbench, snapshot.windowWidth, standingSidebar, drawnSidebar)
   /*
    * A rail floating over the thread goes the way the floating sidebar does: on Escape, and on a press outside it.

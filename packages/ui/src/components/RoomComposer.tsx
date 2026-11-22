@@ -206,6 +206,7 @@ export const RoomComposer = ({
   defaultAudience,
   draftState,
   tileLabels,
+  stopped = false,
 }: {
   /** See `RoomComposerHandle`. React 19 passes this as an ordinary prop. */
   readonly ref?: Ref<RoomComposerHandle>
@@ -242,6 +243,12 @@ export const RoomComposer = ({
   readonly tileLabels?: ReadonlyMap<SessionKey, string>
   /** The room owns this when the box can move between Chat and the grid. */
   readonly draftState?: RoomComposerDraftState
+  /**
+   * The Team has had Seats and every one of them has stopped. An empty roster
+   * then is not an empty Team: Details still lists those Seats, and "no agents
+   * yet" beside them is two surfaces disagreeing about one Team (#2322).
+   */
+  readonly stopped?: boolean
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -567,7 +574,7 @@ export const RoomComposer = ({
     },
     empty && {
       tone: 'muted',
-      text: 'No agents in this Team yet. Add one from Seats in Details.',
+      text: stopped ? 'Every Seat in this Team has stopped. Add one from Seats in Details.' : 'No agents in this Team yet. Add one from Seats in Details.',
     },
     recipients.some((one) => one.unavailable) && {
       tone: 'warn',
@@ -782,7 +789,7 @@ export const RoomComposer = ({
                 /* Not yet answered is not the same fact as nobody here, and
                    only one of the two is a claim this surface may make. */
                 <MenuNote>
-                  {known ? 'No agents in this Team yet.' : 'Loading the Team’s members…'}
+                  {!known ? 'Loading the Team’s members…' : stopped ? 'Every Seat in this Team has stopped.' : 'No agents in this Team yet.'}
                 </MenuNote>
               )}
               </>}
