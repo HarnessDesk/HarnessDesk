@@ -194,3 +194,34 @@ it('searches listed ACP history through the runtime capability', async () => {
   expect(request).toHaveBeenCalledWith('session/search', { runtime: 'acp-cline', query: 'Older listed' })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('Older listed ACP conversation')
 })
+
+it('never shows an answer to an earlier search under a newer one', async () => {
+  const { request } = await mount()
+  // Each search answers only after a later keystroke has already moved the
+  // query on, the way a slow host answers a fast typist.
+  const answers = new Map<string, (hits: TranscriptHit[]) => void>()
+  request.mockImplementation((method: string, params: { query?: string }) => {
+    if (method === 'transcripts/search') return new Promise((resolve) => answers.set(params.query ?? '', resolve))
+    return Promise.resolve({ data: [], nextCursor: null })
+  })
+  const palette = () => document.body.querySelector('[aria-label="Command palette"]')?.textContent ?? ''
+
+  type('treasure')
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  await act(async () => { answers.get('treasure')?.([HIT]) })
+  expect(palette()).toContain('The forgotten thread')
+
+  // The query moves on; the old match and its line go with it at once, not
+  // when the next answer lands.
+  type('websocket flake')
+  expect(palette()).not.toContain('The forgotten thread')
+  expect(palette()).not.toContain('buried under')
+
+  // An answer that arrives late for a search already replaced is ignored too.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
+  type('treasure map')
+  const late = answers.get('websocket flake')
+  expect(late).toBeDefined()
+  await act(async () => { late?.([HIT]) })
+  expect(palette()).not.toContain('The forgotten thread')
+})
