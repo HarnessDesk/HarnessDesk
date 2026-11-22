@@ -307,8 +307,9 @@ these to the Trash:
 
 - `~/.harnessdesk` (or your `HARNESSDESK_HOME`)
 - `~/Library/Application Support/HarnessDesk`
-- `~/Library/Caches/app.harnessdesk.desktop` and
-  `~/Library/Caches/app.harnessdesk.desktop.ShipIt` (the updater's download)
+- `~/Library/Caches/app.harnessdesk.desktop`,
+  `~/Library/Caches/app.harnessdesk.desktop.ShipIt` and
+  `~/Library/Caches/@harnessdeskdesktop-updater` (the updater's downloads)
 - `~/Library/HTTPStorages/app.harnessdesk.desktop`
 - `~/Library/Preferences/app.harnessdesk.desktop.plist`
 - `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
