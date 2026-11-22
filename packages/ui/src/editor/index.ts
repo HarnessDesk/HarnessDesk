@@ -22,6 +22,7 @@ export {
 } from './prefs'
 
 export { COLLAPSE_AFTER, DiffView, type DiffViewProps } from './DiffView'
+export { DiffOptions, useDiffPreferences } from './DiffOptions'
 export {
   asAdditions,
   asRemovals,

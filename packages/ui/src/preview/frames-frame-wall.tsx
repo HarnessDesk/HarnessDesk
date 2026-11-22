@@ -236,7 +236,7 @@ export const FrameWall = () => {
     const complete = previewStore()
     const ids = framePageIds(complete.getSnapshot())
     const value = query.get('frame-review-scene')
-    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large' ? value : 'tree'
+    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large'||value==='folded' ? value : 'tree'
     const routeQuery = new URLSearchParams(query)
     if (destination === 'agent') { routeQuery.set('frame-wall','agents'); routeQuery.set('frame-detail','agent') }
     if (destination.startsWith('settings') && destination !== 'settings') { routeQuery.set('frame-wall','settings'); routeQuery.set('frame-section',sectionFor(destination)) }
