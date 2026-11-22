@@ -3626,6 +3626,19 @@ it('lists Flow Seats from the Goal when the older roster is empty, and defaults 
  expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
 })
 
+it('says every Seat has stopped, not that the Team has no agents, when Details still lists its Seats (#2322)', async () => {
+ const view = { ...GOAL, members: [], pastMembers: [
+  { id:'writer-seat', session:{runtime:'codex',sessionId:'c1'}, role:'writer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Writer'} },
+  { id:'reviewer-seat', session:{runtime:'claude',sessionId:'k1'}, role:'reviewer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Reviewer'} },
+ ] } as unknown as GoalView
+ const execution = {version:2,id:'overview-run',goal:ROOM,state:'stopped',reason:null,legacyRun:null,operations:[],rounds:[],document:{format:'agents',flow:{...FLOW_DOCUMENT.flow,name:'Build and review',roles:[],rules:[]}}} as unknown as FlowExecution
+ const {store}=rig([],undefined,{members:[],intents:[]},view,new Map([[execution.id,execution]]))
+ await render(store)
+ await pickTeamPage('Chat')
+ expect(container.textContent).toContain('Every Seat in this Team has stopped. Add one from Seats in Details.')
+ expect(container.textContent).not.toContain('No agents in this Team yet')
+})
+
 it('opens Overview when the cached Run arrives, and preserves a later choice of Chat', async () => {
   const runs = new Map<string, FlowExecution>()
   const { store, pushes } = rig([], undefined, { members: [] }, GOAL, runs)
