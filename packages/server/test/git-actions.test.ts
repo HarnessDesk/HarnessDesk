@@ -530,6 +530,11 @@ test("a merge's destination follows the person's merge.suppressDest exactly as g
   assert.equal(await subjectAfterMerging('trunk', [['init.defaultBranch', 'trunk']]), "Merge branch 'side' into trunk")
   // git's own glob syntax, character classes included.
   assert.equal(await subjectAfterMerging('release/12', [['merge.suppressDest', 'release/[0-9]*']]), "Merge branch 'side'")
+  // A destination's own merge options can rename it in the subject; the last one wins.
+  assert.equal(
+    await subjectAfterMerging('topic', [['branch.topic.mergeOptions', '--into-name=first --into-name custom']]),
+    "Merge branch 'side' into custom",
+  )
 })
 
 test('a merge from a remote-tracking branch, and a conflicted one, keep the name', async () => {

@@ -354,7 +354,7 @@ export const merge = async (root: string, ref: string, expectedBranch?: string):
  * `merge.suppressDest` exactly as their own merge would. `--no-log`: a
  * configured `merge.log` is appended by `git merge` to the message it is given.
  */
-const mergeMessage = async (root: string, ref: string, revision: string): Promise<string | null> => {
+const mergeMessage = async (root: string, ref: string, revision: string, branch: string | null): Promise<string | null> => {
   let full: string
   try {
     full = (await git(root, ['rev-parse', '--symbolic-full-name', ref])).trim()
@@ -368,13 +368,33 @@ const mergeMessage = async (root: string, ref: string, revision: string): Promis
   try {
     const sources = join(dir, 'FETCH_HEAD')
     await writeFile(sources, `${revision}\t\t${kind} '${name}' of .\n`)
-    const subject = (await personGit(root, ['fmt-merge-msg', '--no-log', '-F', sources])).split('\n')[0]!.trim()
+    const into = branch ? await intoName(root, branch) : null
+    const subject = (
+      await personGit(root, ['fmt-merge-msg', '--no-log', ...(into ? ['--into-name', into] : []), '-F', sources])
+    ).split('\n')[0]!.trim()
     return subject.length > 0 ? subject : null
   } catch {
     return null
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+/**
+ * The `--into-name` a destination's `branch.<name>.mergeOptions` gives `git merge`,
+ * which names the destination in the subject instead of the branch itself. The
+ * last one wins, as on git's own command line.
+ */
+const intoName = async (root: string, branch: string): Promise<string | null> => {
+  const options = (await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')).trim()
+  let into: string | null = null
+  const words = options.split(/\s+/).filter(Boolean)
+  words.forEach((word, at) => {
+    if (word.startsWith('--into-name=')) into = word.slice('--into-name='.length)
+    else if (word === '--into-name' && words[at + 1]) into = words[at + 1]!
+    else if (word === '--no-into-name') into = null
+  })
+  return into
 }
 
 const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
@@ -384,7 +404,7 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   if (expectedBranch !== undefined && branch !== expectedBranch) {
     throw new Error('The destination branch changed. Close this question and check Changes before merging.')
   }
-  const message = await mergeMessage(root, ref, revision)
+  const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
   check?.()
   try {
