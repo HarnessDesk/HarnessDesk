@@ -6568,3 +6568,13 @@ The rule language gained `findings: open`, and the Flow has a rule before the ha
 A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## A Team counts a write and its review as one round — 2026-11-22
+
+*Issue #2322. Owner decision: 2026-11-22.* The Team's Run facts read "Round 2 of 7" while the first review was still running and "Round 3 of 7" on the person's card, while the same Flow's summary says "up to three rounds" and its start dialog offers **Review rounds, at most** 1 to 3. The facts counted engine rounds against the engine budget, which spends a round on every write, review, check and person card.
+
+A Flow with a review loop (a rule that leads back to the step the seed opens) is now counted the way a person reads it: one write and its review are one round, and the person's card after a review belongs to that round. The limit is the engine budget less its last round (the final repair or the handoff), divided by the loop's length, so `rounds: 7` with a write and a review is three, and a loop with a check between them takes three engine rounds a round. The Run facts and the Teams list say the same number. A Flow with no loop keeps counting its own rounds, and the budget itself, its stop and the timeline's recorded rounds are unchanged.
+
+The graph library's attribution mark stays visible, as decided 2026-10-05 (see the builder entry above).
+
+Rejected: renaming the engine count ("Step 3 of 7"), which keeps a number nobody chose, and counting reviews only, which shows nothing while the first write runs.

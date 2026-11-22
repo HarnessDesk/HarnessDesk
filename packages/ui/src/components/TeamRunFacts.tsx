@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button, SummaryList, SummaryItem, ChangeStats, ToolGroup, ToolProse, ToolFold } from '../design'
-import { teamRunFacts } from '../lib/team-run-facts'
+import { reviewRound, teamRunFacts } from '../lib/team-run-facts'
 import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
 import { openExternal } from '../lib/desktop'
@@ -40,7 +40,11 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
   const elapsed = execution.startedAt != null && (execution.state === 'running' || end !== null)
     ? formatDuration(Math.max(0, (end ?? Date.now()) - execution.startedAt)) : null
   const round = execution.rounds.at(-1)?.n
-  const progress = round == null ? 'Not started' : `Round ${round}${facts.roundLimit == null ? '' : ` of ${facts.roundLimit}`}`
+  /* A write and its review are one round, as the Flow's summary counts them;
+     a Flow with no review loop is counted in its own rounds. */
+  const cycle = reviewRound(execution, facts.roundLimit)
+  const progress = round == null ? 'Not started' : cycle ? `Round ${cycle.now}${cycle.of === null ? '' : ` of ${cycle.of}`}`
+    : `Round ${round}${facts.roundLimit == null ? '' : ` of ${facts.roundLimit}`}`
 
   /* The card's head already says the Run's state, so no row repeats it; the
      round limit is in Progress, so a budget row would only say it again. */

@@ -1,5 +1,43 @@
+import type { FlowExecution } from '@harnessdesk/protocol'
 import type { RunTimelineInput } from './run-timeline'
 import { sanitizeText } from './sanitize'
+
+/**
+ * How many engine rounds one write-and-review round takes in this run's Flow:
+ * the shortest way its rules lead from the step that writes (the seed's) back
+ * to it — 2 for a write and a review, 3 with a check between them. Null when no
+ * rule leads back, so the Flow has no review loop to count in.
+ */
+const loopLength = (execution: FlowExecution): number | null => {
+  if (execution.document.format !== 'agents') return null
+  const flow = execution.document.flow
+  const writer = flow.seed.role
+  let reached = new Set([writer])
+  for (let steps = 1; steps <= flow.roles.length; steps++) {
+    const next = new Set(flow.rules.filter(rule => reached.has(rule.on)).map(rule => rule.then.role))
+    if (steps > 1 && next.has(writer)) return steps
+    reached = next
+  }
+  return null
+}
+
+/**
+ * Where a run is, counted the way its Flow's summary and the start dialog's
+ * "Review rounds, at most" count it: one write and its review are one round,
+ * and the person's card after a review closes that round rather than opening
+ * one of its own (#2322). `upTo` is the engine round being read, the latest by
+ * default. Null for a Flow with no review loop, whose engine rounds are what
+ * there is to count.
+ */
+export const reviewRound = (execution: FlowExecution, limit: number | null, upTo?: number): { readonly now: number; readonly of: number | null } | null => {
+  const length = loopLength(execution)
+  if (length === null || execution.document.format !== 'agents') return null
+  const writer = execution.document.flow.seed.role
+  const at = upTo ?? execution.rounds.at(-1)?.n ?? 0
+  const now = Math.max(1, execution.rounds.filter(round => round.role === writer && round.n <= at).length)
+  // The budget holds every loop and one round more for the last repair or the handoff.
+  return { now, of: limit === null ? null : Math.max(now, 1, Math.floor((limit - 1) / length)) }
+}
 export const teamRunFacts = (input: RunTimelineInput) => {
   const execution = input.execution
   const budget = execution.findings?.budget

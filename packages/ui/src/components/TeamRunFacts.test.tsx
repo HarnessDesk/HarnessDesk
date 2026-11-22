@@ -96,7 +96,7 @@ it('leaves the state to the card head and says no elapsed time it did not measur
     act(() => root.render(<TeamRunFacts input={{ ...fixture, execution }} number={1} at={null} />))
     const value = (label: string) => [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === label)?.querySelector('[data-slot="summary-value"]')?.textContent
     expect(value('State')).toBeUndefined()
-    expect(value('Progress')).toBe('Round 1 of 4')
+    expect(value('Progress')).toBe('Round 1 of 1')
     expect(value('Elapsed')).toBeUndefined()
     expect(value('Started')).toBeUndefined()
     expect(value('Rounds')).toBeUndefined()
@@ -127,4 +127,37 @@ it('names a folder by its last part but says a Run target whole', () => {
     act(() => root.render(<TeamRunFacts input={fixture} number={1} at="/work/acme/my retry" />))
     expect(atRow()?.textContent).toBe('Atmy retry')
   } finally {act(() => root.unmount())}
+})
+
+it('counts a write and its review as one round, the way the Flow and its start dialog count them (#2322)', () => {
+  const fixture = runFixture()
+  const flow = { version: 2 as const, name: 'Write and review', inputs: [], messaging: 'board-only' as const, wait: 240, budget: { rounds: 7, withoutProgress: 2 },
+    roles: [
+      { id: 'fixer', kind: 'agent' as const, uses: ['implementer'], seats: [], isolate: false, grant: 'edit' as const, independentOf: [] },
+      { id: 'reviewer', kind: 'agent' as const, uses: ['code-reviewer'], seats: [], isolate: false, grant: 'read' as const, independentOf: ['fixer'] },
+      { id: 'referee', kind: 'person' as const, outcomes: ['merged', 'dropped'] },
+    ],
+    rules: [
+      { id: 'review-it', on: 'fixer', when: { every: ['committed'] }, then: { role: 'reviewer', title: 'Review the committed change' } },
+      { id: 'fix-again', on: 'reviewer', when: { any: ['request-changes'] }, then: { role: 'fixer', title: 'Answer the reviews' } },
+      { id: 'hand-to-the-person', on: 'reviewer', when: { every: ['approve'] }, then: { role: 'referee', title: 'Approve publishing the reviewed change' } },
+    ],
+    seed: { role: 'fixer', title: 'Fix the cart' } }
+  const round = (n: number, role: string, state: 'running' | 'closed') => ({ n, role, cards: [n], seats: [], evidence: [], cause: n === 1 ? 'seed' : 'rule', state })
+  const progress = (roles: readonly string[]) => {
+    const execution = { ...fixture.execution, document: { format: 'agents' as const, flow },
+      rounds: roles.map((role, i) => round(i + 1, role, i === roles.length - 1 ? 'running' : 'closed')),
+      findings: { ...fixture.execution.findings!, budget: { rounds: 7, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } }
+    const container = document.createElement('div'), root = createRoot(container)
+    try {
+      act(() => root.render(<TeamRunFacts input={{ ...fixture, execution }} number={1} at={null} />))
+      return [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Progress')?.querySelector('[data-slot="summary-value"]')?.textContent
+    } finally { act(() => root.unmount()) }
+  }
+  // Seven engine rounds are three writes, three reviews and the handoff: up to three rounds.
+  expect(progress(['fixer'])).toBe('Round 1 of 3')
+  expect(progress(['fixer', 'reviewer'])).toBe('Round 1 of 3')
+  // The person's card closes the round its review opened; it is not a round of its own.
+  expect(progress(['fixer', 'reviewer', 'referee'])).toBe('Round 1 of 3')
+  expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer'])).toBe('Round 2 of 3')
 })
