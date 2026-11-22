@@ -206,6 +206,15 @@ export interface EndedTurn {
   readonly error?: TurnError | null
 }
 
+/**
+ * When the stuck account comes back: the first of the fresh meter's reading,
+ * the reset the failure itself stated, and the cached meter's, that is still
+ * ahead — a meter with no reset, or a past one, does not hide what the refusal
+ * said (#2331).
+ */
+const firstReset = (now: number, ...readings: readonly (number | null | undefined)[]): number | null =>
+  readings.find((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > now) ?? null
+
 const joinNotes = (...notes: readonly (string | undefined)[]): string | undefined => {
   const kept = notes.filter((one): one is string => !!one)
   return kept.length ? kept.join('; ') : undefined
@@ -730,7 +739,7 @@ export class CarryOnService {
         } else {
           if (prior.runtime === runtime && prior.sessionId === sessionId && prior.turnId === turn.id) return true
           // The continuation hit a limit too: the same incident goes on, in the conversation that now carries it.
-          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence)
+          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, turn.error?.resetsAt)
           return true
         }
       }
@@ -746,7 +755,7 @@ export class CarryOnService {
       if (owner === 'lead') return false
       if (owner === 'seat' && !(this.ports.seat && await this.ports.seat.of(runtime, sessionId).catch(() => null))) return false
       if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner); return true }
-      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, own?.throttle ? own : undefined)
+      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, own?.throttle ? own : undefined, turn.error?.resetsAt)
       return true
     }).catch(error => { if (!(error instanceof CarryOnCapacityError)) throw error; this.#capacity({ runtime, sessionId }); return true })
   }
@@ -868,13 +877,13 @@ export class CarryOnService {
     this.#arm(record)
   }
 
-  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: { readonly resetsAt: number | null } | null, fence: Fence, owner: CarryOnOwner, throttled?: CarryOnRecord): Promise<void> {
+  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: { readonly resetsAt: number | null } | null, fence: Fence, owner: CarryOnOwner, throttled?: CarryOnRecord, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const model = this.ports.modelOf(runtime, sessionId)
     const rule = this.ports.policy(agent)
     const now = this.#now()
-    const resetsAt = meter?.resetsAt ?? this.ports.rank(runtime).resetsAt ?? null
+    const resetsAt = firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     // Markers an earlier incident here still waits to write go on with this one.
     const previous = this.#incidents.get(runtime, sessionId)
     const waiting = previous?.unwritten
@@ -893,13 +902,13 @@ export class CarryOnService {
   }
 
   /** A continuation hit a limit too: try the next candidate, with what was tried carried over. */
-  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence): Promise<void> {
+  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const rule = this.ports.policy(agent)
     const now = this.#now()
     const model = this.ports.modelOf(runtime, sessionId)
-    const resetsAt = meter?.resetsAt ?? this.ports.rank(runtime).resetsAt ?? null
+    const resetsAt = firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
     const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId

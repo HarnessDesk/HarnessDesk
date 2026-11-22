@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAuthRefusal } from '../src/errors.js'
+import { classifyAcpError, isAuthRefusal, statedLimitReset } from '../src/errors.js'
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -58,4 +58,15 @@ test('isAuthRefusal reads the details as well as the message, and nothing else',
   assert.equal(isAuthRefusal(new AcpError('Internal error', -32603, 'authRequired')), true)
   assert.equal(isAuthRefusal(new AcpError('Internal server error', -32000)), false)
   assert.equal(isAuthRefusal('Authentication required'), false, 'a thrown string is not an agent refusal')
+})
+
+test('statedLimitReset reads a spent window’s reset from the message and the details, for a limit only (#2331)', () => {
+  const now = Date.UTC(2026, 10, 21, 22, 0, 0)
+  const spent = new AcpError('Internal error', -32603, 'OpenCode Go 5 hour usage limit reached. It resets in 1h 54m.')
+  assert.equal(classifyAcpError(spent), 'credits')
+  assert.equal(statedLimitReset(spent, classifyAcpError(spent), now), now + 114 * 60_000)
+  const throttled = new AcpError('Internal error', -32603, '{"status":429,"retryAfterMs":45000}')
+  assert.equal(statedLimitReset(throttled, 'rateLimit', now), now + 45_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached.'), 'credits', now), undefined, 'no time said is no time')
+  assert.equal(statedLimitReset(new Error('try again in 5 minutes'), 'network', now), undefined, 'only a limit carries a reset')
 })

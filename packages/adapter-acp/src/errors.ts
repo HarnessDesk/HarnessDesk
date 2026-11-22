@@ -1,4 +1,4 @@
-import type { AgentError } from '@harnessdesk/protocol'
+import { statedResetOf, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 /**
@@ -72,3 +72,14 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
   for (const [words, code] of SNIFFED) if (words.test(text)) return code
   return 'unknown'
 }
+
+/**
+ * When a usage limit the turn failed on resets, as the failure's own words
+ * state it — for `credits` and `rateLimit` only, and never shown: the text is
+ * the agent's, read for one timestamp (`statedResetOf`). OpenCode's spent
+ * window, for one, says when it comes back and has no meter to ask (#2331).
+ */
+export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined =>
+  code === 'credits' || code === 'rateLimit'
+    ? statedResetOf(error instanceof Error ? said(error) : String(error), now)
+    : undefined

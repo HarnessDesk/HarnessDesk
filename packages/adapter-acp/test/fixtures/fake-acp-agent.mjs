@@ -354,6 +354,21 @@ const runPrompt = async (id, params) => {
     return
   }
 
+  // A prompt that says "spend the window" is refused the way a provider's spent window arrives over ACP: a bare
+  // Internal error whose data is the provider's own JSON, stating when the window comes back.
+  if (text.includes('spend the window')) {
+    send({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32603,
+        message: 'Internal error',
+        data: { type: 'error', error: { type: 'GoUsageLimitError', message: 'Go usage limit exceeded' }, metadata: { limitName: '5 hour' }, retryAfterMs: 6_840_000 },
+      },
+    })
+    return
+  }
+
   // FAKE_ACP_PROMPT_ERROR=1 refuses every prompt; a prompt that says "reject this prompt" refuses only itself.
   if (process.env.FAKE_ACP_PROMPT_ERROR === '1' || text.includes('reject this prompt')) {
     send({

@@ -440,6 +440,12 @@ export interface TurnError {
   readonly message: string
   readonly code?: string
   readonly retrying?: boolean
+  /**
+   * When a usage limit resets, as the failure's own words stated it (epoch ms),
+   * read by the adapter with `statedResetOf` for a `credits` or `rateLimit`
+   * failure. Absent when nothing believable was said; the meter is still read.
+   */
+  readonly resetsAt?: number
 }
 
 export type PlanStepStatus = 'pending' | 'inProgress' | 'completed'

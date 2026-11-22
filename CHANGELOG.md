@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The usage-limit card says when the limit resets.** When an agent's own refusal says when its window comes back ("resets in 1h 54m", a clock time, or the provider's retry time), the card above the composer says "Resets at …" and Wait until reset can be chosen, instead of "No reset time known" beside a message that named the time.
 - **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified", and the account menu and context panel say "Usage not current" in the same words. Setup and Sign in read a runtime that has answered as ready too, and Sign in lists it under Signed in.
 - **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
 

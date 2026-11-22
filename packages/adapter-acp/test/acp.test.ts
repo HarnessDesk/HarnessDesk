@@ -1588,6 +1588,25 @@ test('an agent dying mid-turn fails the turn cleanly — never hangs', async () 
   }
 })
 
+test('a spent window fails the turn as a limit and carries the reset its refusal states (#2331)', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    const before = Date.now()
+    await session.send([{ type: 'text', text: 'spend the window' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(turn.status, 'failed')
+    assert.equal(turn.error?.code, 'credits')
+    const resetsAt = turn.error?.resetsAt ?? 0
+    assert.ok(resetsAt >= before + 6_840_000 && resetsAt <= Date.now() + 6_840_000, `the stated reset, ${resetsAt}`)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('the client declines fs and terminal, and the agent can tell', async () => {
   // The fake refuses any client that offers fs or terminal capabilities, so
   // this passing start IS the proof of the refusals, from both sides of the wire.
