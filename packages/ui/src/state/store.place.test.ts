@@ -1113,3 +1113,30 @@ it('first-send promotion moves the draft browser into the new session partition 
   expect(browsers).toHaveLength(2)
   expect(browsers.find(one => one.id === held.id)?.view).toEqual(promoted.view)
 })
+
+describe('the Browser pane of a conversation started in its own worktree (#2328)', () => {
+  it('comes back with the conversation after switching away and back', async () => {
+    const A = sessionId('worktree-work'), B = sessionId('other-work')
+    answers['workspace/open'] = (params: { path: string }) =>
+      params.path === TREE ? TREE_WORKSPACE : params.path === OTHER.path ? OTHER : REPO
+    answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation(String(A), TREE)
+    answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, params.sessionId === String(A) ? TREE : OTHER.path)
+    answers['session/resume'] = answers['session/read']
+    store.newDraft()
+    expect(await store.newSession({ isolated: true })).toBe(sessionKey(AGENT, A))
+    store.openBrowser('http://localhost:5173/cart', { driven: true, profile: sessionBrowserProfile(AGENT, A) })
+    const subject = `session:${sessionKey(AGENT, A)}`
+    const opened = dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+    expect(opened).toBeDefined()
+
+    await store.openSession(B, { runtime: AGENT })
+    await store.openSession(A, { runtime: AGENT })
+
+    const back = dockViews(store.getSnapshot().workbench.right).filter(one => one.view.kind === 'browser')
+    expect(back.map(one => one.id)).toEqual([opened.id])
+    expect(JSON.stringify(back[0]!.view)).toContain('http://localhost:5173/cart')
+    expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: true })
+  })
+})

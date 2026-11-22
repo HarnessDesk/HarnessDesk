@@ -4577,14 +4577,21 @@ export class AppStore {
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
       let reveal = options.reveal !== false
-      if (reveal && !cwd) {
+      // A conversation's view state is saved under its own folder, the one a
+      // later open of it restores. One started in a worktree, or in a folder
+      // the host chose, moves the window there now with the draft's tools, so
+      // a page opened beside it is still there after a switch away (#2328).
+      if (reveal && session.cwd !== (this.#snapshot.workspace?.path ?? null)) {
         // Adopt the host's folder without replacing the draft and its tools.
         // A newer navigation owns the screen and the host's workspace scope.
+        // A folder that will not open leaves a chosen folder's conversation
+        // shown where it started, as it always was; only a host-chosen one
+        // waits for its folder.
         const selected = navigation === this.#navigationEpoch
           ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
-            undefined, undefined, undefined, { preserveLayout: true })
+            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: true })
           : null
-        reveal = selected !== null && selected === this.#navigationEpoch
+        reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
       }
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)

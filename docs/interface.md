@@ -1967,7 +1967,10 @@ A Seat with no page shows **Nothing open yet** and
 **Pages the runtime opens appear here.** Every conversation owns its tabs, cookies
 and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
-other conversations' pages alone.
+other conversations' pages alone. A conversation's panels, its Browser pane and
+pages included, are saved under its own folder: one started in a worktree moves
+the window to that worktree on its first message, so switching to another
+conversation and back finds its pages where they were.
 
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
