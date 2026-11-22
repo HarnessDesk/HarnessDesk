@@ -149,7 +149,7 @@ export {
 } from './patterns/Notices'
 
 export { ConfirmDialog } from './patterns/ConfirmDialog'
-export { ConversationEmptyState } from './patterns/ConversationEmptyState'
+export { ConversationEmptyState, ConversationEmptyAside } from './patterns/ConversationEmptyState'
 export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
 export { FlowExample, type FlowExampleProps } from './patterns/FlowExample'
 export { FlowGraph, FlowRoleConfiguration, type FlowGraphProps } from './patterns/FlowGraph'

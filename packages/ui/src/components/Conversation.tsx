@@ -64,7 +64,7 @@ import {
   Dot, Dialog, Field, FormStack, Input, ActionError,
   ConfirmDialog,
   ComposerDock, ConversationShell, ConversationThread, ConversationDock,
-  ConversationEmptyState,
+  ConversationEmptyState, ConversationEmptyAside,
   InlineParts,
   Menu,
   MenuItem,
@@ -175,7 +175,11 @@ const ConversationEmpty = ({
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
   const installed = useInstalledAgents(store, snapshot.runtimes)
+  /* The answer can land seconds after first paint, so the strip takes no
+     height of its own: it hangs in the pane's bottom padding, and the words
+     above it stay where they were drawn. */
   const installedOffer = installed.offers.length > 0 ? (
+    <ConversationEmptyAside>
     <InlineParts role="group" aria-label="Installed on this Mac">
       <Text as="span" role="meta">Installed on this Mac</Text>
       {installed.offers.map(template => (
@@ -186,6 +190,7 @@ const ConversationEmpty = ({
         </Button></InlineParts>
       ))}
     </InlineParts>
+    </ConversationEmptyAside>
   ) : null
 
   if (session && unavailableSessionMessage) {

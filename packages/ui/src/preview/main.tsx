@@ -128,6 +128,7 @@ import { SettingsFrames } from './frames-settings'
 import { StorageFrames } from './frames-storage'
 import { HistoryFrames } from './frames-history'
 import { RuntimeStartFrames } from './frames-runtime-start'
+import { InstalledAgentsFrames } from './frames-installed-agents'
 import { TranscriptFrames } from './frames-transcript'
 import { LibraryDevFrames } from './frames-library-dev'
 import { LibraryOptionFrames } from './frames-library-options'
@@ -1472,6 +1473,8 @@ createRoot(container).render(
           ? <CliInstallFrame />
           : new URLSearchParams(window.location.search).has('runtime-start-only')
           ? <RuntimeStartFrames />
+          : new URLSearchParams(window.location.search).has('installed-agents')
+          ? <InstalledAgentsFrames />
           : new URLSearchParams(window.location.search).has('review-publication')
           ? <PublicationPreview />
           : new URLSearchParams(window.location.search).has('flow-brief')
