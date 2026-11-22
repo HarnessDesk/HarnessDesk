@@ -374,13 +374,14 @@ const Changes = ({
     )
   }, [files.length, git?.branch, snapshot.workspace?.name, onFoot])
 
-  /** Puts a request about one file into the focused composer — a review comment the agent will act on. */
-  const revise = (path: string): void => {
+  /** Puts text into the focused composer — a review comment the agent will act on. */
+  const toComposer = (text: string): void => {
     if (pane) store.focusPane(pane.paneId.split(':')[0]!)
-    void handOverToComposer({ paneId: pane?.paneId, text: `Please revise your change to ${path}: ` }).then(received => {
+    void handOverToComposer({ paneId: pane?.paneId, text }).then(received => {
       if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
     })
   }
+  const revise = (path: string): void => toComposer(`Please revise your change to ${path}: `)
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
 
   return empty ? <PanelEmpty>No changes yet</PanelEmpty> : (
@@ -442,7 +443,7 @@ const Changes = ({
                     </Button>
                   </div>
                   {fileDiff ? (
-                    <DiffView diff={fileDiff} />
+                    <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} />
                   ) : (
                     <PanelEmpty>
                       {file.status === 'untracked'

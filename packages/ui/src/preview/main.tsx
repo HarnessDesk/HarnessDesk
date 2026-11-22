@@ -34,6 +34,7 @@ import { IconFollowupsFrames } from './frames-icon-followups'
 import { TurnPolishFrames } from './frames-turn-polish'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { CompactPanelFrames, compactAgentsStore, compactChangesStore } from './compact-panels-fixture'
+import { quoteChangesStore } from './diff-quote-fixture'
 import { TablesFamily } from '../design/explorer/tables-family'
 import { NoticesFrame } from './frames-notices'
 import { CatalogueRefusedUndo } from '../design/explorer/boards'
@@ -1127,6 +1128,19 @@ const PreviewContent = () => {
               }}
             >
               <ActivityView />
+            </PaneProvider>
+          </div>
+        </Frame>
+        <Frame id="panel-changes-quote" title="Side panel — Changes, quote a diff line">
+          <div className="h-[420px]">
+            <PaneProvider
+              scope={{
+                paneId: 'preview' as never,
+                view: { kind: 'conversation', session: PREVIEW_SESSION_KEY } as never,
+                sessionKey: PREVIEW_SESSION_KEY,
+              }}
+            >
+              <StoreProvider store={quoteChangesStore}><ChangesView /></StoreProvider>
             </PaneProvider>
           </div>
         </Frame>

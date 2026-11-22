@@ -7,6 +7,7 @@ import { ChevronIcon } from '../components/Icons'
 import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
+import { quoteDiffLines } from './quote'
 import type { DiffPrefs } from './diff-prefs'
 
 /**
@@ -35,6 +36,12 @@ export interface DiffViewProps {
   /** A containing multi-file viewer owns the header menu. */
   readonly options?: boolean
   readonly preferences?: DiffPrefs
+  /**
+   * Lets a person pick lines (the line number is the control; Shift extends a
+   * pick) and hand them, with the file and line numbers, to `send`. Left out
+   * where a diff has nowhere to send them — a transcript's own diffs.
+   */
+  readonly quote?: { readonly path: string; readonly send: (text: string) => void }
 }
 
 const startsAtFirstNewLine = (text: string): boolean => /^@@+ .*\+1(?:,\d+)? @@+/.test(text)
@@ -58,12 +65,14 @@ const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDif
   return shown
 }
 
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, preferences }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, preferences, quote }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
   const [expanded, setExpanded] = useState(false)
   const [hunk, setHunk] = useState(0)
+  /** Display rows from where a pick began to where it was last moved to. */
+  const [picked, setPicked] = useState<{ readonly anchor: number; readonly head: number } | null>(null)
   const rows = useRef<Map<number, HTMLTableRowElement>>(new Map())
 
   const lines = useMemo(
@@ -89,9 +98,43 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     [displayLines],
   )
 
+  useEffect(() => { setPicked(null) }, [diff])
+
   useEffect(() => {
     setHunk((current) => (hunkRows.length === 0 ? 0 : Math.min(current, hunkRows.length - 1)))
   }, [hunkRows.length])
+
+  const quotable = (line: PresentedDiffLine): boolean => line.kind === 'add' || line.kind === 'remove' || line.kind === 'context'
+  const pickedLines = useMemo(() => picked
+    ? displayLines.slice(Math.min(picked.anchor, picked.head), Math.max(picked.anchor, picked.head) + 1).filter(quotable)
+    : [], [picked, displayLines])
+  const pick = (index: number, extend: boolean): void => setPicked((current) =>
+    extend && current ? { anchor: current.anchor, head: index }
+      : current && current.anchor === index && current.head === index ? null : { anchor: index, head: index })
+  const sendPicked = (): void => {
+    const text = quote ? quoteDiffLines(quote.path, pickedLines as never) : null
+    if (!text) return
+    quote!.send(text)
+    setPicked(null)
+  }
+
+  /** The line number, as the control that picks the line. */
+  const control = (line: PresentedDiffLine, index: number) => {
+    const removed = line.newNumber === null
+    const on = picked !== null && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head)
+    return (
+      <Button
+        variant="ghost"
+        size="content"
+        aria-pressed={on}
+        aria-label={removed ? `Quote removed line ${line.oldNumber}` : `Quote line ${line.newNumber}`}
+        title="Pick this line to quote it; Shift-click to pick a range"
+        onClick={(event) => pick(index, event.shiftKey)}
+      >
+        {removed ? line.oldNumber : line.newNumber}
+      </Button>
+    )
+  }
 
   const visible = expanded ? displayLines : displayLines.slice(0, COLLAPSE_AFTER)
   const hidden = displayLines.length - visible.length
@@ -137,6 +180,13 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
           </Button>
         </div>
       )}
+      {quote && pickedLines.length > 0 && (
+        <div className={styles.nav}>
+          <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
+          <Button variant="ghost" size="xs" onClick={sendPicked}>Quote in message</Button>
+          <Button variant="ghost" size="xs" onClick={() => setPicked(null)}>Clear</Button>
+        </div>
+      )}
       {!inline && options && <div className={styles.options}><DiffOptions prefs={{ ...prefs, wrap: shouldWrap }} set={set} /></div>}
       <div className={styles.scroll}>
         <table
@@ -162,13 +212,14 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                         : ''
                 }`}
                 {...(line.kind === 'hunk' && hunkRows[hunk] === index ? { 'data-current': '' } : {})}
+                {...(picked && quotable(line) && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head) ? { 'data-picked': '' } : {})}
               >
                 {inline ? (
                   <td className={styles.gutter}>{line.newNumber ?? line.oldNumber ?? ''}</td>
                 ) : (
                   <>
-                    <td className={styles.gutter}>{line.oldNumber ?? ''}</td>
-                    <td className={styles.gutter}>{line.newNumber ?? ''}</td>
+                    <td className={styles.gutter}>{quote && quotable(line) && line.newNumber === null ? control(line, index) : line.oldNumber ?? ''}</td>
+                    <td className={styles.gutter}>{quote && quotable(line) && line.newNumber !== null ? control(line, index) : line.newNumber ?? ''}</td>
                   </>
                 )}
                 <td className={styles.code}>

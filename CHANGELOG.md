@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Quote a diff line into the conversation.** In Changes and on the review page, click a line number (Shift-click for a range) and choose **Quote in message**: the lines go into the message box with the file and line numbers, so you can point the agent at exactly what to change.
 - **A conversation's open page survives a switch.** The Browser pane of a conversation started in its own worktree, and the page in it, are still there after you switch to another conversation and back, instead of an empty "Nothing open yet" tab.
 - **A request waiting for your approval no longer blurs the conversation or sits over the Inbox.** The conversation behind it stays sharp and scrolls, so you can read back what the agent was doing before you decide, and the Inbox and other menus open above the request instead of behind it. The request's own buttons are the only part that takes a click, and it sits at the bottom of its pane.
 - **"Couldn't load an agent's options" is said once.** When reading what a new conversation would start with fails, the notice appears once for that failure and no longer returns each time a health change or a folder switch re-reads it, over whatever conversation is open. An agent that will not take its recommended Effort now starts on the Effort it holds, instead of asking you to choose a default in Settings.

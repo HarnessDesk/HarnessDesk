@@ -87,6 +87,16 @@ filtering Changes narrows its displayed turn total and outside count.
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
 
+In a file's diff in Changes, and in each hunk on the review page, the line
+number is a button: click it to pick that line, Shift-click another to pick
+the range between them. A bar over the diff counts the picked lines and offers
+**Quote in message** and **Clear**. Quoting puts the lines into the
+conversation's message box as `path:first–last` over a fenced `diff` block, so
+the agent gets the file and the line numbers with the text; a removed line is
+numbered by where it was and marked *(before the change)*. A long selection is
+cut with an ellipsis rather than flooding the box. A diff that is only read —
+a turn's card, a history view — has no line buttons.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front

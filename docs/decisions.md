@@ -6638,3 +6638,12 @@ The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no colum
 
 Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
 
+## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
+
+*Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.
+
+The line number in a diff is the control: a click picks the line, Shift-click extends to a range, and a bar over the diff says how many are picked and offers **Quote in message** and **Clear**. It is a property of `DiffView`, switched on by a `quote` prop (`path` and a `send` callback), so the same behaviour serves the Changes file diff and each review hunk, and a diff that is only read (a turn card, history) stays free of controls. The text is built in `quote.ts` beside the editor's own quote, so the two read the same: `path:first–last` over a fenced block, new-side numbers, and a removed-only quote numbered by its old lines and marked *(before the change)*. `send` is the existing hand-over (`handOverToComposer`), with the same "did not take it" warning, so nothing new reaches the composer.
+
+The line number is a plain button inside the gutter rather than a new column or a hover icon: it costs no width in the narrow side pane, is reachable by keyboard, and picked rows are tinted from `--hd-accent`. A selection is capped at 1 800 characters with an ellipsis so a whole-file pick cannot flood the message box, and it is dropped when the diff underneath changes.
+
+Not done: comments kept on the diff for later (a review thread). The quote goes into the message now; saving it as a pending comment is a larger design.

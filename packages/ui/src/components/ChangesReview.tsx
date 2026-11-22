@@ -104,16 +104,20 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     { added: 0, removed: 0 },
   )
 
-  /** The one hunk action: quote it into the composer and hand the window back. */
-  const reviseHunk = (path: string, hunk: DiffHunk): void => {
-    const quoted = hunk.text.length > QUOTE_CAP ? `${hunk.text.slice(0, QUOTE_CAP)}\n…` : hunk.text
+  /** Puts text into the composer for the work that opened this review, and hands the window back. */
+  const toComposer = (text: string): void => {
     if (!store.selectWork(returnTo)) return
     // The composer takes a hand-over only while its own pane holds the focus,
     // and a review opened from a docked panel left that panel holding it.
     store.focusView(null)
-    void handOverToComposer({ text: `Please revise this hunk of ${path}:\n\`\`\`diff\n${quoted}\n\`\`\`\n` }).then(received => {
+    void handOverToComposer({ text }).then(received => {
       if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
     })
+  }
+  /** The hunk action: quote it into the composer. */
+  const reviseHunk = (path: string, hunk: DiffHunk): void => {
+    const quoted = hunk.text.length > QUOTE_CAP ? `${hunk.text.slice(0, QUOTE_CAP)}\n…` : hunk.text
+    toComposer(`Please revise this hunk of ${path}:\n\`\`\`diff\n${quoted}\n\`\`\`\n`)
   }
 
   const jumpTo = (path: string): void => {
@@ -204,7 +208,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                               Revise this hunk…
                             </Button>
                           </PatchHeader>
-                          <DiffView diff={hunk.text} />
+                          <DiffView diff={hunk.text} quote={{ path: file.path, send: toComposer }} />
                         </section>
                       ))
                     )}
