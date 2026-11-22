@@ -96,6 +96,21 @@ describe('formatReset', () => {
   it('keeps the weekday for a reset in another year', () => {
     expect(formatReset(new Date('2025-08-22T13:00:00').getTime(), NOON)).toBe('Fri 1:00 PM')
   })
+  it('writes the clock of the zone the machine is in now, after it changes zone', () => {
+    const previous = process.env.TZ
+    const at = Date.UTC(2026, 10, 21, 20, 30)
+    const clock = () => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    try {
+      process.env.TZ = 'America/Los_Angeles'
+      expect(formatReset(at, at)).toBe(clock())
+      process.env.TZ = 'Asia/Tokyo'
+      expect(formatReset(at, at)).toBe(clock())
+      expect(formatReset(at, at)).not.toBe('12:30 PM')
+    } finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
+  })
 })
 
 describe('usageReadingTone', () => {
