@@ -112,6 +112,13 @@ export interface UserInputApproval extends ApprovalBase {
 /** The longest typed answer the host passes to an agent, in UTF-16 code units. */
 export const TYPED_ANSWER_MAX = 10_000
 
+/**
+ * The most typed answers one decision carries, and so the most questions
+ * taking one that a single card may ask. An adapter bounds what it asks to
+ * this, so a card shown as answerable is never refused when it is sent.
+ */
+export const TYPED_ANSWERS_MAX = 64
+
 /** An MCP server requesting structured input via the elicitation protocol. */
 export interface ElicitationApproval extends ApprovalBase {
   readonly type: 'elicitation'

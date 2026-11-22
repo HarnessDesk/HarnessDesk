@@ -2,7 +2,7 @@ import { LEAD_STAGES } from './lead-stage.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
-import { TYPED_ANSWER_MAX, type ApprovalDecision } from './approval.js'
+import { TYPED_ANSWER_MAX, TYPED_ANSWERS_MAX, type ApprovalDecision } from './approval.js'
 import type { FindingDecisionAction, FindingPublishAction } from './findings.js'
 import { lanePreferences } from './goal.js'
 import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
@@ -151,9 +151,6 @@ const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
     : (() => {
         throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
       })()
-
-/** More typed answers than this in one decision is not a card a person filled in. */
-const TYPED_ANSWERS_MAX = 64
 
 /**
  * Typed answers, keyed by question id: strings only, each within

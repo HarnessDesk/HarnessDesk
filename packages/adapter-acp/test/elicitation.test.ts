@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { TYPED_ANSWERS_MAX } from '@harnessdesk/protocol'
+
 import { elicitationResponse, elicitedQuestions } from '../src/elicitation.js'
 
 test('the Claude bridge’s one question takes its sentence from the message and its header from the title', () => {
@@ -236,5 +238,23 @@ test('a secret field is never asked on the card: an optional one is left out, a 
   assert.deepEqual(elicitationResponse(questions, { pick: ['0'] }, { pick_other: 'typed-secret', token: 'typed-secret' }), { action: 'accept', content: { pick: 'a' } })
   for (const secret of [{ type: 'string', format: 'password' }, { type: 'string', writeOnly: true }]) {
     assert.equal(elicitedQuestions({ requestedSchema: { type: 'object', properties: { name: { type: 'string' }, secret }, required: ['secret'] } }), null)
+  }
+})
+
+test('a form with more typed answers than one decision carries is withdrawn, never shown and then refused on send', () => {
+  const form = (count: number, required: boolean) => {
+    const keys = Array.from({ length: count }, (_, at) => `field_${at}`)
+    return elicitedQuestions({
+      requestedSchema: {
+        type: 'object',
+        properties: Object.fromEntries([['pick', { type: 'string', enum: ['a', 'b'] }], ...keys.map((key) => [key, { type: 'string', title: `Field ${key}` }])]),
+        ...(required ? { required: keys } : {}),
+      },
+    })
+  }
+  for (const required of [true, false]) {
+    const fits = form(TYPED_ANSWERS_MAX, required)
+    assert.equal(fits?.filter((question) => question.text).length, TYPED_ANSWERS_MAX, 'as many as a decision carries: asked')
+    assert.equal(form(TYPED_ANSWERS_MAX + 1, required), null, 'one more: the form is withdrawn')
   }
 })

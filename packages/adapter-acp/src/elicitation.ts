@@ -28,6 +28,7 @@
  * @module
  */
 
+import { TYPED_ANSWERS_MAX } from '@harnessdesk/protocol'
 import type { AcpElicitationRequest, AcpElicitationResponse } from '@harnessdesk/transport-acp'
 
 type Value = string | boolean
@@ -128,8 +129,9 @@ const boundsFit = <T>(field: Record<string, unknown>, choices: readonly T[] | nu
 
 /**
  * The questions a form asks, in its own field order, or `null` when the form
- * cannot be answered on the card: not a form, no question in it, or a
- * required field that is neither choices nor text.
+ * cannot be answered on the card: not a form, no question in it, a
+ * required field that is neither choices nor text, or more questions taking
+ * a typed answer than one decision carries (`TYPED_ANSWERS_MAX`).
  */
 export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuestion[] | null => {
   if (request.mode !== undefined && request.mode !== 'form') return null
@@ -188,6 +190,9 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
     labels.push({ ...(title ? { title } : {}), ...(description ? { description } : {}) })
   }
   if (parsed.length === 0) return null
+  // More typed answers than one decision carries would be a card refused on
+  // send after the person filled it in: the form cannot be answered here.
+  if (parsed.filter((question) => question.text).length > TYPED_ANSWERS_MAX) return null
   return parsed.map((question, index) => {
     const { title, description } = labels[index] ?? {}
     // The question is the field's own sentence; a form of one question puts

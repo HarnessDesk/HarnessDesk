@@ -6,6 +6,7 @@ import {
   type Approval,
   type ApprovalOption,
   type QuestionOption,
+  TYPED_ANSWERS_MAX,
 } from '@harnessdesk/protocol'
 import type { CodexProtocol } from '@harnessdesk/codex'
 
@@ -349,33 +350,39 @@ export const mapPermissionApproval = (
 export const mapUserInputApproval = (
   requestId: string,
   params: CodexProtocol.v2.ToolRequestUserInputParams,
-): { approval: Approval; raw: Map<string, unknown> } => ({
-  approval: {
-    ...base(params, requestId),
-    type: 'userInput',
-    tool: 'request_user_input',
-    questions: params.questions.map((question) => ({
-      id: question.id,
-      question: question.question,
-      header: question.header,
-      // Codex's question shape has no multi-select flag today.
-      multiSelect: false,
-      options: (question.options ?? []).map(
-        (option, index): QuestionOption => ({
-          id: `${question.id}:${index}`,
-          label: option.label,
-          description: option.description,
-        }),
-      ),
-      // `isOther` accepts a typed answer: beside the choices, or alone when
-      // there are none. A secret is never typed into the card, where it would
-      // be shown and kept like any other answer, so a secret question stays
-      // choices only.
-      ...(question.isOther && !question.isSecret ? { text: true as const } : {}),
-    })),
-  },
-  raw: new Map(),
-})
+): { approval: Approval; raw: Map<string, unknown> } => {
+  // One decision carries at most `TYPED_ANSWERS_MAX` typed answers, so past
+  // that many a question is answered by its choices only: a card offering
+  // more fields than it can send would be refused after it was filled in.
+  let typed = 0
+  return {
+    approval: {
+      ...base(params, requestId),
+      type: 'userInput',
+      tool: 'request_user_input',
+      questions: params.questions.map((question) => ({
+        id: question.id,
+        question: question.question,
+        header: question.header,
+        // Codex's question shape has no multi-select flag today.
+        multiSelect: false,
+        options: (question.options ?? []).map(
+          (option, index): QuestionOption => ({
+            id: `${question.id}:${index}`,
+            label: option.label,
+            description: option.description,
+          }),
+        ),
+        // `isOther` accepts a typed answer: beside the choices, or alone when
+        // there are none. A secret is never typed into the card, where it would
+        // be shown and kept like any other answer, so a secret question stays
+        // choices only.
+        ...(question.isOther && !question.isSecret && typed++ < TYPED_ANSWERS_MAX ? { text: true as const } : {}),
+      })),
+    },
+    raw: new Map(),
+  }
+}
 
 /**
  * The elicitations a person can answer: a form to fill in, or a page to

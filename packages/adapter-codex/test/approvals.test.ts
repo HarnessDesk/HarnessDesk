@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
-import { sessionId, type AgentEvent } from '@harnessdesk/protocol'
+import { sessionId, TYPED_ANSWERS_MAX, type AgentEvent } from '@harnessdesk/protocol'
 
 import { ApprovalRouter } from '../src/approvals.js'
 import { mapCommandApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
@@ -351,6 +351,18 @@ test('a question that takes a typed answer says so on the card; a secret one doe
     ['token', undefined, 0],
     ['plain', undefined, 1],
   ])
+})
+
+test('no more questions take a typed answer than one decision carries; past that, a question keeps its choices only', () => {
+  const asked = Array.from({ length: TYPED_ANSWERS_MAX + 1 }, (_, at) => (
+    { id: `q${at}`, header: `Q${at}`, question: `Question ${at}?`, isOther: true, isSecret: false, options: [{ label: 'Yes', description: '' }] }
+  ))
+  const { approval } = mapUserInputApproval('r-many', userInputParams(asked))
+  assert.equal(approval.type, 'userInput')
+  if (approval.type !== 'userInput') return
+  assert.equal(approval.questions.filter((question) => question.text).length, TYPED_ANSWERS_MAX)
+  assert.equal(approval.questions.at(-1)?.text, undefined, 'the one past the cap is answered by its choices')
+  assert.equal(approval.questions.length, TYPED_ANSWERS_MAX + 1)
 })
 
 test('a typed answer goes back as the question’s answer: alone with no choices, after the chosen ones beside them', () => {

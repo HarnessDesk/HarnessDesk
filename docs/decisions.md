@@ -6419,7 +6419,11 @@ sends a card of one question once something is typed; with several questions
 it does nothing, since it would send the others unanswered. Escape in a field
 with words in it only leaves the field, so a slip of the key never throws the
 words away; the next Escape dismisses. A schema's `maxLength`, `pattern` or
-`format` is not enforced on the card.
+`format` is not enforced on the card. One decision carries at most 64 typed answers
+(`TYPED_ANSWERS_MAX`), and what is asked is bounded to match, so a card shown
+as answerable is never refused on send: a form with more questions taking a
+typed answer is withdrawn like any form the card cannot fill, and past that
+many a Codex question keeps its choices only.
 
 An array bounded tighter than the card can keep is a field the card cannot
 fill: the card lets the person pick any number of answers, so a `minItems`
