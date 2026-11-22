@@ -48,6 +48,27 @@ const mapWindow = (window: CodexProtocol.v2.RateLimitWindow | null): UsageWindow
     : null
 
 /**
+ * A workspace's monthly credit cap on this member, beside the plan's windows.
+ *
+ * Codex reports it as `individualLimit`, apart from `primary` and `secondary`,
+ * and it was dropped here: with the cap spent and the 5-hour window spent too,
+ * every surface said the agent was back when the 5-hour window refilled —
+ * hours away — while turns kept failing until the month turned. It has no
+ * window length to report, only the reset.
+ */
+const mapIndividualLimit = (
+  limit: CodexProtocol.v2.SpendControlLimitSnapshot | null | undefined,
+): UsageWindow | null =>
+  limit && Number.isFinite(limit.remainingPercent)
+    ? {
+        label: 'Monthly credits',
+        usedPercent: Math.max(0, Math.min(100, 100 - limit.remainingPercent)),
+        windowMinutes: null,
+        resetsAt: Number.isFinite(limit.resetsAt) && limit.resetsAt > 0 ? resetMillis(limit.resetsAt) : null,
+      }
+    : null
+
+/**
  * A balance that is there, as a number. Codex sends it as a string, and read
  * by truthiness only its being a string let `"0"` through: a numeric `0` from
  * a changed payload or a fixture was dropped before `describeLimits` saw it,
@@ -68,7 +89,7 @@ export const mapRateLimits = (
   balance: balanceOf(snapshot.credits?.balance),
   planType: snapshot.planType,
   planLabel: mapPlanLabel(snapshot.planType),
-  windows: [mapWindow(snapshot.primary), mapWindow(snapshot.secondary)].filter(
+  windows: [mapWindow(snapshot.primary), mapWindow(snapshot.secondary), mapIndividualLimit(snapshot.individualLimit)].filter(
     (window): window is UsageWindow => window !== null,
   ),
   reached: snapshot.rateLimitReachedType,
