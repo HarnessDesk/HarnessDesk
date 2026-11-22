@@ -6,12 +6,12 @@ Depends on the saved-command and terminal provider work for #2330; target claude
 
 Checks:
 - New setup action, persistence and pre-turn regressions before implementation: exit 1, expected failures.
-- Final focused setup/UI tests: exit 0, 18 tests, including the late-allocation race.
-- Complete UI package on the combined checkout: exit 0, 812 files and 10,914 tests; branch-snapshot rerun recorded in final report.
+- Focused setup/draft integration tests: exit 0, 132 tests, including default isolation and the late-allocation race.
+- Complete UI package on the independent branch snapshot: exit 0, 810 files and 10,912 tests.
 - Full protocol suite: exit 0, 609 tests; focused server suite: exit 0, 66 tests.
 - build:node: exit 0 (native iOS helper unavailable without full Xcode); UI TypeScript: exit 0.
 - Strict staged design audit: exit 0; design:doc: exit 0, no generated change.
-- ui-system: exit 0, all ten cases across the three features in light/dark; synthetic frames inspected locally.
+- ui-system on the branch snapshot: exit 0, ten saved-command/setup cases in light/dark, including default isolated drafts; synthetic frames inspected locally.
 - Layering, UI architecture, git diff --check: exit 0.
 - A broader server run on the preceding change timed out in retention (exit 1); remaining groups were stopped (exit 143). Complete server-suite validation remains outstanding.
 - check:push intentionally left to the parent agent, as requested.
