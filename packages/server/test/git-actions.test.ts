@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -14,6 +14,7 @@ import {
   deleteBranch,
   deleteTag,
   diffRange,
+  discardFiles,
   fetch,
   listRemotes,
   merge,
@@ -28,8 +29,10 @@ import {
   revertCommit,
   stashApply,
   stashDrop,
+  stageFiles,
   stashSave,
   setGitRunnerForTest,
+  unstageFiles,
 } from '../src/git-actions.js'
 import { status } from '../src/git.js'
 
@@ -994,4 +997,153 @@ test('a stopped person merge is refused after Git preflight without moving HEAD'
     throw new Error('This person merge step is no longer waiting for an answer.')
   }), /no longer waiting/)
   assert.equal(await sha(dir, 'HEAD'), before)
+})
+
+// ------------------------------------------------------- stage and discard
+
+/** A trash that records what it was asked to move and takes it out of the tree. */
+const fakeTrash = (): { trashed: string[]; trash: (path: string) => Promise<void> } => {
+  const trashed: string[] = []
+  return {
+    trashed,
+    trash: async (path) => {
+      trashed.push(path)
+      await rm(path, { recursive: true })
+    },
+  }
+}
+
+const porcelain = async (dir: string): Promise<string> => (await git(dir, 'status', '--porcelain')).trimEnd()
+
+test('stageFiles stages exactly the named files, a new one and a deletion included', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree\n')
+  await writeFile(join(dir, 'new.txt'), 'fresh\n')
+  await writeFile(join(dir, 'left-out.txt'), 'later\n')
+  await stageFiles(dir, ['a.txt', 'new.txt'])
+  assert.equal(await porcelain(dir), 'M  a.txt\nA  new.txt\n?? left-out.txt')
+  await rm(join(dir, 'a.txt'))
+  await stageFiles(dir, ['a.txt'])
+  assert.equal(await porcelain(dir), 'D  a.txt\nA  new.txt\n?? left-out.txt')
+})
+
+test('unstageFiles takes a file out of the index and leaves the work in the tree', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree\n')
+  await writeFile(join(dir, 'new.txt'), 'fresh\n')
+  await git(dir, 'add', '.')
+  await unstageFiles(dir, ['new.txt'])
+  assert.equal(await porcelain(dir), 'M  a.txt\n?? new.txt')
+  assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'fresh\n')
+})
+
+test('unstageFiles carries a staged rename back whole, origin included', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'mv', 'a.txt', 'b.txt')
+  assert.match(await porcelain(dir), /^R {2}a\.txt -> b\.txt$/)
+  await unstageFiles(dir, ['b.txt'])
+  assert.equal(await porcelain(dir), ' D a.txt\n?? b.txt')
+})
+
+test('unstageFiles works before the first commit, where there is no HEAD to restore from', async () => {
+  const dir = await tempDir()
+  await git(dir, 'init', '-q', '-b', 'main')
+  await writeFile(join(dir, 'first.txt'), 'hello\n')
+  await git(dir, 'add', '.')
+  await unstageFiles(dir, ['first.txt'])
+  assert.equal(await porcelain(dir), '?? first.txt')
+})
+
+test('discardFiles puts a tracked file back to what is staged and keeps the staged work', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'staged\n')
+  await git(dir, 'add', 'a.txt')
+  await writeFile(join(dir, 'a.txt'), 'staged\nthen more\n')
+  await writeFile(join(dir, 'other.txt'), 'x\n')
+  await git(dir, 'add', 'other.txt')
+  await writeFile(join(dir, 'other.txt'), 'x\nedited\n')
+  const { trash } = fakeTrash()
+  const outcome = await discardFiles(dir, ['a.txt'], trash)
+  assert.deepEqual(outcome, { restored: ['a.txt'], trashed: [] })
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'staged\n')
+  assert.equal(await readFile(join(dir, 'other.txt'), 'utf8'), 'x\nedited\n')
+  assert.equal(await porcelain(dir), 'M  a.txt\nAM other.txt')
+})
+
+test('discardFiles brings a deleted file back', async () => {
+  const dir = await seedRepo()
+  await rm(join(dir, 'a.txt'))
+  await discardFiles(dir, ['a.txt'], fakeTrash().trash)
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+})
+
+test('discardFiles moves an untracked file to the Trash rather than deleting it', async () => {
+  const dir = await seedRepo()
+  await mkdir(join(dir, 'src'))
+  await writeFile(join(dir, 'src', 'scratch.txt'), 'mine\n')
+  const { trashed, trash } = fakeTrash()
+  const outcome = await discardFiles(dir, ['src/scratch.txt'], trash)
+  assert.deepEqual(outcome, { restored: [], trashed: ['src/scratch.txt'] })
+  assert.equal(trashed.length, 1)
+  assert.ok(trashed[0]!.endsWith(join('src', 'scratch.txt')))
+  assert.equal(await porcelain(dir), '')
+})
+
+test('discardFiles on an untracked file without a Trash refuses and keeps the file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'scratch.txt'), 'mine\n')
+  await assert.rejects(discardFiles(dir, ['scratch.txt'], undefined), /Trash/)
+  assert.equal(await readFile(join(dir, 'scratch.txt'), 'utf8'), 'mine\n')
+})
+
+test('discardFiles on an intent-to-add file drops the entry and trashes the file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'planned.txt'), 'mine\n')
+  await git(dir, 'add', '--intent-to-add', 'planned.txt')
+  const { trashed, trash } = fakeTrash()
+  await discardFiles(dir, ['planned.txt'], trash)
+  assert.equal(trashed.length, 1)
+  assert.equal(await porcelain(dir), '')
+})
+
+test('discardFiles leaves a file that has nothing to discard, and refuses a conflicted one', async () => {
+  const dir = await seedRepo()
+  assert.deepEqual(await discardFiles(dir, ['a.txt'], fakeTrash().trash), { restored: [], trashed: [] })
+  await git(dir, 'checkout', '-qb', 'other')
+  await writeFile(join(dir, 'a.txt'), 'other\n')
+  await git(dir, 'commit', '-qam', 'other')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main\n')
+  await git(dir, 'commit', '-qam', 'main')
+  assert.deepEqual((await merge(dir, 'other')).conflicts, ['a.txt'])
+  assert.match(await porcelain(dir), /^UU a\.txt$/)
+  await assert.rejects(discardFiles(dir, ['a.txt'], fakeTrash().trash), /conflict/i)
+})
+
+test('stage, unstage and discard refuse a path that leaves the checkout', async () => {
+  const dir = await seedRepo()
+  const outside = await tempDir()
+  await writeFile(join(outside, 'secret.txt'), 'not yours\n')
+  await symlink(outside, join(dir, 'link'))
+  const { trash } = fakeTrash()
+  for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'C:\\x', '', 'link/secret.txt']) {
+    await assert.rejects(stageFiles(dir, [bad]), /./, bad)
+    await assert.rejects(unstageFiles(dir, [bad]), /./, bad)
+    await assert.rejects(discardFiles(dir, [bad], trash), /./, bad)
+  }
+  assert.equal((await stat(join(outside, 'secret.txt'))).isFile(), true)
+  await assert.rejects(stageFiles(dir, []), /No files/)
+})
+
+test('discardFiles refuses a nested repository folder instead of trashing it', async () => {
+  const dir = await seedRepo()
+  const nested = join(dir, 'vendor')
+  await mkdir(nested)
+  await git(nested, 'init', '-q', '-b', 'main')
+  await writeFile(join(nested, 'f.txt'), 'x\n')
+  await git(nested, 'add', '.')
+  await git(nested, 'commit', '-qm', 'inner')
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['vendor/'], trash), /folder|repository/i)
+  assert.equal(trashed.length, 0)
 })

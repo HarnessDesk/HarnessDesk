@@ -87,6 +87,15 @@ filtering Changes narrows its displayed turn total and outside count.
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
 
+In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
+view) and **Discard changes…**, and each section header offers the same for all
+its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
+offers neither: it is resolved in the editor and concluded by a commit. Staging
+changes only the index. Discarding asks first, names the file, and says
+HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
+where it can be put back. The staged view has no discard. The review page stays a
+reading surface.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front

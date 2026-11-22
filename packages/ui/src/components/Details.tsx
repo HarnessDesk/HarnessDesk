@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { allItems, currentTurn, type GitStatus } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
 import { useWorkingTree } from '../lib/tree-refresh'
@@ -13,7 +13,7 @@ import { Activity } from './Activity'
 import { Agents, hasSessionAgents } from './Agents'
 import { SeatRecordBlock } from './SeatRecordBlock'
 import { FileIcon, ReviewIcon } from './Icons'
-import { Button, Chip, ListRowDetail, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Switch, Tabs, TabsList, TabsTrigger } from '../design'
+import { Button, Chip, ConfirmDialog, ListRowDetail, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Switch, Tabs, TabsList, TabsTrigger } from '../design'
 import {
   Counts,
   GroupLine,
@@ -278,6 +278,11 @@ const Changes = ({
    */
   const [selected, setSelected] = useState<string | null>(null)
   const [fileDiff, setFileDiff] = useState<string>('')
+  // Moves when this pane itself changed the index or the tree, so the status
+  // is read again at once rather than at the next poll.
+  const [moved, setMoved] = useState(0)
+  const [discarding, setDiscarding] = useState<readonly GitFileStatus[] | null>(null)
+  const [working, setWorking] = useState(false)
 
   const root = session?.cwd ?? snapshot.workspace?.path ?? null
   const turn = session ? currentTurn(session) : undefined
@@ -291,7 +296,7 @@ const Changes = ({
   // The whole tree's diff is what makes a per-file count possible without a
   // request for every row.
   const busy = session?.status.type === 'active'
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff], !busy)
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff, moved], !busy)
 
   // One file's diff, re-read when the tree's diff moved under it.
   const shown = useRef('')
@@ -383,6 +388,22 @@ const Changes = ({
   }
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
 
+  /** A conflict is resolved in the editor and concluded by a commit; neither staging nor discarding is the way. */
+  const shapeable = files.filter((file) => file.status !== 'conflicted')
+  /** One write to the index or the tree, then a fresh read; a refusal is said, never swallowed. */
+  const shape = async (method: 'git/stage' | 'git/unstage' | 'git/discard', paths: readonly string[]): Promise<void> => {
+    if (!root || paths.length === 0) return
+    setWorking(true)
+    try {
+      await store.transport.request(method, { root, paths })
+    } catch (error) {
+      store.notice('error', error instanceof Error ? error.message : String(error))
+    } finally {
+      setWorking(false)
+      setMoved((count) => count + 1)
+    }
+  }
+
   return empty ? <PanelEmpty>No changes yet</PanelEmpty> : (
     <>
       {turnFiles.length > 0 && (
@@ -395,6 +416,18 @@ const Changes = ({
       <GroupLine
         left={`${staged ? 'Staged' : 'Working tree'} · ${files.length}`}
         right={total.added + total.removed > 0 ? `+${total.added} −${total.removed}` : undefined}
+        actions={shapeable.length > 0 ? (
+          <>
+            {staged ? (
+              <Button type="button" variant="ghost" size="xs" disabled={working} title="Take every file out of the next commit; the work stays in the tree" onClick={() => void shape('git/unstage', shapeable.map((file) => file.path))}>Unstage all</Button>
+            ) : (
+              <>
+                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file in the next commit" onClick={() => void shape('git/stage', shapeable.map((file) => file.path))}>Stage all</Button>
+                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file back to what is staged" onClick={() => setDiscarding(shapeable)}>Discard all…</Button>
+              </>
+            )}
+          </>
+        ) : undefined}
       />
       {files.length === 0 ? (
         <PanelEmpty>
@@ -440,6 +473,14 @@ const Changes = ({
                     >
                       Revise…
                     </Button>
+                    {file.status !== 'conflicted' && (staged ? (
+                      <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void shape('git/unstage', [file.path])}>Unstage</Button>
+                    ) : (
+                      <>
+                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void shape('git/stage', [file.path])}>Stage</Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>
+                      </>
+                    ))}
                   </div>
                   {fileDiff ? (
                     <DiffView diff={fileDiff} />
@@ -455,6 +496,44 @@ const Changes = ({
             </div>
           )
         })
+      )}
+      {discarding && (
+        <ConfirmDialog
+          title={discarding.length === 1 ? 'Discard changes?' : `Discard changes to ${discarding.length} files?`}
+          confirmLabel="Discard changes"
+          tone="destructive"
+          busy={working}
+          onCancel={() => setDiscarding(null)}
+          onConfirm={() => {
+            const paths = discarding.map((file) => file.path)
+            void shape('git/discard', paths).then(() => setDiscarding(null))
+          }}
+        >
+          <DiscardBody files={discarding} />
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
+/** What is lost and where it goes — the file by name, and the one thing the desk cannot give back. */
+const DiscardBody = ({ files }: { files: readonly GitFileStatus[] }) => {
+  const fresh = files.filter((file) => file.status === 'untracked')
+  const tracked = files.filter((file) => file.status !== 'untracked')
+  const one = files.length === 1 ? files[0]!.path : null
+  return (
+    <>
+      {tracked.length > 0 && (
+        <p>
+          {tracked.length === 1 ? <strong>{tracked[0]!.path}</strong> : `${tracked.length} files`} goes back to what is staged.
+          The changes made to {tracked.length === 1 ? 'it' : 'them'} are lost, and HarnessDesk cannot bring them back.
+        </p>
+      )}
+      {fresh.length > 0 && (
+        <p>
+          {one ? <strong>{one}</strong> : fresh.length === 1 ? <strong>{fresh[0]!.path}</strong> : `${fresh.length} new files`}
+          {fresh.length === 1 ? ' is a new file' : ' are new'} and moves to the Trash, where {fresh.length === 1 ? 'it' : 'they'} can be put back.
+        </p>
       )}
     </>
   )

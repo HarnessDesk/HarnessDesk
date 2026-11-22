@@ -2723,6 +2723,20 @@ export interface HostMethods {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
     result: { readonly sha: string }
   }
+  /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
+  'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /** Takes the named files out of the index; their work stays in the tree. A staged rename comes back whole. */
+  'git/unstage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /**
+   * Puts the named files' working tree back to what is staged. A change cannot
+   * be recovered afterwards from the desk, except for a new file, which goes to
+   * the Trash. A conflicted file and a folder are refused; a file with nothing
+   * to discard is left alone.
+   */
+  'git/discard': {
+    params: { readonly root: string; readonly paths: readonly string[] }
+    result: { readonly restored: readonly string[]; readonly trashed: readonly string[] }
+  }
   /**
    * Pulls the current branch from what it tracks. A conflicted merge stays
    * in the working tree with its files named; resolve and commit concludes
