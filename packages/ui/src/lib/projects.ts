@@ -229,9 +229,11 @@ const homeOf = (
  * project passes this to `groupByProject`, the sidebar and the search alike.
  */
 export const seatProjectsOf = (
-  goals: ReadonlyMap<unknown, { readonly members: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[] }>,
+  goals: ReadonlyMap<unknown, { readonly members: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[]; readonly pastMembers?: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[] }>,
 ): ReadonlyMap<SessionKey, string> =>
-  new Map([...goals.values()].flatMap((goal) => goal.members.flatMap((seat) =>
+  // A released or wrapped Seat moves to `pastMembers`; its conversation stays
+  // searchable, so its recorded project must stay known too.
+  new Map([...goals.values()].flatMap((goal) => [...goal.members, ...(goal.pastMembers ?? [])].flatMap((seat) =>
     seat.checkout?.project ? [[sessionKey(seat.session.runtime, seat.session.sessionId), seat.checkout.project] as const] : [])))
 
 export const groupByProject = (

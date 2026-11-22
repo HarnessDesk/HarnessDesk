@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionKey } from '@harnessdesk/protocol'
 import type { RepoInfo, SessionSummary, TeamState, WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf } from './projects'
+import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
 
 const session = (
   id: string,
@@ -710,5 +710,17 @@ describe('projectNamer', () => {
     const name = projectNamer([row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), hit], [home], null,
       { identityHistory: [row('home', home, repoAt(home), 10), row('clone', clone, repoAt(clone), 20), indexed] })
     expect(name(hit)).toBe('widgets')
+  })
+})
+
+describe('seatProjectsOf', () => {
+  const seat = (sessionId: string, project: string | null) =>
+    ({ session: { runtime: 'codex', sessionId }, checkout: project ? { project } : null })
+
+  it('keeps the recorded project of a Seat the Goal has released or wrapped', () => {
+    const goals = new Map([['g', { members: [seat('live', '/repo/storefront')], pastMembers: [seat('gone', '/repo/storefront')] }]])
+    const map = seatProjectsOf(goals)
+    expect(map.get(sessionKey('codex', 'live'))).toBe('/repo/storefront')
+    expect(map.get(sessionKey('codex', 'gone'))).toBe('/repo/storefront')
   })
 })
