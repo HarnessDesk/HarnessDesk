@@ -87,6 +87,8 @@ import {
   type AcpInitializeResult,
   type AcpUpdateMeta,
   type AcpNewSessionResult,
+  type AcpElicitationRequest,
+  type AcpElicitationResponse,
   type AcpPermissionOutcome,
   type AcpPermissionRequest,
   type AcpModel,
@@ -124,6 +126,7 @@ import {
 
 import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
+import { elicitationResponse, elicitedQuestions } from './elicitation.js'
 import { classifyAcpError, isAuthRefusal } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
@@ -1402,6 +1405,12 @@ export class AcpRuntime implements AgentRuntime {
         // boundary; keeping the capability here also lets other ACP agents
         // use the same standard surface.
         subagents: {},
+        // Form elicitation is how an ACP agent asks the person a question:
+        // OpenCode's question tool and Claude Code's AskUserQuestion both go
+        // out as `elicitation/create` when the client says it can show a
+        // form, and are otherwise answered by the agent itself or disabled.
+        // URL mode, which sends the person to a page, is not offered.
+        elicitation: { form: {} },
         _meta: {
           'subagent-transcript': true,
           jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } },
@@ -4486,6 +4495,25 @@ export class AcpRuntime implements AgentRuntime {
       }
       return session.requestPermission(request)
     }
+    if (method === 'elicitation/create') {
+      // A question is a read: a Read only ceiling has nothing to refuse here.
+      const request = (params ?? {}) as AcpElicitationRequest
+      if (typeof request.sessionId !== 'string' && (typeof request.requestId === 'string' || typeof request.requestId === 'number')) {
+        /* A request-scoped form: asked while the agent was signing in or
+           being set up, outside any conversation. A question is answered on
+           its conversation's card, and there is none to put this one on, so
+           it is declined (the person was not asked, and the agent is told
+           no answer was given rather than left waiting) and the Inbox says
+           so, so the person knows why whatever asked went on without them. */
+        this.emit({
+          type: 'notice', class: 'info', kind: 'runtime:question', level: 'warning',
+          message: `${this.agentName} asked a question outside any conversation, while it was starting or being set up. Questions can only be answered in a conversation, so it was told there was no answer.`,
+        })
+        return { action: 'decline' }
+      }
+      const session = typeof request.sessionId === 'string' ? this.#sessions.get(makeSessionId(request.sessionId)) : undefined
+      return session ? session.requestElicitation(request) : { action: 'cancel' }
+    }
     // fs/* and terminal/* land here if an agent ignores the declined
     // capabilities. Refusing loudly is the boundary working, not an error in it.
     throw new AcpError(
@@ -4992,6 +5020,21 @@ const userContentOf = (block: AcpContentBlock): UserContent => {
  * replays as a user message is read as one.
  */
 /**
+ * A decision on a permission request, as ACP's outcome. A question's answer
+ * is an option too: the card answers with the chosen option ids per
+ * question, and the one question a request carries has its answers, which
+ * are options the agent offered. Several — a multi-select — travel as one id
+ * joined with `+`, because ACP's outcome carries one; our Claude bridge
+ * splits it again. (Codex's and Cursor's reviews of #50.) No decision — the
+ * agent exited, the conversation closed — is a cancel.
+ */
+const permissionOutcome = (decision: ApprovalDecision | null): AcpPermissionOutcome => {
+  if (decision?.type === 'option') return { outcome: 'selected', optionId: decision.optionId }
+  const chosen = decision?.type === 'answers' ? (Object.values(decision.answers)[0] ?? []).filter(Boolean) : []
+  return chosen.length > 0 ? { outcome: 'selected', optionId: chosen.join('+') } : { outcome: 'cancelled' }
+}
+
+/**
  * The question a permission request is really asking, when our Claude bridge
  * says so — in `_meta.harnessdesk.question`, or, for a transport that drops
  * `_meta`, as the tool call's own input: one `questions` entry with a
@@ -5119,10 +5162,13 @@ class AcpSession implements AgentSession {
     return this.#currentTurn !== null && !this.#replaying
   }
   #counter = 0
+  /** What answers each open approval: the person's decision, or `null` when nobody can answer any more. */
   readonly #pendingPermissions = new Map<
     ApprovalId,
-    (outcome: AcpPermissionOutcome) => void
+    (decision: ApprovalDecision | null) => void
   >()
+  /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
+  readonly #pendingForms = new Set<ApprovalId>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -5630,6 +5676,26 @@ class AcpSession implements AgentSession {
   cancelOnly(): void {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
+    this.#cancelForms()
+  }
+
+  /**
+   * A stop answers every open form with a cancel, on every way it is sent:
+   * an agent that waits on `elicitation/create` before it ends its prompt
+   * would otherwise hold the stopped turn open on a question nobody is asked
+   * any more. The card itself stays the desk's, as every stopped turn's
+   * question does, so a late answer to an unattended Seat's question is still
+   * heard in a turn of its own; whatever the person does with it then only
+   * closes it, since the agent has already been told.
+   */
+  #cancelForms(): void {
+    for (const id of this.#pendingForms) {
+      const resolve = this.#pendingPermissions.get(id)
+      if (!resolve) continue
+      this.#pendingPermissions.set(id, () => {})
+      resolve(null)
+    }
+    this.#pendingForms.clear()
   }
 
   /**
@@ -5690,20 +5756,8 @@ class AcpSession implements AgentSession {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
-    // A question's answer is an option too: the card answers with the chosen
-    // option ids per question, and the one question a request carries has
-    // its answers, which are options the agent offered. Several — a
-    // multi-select — travel as one id joined with `+`, because ACP's outcome
-    // carries one; our Claude bridge splits it again. (Codex's and Cursor's
-    // reviews of #50.)
-    const chosen = decision.type === 'answers' ? (Object.values(decision.answers)[0] ?? []).filter(Boolean) : []
-    const outcome: AcpPermissionOutcome =
-      decision.type === 'option'
-        ? { outcome: 'selected', optionId: decision.optionId }
-        : chosen.length > 0
-          ? { outcome: 'selected', optionId: chosen.join('+') }
-          : { outcome: 'cancelled' }
-    resolve(outcome)
+    this.#pendingForms.delete(id)
+    resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
       sessionId: this.id,
@@ -6415,7 +6469,7 @@ class AcpSession implements AgentSession {
         ],
       }
       return new Promise((resolve) => {
-        this.#pendingPermissions.set(id, (outcome) => resolve({ outcome }))
+        this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
         this.#host.emit({ type: 'approval/requested', approval })
       })
     }
@@ -6459,7 +6513,59 @@ class AcpSession implements AgentSession {
       }),
     }
     return new Promise((resolve) => {
-      this.#pendingPermissions.set(id, (outcome) => resolve({ outcome }))
+      this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
+      this.#host.emit({ type: 'approval/requested', approval })
+    })
+  }
+
+  /**
+   * `elicitation/create`: the agent asks the person, and the card asks for
+   * it. A form the card cannot draw is cancelled at once, with a line in the
+   * transcript saying so: nobody was shown it, so nobody declined it, and
+   * the agent must not wait for an answer.
+   */
+  requestElicitation(request: AcpElicitationRequest): Promise<AcpElicitationResponse> {
+    if (this.#reopenPhase) return Promise.resolve({ action: 'cancel' })
+    const questions = elicitedQuestions(request)
+    if (!questions) {
+      this.applyUpdate({
+        sessionUpdate: 'user_message_chunk',
+        content: { type: 'text', text: `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.` },
+        _meta: { harnessdesk: { notice: true } },
+      })
+      return Promise.resolve({ action: 'cancel' })
+    }
+    const id = approvalId(`acp-ask-${request.toolCallId ?? 'form'}-${Date.now().toString(36)}-${++this.#counter}`)
+    const approval: Approval = {
+      id,
+      sessionId: this.id,
+      ...(this.#currentTurn ? { turnId: this.#currentTurn.id } : {}),
+      ...(typeof request.toolCallId === 'string' ? { itemId: itemId(request.toolCallId) } : {}),
+      requestedAt: Date.now(),
+      type: 'userInput',
+      tool: 'question',
+      questions: questions.map((question) => ({
+        id: question.key,
+        question: question.question,
+        ...(question.header ? { header: question.header } : {}),
+        multiSelect: question.multiSelect,
+        options: question.options.map((option) => ({
+          id: option.id,
+          label: option.label,
+          ...(option.description ? { description: option.description } : {}),
+        })),
+      })),
+    }
+    return new Promise((resolve) => {
+      // Anything but answers is a cancel. The host sends a cancel for the
+      // card's dismissal (Esc on the agent's own question does the same),
+      // for a stop or an interrupt, for a question answered in words
+      // instead, and for an unattended Seat's question past its wait; in
+      // each the agent must stop asking, not read "skipped" and go on.
+      this.#pendingPermissions.set(id, (decision) => resolve(
+        decision?.type === 'answers' ? elicitationResponse(questions, decision.answers) : { action: 'cancel' },
+      ))
+      this.#pendingForms.add(id)
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -6483,7 +6589,7 @@ class AcpSession implements AgentSession {
 
   #abandonPermissions(reason: string): void {
     for (const [id, resolve] of this.#pendingPermissions) {
-      resolve({ outcome: 'cancelled' })
+      resolve(null)
       this.#host.emit({
         type: 'approval/resolved',
         sessionId: this.id,
@@ -6492,6 +6598,7 @@ class AcpSession implements AgentSession {
       })
     }
     this.#pendingPermissions.clear()
+    this.#pendingForms.clear()
   }
 
   /**

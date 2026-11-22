@@ -635,6 +635,28 @@ export type AcpPermissionOutcome =
   | { readonly outcome: 'selected'; readonly optionId: string }
   | { readonly outcome: 'cancelled' }
 
+/**
+ * `elicitation/create`, ACP's question to the person. The client advertises
+ * `elicitation.form` only, so a request in any other mode is refused. The
+ * schema is a flat object of primitive fields, the subset ACP allows; it is
+ * read defensively all the same.
+ */
+export interface AcpElicitationRequest {
+  readonly mode?: string
+  readonly sessionId?: string
+  /** A request-scoped form names the client request it belongs to instead of a session. */
+  readonly requestId?: string | number
+  readonly toolCallId?: string
+  readonly message?: string
+  readonly requestedSchema?: unknown
+  readonly _meta?: Readonly<Record<string, unknown>>
+}
+
+export type AcpElicitationResponse =
+  | { readonly action: 'accept'; readonly content: Readonly<Record<string, string | number | boolean | readonly string[]>> }
+  | { readonly action: 'decline' }
+  | { readonly action: 'cancel' }
+
 // ---------------------------------------------------------------- transport
 
 interface Pending {

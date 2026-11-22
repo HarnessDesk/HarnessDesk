@@ -6457,3 +6457,42 @@ know cannot be told from the end of a model id, so a seat that needs one is
 written as a map, and a model whose id ends in a known level is written as a
 map too: `seatWritesCompactly` re-reads every spec it writes, so neither can
 read back as a different seat.
+## An ACP agent asks through a form, drawn as the question card — 2026-11-21
+
+ACP's way for an agent to ask the person something is `elicitation/create` in
+form mode: a flat schema whose fields are the questions. The client has to
+advertise `elicitation.form` first. Without it, OpenCode's question tool
+answers its own questions and the Claude bridge disables `AskUserQuestion`,
+so an ACP agent here could never ask. The client now advertises form mode.
+
+A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
+several answers) becomes one question on the card every runtime's questions
+already use; a yes-or-no field becomes a question with those two answers. The
+answers go back as the form's content. An optional field the card cannot fill,
+such as the free-text "Other" both agents add, is left out. So is an array
+bounded tighter than the card can keep: the card lets the person pick any
+number of answers, so a `minItems` above one or a `maxItems` below the number
+of choices would let it send content the agent's own schema refuses. A form with a
+required field the card cannot fill is withdrawn whole (a cancel), with a
+notice in the transcript: nobody was shown it, so nobody declined it. Sending
+the card with nothing chosen is a decline, "no answer". Every other way a
+question ends is a cancel: dismissing the card, as Esc does in the agent's own
+terminal; a stop or interrupt; a question answered in words instead; and an
+unattended Seat's question past its wait, where the host stops the run and
+never answers on anyone's behalf. A decline there would let the agent read
+"skipped" and carry on. A stop tells the agent at once, on every way a stop is
+sent, so a prompt that waits on the form ends; the card stays the desk's, as
+a stopped turn's question does, so a late answer to an unattended Seat is
+still heard in a turn of its own.
+
+A request-scoped form, one an agent sends while signing in or being set up
+with a `requestId` in place of a session, has no conversation to put its card
+on, and no other surface here asks the person a question. It is declined
+rather than cancelled, so the agent is told plainly that no answer was given
+instead of waiting or retrying, and the Inbox gets a warning naming the agent,
+so the person knows why whatever asked went on without them.
+
+Rejected: drawing the schema as a generic form (the `elicitation` approval).
+It shows the schema rather than the question, and both agents send one
+question per field, which the card already draws well. URL mode, which sends
+the person to a page, is not offered.
