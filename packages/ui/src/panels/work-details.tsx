@@ -63,6 +63,6 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
     </ToolSection>}
     {session && <SeatRecordBlock besideConversation />}
     {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
-    {session && <><BackgroundTasksView card /><TrajectoryCard hideEmpty /></>}
+    {session && <><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

@@ -106,11 +106,16 @@ it('leaves the footer empty when the current filter has no steps', async () => {
 it('says who produced each step with a glyph whose title and spoken word are in sentence case', async () => {
   await render([TURN])
   expect(leads()).toEqual(['You', 'Shell', 'Sub-agent', 'Post'])
+  const inks = [...container.querySelectorAll<HTMLElement>('[data-slot="inspector-row-mark"] > [title]')].map(one => [one.dataset['kind'], one.className.match(/text-\(--hd-[a-z-]+\)/)?.[0]])
+  expect(inks[0]).toEqual(['userMessage', 'text-(--hd-secondary-foreground)'])
+  expect(inks[1]).toEqual(['command', 'text-(--hd-tint-orange-ink)'])
   for (const row of rows()) {
     const mark = row.firstElementChild as HTMLElement
     expect(mark.dataset['slot']).toBe('inspector-row-mark')
     expect(mark.querySelector('svg')).not.toBeNull()
     expect(mark.querySelector(':scope > [title] > .sr-only')?.textContent).toBe(mark.querySelector(':scope > [title]')?.getAttribute('title'))
+    // The glyph wears its kind's colour, which is what ties a row to its segment of the time bar.
+    expect(mark.querySelector(':scope > [title]')?.className).toMatch(/text-\(--hd-/)
     // Nothing in the row sets its words in capitals, however it is spelled.
     expect(row.querySelectorAll('[class*="uppercase"]')).toHaveLength(0)
   }
@@ -139,7 +144,9 @@ it('uses summed turn wall time and shows the waiting remainder beside measured c
   await render([timed], '', false, onFoot)
   const overview = container.querySelector('[aria-label="Where the time went"]')
   expect(headline()).toBe('60m · 36m in commands')
+  // The overview says what was measured; the wall time is the card head's and the footer's.
   expect(overview?.textContent).not.toContain('60m · 36m in commands')
+  expect(overview?.textContent).toContain('Where the time went36m in commands')
   expect(overview?.textContent).toContain('Model and waiting24m')
   const parts = [...(overview?.querySelectorAll<HTMLElement>('[data-slot="progress-stack-part"]') ?? [])]
   expect(parts.map((part) => part.style.width)).toEqual(['60%', '40%'])

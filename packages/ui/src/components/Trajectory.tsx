@@ -2,7 +2,7 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 
 import { carryOnMarker, typedUserText, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
-import { ChartKey, ChartKeys, CodeText, ProgressStack, publicationVerb, Separator, Text, type Tint, type Tone } from '../design'
+import { ChartKey, ChartKeys, CodeText, inkTint, inkTone, ProgressStack, publicationVerb, Separator, Text, type Tint, type Tone } from '../design'
 import { stripMarkdown } from '../lib/conversation-map'
 import { formatReset } from '../lib/limits'
 import { sanitizeText } from '../lib/sanitize'
@@ -180,6 +180,8 @@ const GLYPH: Record<string, () => ReactNode> = {
   carryOn: () => <InfoIcon size={14} />,
 }
 const glyphOf = (item: AgentItem): ReactNode => (GLYPH[item.type] ?? (() => <BulletIcon size={14} />))()
+/* The glyph is drawn in its kind's colour, so a segment of the time bar can still be matched to its rows. */
+const glyphInk = (kind: string): string => { const colour = colourOfKind(kind); return colour.tone ? inkTone({ tone: colour.tone }) : inkTint({ tint: colour.tint }) }
 
 /** A turn's state in words, not in the wire's spelling. */
 const TURN_STATE: Record<string, string> = { inProgress: 'running', interrupted: 'stopped', failed: 'failed' }
@@ -262,6 +264,8 @@ const summarise = (turns: readonly Turn[]) => {
     wall,
     overlap,
     headline,
+    /* The headline without the wall time the card's head already says. */
+    reading: wall === null ? '' : kinds.length === 0 ? 'no measured steps' : measuredText(measured, kinds.map((kind) => ({ kind }))),
     segments,
   }
 }
@@ -386,8 +390,8 @@ export const Trajectory = ({
           "not measured" or all waiting says nothing the turn line does not. */}
       {overview.segments.some((segment) => segment.kind !== 'modelWaiting' && segment.kind !== 'notMeasured') && (
         <section aria-label="Where the time went" className={styles.overview}>
-          {/* No reading beside it: the card's head says the elapsed time and the key below names each kind's share. */}
-          <GroupLine left="Where the time went" />
+          {/* The card's head says the elapsed time, so the reading here is only what was measured within it. */}
+          <GroupLine left="Where the time went" right={overview.reading || undefined} />
           <ProgressStack
             label="Time by kind of step"
             title={overview.overlap ? 'Some measured item times overlap turn wall time; displayed totals are capped at wall time.' : undefined}
@@ -423,7 +427,7 @@ export const Trajectory = ({
               return (
                 <PanelRow
                   key={item.id}
-                  mark={<span title={role} className="inline-grid size-full place-items-center">{glyphOf(item)}<span className="sr-only">{role}</span></span>}
+                  mark={<span title={role} data-kind={item.type} className={`inline-grid size-full place-items-center ${glyphInk(item.type)}`}>{glyphOf(item)}<span className="sr-only">{role}</span></span>}
                   title={row.items.length > 1
                     ? <span className={styles.label}>{label}</span>
                     : item.type === 'command' || item.type === 'toolCall'

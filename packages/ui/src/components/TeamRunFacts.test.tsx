@@ -71,6 +71,22 @@ it('keeps the first glance concise and puts the complete brief behind an explici
 })
 
 
+it('puts the flow file link on the Flow row and sets the brief as a paragraph, not a value in a key column', () => {
+  const fixture = runFixture()
+  const container = document.createElement('div'), root = createRoot(container)
+  try {
+    act(() => root.render(<TeamRunFacts input={{ ...fixture, execution: { ...fixture.execution, brief: 'Retry the checkout call.' } }} number={1} at={null} flowFile={<button>Flow file</button>} />))
+    const flow = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.getAttribute('title') === 'Flow')
+    expect(flow?.querySelector('[data-slot="summary-action"]')?.textContent).toBe('Flow file')
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
+    const details = container.querySelector('[aria-label="Run record details"]')!
+    expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Brief')
+    expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Flow file')
+    expect(details.textContent).not.toContain('Retry the checkout call.')
+    expect(container.querySelector('[data-slot="tool-prose"]')?.textContent).toBe('Retry the checkout call.')
+  } finally { act(() => root.unmount()) }
+})
+
 it('leaves the state to the card head and says no elapsed time it did not measure', () => {
   const fixture = runFixture()
   const execution = { ...fixture.execution, state: 'stalled' as const, startedAt: undefined, rounds: [fixture.execution.rounds[0]!],

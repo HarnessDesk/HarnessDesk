@@ -210,12 +210,17 @@ export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { in
   )
 }
 
-export const TrajectoryCard = ({ hideEmpty = false }: { hideEmpty?: boolean }) => {
+/**
+ * `embedded`: drawn under the Conversation card, whose menu already exports.
+ * Anywhere else — the Activity tool, a Team seat — this card is the only place
+ * to export from, so it keeps its own button.
+ */
+export const TrajectoryCard = ({ hideEmpty = false, embedded = false }: { hideEmpty?: boolean; embedded?: boolean }) => {
   const session = useActiveSession()
   if (hideEmpty && session?.itemsLoaded && !session.turns.some(turn => turn.items.length > 0 || turn.durationMs != null || turn.status !== 'completed')) return null
   const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns)
   return <ToolSection label="Trajectory" value={elapsed || undefined} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
-    <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded /></ToolFooterSuppressed></ToolBodySections>
+    <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded={embedded} /></ToolFooterSuppressed></ToolBodySections>
   </ToolSection>
 }
 
