@@ -6643,3 +6643,8 @@ Not done: the composer's chips and "Jump to latest" (the permission chip's wordi
 ## A saved project command is a terminal command — 2026-11-22
 
 A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is passed as one shell argument to terminal/open, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
+
+
+## Worktree setup is an explicit terminal action — 2026-11-22
+
+A project’s setup command is saved beside its run command (#2329). Details offers Run setup for a draft defaulting to a new worktree, an explicitly armed draft or an existing worktree, and Save setup command opens the project settings when none is saved. Setup never runs from a mount, a save, worktree creation, or Send. Run setup on an armed draft creates its checkout before any agent session or turn and then uses the same terminal/open process provider introduced for saved run commands (#2330); output and Stop stay in the terminal. A late allocation cannot repoint a newer draft or run under a changed runtime. Once created, the draft points at the existing checkout so Send or retry does not make another one. Rejected: inferred installation commands, automatic installs, and a second process runner.

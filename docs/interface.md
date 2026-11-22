@@ -2725,3 +2725,8 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 ### Saved project run command
 
 Project settings › Commands saves one run command on this Mac, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command.
+
+
+### Worktree setup
+
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup output, Stop command and Run again use the existing terminal.

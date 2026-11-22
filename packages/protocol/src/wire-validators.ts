@@ -1449,7 +1449,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'workspace/recent': isObject,
   'workspace/commands/read': shape({ root: isString }),
-  'workspace/commands/set': shape({ root: isString, run: projectCommand }),
+  'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
   'workspace/open': shape({ path: isString }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),

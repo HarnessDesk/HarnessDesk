@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- New worktrees offer Run setup with the project’s saved setup command; nothing runs before that click (#2329).
+
 - Save one run command per project and start it in a conversation’s sandboxed terminal, with Stop and retained output (#2330).
 
 - **A conversation's open page survives a switch.** The Browser pane of a conversation started in its own worktree, and the page in it, are still there after you switch to another conversation and back, instead of an empty "Nothing open yet" tab.
