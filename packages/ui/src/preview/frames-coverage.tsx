@@ -50,6 +50,15 @@ const coverageStore = previewStore({
     turns: [...active.turns, { status: 'inProgress', items: [{ id: 'coverage-command', type: 'command', status: 'inProgress', command: 'pnpm verify', startedAt: Date.now() - 12_000, actions: [] }] }],
   } as never]]),
 })
+// An agent's own permission request holding a command: the strip says it waits.
+const waitingStore = previewStore({
+  ...base,
+  sessions: new Map([[PREVIEW_SESSION_KEY, {
+    ...active,
+    turns: [...active.turns, { status: 'inProgress', items: [{ id: 'coverage-held', type: 'command', status: 'inProgress', command: 'curl -s https://example.com', startedAt: Date.now() - 8_000, actions: [] }] }],
+  } as never]]),
+  approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
+})
 const noticeBase = store.getSnapshot()
 const noticeWorkbench = (() => {
   const workbench = emptyWorkbench()
@@ -298,6 +307,9 @@ export const CoverageFrames = () => {
       </Frame>
       <Frame id="coverage-session-background" title="Session — background work and deliverables">
         <StoreProvider store={coverageStore}><div className="p-4"><JobsBar /><Deliverables /></div></StoreProvider>
+      </Frame>
+      <Frame id="coverage-session-held" title="Session — a command held by the agent's permission request">
+        <StoreProvider store={waitingStore}><div className="p-4"><JobsBar /></div></StoreProvider>
       </Frame>
       <Frame id="coverage-row-alerts" title="Rows — usage and worktree alerts">
         <div className="p-4">

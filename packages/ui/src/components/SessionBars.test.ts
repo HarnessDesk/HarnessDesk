@@ -55,3 +55,13 @@ it('final running job row unwraps escaped login shells through the steering pars
   expect(markup).toContain('git push origin fix/checkout-retry')
   expect(markup).not.toContain('/bin/zsh')
 })
+
+it('reads a command held by an agent permission request as waiting, not running', () => {
+  const store = new AppStore('ws://localhost:0/'), key = 'fixture\0s1' as never
+  const session = { id: 's1', runtime: 'fixture', cwd: '/work/widgets', turns: [{ id: 't1', status: 'inProgress', items: [{ id: 'c1', type: 'command', status: 'inProgress', command: 'curl -s https://example.com', cwd: '/work/widgets', origin: 'agent', actions: [], startedAt: Date.now() }] }] } as unknown as Session
+  const approval = { id: 'a1', sessionId: 's1', turnId: 't1', itemId: 'c1', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] }
+  Object.assign(store.getSnapshot(), { activeSessionKey: key, sessions: new Map([[key, session]]), approvals: [{ key, approval }] })
+  const markup = renderToStaticMarkup(createElement(StoreProvider, { store, children: createElement(PaneProvider, { scope: { paneId: 'fixture' as never, view: { kind: 'conversation', session: key }, sessionKey: key }, children: createElement(JobsBar) }) }))
+  expect(markup).toContain('1 command waiting for approval in this turn')
+  expect(markup).not.toContain('running in this turn')
+})
