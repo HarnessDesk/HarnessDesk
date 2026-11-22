@@ -104,3 +104,39 @@ describe('the counts beside a changed file', () => {
     expect(container.querySelectorAll('[class*="_fileHeader_"]')).toHaveLength(2)
   })
 })
+
+describe('a write waiting for an answer (#2355)', () => {
+  const showWith = (status: string, waiting: boolean): void => {
+    const waitingSnapshot = { ...emptySnapshot(), activeSessionKey: 'rt:s' as never }
+    if (waiting) {
+      waitingSnapshot.approvals = [{ key: 'rt:s', approval: { itemId: 'f1' } }] as unknown as typeof waitingSnapshot.approvals
+    }
+    const store = { subscribe: () => () => {}, getSnapshot: () => waitingSnapshot } as unknown as AppStore
+    const item = { id: 'f1', type: 'fileChange', status, changes: [{ path: '/w/NOTE.txt', kind: { type: 'add' }, diff: 'hi\n' }] } as unknown as AgentItem
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <ItemView item={item} root="/w" />
+        </StoreProvider>,
+      )
+    })
+  }
+
+  it('reads as proposed, with no count, until it is answered', () => {
+    showWith('inProgress', true)
+    expect(container.textContent).toContain('Wants to create NOTE.txt')
+    expect(container.textContent).not.toContain('Created')
+    expect(container.querySelector('[data-slot="change-stats"]')).toBeNull()
+  })
+
+  it('reads as declined when the person refused', () => {
+    showWith('declined', false)
+    expect(container.textContent).toContain('Declined to create NOTE.txt')
+    expect(container.querySelector('[data-slot="change-stats"]')).toBeNull()
+  })
+
+  it('reads as created once it succeeded', () => {
+    showWith('completed', false)
+    expect(container.textContent).toContain('Created NOTE.txt')
+  })
+})

@@ -315,4 +315,54 @@ describe('which view a file is in (#180)', () => {
       request.mockImplementation(answer)
     }
   })
+
+  it('folds a file with more changed lines than the diff view shows, and unfolds on request', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `+line ${i}`)
+    const big = ['diff --git a/package-lock.json b/package-lock.json', '--- a/package-lock.json', '+++ b/package-lock.json',
+      '@@ -1,0 +1,225 @@', ...lines.slice(0, 225), '@@ -300,0 +301,225 @@', ...lines.slice(225)].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'package-lock.json', status: 'modified', staged: false }] }
+      : { diff: big })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('450 changed lines, folded')
+      expect(container.textContent).toContain('+450')
+      expect(container.querySelector('table')).toBeNull()
+      // The sentence stands in for the hunks inside the patch card, at the
+      // file header's text edge, with Show all as the note's one action.
+      const note = container.querySelector('[data-review-file="package-lock.json"] [data-slot="note"]')!
+      expect(note.getAttribute('data-inset')).toBe('patch')
+      // A folded file has no diff to set options for.
+      expect(container.querySelector('[aria-label="Diff view options"]')).toBeNull()
+      const show = note.querySelector('[data-slot="note-action"] button')!
+      expect(show.textContent).toBe('Show all')
+      act(() => (show as HTMLButtonElement).click())
+      expect(container.querySelector('table')).not.toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('sets the diff view options once in each file header, not in a bar above every hunk', async () => {
+    mount(() => true)
+    await flush()
+    // src/a.ts has two hunks and docs/guide.md one: three diffs, two files.
+    expect(container.querySelectorAll('table')).toHaveLength(3)
+    const headers = [...container.querySelectorAll('[data-slot="patch-header"][data-level="file"]')]
+    expect(headers).toHaveLength(2)
+    for (const header of headers) expect(header.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(2)
+  })
+
+  it('insets a file\'s sentence in place of its hunks to the file header\'s text edge', async () => {
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'notes.bin', status: 'modified', staged: false }] }
+      : { diff: '' })
+    try {
+      mount(() => true)
+      await flush()
+      const note = container.querySelector('[data-review-file="notes.bin"] [data-slot="note"]')!
+      expect(note.textContent).toBe('No diff to show.')
+      expect(note.getAttribute('data-inset')).toBe('patch')
+    } finally { request.mockImplementation(answer) }
+  })
 })

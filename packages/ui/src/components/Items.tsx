@@ -857,6 +857,10 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
 
 const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => {
   const labels = useContext(StepPathLabels)
+  const snapshot = useSnapshot()
+  const key = useSessionKey()
+  // A write the person has not answered yet is a proposal, not a change (#2355).
+  const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const totals = item.changes.reduce(
     (accumulator, change) => {
       const counts = countFileChange(change)
@@ -873,18 +877,20 @@ const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => 
     ? fileLabel(only.path, root, labels)
     : `${item.changes.length} files`
 
+  const said = toolSentence(created ? 'write' : 'edit', EMPTY_SENTENCES, {
+    kind: created ? 'write' : 'edit',
+    target,
+  })
+  const action = `${created ? 'create' : 'edit'} ${target}`
   return (
     <Row
       icon={<DiffIcon size={14} />}
-      title={toolSentence(created ? 'write' : 'edit', EMPTY_SENTENCES, {
-        kind: created ? 'write' : 'edit',
-        target,
-      })}
+      title={waiting ? `Wants to ${action}` : item.status === 'declined' ? `Declined to ${action}` : said}
       hoverTitle={only ? relativeTo(only.path, root) : undefined}
       meta={
-        <ChangeStats added={totals.added} removed={totals.removed} />
+        waiting || item.status === 'declined' ? undefined : <ChangeStats added={totals.added} removed={totals.removed} />
       }
-      status={item.status}
+      status={waiting ? undefined : item.status}
       defaultOpen={item.changes.length === 1}
       bareBody
     >

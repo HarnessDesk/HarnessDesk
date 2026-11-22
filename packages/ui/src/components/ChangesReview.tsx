@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
 
-import { countChanges, splitByFile, splitHunks, type DiffHunk, DiffView } from '../editor'
+import { COLLAPSE_AFTER, countChanges, DiffOptions, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
 import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageOptions, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
 import { useStore } from '../state/context'
@@ -68,6 +68,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
+  /** Large files the person asked to read in full. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
+  /* Each hunk draws its own diff, so the view options sit once in the file's
+     header rather than as a bar of their own above every hunk. */
+  const diffPreferences = useDiffPreferences()
   const sections = useRef<Map<string, HTMLElement>>(new Map())
 
   // The page is read when it opens and again whenever the tree may have
@@ -160,6 +165,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               const diff = diffs.get(file.path) ?? ''
               const hunks = splitHunks(diff)
               const count = countChanges(diff)
+              const folded = count.added + count.removed > COLLAPSE_AFTER && !unfolded.has(file.path)
               return (
                 <section
                   key={file.path}
@@ -179,9 +185,18 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                       <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(file.path))}>
                         Open
                       </Button>
+                      {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
                     </PatchHeader>
-                    {hunks.length === 0 ? (
-                      <Note>
+                    {folded ? (
+                      <Note inset="patch" action={
+                        <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(file.path))}>
+                          Show all
+                        </Button>
+                      }>
+                        {(count.added + count.removed).toLocaleString()} changed lines, folded.
+                      </Note>
+                    ) : hunks.length === 0 ? (
+                      <Note inset="patch">
                         {file.status === 'untracked'
                           ? 'New file — open it to read it.'
                           : staged
@@ -204,7 +219,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                               Revise this hunk…
                             </Button>
                           </PatchHeader>
-                          <DiffView diff={hunk.text} />
+                          <DiffView diff={hunk.text} options={false} />
                         </section>
                       ))
                     )}
