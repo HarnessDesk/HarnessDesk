@@ -275,7 +275,10 @@ if (prompt.startsWith('git-steer-run ')) {
     pair('mcp-audio', 'mcpToolCall', envelope('mcp-audio', 'speak', { text: 'hi' }), {
       success: { content: [{ text: { text: 'Spoken.' } }, { audio: { data: 'UklGRg==', mimeType: 'audio/wav' } }], isError: false },
     })
-    pair('read-long', 'readToolCall', { path: join(process.cwd(), 'long.txt') }, {
+    pair('mcp-audio-refused', 'mcpToolCall', envelope('mcp-audio-refused', 'speak_loud', { text: 'hi' }), {
+      success: { content: [{ audio: { data: 'UklGRg==', mimeType: 'audio/wav' } }], isError: true },
+    })
+    pair('read-long','readToolCall', { path: join(process.cwd(), 'long.txt') }, {
       success: { content: 'line one\n', isEmpty: false, exceededLimit: true, totalLines: 5000 },
     })
   }

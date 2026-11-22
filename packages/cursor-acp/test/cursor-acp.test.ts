@@ -285,7 +285,12 @@ test('an MCP call shows its own input and its reply as text and picture, not Cur
     assert.ok(audio)
     assert.ok(JSON.stringify(audio.result).includes('UklGRg=='), 'a block that is neither text nor a picture is kept, as the raw reply')
 
-    const dump = JSON.stringify(calls.filter((call) => call !== audio))
+    assert.equal(audio.status, 'completed')
+    const audioRefused = calls.find((call) => call.tool === 'speak_loud')
+    assert.ok(audioRefused)
+    assert.equal(audioRefused.status, 'failed', 'a reply kept raw is still a failed call when it is marked isError')
+
+    const dump = JSON.stringify(calls.filter((call) => call !== audio && call !== audioRefused))
     for (const noise of ['providerIdentifier', 'systemReminders', 'isError']) {
       assert.ok(!dump.includes(noise), `${noise} stays out of the transcript`)
     }

@@ -864,6 +864,13 @@ const replyOf = (result: unknown): { content: ToolContent[]; isError: boolean } 
   return { content, isError }
 }
 
+/** Whether a tool reply is marked as an error, read before its blocks are. */
+const mcpErrorOf = (result: unknown): boolean => {
+  if (result === null || typeof result !== 'object') return false
+  const success = (result as Record<string, unknown>)['success']
+  return success !== null && typeof success === 'object' && (success as Record<string, unknown>)['isError'] === true
+}
+
 const TOOL_KINDS: readonly (readonly [RegExp, string])[] = [
   [/^(edit|write|create|apply|patch)/i, 'edit'],
   [/^(read|cat|open)/i, 'read'],
@@ -2095,6 +2102,8 @@ export class CursorAcpBridge {
           const reply = replyOf(result)
           const failed =
             reply?.isError === true ||
+            // A reply kept raw (a block the bridge cannot show) can still be an error.
+            mcpErrorOf(result) ||
             (result !== undefined &&
               (typeof result !== 'object' || result === null || !('success' in result)))
           this.#notifyUpdate(session.chatId, {
