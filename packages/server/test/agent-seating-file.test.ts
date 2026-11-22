@@ -87,7 +87,7 @@ test('setting one Agent leaves every other entry as it was written, in its place
   const file = new MachineSeatingFile(path)
   const { seating: after, wrote } = await file.set('code-reviewer', [
     { runtime: 'claude-code', model: 'opus-5', effort: 'high' },
-    { runtime: 'cursor', model: 'vendor/model-1' },
+    { runtime: 'cursor', model: 'vendor/high' },
   ])
   assert.equal(wrote, true)
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
@@ -95,8 +95,8 @@ test('setting one Agent leaves every other entry as it was written, in its place
     // Broken, and kept exactly as written: it is the person's, and they will fix it.
     judge: ['codex', 'claude-code+fast'],
     researcher: ['cursor'],
-    // A model whose name the compact form cannot carry is written the long way.
-    'code-reviewer': ['claude-code=opus-5/high', { runtime: 'cursor', model: 'vendor/model-1' }],
+    // A model whose name ends like an effort level would read back as one, so it is written the long way.
+    'code-reviewer': ['claude-code=opus-5/high', { runtime: 'cursor', model: 'vendor/high' }],
   })
   assert.deepEqual(
     after.entries.map((one) => one.id),
@@ -557,18 +557,18 @@ test('thinking survives a write and a read, in both the compact and the long for
   const file = new MachineSeatingFile(path)
   const { seating: after } = await file.set('judge', [
     { runtime: 'codex', thinking: true },
-    { runtime: 'cursor', model: 'vendor/model-1', thinking: true },
+    { runtime: 'cursor', model: 'vendor/high', thinking: true },
   ])
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
     $revision: 1,
-    judge: ['codex+thinking', { runtime: 'cursor', model: 'vendor/model-1', thinking: true }],
+    judge: ['codex+thinking', { runtime: 'cursor', model: 'vendor/high', thinking: true }],
   })
   assert.deepEqual(after.entries, [
     {
       id: 'judge',
       seats: [
         { runtime: 'codex', thinking: true },
-        { runtime: 'cursor', model: 'vendor/model-1', thinking: true },
+        { runtime: 'cursor', model: 'vendor/high', thinking: true },
       ],
     },
   ])
