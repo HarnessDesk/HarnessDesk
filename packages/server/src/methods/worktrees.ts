@@ -76,4 +76,22 @@ export const worktreeMethods = {
     if (working) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
     return ctx.worktrees.bringHome(params.path)
   },
+
+  'worktree/mergeState': async (ctx, params) => {
+    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    return ctx.worktrees.mergeState(params.path)
+  },
+
+  // Held while a conversation in the worktree is working, as bringing it
+  // home is: a turn writing files there would race the merge's read of them.
+  'worktree/mergeBack': async (ctx, params) => {
+    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    const target = resolve(params.path)
+    const working = ctx.registry.snapshot().find((session) => {
+      const cwd = resolve(session.cwd)
+      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
+    })
+    if (working) throw new Error(`A conversation in ${params.path} is still working. Merge it back once its turn ends.`)
+    return ctx.worktrees.mergeBack(params.path)
+  },
 } satisfies MethodsUnder<'worktree/'>

@@ -112,7 +112,7 @@ const literal = (path: string): string => {
 }
 
 /** The paths a merge-like verb left conflicted, straight from status. */
-const conflictedFiles = async (root: string): Promise<string[]> => {
+export const conflictedFiles = async (root: string): Promise<string[]> => {
   const out = await git(root, ['status', '--porcelain=v1', '-z'])
   /* Through the shared reader, so a copy's origin is never tested as a status
      record. Split by hand it was: an origin named `Utils.ts` has `Ut` in its
@@ -463,6 +463,22 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
     ...(branch && after ? {merged:{branch, commit:after}} : {}),
   }
 }
+
+/**
+ * Abandons a merge underway and puts the checkout back as it was before it
+ * began: `git merge --abort`. Refused when no merge is underway, so a stale
+ * button cannot reset a checkout that has moved on. A cherry-pick or a revert
+ * is not a merge and is not touched.
+ */
+export const mergeAbort = async (root: string): Promise<{ summary: string }> => withGitMutation(root, async () => {
+  if ((await concluding(root)) !== 'merge') throw new Error('No merge is underway here, so there is nothing to abort.')
+  try {
+    await personGit(root, ['merge', '--abort'])
+  } catch (error) {
+    fail('Could not abort the merge', error)
+  }
+  return { summary: 'The merge is aborted; the checkout is as it was before it.' }
+})
 
 /** A person's merge answer is earned by reachability on the named destination. */
 export const verifyMerge = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> =>

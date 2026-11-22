@@ -1967,6 +1967,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/push': {},
   'git/fetch': {},
   'git/merge': { ref: 'not-a-branch' },
+  'git/mergeAbort': {},
   'git/rebase': { onto: 'not-a-branch' },
   'git/checkoutCommit': { sha: 'deadbeef' },
   'git/renameBranch': { from: 'not-a-branch', to: 'renamed' },
@@ -2054,6 +2055,8 @@ const RELATIVE_WORKTREE_ASKS: {
   'worktree/changes': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/remove': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/bringHome': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/mergeState': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/mergeBack': { names: 'worktree', ask: (path) => ({ path }) },
 }
 
 test('worktree RPCs refuse a relative path, even one that leads into an open repository', async (t) => {
@@ -2672,6 +2675,8 @@ test('a folder whose .git file names a repository elsewhere is refused by the wo
     'worktree/changes': () => client.call('worktree/changes', { path: folder }),
     'worktree/remove': () => client.call('worktree/remove', { path: folder }),
     'worktree/bringHome': () => client.call('worktree/bringHome', { path: folder }),
+    'worktree/mergeState': () => client.call('worktree/mergeState', { path: folder }),
+    'worktree/mergeBack': () => client.call('worktree/mergeBack', { path: folder }),
   }
   // What the repository it names holds, read before any answer so a call that
   // got through fails on what it did there.
@@ -2713,7 +2718,7 @@ test('a folder whose .git file names a repository elsewhere is refused by the wo
       ],
     )
     // The service still finds no worktree at the folder, so nothing is removed through it.
-    for (const verb of ['worktree/remove', 'worktree/bringHome'] as const) {
+    for (const verb of ['worktree/remove', 'worktree/bringHome', 'worktree/mergeState', 'worktree/mergeBack'] as const) {
       await assert.rejects(() => client.call(verb, { path: folder }), /is not a worktree of/, verb)
     }
   })

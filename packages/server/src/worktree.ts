@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges } from '@harnessdesk/protocol'
+import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
@@ -15,6 +15,7 @@ import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
+import { mergeBack, mergeState } from './merge-back.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -327,6 +328,14 @@ export class Worktrees {
 
   bringHome(path: string): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
     return bringHome(path, { stateDir: this.stateDir })
+  }
+
+  mergeState(path: string): Promise<WorktreeMergeState> {
+    return mergeState(path, { stateDir: this.stateDir })
+  }
+
+  mergeBack(path: string): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir })
   }
 }
 

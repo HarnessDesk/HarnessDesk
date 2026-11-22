@@ -902,6 +902,34 @@ test('a worktree is not brought home while a conversation in it is working', asy
   assert.equal(asked, 1, 'and it goes once the turn is over')
 })
 
+test('a worktree is not merged back while a conversation in it is working', async () => {
+  const quiet = { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }
+  const repo = tempDir('hd-methods-merge-busy-')
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], quiet)
+  execFileSync('git', ['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init'], quiet)
+  const tree = join(tempDir('hd-methods-merge-state-'), 'wt')
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'wt', tree], quiet)
+  const working = { id: 's-1', runtime: 'fake', cwd: join(tree, 'src'), status: { type: 'active' }, turns: [] }
+  let asked = 0
+  const ctx = (sessions: readonly unknown[]): HostContext =>
+    contextWith({
+      workspaces: { openRoots: () => [repo] },
+      registry: { snapshot: () => sessions },
+      worktrees: {
+        mergeBack: async () => {
+          asked += 1
+          return { kind: 'merged', base: 'main', commit: 'a'.repeat(40), root: repo, upToDate: false, summary: 'Merged.' }
+        },
+      },
+    })
+
+  await assert.rejects(dispatch(ctx([working]), 'worktree/mergeBack', { path: tree }), /still working/)
+  assert.equal(asked, 0, 'nothing is asked of git while the turn runs')
+
+  await dispatch(ctx([{ ...working, status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
+  assert.equal(asked, 1, 'and it goes once the turn is over')
+})
+
 /**
  * `workspace/recent` still resolves the most recent workspace's `realPath`
  * live, and used to await it unbounded: a stalled mount held up the whole

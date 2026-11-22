@@ -1,0 +1,152 @@
+import { execFile } from 'node:child_process'
+import { realpath } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
+import { promisify } from 'node:util'
+
+import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { concluding } from './git.js'
+import { conflictedFiles, merge } from './git-actions.js'
+import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { readGit } from './git-read.js'
+import { changes, list, repositoryRoot, samePath, WorktreeDirtyError } from './worktree.js'
+
+/**
+ * Getting a worktree's work back into the branch the main checkout is on, in
+ * one step the conversation that made the work can offer when its turn ends.
+ *
+ * **Conflicts are resolved in the worktree, never in the main checkout.** The
+ * merge is tried first without touching either checkout (`git merge-tree`).
+ * A clean one is made where it lands, in the main checkout. One that would
+ * conflict leaves the main checkout exactly as it was and merges the main
+ * checkout's branch into the worktree instead: the worktree is where the
+ * conversation's agent runs and may write, so the person can hand it the
+ * conflict, and a `git merge --abort` there undoes it without risking the
+ * edits the person may have open in the main checkout. Once that merge is
+ * concluded the work merges back cleanly.
+ *
+ * Merging is a verb the person asked for, so git runs with their own
+ * configuration and hooks (`git-actions.ts` `merge`); the reads around it run
+ * hardened, as every host read does.
+ */
+
+const run = promisify(execFile)
+
+const git = async (cwd: string, args: readonly string[]): Promise<string> =>
+  (await readGit(cwd, args, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })).stdout
+
+const canonical = async (path: string): Promise<string> => realpath(path).catch(() => resolve(path))
+
+const branchOf = async (root: string): Promise<string | null> => {
+  const name = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim()
+  return name === 'HEAD' || name === '' ? null : name
+}
+
+/** The managed worktree at `path`, and the main checkout of its repository. */
+const locate = async (path: string, stateDir: string): Promise<{ main: string; target: string; branch: string | null }> => {
+  const main = await repositoryRoot(path)
+  if (!main) throw new Error(`${path} is not a git worktree.`)
+  const target = await canonical(path)
+  const listed = await list(main, stateDir)
+  const entry = listed.find((candidate) => samePath(candidate.path, target))
+  if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
+  if (entry.isMain) throw new Error(`${path} is the main checkout; there is nothing to merge back from it.`)
+  if (!entry.managed) throw new Error(`${path} was not created by HarnessDesk; merge its branch with git yourself.`)
+  const home = listed.find((candidate) => candidate.isMain)?.path ?? main
+  return { main: home, target, branch: entry.branch }
+}
+
+/** `behind ahead` of `branch` against `base`, as `rev-list --left-right` counts them. */
+const divergence = async (root: string, base: string, branch: string): Promise<{ ahead: number; behind: number }> => {
+  const counted = (await git(root, ['rev-list', '--left-right', '--count', `refs/heads/${base}...refs/heads/${branch}`])).trim()
+  const [behind, ahead] = counted.split(/\s+/).map(Number)
+  return { ahead: Number.isFinite(ahead) ? ahead! : 0, behind: Number.isFinite(behind) ? behind! : 0 }
+}
+
+export const mergeState = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeState> => {
+  const { main, target, branch } = await locate(path, options.stateDir)
+  const base = await branchOf(main)
+  const pending = await changes(target)
+  const merging = (await concluding(target)) === 'merge'
+  const conflicts = merging ? await conflictedFiles(target) : []
+  const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
+  return { base, branch, ...counts, uncommitted: pending.files, merging, conflicts }
+}
+
+/**
+ * Whether `branch` merges into `base` without a conflict, and if not, which
+ * files would conflict — read without touching a checkout. `merge-tree
+ * --write-tree` exits 1 for a conflict and prints the conflicted paths after
+ * the tree it wrote; anything else is git refusing the question, which on a
+ * git older than 2.38 is the option itself.
+ */
+const trialMerge = async (main: string, base: string, branch: string): Promise<readonly string[]> => {
+  try {
+    await run('git', ['-C', main, ...HARDENED_GIT_CONFIG, 'merge-tree', '--write-tree', '--name-only', '--no-messages', `refs/heads/${base}`, `refs/heads/${branch}`], {
+      timeout: 60_000,
+      maxBuffer: 8 * 1024 * 1024,
+    })
+    return []
+  } catch (error) {
+    const failed = error as { code?: number; stdout?: string; stderr?: string }
+    if (failed.code === 1 && typeof failed.stdout === 'string') {
+      const [, ...files] = failed.stdout.split('\n').map((line) => line.trim())
+      const named = [...new Set(files.filter((line) => line.length > 0))]
+      if (named.length > 0) return named
+    }
+    const said = (failed.stderr ?? '').trim()
+    throw new Error(`Git could not try the merge before making it, so nothing changed. Merging back needs git 2.38 or newer.${said ? ` (${said})` : ''}`)
+  }
+}
+
+export const mergeBack = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeBack> => {
+  const { main, target, branch } = await locate(path, options.stateDir)
+  if (!branch) throw new Error(`${path} is not on a branch, so there is nothing to merge back. Make a branch there first.`)
+  const base = await branchOf(main)
+  const folder = basename(main)
+  if (!base) throw new Error(`${folder} is not on a branch, so there is nowhere to merge into. Check out a branch there first.`)
+  if (base === branch) throw new Error(`${folder} already has ${branch} checked out.`)
+  if ((await concluding(target)) !== null) {
+    throw new Error('A merge is underway in this worktree. Conclude it with a commit, or abort it, before merging back.')
+  }
+  const pending = await changes(target)
+  if (pending.modified > 0 || pending.untracked > 0) throw new WorktreeDirtyError(target, pending)
+  if ((await concluding(main)) !== null) {
+    throw new Error(`${folder} is in the middle of a merge of its own. Conclude or abort it there first.`)
+  }
+
+  const { ahead } = await divergence(main, base, branch)
+  if (ahead === 0) {
+    const commit = (await git(main, ['rev-parse', `refs/heads/${base}`])).trim()
+    return { kind: 'merged', base, commit, root: main, upToDate: true, summary: `${base} already has everything on ${branch}.` }
+  }
+
+  const clashing = await trialMerge(main, base, branch)
+  if (clashing.length === 0) {
+    // `merge` holds the main checkout's lock, pins the branch it resolved,
+    // and refuses if the main checkout switched branch since it was read.
+    const outcome = await merge(main, branch, base)
+    if (outcome.conflicts.length === 0) {
+      const commit = outcome.merged?.commit ?? (await git(main, ['rev-parse', `refs/heads/${base}`])).trim()
+      return { kind: 'merged', base, commit, root: main, upToDate: false, summary: `Merged ${branch} into ${base} in ${folder}.` }
+    }
+    // The trial said clean and the merge did not agree: something moved
+    // between the two. The conflict is in the main checkout now, where the
+    // person's own git surfaces show it; say so rather than pretend.
+    throw new Error(`${base} moved while merging and the merge stopped on conflicts in ${folder}: ${outcome.conflicts.join(', ')}. Resolve or abort it there.`)
+  }
+
+  const brought = await merge(target, base, branch)
+  if (brought.conflicts.length === 0) {
+    // The worktree took the base cleanly after all — the trial and the merge
+    // disagree only when something moved — so the merge back is clean now.
+    return mergeBack(path, options)
+  }
+  const files = brought.conflicts
+  return {
+    kind: 'conflicts',
+    base,
+    conflicts: files,
+    summary: `${base} would not merge cleanly, so ${folder} is unchanged. ${base} is merged into this worktree instead, with ${files.length} file${files.length === 1 ? '' : 's'} to resolve.`,
+  }
+}
