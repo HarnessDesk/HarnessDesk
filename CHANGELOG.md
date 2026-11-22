@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Cursor past its included requests reads as working while on-demand has room.** A request-quota account at 503 of 500 requests with on-demand budget left no longer reads "Limit reached · 0% left" or is refused as a seat; the on-demand budget is the headline, and the out-of-quota banner says "Requests resets in …".
 - **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified", and the account menu and context panel say "Usage not current" in the same words. Setup and Sign in read a runtime that has answered as ready too, and Sign in lists it under Signed in.
 - **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
 

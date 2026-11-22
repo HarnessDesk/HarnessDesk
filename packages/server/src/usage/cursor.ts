@@ -35,7 +35,10 @@ import { WINDOW_MINUTES, type MeterReading, type UsageMeter } from './meter.js'
  * `docs/usage-dashboard.md`, "A request counter can outlive its plan"), and
  * is skipped. When it is live, the request lane is the primary one — the
  * card's headline and `reached` come from it alone — and the summary's plan
- * percent rides after it as the comparable scale, never the driver. The
+ * percent rides after it as the comparable scale, never the driver. The one
+ * exception is an on-demand budget with room: past the included requests the
+ * next turn is billed to it, so a spent counter is not `reached`, and the
+ * on-demand lane leads (`overageCovering`, #2319). The
  * subject the endpoint needs is the same one `cursorCookie` already reads out
  * of the session token, so no extra round trip fetches it.
  */
@@ -382,7 +385,10 @@ export class CursorMeter implements UsageMeter {
       // only as the comparable scale, never the headline or the driver.
       lanes.push(...legacy.requestLanes)
       const spent = legacy.requestLanes.find((lane) => lane.usedPercent >= 100)
-      reached = spent?.id ?? null
+      // Past the included requests, an on-demand budget with room still pays for
+      // the next turn, so a spent counter there is no limit reached (#2319).
+      const onDemandRoom = onDemandEnabled && (onDemand!.used ?? 0) < (onDemand!.limit as number)
+      reached = spent && !(onDemandRoom && !spent.scope) ? spent.id : null
       if (usedPercent !== null && !unlimited) {
         lanes.push({
           id: 'plan',

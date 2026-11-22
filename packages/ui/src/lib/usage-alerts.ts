@@ -284,7 +284,8 @@ export const conditionFor = (
       tone: 'danger',
       title: `${nameFor(runtime)} is out of quota`,
       detail: [
-        back ? `${lane.title} is back in ${back}` : `${lane.title} is spent`,
+        // "resets", not "is back": a lane's title can be a plural ("Requests").
+        back ? `${lane.title} resets in ${back}` : `${lane.title} is spent`,
         'past sessions are still readable',
       ].join(' — '),
       handoff,

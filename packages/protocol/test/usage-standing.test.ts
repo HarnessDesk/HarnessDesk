@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { bindingLane, keptReading, laneRunsOutAt, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { bindingLane, isBlocked, keptReading, laneRunsOutAt, overageCovering, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -261,4 +261,19 @@ test('a standing the balance decided carries no lane figure or reset beside it',
     assert.equal(standing.lane, null)
     assert.equal(standing.left, null)
   }
+})
+
+test('a spent allowance with overage room on top binds on the overage and does not block (#2319)', () => {
+  const requests = lane({ id: 'requests', usedPercent: 100, windowMinutes: null, layer: 'plan' })
+  const overage = lane({ id: 'overage', usedPercent: 5.6, windowMinutes: null, layer: 'overage' })
+  assert.equal(overageCovering(requests, [requests, overage]), overage)
+  assert.equal(bindingLane([requests, overage])?.id, 'overage')
+  assert.equal(isBlocked({ lanes: [requests, overage], reached: 'requests' }), false)
+  // Spent overage, or overage of another scope, covers nothing.
+  const spentOverage = { ...overage, usedPercent: 100 }
+  assert.equal(overageCovering(requests, [requests, spentOverage]), null)
+  assert.equal(isBlocked({ lanes: [requests, spentOverage], reached: 'requests' }), true)
+  assert.equal(overageCovering(requests, [requests, { ...overage, scope: { kind: 'model', ids: ['m'], label: 'M' } as never }]), null)
+  // Overage never covers itself or another overage lane.
+  assert.equal(overageCovering(overage, [requests, overage]), null)
 })
