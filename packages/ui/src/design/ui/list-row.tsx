@@ -313,6 +313,8 @@ const ListRow = ({
     {trail != null && (
       <div
         data-slot="list-row-trail"
+        /* Unpainted: a trailing icon button may pull its glyph onto the row's content edge. */
+        data-edge-pull-slot=""
         className={cn(
           'flex shrink-0 items-center tabular-nums',
           size === 'sm' ? 'gap-2' : 'gap-(--hd-table-end-gap)',
