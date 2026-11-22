@@ -33,6 +33,10 @@
  * model somewhere the session was not before `fam-legacy` settles it on `fam`.
  *
  * VARIANT_TRUTH=<file>: every prompt appends what the session really ran it on.
+ *
+ * VARIANT_PROJECT=<folder>: a session opened in that folder starts on
+ * `fam-next`, the way a project's own agent configuration can name another
+ * default model than the user's home one does.
  */
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -116,10 +120,11 @@ const handlers = {
       authMethods: [],
     }),
   'session/close': (id, params) => { sessions.delete(params.sessionId); reply(id, {}) },
-  'session/new': (id) => {
+  'session/new': (id, params) => {
     const sessionId = `variant-${++counter}`
     const wanted = { effort: 'high', thinking: false }
-    const state = { id: sessionId, model: 'fam', wanted, actual: resolve(wanted) }
+    const project = process.env.VARIANT_PROJECT && params?.cwd === process.env.VARIANT_PROJECT
+    const state = { id: sessionId, model: project ? 'fam-next' : 'fam', wanted, actual: resolve(wanted) }
     sessions.set(sessionId, state)
     reply(id, {
       sessionId,

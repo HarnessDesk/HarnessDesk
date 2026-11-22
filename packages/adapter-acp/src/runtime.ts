@@ -1431,6 +1431,7 @@ export class AcpRuntime implements AgentRuntime {
     await this.#idleStopping
     // A new process refreshes the observations cached for an idle runtime.
     this.#probeOptions = null
+    this.#probeOptionsAt = null
     this.#catalogKnown = false
     this.#commandsKnown = false
     this.#draftValues = {}
@@ -1745,6 +1746,7 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#health.state !== 'ready' || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
     const live = [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id) && !this.#transientReads.has(session.id))
     if (live.length > 0 || live.some((session) => session.busy)) return false
+    if (this.#probe) this.#probeOptionsAt = this.#probe.settings().cwd
     this.#probeOptions = this.#probe?.options() ?? this.#probeOptions
     this.#idleInfo = this.info
     // Publish both the state and the entire cleanup barrier before yielding.
@@ -3121,6 +3123,13 @@ export class AcpRuntime implements AgentRuntime {
         }
       }
     }
+    const where = cwd ?? homedir()
+    // Another folder's answer is not this folder's: an agent reads its own
+    // configuration per folder, and a project can start it on another model.
+    const elsewhere = (at: string | null): boolean => at !== null && at !== where
+    if (this.#health.state === 'idle' && !this.#restored?.sessionOptions && cwd !== undefined && elsewhere(this.#probeOptionsAt)) {
+      throw new Error(`${this.#config.name}'s session options for this folder cannot be read while idle.`)
+    }
     if (this.#health.state === 'idle' || this.#health.state !== 'ready' && this.#restored?.sessionOptions) {
       let options = [...(this.#restored?.sessionOptions ?? this.#probeOptions ?? [])]
       const entries = Object.entries(values ?? {}).sort(([a], [b]) => rankOptionId(a) - rankOptionId(b))
@@ -3145,6 +3154,13 @@ export class AcpRuntime implements AgentRuntime {
         }
       }
       return recommendAcpOptions(options, this.#catalogDefault)
+    }
+    // The shared draft, open, opening or cached, belongs to another folder:
+    // read this one on a probe of its own, and leave the draft where it is.
+    // Its sticky picks are that folder's, so only the picks asked for here
+    // are applied (#2323).
+    if (elsewhere(this.#probe?.settings().cwd ?? (this.#opening ? this.#openingAt : this.#probeOptionsAt))) {
+      return this.defaultSessionOptions(cwd, values, { fresh: true })
     }
     if (!values || Object.keys(values).length === 0) {
       if (this.#probeOptions && !this.#opening && !this.#probe) return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
@@ -3219,6 +3235,7 @@ export class AcpRuntime implements AgentRuntime {
     // null and both open one. Only the last is remembered as the probe; the
     // others stay registered, unprompted and unnameable, and the agent lists
     // them forever as "Untitled session".
+    if (!this.#opening) this.#openingAt = cwd ?? homedir()
     this.#opening ??= this.#startProbe(cwd)
     try {
       return await this.#opening
@@ -3256,6 +3273,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#probe = probe
     this.#probeId = probe.id
     this.#probeOptions = probe.options()
+    this.#probeOptionsAt = where
     this.#learnCatalog(opened)
     return probe
   }
@@ -3333,8 +3351,16 @@ export class AcpRuntime implements AgentRuntime {
   }
   /** The probe being opened right now, so concurrent askers share one. */
   #opening: Promise<AcpSession> | null = null
+  /** The folder `#opening` is opening in. */
+  #openingAt: string | null = null
   /** Last options from the draft probe; a picker can keep working while stopped. */
   #probeOptions: readonly ConfigOption[] | null = null
+  /**
+   * The folder `#probeOptions` were declared in. An agent reads its own
+   * configuration per folder, so a project's new-session defaults can name
+   * another model than the home folder's do (#2323).
+   */
+  #probeOptionsAt: string | null = null
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null

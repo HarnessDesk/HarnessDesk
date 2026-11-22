@@ -115,3 +115,22 @@ test('stored option probes stay hidden across refresh, idle, later reads and des
   assert.deepEqual(new Set((await recreated.listSessions()).data.map((row) => String(row.id))), new Set(['personal', String(personalDraft.id)]))
   assert.ok(JSON.parse(await readFile(store, 'utf8')).personal, 'the person’s conversation is never deleted')
 })
+
+test('new-session defaults answer for the folder asked about, not the folder the catalogue probe opened in', async (t) => {
+  const runtime = new AcpRuntime({
+    id: 'variant', name: 'Variant', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/variant-acp-agent.mjs', import.meta.url))],
+    env: { VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: '/tmp/acp-project' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  // The catalogue read opens the shared probe in the home folder first.
+  assert.ok((await runtime.knownModels())?.some(model => model.id === 'fam'))
+  assert.equal(findOption(await runtime.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  // The project's own configuration starts the agent on another model.
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  // And a cached home answer is not handed out for the project, nor the project's for home.
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  assert.equal(findOption(await runtime.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  assert.deepEqual((await runtime.listSessions()).data, [], 'no read leaves a conversation behind')
+})
