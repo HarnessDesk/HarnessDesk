@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { readGit } from './git-read.js'
@@ -345,8 +348,13 @@ export const merge = async (root: string, ref: string, expectedBranch?: string):
  * git writes "Merge commit '<sha>'", and the history then shows forty hex
  * characters where the person picked a branch. A name that is not a branch
  * (a tag, a commit id) keeps git's own wording.
+ *
+ * The subject comes from `git fmt-merge-msg`, fed the line `git merge` itself
+ * would have fed it, so " into <branch>" follows the person's
+ * `merge.suppressDest` exactly as their own merge would. `--no-log`: a
+ * configured `merge.log` is appended by `git merge` to the message it is given.
  */
-const mergeMessage = async (root: string, ref: string, branch: string | null): Promise<string | null> => {
+const mergeMessage = async (root: string, ref: string, revision: string): Promise<string | null> => {
   let full: string
   try {
     full = (await git(root, ['rev-parse', '--symbolic-full-name', ref])).trim()
@@ -356,20 +364,18 @@ const mergeMessage = async (root: string, ref: string, branch: string | null): P
   const kind = full.startsWith('refs/heads/') ? 'branch' : full.startsWith('refs/remotes/') ? 'remote-tracking branch' : null
   if (!kind) return null
   const name = full.slice(kind === 'branch' ? 'refs/heads/'.length : 'refs/remotes/'.length)
-  return `Merge ${kind} '${name}'${branch && !(await quietDestination(root, branch)) ? ` into ${branch}` : ''}`
+  const dir = await mkdtemp(join(tmpdir(), 'hd-merge-msg-'))
+  try {
+    const sources = join(dir, 'FETCH_HEAD')
+    await writeFile(sources, `${revision}\t\t${kind} '${name}' of .\n`)
+    const subject = (await personGit(root, ['fmt-merge-msg', '--no-log', '-F', sources])).split('\n')[0]!.trim()
+    return subject.length > 0 ? subject : null
+  } catch {
+    return null
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
-
-/** git leaves " into <branch>" off for its default branch, or for the names `merge.suppressDest` lists. */
-const quietDestination = async (root: string, branch: string): Promise<boolean> => {
-  const read = async (key: string): Promise<string[]> =>
-    (await git(root, ['config', '--get-all', key]).catch(() => '')).split('\n').map((line) => line.trim()).filter(Boolean)
-  const listed = await read('merge.suppressDest')
-  if (listed.length > 0) return listed.some((pattern) => globMatch(pattern, branch))
-  return branch === ((await read('init.defaultBranch')).at(-1) ?? 'master') || branch === 'main' || branch === 'master'
-}
-
-const globMatch = (pattern: string, name: string): boolean =>
-  new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`).test(name)
 
 const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
   const before = await head(root)
@@ -378,7 +384,7 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   if (expectedBranch !== undefined && branch !== expectedBranch) {
     throw new Error('The destination branch changed. Close this question and check Changes before merging.')
   }
-  const message = await mergeMessage(root, ref, branch)
+  const message = await mergeMessage(root, ref, revision)
   const check = await prepare?.()
   check?.()
   try {

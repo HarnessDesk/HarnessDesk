@@ -509,6 +509,29 @@ test('a merge records the branch it was handed, not the commit it was pinned to'
   assert.equal((await git(dir, 'log', '-1', '--format=%s')).trim(), `Merge commit '${pinned}' into topic`)
 })
 
+test("a merge's destination follows the person's merge.suppressDest exactly as git does", async () => {
+  const subjectAfterMerging = async (destination: string, config: [string, string][]): Promise<string> => {
+    const dir = await seedRepo()
+    for (const [key, value] of config) await git(dir, 'config', key, value)
+    await git(dir, 'checkout', '-qb', 'side')
+    await writeFile(join(dir, 'side.txt'), 'side\n')
+    await git(dir, 'add', '.')
+    await git(dir, 'commit', '-qm', 'side work')
+    await git(dir, 'checkout', '-q', ...(destination === 'main' ? ['main'] : ['-b', destination, 'main']))
+    await writeFile(join(dir, 'here.txt'), 'here\n')
+    await git(dir, 'add', '.')
+    await git(dir, 'commit', '-qm', 'destination work')
+    await merge(dir, 'side')
+    return (await git(dir, 'log', '-1', '--format=%s')).trim()
+  }
+  // An empty entry clears the default suppression, so even main is named.
+  assert.equal(await subjectAfterMerging('main', [['merge.suppressDest', '']]), "Merge branch 'side' into main")
+  // init.defaultBranch names new repositories' first branch; it suppresses nothing.
+  assert.equal(await subjectAfterMerging('trunk', [['init.defaultBranch', 'trunk']]), "Merge branch 'side' into trunk")
+  // git's own glob syntax, character classes included.
+  assert.equal(await subjectAfterMerging('release/12', [['merge.suppressDest', 'release/[0-9]*']]), "Merge branch 'side'")
+})
+
 test('a merge from a remote-tracking branch, and a conflicted one, keep the name', async () => {
   const { work } = await seedRemote()
   const other = join(await tempDir(), 'other')
