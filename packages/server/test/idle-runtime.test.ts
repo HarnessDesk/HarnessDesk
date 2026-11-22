@@ -69,7 +69,7 @@ const makeHost = async (runtime: FakeRuntime, idleStopMs = 25, seatRestMs = 25) 
     state: new StateStore(join(stateDir, 'state.json')),
     catalogRefreshMs: 0,
     idleStopMs,
-    ...{ seatRestMs },
+    ...{ seatRestMs, sessionRestMs: seatRestMs },
   })
   host.register(runtime)
   return { host, stateDir }
@@ -1345,4 +1345,23 @@ test('a revoked resume waiting for an idle stop cannot restart the runtime', asy
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(runtime.starts, startCount, 'revoked work cannot restart after the pending stop')
   } finally { releasePrepare(); runtime.continueStop(); await refused }
+})
+
+test('a released Seat lets go of its conversation and its runtime idle-stops (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('goal/release', { goal: d.goal.id, seat: d.seat.id })
+  assert.ok((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members.every(one => one.closed !== null))
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+})
+
+test('a Seat whose held card was abandoned rests like a finished one (#2321)', async (t) => {
+  const d = await seated(t)
+  assert.ok(d.record.live)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+  assert.equal((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
 })

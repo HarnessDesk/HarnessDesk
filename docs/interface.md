@@ -1858,7 +1858,8 @@ Projects list active Goals alongside loose conversations; completed work stays
 on the Teams page. A running Goal names its activity on hover; a waiting row
 carries the Needs you dot. These signals describe activity, not an evidence verdict. Opening a Goal shows Work, Tasks and Chat; its Seats are in Details.
 Membership comes from its open Seats. Releasing a Seat closes that membership
-record without deleting the conversation or checkout.
+record without deleting the conversation or checkout; that conversation then
+rests like any other quiet one.
 Finishing a Run keeps its Seats listed and their conversations available for
 follow-ups. When a runtime can reopen its conversations and stop its process
 on idle, a finished Seat lets go of its live conversation after ten quiet
