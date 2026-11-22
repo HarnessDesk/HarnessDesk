@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
-import { sessionId, type AgentEvent } from '@harnessdesk/protocol'
+import { sessionId, TYPED_ANSWERS_MAX, type AgentEvent } from '@harnessdesk/protocol'
 
 import { ApprovalRouter } from '../src/approvals.js'
-import { mapCommandApproval, mapPermissionApproval, stdinInputOf } from '../src/mapping/approvals.js'
+import { mapCommandApproval, mapPermissionApproval, mapUserInputApproval, stdinInputOf } from '../src/mapping/approvals.js'
 
 const params = (
   extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>,
@@ -310,4 +310,84 @@ for (const extra of [
   assert.ok(grants?.length, 'extra grants must reach the person and the reusable-key guard')
   assert.ok(JSON.stringify(grants).includes('example.com') || JSON.stringify(grants).includes('write'))
   assert.equal(JSON.stringify(grants).includes(Object.keys(extra)[0]!), false, 'the adapter supplies display labels, not vendor type names')
+})
+
+const userInputParams = (questions: CodexProtocol.v2.ToolRequestUserInputQuestion[]): CodexProtocol.v2.ToolRequestUserInputParams => ({
+  threadId: 't1',
+  turnId: 'turn-1',
+  itemId: 'item-1',
+  questions,
+  isBlocking: true,
+  autoResolutionMs: null,
+})
+
+const answered = (params: CodexProtocol.v2.ToolRequestUserInputParams, decision: Parameters<ApprovalRouter['respond']>[1]): unknown => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  let result: unknown = null
+  router.handle(
+    { id: 9, method: 'item/tool/requestUserInput', params } satisfies CodexProtocol.ServerRequest,
+    { respond: (value) => { result = value }, fail: () => {} },
+    () => undefined,
+  )
+  const requested = events.find((e): e is Extract<AgentEvent, { type: 'approval/requested' }> => e.type === 'approval/requested')
+  assert.ok(requested)
+  router.respond(requested.approval.id, decision)
+  return result
+}
+
+test('a question that takes a typed answer says so on the card; a secret one does not', () => {
+  const { approval } = mapUserInputApproval('r-ask', userInputParams([
+    { id: 'env', header: 'Env', question: 'Which environment?', isOther: true, isSecret: false, options: [{ label: 'Staging', description: 'Safe.' }] },
+    { id: 'name', header: 'Name', question: 'What should the branch be called?', isOther: true, isSecret: false, options: null },
+    { id: 'token', header: 'Token', question: 'Paste the token', isOther: true, isSecret: true, options: null },
+    { id: 'plain', header: 'Plain', question: 'Proceed?', isOther: false, isSecret: false, options: [{ label: 'Yes', description: '' }] },
+  ]))
+  assert.equal(approval.type, 'userInput')
+  if (approval.type !== 'userInput') return
+  assert.deepEqual(approval.questions.map((question) => [question.id, question.text, question.options.length]), [
+    ['env', true, 1],
+    ['name', true, 0],
+    ['token', undefined, 0],
+    ['plain', undefined, 1],
+  ])
+})
+
+test('no more questions take a typed answer than one decision carries; past that, a question keeps its choices only', () => {
+  const asked = Array.from({ length: TYPED_ANSWERS_MAX + 1 }, (_, at) => (
+    { id: `q${at}`, header: `Q${at}`, question: `Question ${at}?`, isOther: true, isSecret: false, options: [{ label: 'Yes', description: '' }] }
+  ))
+  const { approval } = mapUserInputApproval('r-many', userInputParams(asked))
+  assert.equal(approval.type, 'userInput')
+  if (approval.type !== 'userInput') return
+  assert.equal(approval.questions.filter((question) => question.text).length, TYPED_ANSWERS_MAX)
+  assert.equal(approval.questions.at(-1)?.text, undefined, 'the one past the cap is answered by its choices')
+  assert.equal(approval.questions.length, TYPED_ANSWERS_MAX + 1)
+})
+
+test('a typed answer goes back as the question’s answer: alone with no choices, after the chosen ones beside them', () => {
+  const params = userInputParams([
+    { id: 'env', header: 'Env', question: 'Which environment?', isOther: true, isSecret: false, options: [{ label: 'Staging', description: '' }, { label: 'Production', description: '' }] },
+    { id: 'name', header: 'Name', question: 'What should the branch be called?', isOther: true, isSecret: false, options: null },
+  ])
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: { env: ['env:0'] }, text: { env: 'and the preview stack', name: 'jane/typed-answers' } }),
+    { answers: { env: { answers: ['Staging', 'and the preview stack'] }, name: { answers: ['jane/typed-answers'] } } },
+  )
+  // Typed instead of a choice: the typed answer is the answer.
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: {}, text: { env: 'A fresh sandbox' } }),
+    { answers: { env: { answers: ['A fresh sandbox'] }, name: { answers: [] } } },
+  )
+})
+
+test('typed text for a question that does not take it is never passed on', () => {
+  const params = userInputParams([
+    { id: 'plain', header: 'Plain', question: 'Proceed?', isOther: false, isSecret: false, options: [{ label: 'Yes', description: '' }] },
+    { id: 'token', header: 'Token', question: 'Paste the token', isOther: true, isSecret: true, options: null },
+  ])
+  assert.deepEqual(
+    answered(params, { type: 'answers', answers: { plain: ['plain:0'] }, text: { plain: 'typed anyway', token: 'typed anyway' } }),
+    { answers: { plain: { answers: ['Yes'] }, token: { answers: [] } } },
+  )
 })

@@ -996,6 +996,17 @@ tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
 on this viewer.
 
+**A question from the agent opens the question card**, its choices as rows
+and **Send** to answer. When the agent takes an answer of the person's own, a
+field sits under the choices, **Type your own answer**, or **Type your answer**
+on a question with no choices. For a question with one answer, typing and
+choosing replace each other; for one with several, the typed answer goes
+after the chosen ones. A blank field sends nothing. Number keys answer the
+card only from outside a field, so digits typed into one stay text. Enter in
+the field sends a card of one question once something is typed, and does
+nothing on a card of several. Escape in a field with words in it leaves the
+field and keeps the words; the next Escape dismisses the card.
+
 ### Git writes and the Git record
 
 A gateway push arrives as the ordinary docked approval, titled **Push
@@ -2294,7 +2305,8 @@ offers the runtime's own choices. The command and its working folder, files a
 change would touch, or access it would open appear beside them; the answer is
 the same as the approval in the chat, so whichever you answer first wins. A
 question with one single choice offers its options; one needing a form leaves
-to its conversation. A step a Flow addressed to you offers the words its role
+to its conversation, and so does one that takes a typed answer, whose field
+is on the card there while its choices still answer from the row. A step a Flow addressed to you offers the words its role
 declares, a note the next step reads, and a sentence saying what each answer does before you give
 it (a review step asks you to pick an attempt on the board). A refusal stays on
 the row, beside the answer it refused.

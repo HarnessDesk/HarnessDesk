@@ -6481,13 +6481,54 @@ so an ACP agent here could never ask. The client now advertises form mode.
 A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
 several answers) becomes one question on the card every runtime's questions
 already use; a yes-or-no field becomes a question with those two answers. The
-answers go back as the form's content. An optional field the card cannot fill,
-such as the free-text "Other" both agents add, is left out. So is an array
-bounded tighter than the card can keep: the card lets the person pick any
-number of answers, so a `minItems` above one or a `maxItems` below the number
-of choices would let it send content the agent's own schema refuses. A form with a
-required field the card cannot fill is withdrawn whole (a cancel), with a
-notice in the transcript: nobody was shown it, so nobody declined it. Sending
+answers go back as the form's content.
+
+Typed answers. Both agents follow a choice field with an optional free-text
+field (the "Other"). The card pairs the two into one question, with a field
+for an answer of the person's own under its choices, and the typed text goes
+back in the free-text field. The pairing rule: an optional choice field, then
+right after it an optional free-text field whose key or title reads as an
+"other" (other, custom, own, specify), or after choices one of which is an
+"Other". That is an assumption about how agents build forms, read from the
+forms they send, not something the schema says. Any text field that does not
+fit it is a question of its own, with its own title and description, answered
+only by typing: a comment beside a severity is not the severity's "Other". A
+required choice field is never paired, because a typed answer alone would
+leave its key out of the content and break the agent's own schema; its
+"Other" becomes a question of its own. A required free-text field is never
+paired either, since pairing would let the person leave it empty. A secret
+field (`format: "password"` or `writeOnly`) is never asked on the card, whose
+field shows what is typed and whose answer is written to the transcript:
+optional, it is left out; required, the form is withdrawn.
+
+Codex marks the "Other" as `isOther`, and its typed answer goes after the
+chosen labels; a secret question stays option-only for the same reason. The
+protocol carries this as `text: true` on the question and a `text` map beside
+`answers` on the decision. The host checks typed text against the question it
+stored before any path takes the answer, the held and stopped ones included,
+and refuses text for a question that takes none, so a wrong answer stays
+undelivered rather than half-sent. On the card, for a question with one
+answer, typing clears the choice and choosing clears the typing, so it never
+sends both. Number keys never answer from inside a field. Enter in the field
+sends a card of one question once something is typed; with several questions
+it does nothing, since it would send the others unanswered. Escape in a field
+with words in it only leaves the field, so a slip of the key never throws the
+words away; the next Escape dismisses. A schema's `maxLength`, `pattern` or
+`format` is not enforced on the card. One decision carries at most 64 typed answers
+(`TYPED_ANSWERS_MAX`), and what is asked is bounded to match, so a card shown
+as answerable is never refused on send: a form with more questions taking a
+typed answer is withdrawn like any form the card cannot fill, and past that
+many a Codex question keeps its choices only.
+
+An array bounded tighter than the card can keep is a field the card cannot
+fill: the card lets the person pick any number of answers, so a `minItems`
+above one or a `maxItems` below the number of choices would let it send
+content the agent's own schema refuses.
+
+A form with a required field the card cannot fill (a number, say) is
+withdrawn whole (a cancel), with a notice in the transcript: nobody was shown
+it, so nobody declined it. An optional one is left out. A question that came
+as a permission request rather than a form keeps its options only. Sending
 the card with nothing chosen is a decline, "no answer". Every other way a
 question ends is a cancel: dismissing the card, as Esc does in the agent's own
 terminal; a stop or interrupt; a question answered in words instead; and an
