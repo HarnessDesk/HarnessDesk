@@ -36,7 +36,11 @@ export const reviewRound = (execution: FlowExecution, limit: number | null, upTo
   const at = upTo ?? execution.rounds.at(-1)?.n ?? 0
   const now = Math.max(1, execution.rounds.filter(round => round.role === writer && round.n <= at).length)
   // The budget holds every loop and one round more for the last repair or the handoff.
-  return { now, of: limit === null ? null : Math.max(now, 1, Math.floor((limit - 1) / length)) }
+  // That last repair answers the final review, so it belongs to the final round
+  // rather than opening one the limit does not allow.
+  if (limit === null) return { now, of: null }
+  const of = Math.max(1, Math.floor((limit - 1) / length))
+  return { now: Math.min(now, of), of }
 }
 export const teamRunFacts = (input: RunTimelineInput) => {
   const execution = input.execution

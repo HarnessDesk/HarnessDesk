@@ -160,4 +160,7 @@ it('counts a write and its review as one round, the way the Flow and its start d
   // The person's card closes the round its review opened; it is not a round of its own.
   expect(progress(['fixer', 'reviewer', 'referee'])).toBe('Round 1 of 3')
   expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer'])).toBe('Round 2 of 3')
+  // The final repair after the third review answers that round; it is not a fourth.
+  expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer', 'fixer', 'reviewer'])).toBe('Round 3 of 3')
+  expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer', 'fixer', 'reviewer', 'fixer'])).toBe('Round 3 of 3')
 })
