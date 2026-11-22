@@ -98,7 +98,9 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
 
   const [branch, porcelain, underway, headSha] = await Promise.all([
     git(top, ['symbolic-ref', '--short', '-q', 'HEAD'], signal).then((out) => out.trim()).catch(() => null),
-    git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], signal).catch(() => ''),
+    // `all`, not `normal`: a new folder is one `?? dir/` row under `normal`, while the
+    // review's patches (`diff`) are built per file, and the two are joined by exact path.
+    git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal).catch(() => ''),
     concluding(top, signal),
     git(top, ['rev-parse', '--verify', 'HEAD'], signal).then((out) => out.trim()).catch(() => null),
   ])

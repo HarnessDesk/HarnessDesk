@@ -1160,3 +1160,14 @@ test('diff reads only so many untracked files, and names tricky paths the way gi
   const { stdout } = await run('git', ['-C', root, 'status', '--porcelain=v1', '-z'])
   assert.ok(stdout.includes('my file.txt'))
 })
+
+test('status lists the files of a new folder, the same paths diff builds a patch for', async (t) => {
+  const { root } = await fixture(t)
+  await mkdir(join(root, 'newdir'))
+  await writeFile(join(root, 'newdir', 'a.txt'), 'a\n')
+  await writeFile(join(root, 'newdir', 'b.txt'), 'b\n')
+  const listed = (await status(root))?.files.filter((file) => file.status === 'untracked').map((file) => file.path).sort()
+  assert.deepEqual(listed, ['newdir/a.txt', 'newdir/b.txt'])
+  const patched = [...(await diff(root)).matchAll(/^diff --git a\/(\S+) b\//gm)].map((match) => match[1]).sort()
+  assert.deepEqual(patched, listed)
+})
