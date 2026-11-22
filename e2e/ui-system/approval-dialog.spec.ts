@@ -49,21 +49,30 @@ async function struckAtCentre(target: Locator) {
 }
 
 test.describe('the approval dialog', () => {
-  test('holds its answers, and keeps the pane behind them from taking a pointer', async ({ page }) => {
+  test('holds its answers, and leaves the pane behind them readable and scrollable', async ({ page }) => {
     // The control. It passes with the layering fix and without it, so a red
     // run of the test below cannot be a dialog that never opened.
     const dialog = await openApproval(page)
     await expect(dialog.getByRole('button')).toHaveText([/Keep waiting/, /Run once/])
 
-    // The dialog answers its pane's question, so nothing behind it may be
-    // clicked meanwhile. A point of the scope away from the dialog must land
-    // inside the scope, on the scrim or the viewport laid over it.
+    // The request covers only its own surface: a point of the scope away from
+    // the dialog is not struck by the scope, so a wheel or a click there
+    // reaches the conversation behind it (#2358), and nothing blurs it.
     const behind = await page.locator('[data-slot="approval-dialog-scope"]').evaluate((scope) => {
       const box = scope.getBoundingClientRect()
       const hit = document.elementFromPoint(box.left + 4, Math.max(box.top, 0) + 4)
-      return hit !== null && scope.contains(hit)
+      const overlay = scope.querySelector('[data-slot="dialog-overlay"]')
+      return { reachesBehind: hit !== null && !scope.contains(hit), blur: overlay ? getComputedStyle(overlay).backdropFilter : 'none' }
     })
-    expect(behind).toBe(true)
+    expect(behind.reachesBehind).toBe(true)
+    expect(behind.blur).toBe('none')
+
+    // A menu opened meanwhile (the Inbox is one) sits above the request.
+    const layers = await page.locator('[data-slot="approval-dialog-scope"]').evaluate((scope) => {
+      const popover = parseInt(getComputedStyle(scope).getPropertyValue('--hd-z-popover'), 10)
+      return { scope: parseInt(getComputedStyle(scope).zIndex, 10), popover }
+    })
+    expect(layers.scope).toBeLessThan(layers.popover)
   })
 
   test('takes a pointer on each of its answers', async ({ page }) => {
