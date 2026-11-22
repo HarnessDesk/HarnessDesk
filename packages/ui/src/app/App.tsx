@@ -7,7 +7,7 @@ import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { RuntimeId } from '@harnessdesk/protocol'
+import { splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
@@ -16,6 +16,7 @@ import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
+import { conversationAt, stepConversation } from '../lib/conversation-order'
 import { shortcutFor } from '../lib/shortcuts'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
@@ -23,6 +24,7 @@ import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
+import { useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
@@ -77,6 +79,9 @@ export const App = () => {
   // itself, not on every streamed token that changes the session map.
   const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
   const provenRuntimes = useMemo(() => (provenKey ? provenKey.split('\n') as RuntimeId[] : []), [provenKey])
+  // The sidebar's order, for the keys that walk it. Read from the model rather
+  // than the drawn list, so the keys work with the sidebar folded away.
+  const order = useConversationOrder()
   const titleSession = session ? { title: session.title, preview: session.preview } : null
   const leadName = useLeadName()
   // The window's presence follows the person on every page, not only while the Lead is showing.
@@ -153,7 +158,23 @@ export const App = () => {
         window.dispatchEvent(new CustomEvent('hd-side-by-side', { detail: name }))
         return
       }
+      const openConversation = (key: string | null): void => {
+        if (!key) return
+        const { runtime, id } = splitSessionKey(key as SessionKey)
+        void store.openSession(id, { runtime })
+      }
+      const jump = /^conversation-(\d)$/.exec(name ?? '')
+      if (jump) {
+        openConversation(conversationAt(order, Number(jump[1])))
+        return
+      }
       switch (name) {
+        case 'conversation-previous':
+          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, -1))
+          return
+        case 'conversation-next':
+          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, 1))
+          return
         case 'new-team': {
           const root = projectRootOf(workspace)
           if (root) openFrontDoor(root)
@@ -221,7 +242,7 @@ export const App = () => {
           return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, openFrontDoor, openSettingsAt, openUsage],
+    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage],
   )
 
   useEffect(() => onShortcut(run), [run])

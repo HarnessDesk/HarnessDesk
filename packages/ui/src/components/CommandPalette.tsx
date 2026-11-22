@@ -57,6 +57,7 @@ import {
 import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import type { Section } from './Settings'
+import { useProjectList } from './SessionTree'
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -115,14 +116,14 @@ export interface PaletteHost {
   readonly close: () => void
 }
 
-type PaletteFilter = 'All' | 'Sessions' | 'Teams' | 'Agents' | 'Files' | 'Commands'
+type PaletteFilter = 'All' | 'Sessions' | 'Projects' | 'Teams' | 'Agents' | 'Files' | 'Commands'
 type EntryFilter = Exclude<PaletteFilter, 'All'>
-const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Teams', 'Agents', 'Commands']
-const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Teams', 'Agents', 'Files', 'Commands']
+const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Commands']
+const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Files', 'Commands']
 
 interface Entry {
   readonly id: string
-  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Teams' | 'Files' | 'Commands'
+  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Projects' | 'Teams' | 'Files' | 'Commands'
   readonly filter?: EntryFilter
   readonly label: string
   /** Query matches in the visible label, rather than a secondary transcript line. */
@@ -149,6 +150,7 @@ const GROUP_FILTER: Record<Entry['group'], EntryFilter | null> = {
   Runtimes: 'Agents',
   Sessions: 'Sessions',
   Recents: 'Sessions',
+  Projects: 'Projects',
   Teams: 'Teams',
   Files: 'Files',
   Commands: 'Commands',
@@ -231,6 +233,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     try { return localStorage.getItem('hd-palette-tools-v1') === 'true' } catch { return false }
   })
   const searched = query.trim()
+  // The projects the sidebar lists, in the sidebar's order: the palette finds
+  // a project by the same name the sidebar draws it under.
+  const projects = useProjectList().groups
   const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
   const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
   const contentHits = foundContent.search === contentSearch(searched, includeTools) ? foundContent.value : NO_CONTENT.value
@@ -567,6 +572,20 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         },
       }))
 
+    const projectEntries: Entry[] = projects.map((project) => ({
+      id: `project-${project.root}`,
+      group: 'Projects',
+      filter: 'Projects',
+      label: project.name,
+      hint: project.sessions.length === 0 ? 'No conversations' : `${project.sessions.length} ${project.sessions.length === 1 ? 'conversation' : 'conversations'}`,
+      icon: <FolderIcon size={14} />,
+      keywords: `${project.folders.join(' ')} project folder`,
+      run: () => {
+        close()
+        void store.openWorkspace(project.root)
+      },
+    }))
+
     const needle = query.trim()
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime
@@ -646,8 +665,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       },
     }))
 
-    return [...actions, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
-  }, [contentHits, files, host, query, searchResults, snapshot, store])
+    return [...actions, ...projectEntries, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
+  }, [contentHits, files, host, projects, query, searchResults, snapshot, store])
 
   const shown = useMemo(() => {
     const needle = query.trim()

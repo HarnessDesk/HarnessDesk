@@ -310,9 +310,17 @@ top-left, the workbench marks it, and every row that can land there starts
 after `--titlebar-inset`. The browser build sets no such mark and indents
 nothing, having no window buttons to clear.
 
-**⌘K** is the way through the app without more chrome: actions, Agents to
+**⌘K** is the way through the app without more chrome: actions, projects
+(opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
+
+**⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
+go to the nth, in the order the sidebar lists them: Pinned, then each open
+project newest first, then Chats. A project the list has folded is skipped, and
+the order is the same with the sidebar folded away. The arrows wrap at the
+ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
+current name selected.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room — and `/back` and `/forward` are the same pair in the
@@ -1469,7 +1477,8 @@ that exception beside their title.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap
-per key, with the four focus-tile shortcuts grouped as 1 – 4.
+per key, with the four focus-tile shortcuts grouped as 1 – 4 and the nine
+conversation jumps as 1 – 9.
 
 Every form — a custom endpoint, a permission rule, a custom runtime, a gateway
 account, a preset — is a dialog with labelled fields, never a stack of

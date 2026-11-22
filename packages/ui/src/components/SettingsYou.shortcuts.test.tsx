@@ -17,6 +17,20 @@ it('prints one cap per key and folds the four focus tile shortcuts into a range'
   expect([...showChanges.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⇧', '⌘', 'D'])
 })
 
+it('folds the nine conversation jumps into a range and prints the arrows as arrows (#2352)', () => {
+  const container = document.createElement('div')
+  container.innerHTML = renderToStaticMarkup(<ShortcutsSection />)
+  const rows = [...container.querySelectorAll('[data-slot="row"]')]
+  const jumps = rows.filter(row => row.textContent?.includes('Go to conversation'))
+  expect(jumps).toHaveLength(1)
+  expect(jumps[0]?.querySelector('[data-slot="row-title"]')?.textContent).toBe('Go to conversation 1 – 9')
+  expect([...jumps[0]!.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌘', '1 – 9'])
+  const next = rows.find(row => row.textContent?.startsWith('Next conversation'))!
+  expect([...next.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌥', '⌘', '↓'])
+  const previous = rows.find(row => row.textContent?.startsWith('Previous conversation'))!
+  expect([...previous.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌥', '⌘', '↑'])
+})
+
 it('reads focus-tile modifiers and range keys from the shortcut table', async () => {
   vi.resetModules()
   vi.doMock('../lib/shortcuts', async () => {
