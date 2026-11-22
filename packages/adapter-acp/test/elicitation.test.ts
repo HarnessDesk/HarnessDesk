@@ -54,6 +54,20 @@ test('a form the card cannot answer is refused whole', () => {
   assert.equal(elicitedQuestions({ requestedSchema: 'nope' }), null)
 })
 
+test('several answers bounded tighter than the card can keep are a field it cannot fill', () => {
+  const items = { anyOf: [{ const: 'unit', title: 'Unit' }, { const: 'lint', title: 'Lint' }, { const: 'e2e', title: 'Browser' }] }
+  const form = (checks: Record<string, unknown>, required: string[] = []) => elicitedQuestions({
+    requestedSchema: { type: 'object', properties: { checks: { type: 'array', items, ...checks }, ship: { type: 'boolean' } }, required },
+  })?.map((question) => question.key) ?? null
+  // Bounds the card keeps anyway: at least one (a required question needs an answer), at most all of them.
+  assert.deepEqual(form({ minItems: 1, maxItems: 3 }, ['checks']), ['checks', 'ship'])
+  // Tighter bounds: required, the form is withdrawn; optional, the field is left out.
+  for (const bounds of [{ minItems: 2 }, { maxItems: 2 }, { minItems: '1' }]) {
+    assert.equal(form(bounds, ['checks']), null, JSON.stringify(bounds))
+    assert.deepEqual(form(bounds), ['ship'], JSON.stringify(bounds))
+  }
+})
+
 test('an unanswered required question, or no answer at all, declines', () => {
   const questions = elicitedQuestions({
     requestedSchema: {

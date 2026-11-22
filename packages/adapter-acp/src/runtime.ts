@@ -4323,6 +4323,19 @@ export class AcpRuntime implements AgentRuntime {
     if (method === 'elicitation/create') {
       // A question is a read: a Read only ceiling has nothing to refuse here.
       const request = (params ?? {}) as AcpElicitationRequest
+      if (typeof request.sessionId !== 'string' && (typeof request.requestId === 'string' || typeof request.requestId === 'number')) {
+        /* A request-scoped form: asked while the agent was signing in or
+           being set up, outside any conversation. A question is answered on
+           its conversation's card, and there is none to put this one on, so
+           it is declined (the person was not asked, and the agent is told
+           no answer was given rather than left waiting) and the Inbox says
+           so, so the person knows why whatever asked went on without them. */
+        this.emit({
+          type: 'notice', class: 'info', kind: 'runtime:question', level: 'warning',
+          message: `${this.agentName} asked a question outside any conversation, while it was starting or being set up. Questions can only be answered in a conversation, so it was told there was no answer.`,
+        })
+        return { action: 'decline' }
+      }
       const session = typeof request.sessionId === 'string' ? this.#sessions.get(makeSessionId(request.sessionId)) : undefined
       return session ? session.requestElicitation(request) : { action: 'cancel' }
     }

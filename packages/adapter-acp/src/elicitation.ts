@@ -12,7 +12,8 @@
  *
  * A field with choices becomes a question on the card. A yes-or-no field
  * becomes a question with those two answers. An optional field the card
- * cannot fill (free text, a number) is left out; the agent receives no value
+ * cannot fill (free text, a number, several answers bounded tighter than the
+ * card can keep) is left out; the agent receives no value
  * for it, as it would if the person left it blank. A required one makes the
  * whole form unanswerable here, and the caller withdraws it rather than
  * showing half a form.
@@ -71,6 +72,21 @@ const choicesOf = (schema: Record<string, unknown>): { label: string; descriptio
 }
 
 /**
+ * Several answers, as long as the card can keep the field's bounds. It lets
+ * the person pick any number, and nothing for a field left open, so a
+ * `minItems` of at most one (a required question already needs an answer)
+ * and a `maxItems` no smaller than the choices fit; anything tighter the
+ * card cannot keep, and the field is one it cannot fill.
+ */
+const boundsFit = <T>(field: Record<string, unknown>, choices: readonly T[] | null): T[] | null => {
+  if (!choices) return null
+  const min = field['minItems'], max = field['maxItems']
+  if (min !== undefined && (typeof min !== 'number' || min > 1)) return null
+  if (max !== undefined && (typeof max !== 'number' || max < choices.length)) return null
+  return [...choices]
+}
+
+/**
  * The questions a form asks, in its own field order, or `null` when the form
  * cannot be answered on the card: not a form, no question in it, or a
  * required field that has no choices.
@@ -92,7 +108,7 @@ export const elicitedQuestions = (request: AcpElicitationRequest): ElicitedQuest
     const choices = type === 'boolean'
       ? [{ label: 'Yes', value: true as Value }, { label: 'No', value: false as Value }]
       : type === 'array' && items
-        ? choicesOf(items)
+        ? boundsFit(field, choicesOf(items))
         : type === 'string' || type === undefined
           ? choicesOf(field)
           : null
