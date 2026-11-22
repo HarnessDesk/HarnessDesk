@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest'
 
-import type { Session, SessionKey } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, type Session, type SessionKey } from '@harnessdesk/protocol'
 
 import type { DesktopBridge } from '../lib/desktop'
 import { StoreProvider } from '../state/context'
@@ -338,8 +338,52 @@ describe('BrowserPane', () => {
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/'), harness)
     // Still marked — something here can drive a page, and the tab says so.
-    expect(container.querySelectorAll('[title="Runtimes drive this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title="The browser tools drive this tab"]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
+    expect(container.textContent).not.toContain('Runtimes')
+  })
+
+  /**
+   * A conversation's own browser profile says whose it is. Between that
+   * conversation's turns nobody has the wheel, and the mark read "Runtimes" —
+   * a settings page's name — on a tab only one conversation can ever drive.
+   */
+  it('names the conversation that owns the tab’s profile between its turns', () => {
+    const base = storeOf()
+    const snapshot = {
+      ...base.store.getSnapshot(),
+      activeSessionKey: null,
+      sessions: new Map(),
+      runtimes: [
+        { id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: true } },
+        { id: 'opencode', presentation: { name: 'OpenCode' }, capabilities: { pluginTools: true } },
+      ] as unknown as AppSnapshot['runtimes'],
+    }
+    const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
+    mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
+    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('OpenAI Codex')
+  })
+
+  /* Another conversation selected beside a tab whose profile is not its own:
+     the owner is the only agent that can drive that tab, so the mark and the
+     capability check both answer with the owner, never one of each. */
+  it('answers with the profile’s owner while another conversation is selected', () => {
+    const base = storeOf()
+    const key = 'codex:s1' as unknown as SessionKey
+    const snapshot = {
+      ...base.store.getSnapshot(),
+      activeSessionKey: key,
+      sessions: new Map([[key, { id: 's1', runtime: 'codex', turns: [] } as unknown as Session]]),
+      runtimes: [
+        { id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: false } },
+        { id: 'opencode', presentation: { name: 'OpenCode' }, capabilities: { pluginTools: true } },
+      ] as unknown as AppSnapshot['runtimes'],
+    }
+    const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
+    mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
+    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
   /**
