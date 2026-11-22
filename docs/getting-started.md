@@ -289,6 +289,12 @@ sign-ins are not in the file. Copying `~/.harnessdesk` across instead does not
 carry your account: its file is sealed with this Mac's keychain, and the new
 Mac cannot open it.
 
+The backup does not carry files on disk: the worktrees under
+`~/.harnessdesk/worktrees` and the folders of conversations started without a
+project (`~/.harnessdesk/chats`, or the folder chosen under Settings › General
+› Conversation folders). Commit and push any work in them, or copy those
+folders across yourself, before you retire the old Mac.
+
 **Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
 That removes the app and nothing else. To remove everything it kept, also move
 these to the Trash:
@@ -299,7 +305,8 @@ these to the Trash:
   `~/Library/Caches/app.harnessdesk.desktop.ShipIt` (the updater's download)
 - `~/Library/HTTPStorages/app.harnessdesk.desktop`
 - `~/Library/Preferences/app.harnessdesk.desktop.plist`
-- `~/.local/bin/harnessdesk`, if you chose Install command-line tool…
+- `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
+  `PATH` had), if you chose Install command-line tool…
 
 Export a backup first if you might come back. Worktrees under
 `~/.harnessdesk/worktrees` can hold work that was never committed: look before
