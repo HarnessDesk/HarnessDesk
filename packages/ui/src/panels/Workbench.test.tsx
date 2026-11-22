@@ -1384,14 +1384,17 @@ it('a page rail floats over the page where the column cannot hold it, by the ses
     const shell = container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
     expect(shell.dataset.railFloats, String(windowWidth)).toBe(String(floats))
   }
-  expect(railFloatsBeside(FRAME.main.min + FRAME.infoCard.width - 1)).toBe(true)
-  expect(railFloatsBeside(FRAME.main.min + FRAME.infoCard.width)).toBe(false)
+  expect(railFloatsBeside(2000, FRAME.main.min + FRAME.infoCard.width - 1)).toBe(true)
+  expect(railFloatsBeside(2000, FRAME.main.min + FRAME.infoCard.width)).toBe(false)
+  // Under the rail line the window floats it however wide its column (#2353).
+  expect(railFloatsBeside(FRAME.fold.railFloats - 1, 900)).toBe(true)
+  expect(railFloatsBeside(FRAME.fold.railFloats, 900)).toBe(false)
 })
 
 it('a rail floats wherever docking it would leave the thread under its minimum beside the sidebar actually drawn (#2179)', () => {
   // A narrow window draws the sidebar over the thread, not beside it; it still covers what the rail would leave.
-  const cases = [[740, true, true], [740, false, true], [800, true, true], [800, false, false],
-    [900, true, true], [900, false, false], [1200, true, false], [1200, false, false]] as const
+  const cases = [[740, true, true], [740, false, true], [800, true, true], [800, false, true],
+    [900, true, true], [900, false, true], [1200, true, false], [1200, false, false]] as const
   for (const [windowWidth, shown, floats] of cases) {
     const narrowWindow = windowWidth < FRAME.fold.sidebarFloats
     const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }),
