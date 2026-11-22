@@ -2015,7 +2015,10 @@ export class FlowExecutions {
     const gate = await this.#findingsGate(run.id)
     if (gate === null || gate.unreadable) return { state: 'waiting', reason: WAITING_LEDGER }
     if ((gate.openByRound?.[round.n] ?? 0) === 0) return { state: 'no-match' }
-    if (run.rounds.some((one) => one.cause.startsWith('after:') && one.cause.endsWith(`:${rule.id}`))) {
+    // The round this decision opens is `after:<this round>:<rule>`. Recovery re-reads the decision while that
+    // round is still opening, so it is the repair being opened, never one already used.
+    const own = `after:${round.n}:${rule.id}`
+    if (run.rounds.some((one) => one.cause !== own && one.cause.startsWith('after:') && one.cause.endsWith(`:${rule.id}`))) {
       return { state: 'no-match', reason: 'its one repair round was already used' }
     }
     // The repair, its re-review and the handoff each close a round after this one.

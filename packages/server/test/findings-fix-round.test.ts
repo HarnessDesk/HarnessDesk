@@ -139,3 +139,22 @@ test('rounds a person authorized past the budget leave room for the repair', asy
   assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'], 'the authorization holds a repair, its review and the handoff')
   assert.equal(f.cards('referee').length, 0)
 })
+
+test('a repair round half opened before a restart is recovered as the repair, not read as the repair already used', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  await review(f, [{ request: 'nit', category: 'ordinary', blocking: false }])
+  const file = join(f.rig.dir, 'flows-v2', `${encodeURIComponent(f.run)}.json`)
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  const repair = stored.rounds.at(-1)
+  assert.equal(repair.role, 'fixer')
+  assert.match(repair.cause, /^after:\d+:fix-open-findings$/)
+  stored.rounds[stored.rounds.length - 1] = { ...repair, state: 'opening' }
+  await writeFile(file, JSON.stringify(stored))
+  await f.restart()
+  const recovered = f.rig.executions.stored(f.run)!.rounds.at(-1)!
+  assert.equal(recovered.role, 'fixer', 'the recovered round keeps the repair it was opened for')
+  assert.notEqual(recovered.state, 'opening')
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
+  assert.equal(f.cards('referee').length, 0, 'the person is not handed the run in place of the repair')
+})
