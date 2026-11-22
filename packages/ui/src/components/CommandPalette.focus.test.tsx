@@ -9,7 +9,7 @@ import { CommandPalette } from './CommandPalette'
 /**
  * Closing the palette puts focus back where it was. App mounts the palette
  * only while it is open, and its field takes focus as it mounts, so the
- * palette remembers the opener itself: the dialog would record the field and
+ * palette panel remembers the opener itself: the dialog would record the field and
  * "return" focus to it after it is gone, which lands on <body>. A command that
  * opens something of its own keeps the focus that surface took.
  */
