@@ -1512,7 +1512,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                 ? 'Nothing in the registry matches'
                 : 'The registry lists nothing to add')
             }
-            control={registry.unavailable && !registryQuery.trim()
+            control={registry.unavailable
               ? <Button size="sm" variant="secondary" onClick={() => void retryRegistry()}>Try again</Button>
               : undefined}
           />

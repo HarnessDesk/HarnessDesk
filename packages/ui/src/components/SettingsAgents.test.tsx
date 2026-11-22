@@ -348,6 +348,24 @@ it('offers Try again in place when the registry could not be read', async () => 
   expect(container.textContent).toContain('goose')
 })
 
+it('keeps Try again when a search is still typed and the re-read after an add fails', async () => {
+  const many = [
+    ...REGISTRY,
+    ...Array.from({ length: 6 }, (_, index): AcpRegistryAgentInfo => ({
+      id: `filler-${index}`, name: `Filler ${index}`, version: '1.0.0', run: 'npx', available: true, registered: false,
+    })),
+  ]
+  const { acpRegistry } = await mount(CATALOG, many)
+  await act(async () => button('Browse more…')!.click())
+  type('input[aria-label="Search the ACP registry"]', 'extensible')
+  acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
+  await act(async () => {
+    button('Download')?.click()
+  })
+  expect(container.textContent).toContain('could not be reached')
+  expect(button('Try again')).toBeDefined()
+})
+
 it('search appears with the long list and narrows it to the words a person knows', async () => {
   // Eight rows scan; the ninth is where the field earns its place.
   const many = [
