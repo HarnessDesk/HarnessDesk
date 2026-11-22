@@ -11,6 +11,12 @@ import { ciVerdict, DEFAULT_QUESTION_WAIT, questionWaitMs, type EvidenceRecord, 
 
 // ------------------------------------------------------------ the decision
 
+/** The most rounds a run may close: its budget, or further if a person authorized extra rounds past a stop. */
+export const roundLimit = (state: {
+  readonly budget: { readonly rounds: number }
+  readonly extraRound: { readonly after: number; readonly count?: number } | null
+}): number => Math.max(state.budget.rounds, state.extraRound ? state.extraRound.after + (state.extraRound.count ?? 1) : 0)
+
 export interface LoopSample {
   readonly closed: number
   readonly limit: number
@@ -181,7 +187,7 @@ export function closeSeries(
   // A regression or security claim waits for a person on any review, blocking or not: the reviewer's own
   // `blocking: false` must never be what quietly drops one. On the first review the blocking ones are
   // already in the baseline, so only the rest wait.
-  const claims = closed.raised.filter((one) => one.problem === null && one.category !== 'ordinary' && !known.has(one.id) && !initial.includes(one.id))
+  const claims = closed.raised.filter((one) => one.problem === null && !one.lifecycle.confirmed && one.category !== 'ordinary' && !known.has(one.id) && !initial.includes(one.id))
   const pending = [...series.pending, ...claims.map((one) => one.id)]
   return {
     ...series,

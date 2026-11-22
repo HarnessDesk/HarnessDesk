@@ -45,7 +45,7 @@ import { canonical, foldFindings, isResolved, liveBlockers } from './model.js'
 import { repairPacket } from './packet.js'
 import { boundPullRequest } from './publication.js'
 import type { Publications } from './publication.js'
-import { admittedOf, advanceProgress, closeSeries, decideLoop, pendingOf, progressKeys, rejectedRepairs } from './rounds.js'
+import { admittedOf, advanceProgress, closeSeries, decideLoop, pendingOf, progressKeys, rejectedRepairs, roundLimit } from './rounds.js'
 
 /**
  * The findings plane: the one writer of the findings ledger.
@@ -1528,7 +1528,7 @@ export function closeRound(input: {
   const closed = state.closedRounds.length + 1
   const decision = decideLoop({
     closed,
-    limit: Math.max(state.budget.rounds, state.extraRound ? state.extraRound.after + (state.extraRound.count ?? 1) : 0),
+    limit: roundLimit(state),
     idle: state.idleRounds,
     idleLimit: state.budget.withoutProgress,
     newProgress: progress.newProgress,

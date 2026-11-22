@@ -54,7 +54,7 @@ import {
   evidenceValues, namesEvidence, readyGuard, renderCardTemplate, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
-import { decideLoop, QUESTION_STOP } from './findings/rounds.js'
+import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -1285,7 +1285,7 @@ export class FlowExecutions {
     const state = run.findings!
     if (state.closedRounds.includes(round)) return
     const closed = state.closedRounds.length + 1
-    const limit = Math.max(state.budget.rounds, state.extraRound ? state.extraRound.after + (state.extraRound.count ?? 1) : 0)
+    const limit = roundLimit(state)
     const decision = decideLoop({
       closed, limit, idle: state.idleRounds, idleLimit: state.budget.withoutProgress, newProgress: true,
       unresolvedRepairs: [], unresolved: 0, reviewComplete: false, freshGuards: false, pendingException: false,
@@ -2019,7 +2019,7 @@ export class FlowExecutions {
       return { state: 'no-match', reason: 'its one repair round was already used' }
     }
     // The repair, its re-review and the handoff each close a round after this one.
-    if (round.n + 3 > run.findings.budget.rounds) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
+    if (round.n + 3 > roundLimit(run.findings)) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
     return { state: 'matched', evidence: [] }
   }
 

@@ -168,6 +168,12 @@ test('a non-blocking security or regression claim waits for a person on any revi
   assert.deepEqual(closeSeries(later, { round: 4, at: B, raised: [], carried: [] }), later, 'a round closes once')
 })
 
+test('a non-blocking claim the reviewer withdrew in the same review waits for nobody', () => {
+  const withdrawn: FindingView = { ...raised('finding-sec', 'security', false), lifecycle: { state: 'withdrawn', confirmed: true, repairs: [] } }
+  const first = closeSeries(fresh(), { round: 2, at: A, carried: [], raised: [withdrawn, raised('finding-reg', 'regression', false)] })
+  assert.deepEqual(first.pending, ['finding-reg'], 'a resolved claim cannot be admitted or declined')
+})
+
 test('carried unresolved findings join the first review’s blocking set', () => {
   const carried = { ...raised('finding-old', 'ordinary'), ownerGoal: 'goal-2', origin: { ...origin, goal: 'goal-1' } }
   const first = closeSeries(fresh(), { round: 1, at: A, raised: [], carried: [carried] })

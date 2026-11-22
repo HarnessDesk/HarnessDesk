@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { findingsRig, type FindingsRig } from './fixtures/findings-rig.js'
@@ -123,4 +125,17 @@ test('a security finding the person admitted goes to the writer', async (t) => {
   await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'admit-exceptions', findings: [security!] }, reason: 'real' })
   await goOn(f)
   assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
+})
+
+test('rounds a person authorized past the budget leave room for the repair', async (t) => {
+  const f = await rig(t, 3)
+  const file = join(f.rig.dir, 'flows-v2', `${encodeURIComponent(f.run)}.json`)
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  stored.findings = { ...stored.findings, extraRound: { after: 1, reason: 'one more try', count: 4 } }
+  await writeFile(file, JSON.stringify(stored))
+  await f.restart()
+  await f.finishFixer()
+  await review(f, [{ request: 'nit', category: 'ordinary', blocking: false }])
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'], 'the authorization holds a repair, its review and the handoff')
+  assert.equal(f.cards('referee').length, 0)
 })
