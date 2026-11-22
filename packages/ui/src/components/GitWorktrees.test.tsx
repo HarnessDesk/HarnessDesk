@@ -11,7 +11,8 @@ import { WorktreeDialog } from './GitWorktrees'
 /**
  * The Worktrees dialog reads the repository through the folder it was opened
  * from. Removing that very folder must not leave it asking git about a
- * directory that is gone: it reads on through the main checkout instead.
+ * directory that is gone: it reads on through the main checkout instead, or,
+ * when the host will not read through that, keeps what it knows for Open and Reveal.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -32,6 +33,7 @@ afterEach(() => {
 
 const MAIN = '/work/storefront'
 const SESSION = '/state/worktrees/storefront-1a/session-1'
+const OTHER = '/work/storefront-other'
 
 const tree = (path: string, extra: Partial<GitWorktree>): GitWorktree => ({
   path,
@@ -51,7 +53,8 @@ const tree = (path: string, extra: Partial<GitWorktree>): GitWorktree => ({
 const button = (text: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === text)
 
-it('reads on through the main checkout after removing the folder it was opened from', async () => {
+/** A host whose `git/worktrees` fails from the removed folder, and from the main checkout when `refuseMain`. */
+const mount = async (refuseMain: boolean) => {
   let removed = false
   const calls: { method: string; root: unknown }[] = []
   const request = vi.fn(async (method: string, params: { root?: unknown }) => {
@@ -59,8 +62,11 @@ it('reads on through the main checkout after removing the folder it was opened f
     if (method === 'git/worktrees') {
       // git run from a deleted folder is a raw failure, the bug this guards.
       if (params.root === SESSION && removed) throw new Error(`Command failed: git -C ${SESSION} worktree list`)
+      // The host admits only open folders; the main checkout need not be one.
+      if (params.root === MAIN && refuseMain) throw new Error('That folder is not open.')
       return [
         tree(MAIN, { branch: 'main', isMain: true, isCurrent: params.root === MAIN }),
+        tree(OTHER, { branch: 'feature/other' }),
         ...(removed ? [] : [tree(SESSION, { branch: 'harnessdesk/session-1', managed: true, isCurrent: params.root === SESSION })]),
       ]
     }
@@ -89,8 +95,17 @@ it('reads on through the main checkout after removing the folder it was opened f
   })
   expect(document.body.textContent).toContain('Here')
 
-  await act(async () => button('Remove…')!.click())
+  // The session row is last; its Remove… is the last one.
+  await act(async () => buttons('Remove…').at(-1)!.click())
   await act(async () => button('Remove')!.click())
+  return { calls, notice, onDone }
+}
+
+const buttons = (text: string): HTMLButtonElement[] =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].filter((entry) => entry.textContent?.trim() === text)
+
+it('reads on through the main checkout after removing the folder it was opened from', async () => {
+  const { calls, notice, onDone } = await mount(false)
 
   const text = document.body.textContent ?? ''
   expect(text).not.toContain('Command failed')
@@ -100,6 +115,31 @@ it('reads on through the main checkout after removing the folder it was opened f
   expect(text).not.toContain('Here')
   expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
   expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  // Reading through the main checkout, the other worktree can still be changed.
+  expect(buttons('Remove…')).toHaveLength(1)
+
+  await act(async () => button('Done')!.click())
+  expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('keeps the list for Open and Reveal when the host will not read through another checkout', async () => {
+  const { calls, notice, onDone } = await mount(true)
+
+  const text = document.body.textContent ?? ''
+  // The removal happened and is said; the refused re-read is not an error.
+  expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
+  expect(text).not.toContain('Command failed')
+  expect(text).not.toContain('not open')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(text).not.toContain('Here')
+  expect(text).toContain('The folder this list was read from is gone')
+  // Nothing is sent through the folder that is gone.
+  expect(calls.filter((call) => call.root === SESSION && call.method === 'git/worktrees')).toHaveLength(1)
+  // Open and Reveal stay; nothing that would ask git through a refused folder.
+  expect(buttons('Open')).toHaveLength(2)
+  expect(buttons('Remove…')).toHaveLength(0)
+  expect(buttons('Lock…')).toHaveLength(0)
+  expect(button('Add worktree…')!.disabled).toBe(true)
 
   await act(async () => button('Done')!.click())
   expect(onDone).toHaveBeenCalledWith(true)

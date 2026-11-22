@@ -124,10 +124,16 @@ export const WorktreeDialog = ({
   /**
    * The checkout this dialog reads the repository through. It starts as the
    * folder the dialog was opened from, and moves to the main checkout when
-   * that folder is the one removed: `git -C` on a deleted folder is a raw
-   * failure, not a listing.
+   * that folder is the one removed (`git -C` on a deleted folder is a raw
+   * failure, not a listing), when the host admits that checkout too.
    */
   const [base, setBase] = useState(root)
+  /**
+   * The folder this dialog read through is gone and the host would not read
+   * through any other: a checkout git lists is not one the host admits unless
+   * it is open too. The list stays, less the row removed, for Open and Reveal.
+   */
+  const [stranded, setStranded] = useState(false)
   const [ask, setAsk] = useState<{ readonly path: string; readonly ask: RowAsk } | null>(
     focus
       ? { path: focus.path, ask: focus.intent === 'move' ? { kind: 'move', to: '' } : { kind: 'remove', held: null } }
@@ -190,21 +196,33 @@ export const WorktreeDialog = ({
    * re-reads afterwards, and remembers that the pane behind must re-read too.
    */
   const act = useCallback(
-    (key: string, run: () => Promise<string | null>, next?: string): void => {
+    (key: string, run: () => Promise<string | null>, gone?: string): void => {
       setBusy(key)
       setError(null)
       void run()
         .then(async (said) => {
           setChanged(true)
           setAsk(null)
-          if (next !== undefined) setBase(next)
-          await load(next)
           if (said) store.notice('info', said)
+          if (gone === undefined) return load()
+          // The folder read through is the one removed: read through another
+          // checkout if the host admits it, or keep what is known without it.
+          const next = survivor(worktrees ?? [], gone)
+          const listed = next
+            ? await store.transport.request('git/worktrees', { root: next }).catch(() => null)
+            : null
+          if (next && listed) {
+            setBase(next)
+            setWorktrees(listed)
+          } else {
+            setStranded(true)
+            setWorktrees((current) => (current ?? []).filter((entry) => entry.path !== gone))
+          }
         })
         .catch((raised: unknown) => setError(reason(raised)))
         .finally(() => setBusy(null))
     },
-    [load, store],
+    [load, store, worktrees],
   )
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
@@ -223,14 +241,14 @@ export const WorktreeDialog = ({
       onClose={() => onDone(changed)}
       footer={
         <>
-          <Button variant="default" disabled={busy !== null} onClick={onAdd}>
+          <Button variant="default" disabled={busy !== null || stranded} onClick={onAdd}>
             Add worktree…
           </Button>
           <Button variant="secondary" onClick={() => onDone(changed)}>Done</Button>
         </>
       }
       footerAside={
-        stale > 0 ? (
+        stale > 0 && !stranded ? (
           <Button variant="secondary"
             size="sm"
             disabled={busy !== null}
@@ -251,6 +269,13 @@ export const WorktreeDialog = ({
           tree, so an agent can work in one without touching what another has open.
         </Note>
 
+        {stranded && (
+          <Note>
+            The folder this list was read from is gone, so nothing else can be changed from here. Open one of these
+            folders to carry on.
+          </Note>
+        )}
+
         {worktrees === null ? (
           <Note>Reading the repository…</Note>
         ) : (
@@ -260,7 +285,8 @@ export const WorktreeDialog = ({
                 key={entry.path}
                 // Read through another checkout, git calls that one current; the
                 // workspace is still the folder that was removed, so no row is Here.
-                entry={base === root ? entry : { ...entry, isCurrent: false }}
+                entry={base === root && !stranded ? entry : { ...entry, isCurrent: false }}
+                readOnly={stranded}
                 busy={busy === entry.path}
                 anyBusy={busy !== null}
                 ask={ask?.path === entry.path ? ask.ask : null}
@@ -279,7 +305,7 @@ export const WorktreeDialog = ({
                     return branch
                       ? `Removed ${folderOf(entry.path)}. The branch ${branch} is still here.`
                       : `Removed ${folderOf(entry.path)}.`
-                  }, entry.path === base ? survivor(worktrees ?? [], entry.path) : undefined)
+                  }, entry.path === base ? entry.path : undefined)
                 }
                 onMove={(to) =>
                   act(entry.path, async () => {
@@ -319,6 +345,7 @@ export const WorktreeDialog = ({
 
 const WorktreeRow = ({
   entry,
+  readOnly,
   busy,
   anyBusy,
   ask,
@@ -331,6 +358,8 @@ const WorktreeRow = ({
   onLock,
 }: {
   entry: GitWorktree
+  /** Only Open and Reveal: the dialog has no folder left to act on git through. */
+  readOnly: boolean
   busy: boolean
   anyBusy: boolean
   ask: RowAsk | null
@@ -415,7 +444,7 @@ const WorktreeRow = ({
               </Button>
             </>
           )}
-          {!entry.isMain && (
+          {!entry.isMain && !readOnly && (
             <>
               {entry.locked ? (
                 <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => onLock(false)}>
