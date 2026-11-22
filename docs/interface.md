@@ -1099,7 +1099,15 @@ compact row of each runtime's name and a small secondary **Add** button beside
 the scan runs once per window and the offer is omitted when nothing new is
 found. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
-disappears.
+disappears. When the draft's runtime cannot run (out of its window, signed
+out, or not working), the added runtime also becomes the draft's runtime.
+
+Until the person picks a runtime, or a pick from an earlier launch is restored,
+a draft whose runtime cannot run moves to the first runtime that reads Ready,
+in the roster's order, as each reading of accounts and usage arrives. That
+move is not saved as the person's pick, and it never happens under an open
+conversation. The offer to share skills and servers from the other runtimes
+waits until a runtime has finished a turn on this desk.
 
 A signed-out runtime’s empty conversation offers one normal Sign in button.
 Its composer does not repeat the sign-in notice while the page already explains

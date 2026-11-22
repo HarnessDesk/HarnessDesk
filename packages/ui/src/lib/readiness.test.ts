@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { runtimeId, type AccountStatus, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
+import { runtimeId, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
 
-import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, staleReading, worstReadiness, type Readiness } from './readiness'
+import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, readyInsteadOf, staleReading, worstReadiness, type Readiness } from './readiness'
 
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
@@ -260,5 +260,43 @@ describe('an agent that has completed a turn', () => {
     expect(accountsOnRuntime(one, [rep('claude', 'a@example.com'), rep('claude', 'b@example.com')], runtimeId('claude'))).toBe(2)
     expect(accountsOnRuntime(undefined, [rep('claude', 'a@example.com'), rep('codex', 'b@example.com')], runtimeId('claude'))).toBe(1)
     expect(accountsOnRuntime(undefined, [], runtimeId('claude'))).toBe(0)
+  })
+})
+
+
+describe('readyInsteadOf (#2333)', () => {
+  const now = Date.now()
+  const runtime = (id: string) => ({ id: id as RuntimeId, capabilities: { account: false } as RuntimeInfo['capabilities'] })
+  const out = (id: string) => ({ runtime: id, account: null, reached: 'session',
+    fetchedAt: now, staleAfterMs: 60_000,
+    lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }] }) as unknown as UsageReport
+  const view = (usage: readonly UsageReport[], healthByRuntime: Record<string, RuntimeHealth> = {}) =>
+    ({ healthByRuntime, accountsByRuntime: {}, usage })
+  const roster = [runtime('alpha'), runtime('beta'), runtime('gamma')]
+
+  it('steps off a runtime that cannot run onto the first that reads ready', () => {
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha')]))).toBe('beta')
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), out('beta')]))).toBe('gamma')
+  })
+
+  it('keeps a runtime that can run, and one nothing ready can replace', () => {
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([]))).toBeNull()
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), out('beta'), out('gamma')]))).toBeNull()
+  })
+
+  it('never takes a runtime that is still starting', () => {
+    const starting = { state: 'starting' } as RuntimeHealth
+    expect(readyInsteadOf('alpha' as RuntimeId, roster.slice(0, 2), view([out('alpha')], { beta: starting }))).toBeNull()
+  })
+
+  it('does not leave a runtime because of an expired usage limit', () => {
+    const stale = { ...out('alpha'), fetchedAt: now - 60_000 }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([stale]), now)).toBeNull()
+  })
+
+  it('does not choose an alternative using an expired healthy reading', () => {
+    const stale = { ...out('beta'), reached: null, fetchedAt: now - 60_000,
+      lanes: [{ ...out('beta').lanes[0]!, usedPercent: 10 }] }
+    expect(readyInsteadOf('alpha' as RuntimeId, roster, view([out('alpha'), stale]), now)).toBe('gamma')
   })
 })

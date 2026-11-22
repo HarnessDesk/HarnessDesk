@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AcpRegistryAgentInfo, AgentTemplateInfo, RuntimeInfo } from '@harnessdesk/protocol'
+import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeInfo } from '@harnessdesk/protocol'
+import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
+import { isBlocking, readinessOfRuntime } from './readiness'
 
 /** One offer on the strip: where it came from decides how it is added. */
 export interface InstalledOffer {
@@ -101,6 +103,11 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       const source = offers.find(offer => offer.key === key)?.source
       const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
+        // The draft's runtime cannot run (out of its window, signed out, broken): the one just added is why the
+        // person pressed Add, so new drafts run on it (#2333). Not saved, like any pick the desk makes for them.
+        const snapshot = store.getSnapshot()
+        const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
+        if (current && isBlocking(readinessOfRuntime(current, snapshot))) void store.selectRuntime(added, { remember: false })
         scans.get(store)?.added.add(key)
         if (mounted.current) {
           setTemplates(current => current.filter(template => template.key !== key))
@@ -114,3 +121,15 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   }
   return { offers, busy, add }
 }
+
+/**
+ * Whether a runtime has been set up and used on this desk: a conversation here
+ * finished a turn. The index marks one the desk saw finish (`lastCompletedAt`). A conversation only
+ * read from an agent's own history, never run here, is not use of the desk.
+ *
+ * What waits on it is what asks a newcomer to act before they have done
+ * anything: the offer to share skills and servers came before a first message
+ * had been sent (#2333).
+ */
+export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
+  snapshot.history.some(row => row.lastCompletedAt !== undefined)
