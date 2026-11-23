@@ -109,8 +109,14 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   const pickedLines = useMemo(() => picked
     ? displayLines.slice(Math.min(picked.anchor, picked.head), Math.max(picked.anchor, picked.head) + 1).filter(quotable)
     : [], [picked, displayLines])
+  // A quote is one hunk's run of lines: a Shift pick stops at the anchor's hunk edges, so two separate regions never read as adjacent.
+  const withinHunk = (anchor: number, index: number): number => {
+    const start = hunkRows.filter((row) => row <= anchor).at(-1) ?? -1
+    const end = hunkRows.find((row) => row > anchor) ?? displayLines.length
+    return Math.min(Math.max(index, start + 1), end - 1)
+  }
   const pick = (index: number, extend: boolean): void => setPicked((current) =>
-    extend && current ? { anchor: current.anchor, head: index }
+    extend && current ? { anchor: current.anchor, head: withinHunk(current.anchor, index) }
       : current && current.anchor === index && current.head === index ? null : { anchor: index, head: index })
   const sendPicked = (): void => {
     const text = quote ? quoteDiffLines(quote.path, pickedLines as never) : null

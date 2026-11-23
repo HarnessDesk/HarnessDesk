@@ -53,6 +53,16 @@ describe('quoting diff lines into the conversation (#2341)', () => {
     expect(send).toHaveBeenCalledWith('src/cart.js:1–3\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4\n```\n')
   })
 
+  it('keeps a Shift range inside the hunk it started in', () => {
+    const send = vi.fn()
+    const twoHunks = ['--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1,2 +1,2 @@', ' const a = 1', '-const b = 2', '+const b = 3', '@@ -40,2 +40,2 @@', ' const y = 8', '-const z = 9', '+const z = 0'].join('\n')
+    act(() => root.render(<DiffView diff={twoHunks} quote={{ path: 'src/cart.js', send }} />))
+    press(pick('Quote line 1'))
+    press(pick('Quote line 41'), { shiftKey: true })
+    press(named('Quote in message')!)
+    expect(send).toHaveBeenCalledWith('src/cart.js:1–2\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n```\n')
+  })
+
   it('clears the pick without sending', () => {
     const send = draw()
     press(pick('Quote line 2'))
