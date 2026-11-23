@@ -12,3 +12,13 @@ test('saved commands validate their root and bounded text and remain on the rend
   }
   assert.throws(() => request('terminal/stop', { terminalId: 42 }), ValidationError)
 })
+
+test('terminal commands accept host-shell text without requiring renderer shell argv', () => {
+  const params = { runtime: 'fixture', cwd: '/project', size: { rows: 24, cols: 80 } }
+  const command = 'pnpm dev && echo "ready"'
+  assert.doesNotThrow(() => request('terminal/open', { ...params, command }))
+  assert.doesNotThrow(() => request('terminal/open', { ...params, command: ['node', 'server.js'] }))
+  for (const command of [42, {}, ['node', 42], 'bad\0command', 'x'.repeat(16_385)]) {
+    assert.throws(() => request('terminal/open', { ...params, command }), ValidationError)
+  }
+})
