@@ -2251,7 +2251,7 @@ export class AppStore {
     this.phone = createPhoneState(this.transport)
     this.phone.subscribe(() => { const phoneLink = this.#snapshot.features?.mobile === true && !this.#snapshot.features.problem; if (phoneLink !== this.#snapshot.phoneLink) this.#patch({ phoneLink }) })
     this.seatCarryOn = createSeatCarryOnState(this.transport)
-    this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state }))
+    this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state, seatMoves: this.seatCarryOn.moves }))
     this.#watchWindowWidth()
     this.enableTranscriptCache()
   }

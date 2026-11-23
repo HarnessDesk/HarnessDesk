@@ -45,13 +45,16 @@ const CARRY_ON_SEATS = [
   { key: sessionKey(runtimeId('codex'), 'c1'), name: 'Builder' },
   { key: sessionKey(runtimeId('codex'), 'c2'), name: 'Reviewer' },
 ]
+const CARRY_ON_MOVED = {
+  incidentId: 'preview-carry-on-moved', runtime: runtimeId('codex'), sessionId: 'c2', owner: 'seat', state: 'moved', cause: 'limit',
+  from: { name: 'Alpha', account: 'account 2' }, to: { name: 'Beta', account: 'account 1' }, mode: 'handoff',
+  link: { runtime: runtimeId('claude'), sessionId: 'k9' }, openedAt: Date.now() - 9 * 60_000,
+  choices: { wait: false }, others: [], alwaysScope: 'desk',
+} as unknown as CarryOnIncidentView
 const carryOnStore = previewStore({
-  seatCarryOn: new Map([[sessionKey(runtimeId('codex'), 'c2'), {
-    incidentId: 'preview-carry-on-moved', runtime: runtimeId('codex'), sessionId: 'c2', owner: 'seat', state: 'moved', cause: 'limit',
-    from: { name: 'Alpha', account: 'account 2' }, to: { name: 'Beta', account: 'account 1' }, mode: 'handoff',
-    link: { runtime: runtimeId('claude'), sessionId: 'k9' }, openedAt: Date.now() - 9 * 60_000,
-    choices: { wait: false }, others: [], alwaysScope: 'desk',
-  } as unknown as CarryOnIncidentView], [sessionKey(runtimeId('codex'), 'c1'), {
+  // The host has let the moved incident go; the window keeps the move for its notice.
+  seatMoves: new Map([[CARRY_ON_MOVED.incidentId, { seat: sessionKey(runtimeId('codex'), 'c2'), incident: CARRY_ON_MOVED }]]),
+  seatCarryOn: new Map([[sessionKey(runtimeId('codex'), 'c1'), {
     incidentId: 'preview-carry-on', runtime: runtimeId('codex'), sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'limit',
     from: { name: 'Alpha', account: 'account 1' }, openedAt: Date.now() - 2 * 60_000, resetsAt: Date.now() + 70 * 60_000,
     choices: { target: { runtime: runtimeId('claude'), name: 'Beta', account: 'account 1', mode: 'handoff', tier: 0 }, wait: true },

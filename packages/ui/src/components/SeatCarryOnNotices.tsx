@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { sessionKey, type CarryOnIncidentView, type SessionKey } from '@harnessdesk/protocol'
 
 import { Banner, BannerAction, PageStack } from '../design'
@@ -38,14 +37,17 @@ export const SeatCarryOnNotices = ({ seats, onOpen }: {
   onOpen?: (key: SessionKey) => void
 }) => {
   const store = useStore()
-  const incidents = useSnapshot().seatCarryOn
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
-  const here = seats.flatMap(seat => {
+  const { seatCarryOn: incidents, seatMoves } = useSnapshot()
+  const asked = seats.flatMap(seat => {
     const incident = incidents.get(seat.key)
-    return incident ? [{ seat, incident }] : []
+    return incident?.state === 'asked' ? [{ seat, incident }] : []
   })
-  const asked = here.filter(one => one.incident.state === 'asked')
-  const moved = here.filter(one => one.incident.state === 'moved' && !dismissed.has(one.incident.incidentId))
+  // A move is kept under the seat that asked, not the key the host moved the
+  // incident to, and after the host has let the incident go (`seatMoves`).
+  const moved = [...seatMoves.values()].flatMap(move => {
+    const seat = seats.find(one => one.key === move.seat)
+    return seat ? [{ seat, incident: move.incident }] : []
+  })
   if (asked.length === 0 && moved.length === 0) return null
   return (
     <PageStack spacing="compact" role="region" aria-label="Stopped agents" data-slot="seat-carry-on">
@@ -56,13 +58,13 @@ export const SeatCarryOnNotices = ({ seats, onOpen }: {
       ))}
       {moved.map(({ seat, incident }) => {
         const to = incident.to ? sanitizeText(carryOnName(incident.to)) : null
-        // A handoff names the new conversation; a same-thread move stays in
-        // the seat's own, which the host does not repeat as a link.
+        // A handoff names the new conversation; a same-thread move's incident
+        // was re-keyed to the conversation it continued in, and links nothing.
         const link = incident.link ?? (incident.mode === 'sameThread' ? { runtime: incident.runtime, sessionId: incident.sessionId } : undefined)
         return (
           <Banner key={incident.incidentId} tone="success"
             title={sanitizeText(seat.name) + (to ? ` moved to ${to}` : ' moved')}
-            onDismiss={() => setDismissed(was => new Set(was).add(incident.incidentId))}
+            onDismiss={() => store.seatCarryOn.dismissMove(incident.incidentId)}
             actions={link && onOpen ? <BannerAction variant="secondary" onClick={() => onOpen(sessionKey(link.runtime, link.sessionId))}>Open conversation</BannerAction> : undefined}>
             {incident.mode === 'sameThread'
               ? 'Same conversation, same task.'
