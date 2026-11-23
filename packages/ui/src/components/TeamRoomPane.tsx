@@ -1004,11 +1004,14 @@ export const TeamRoomPane = ({
    * to "Needs you" — the two surfaces disagreeing about the same run is
    * exactly the bug this constant exists to close.
    */
-  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget'
-  // A stopped seat whose move is asked is answered on its own card above the
-  // list, so the list does not ask a second time.
+  // A stopped seat whose move is asked waits on the person as surely as an
+  // approval does, though the run's own record knows nothing of it.
+  const seatAsked = (seat: { readonly key: string }) => snapshot.seatCarryOn.get(seat.key)?.state === 'asked'
+  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
+  // That question is answered on the seat's own card above the list, so the
+  // list does not ask it a second time.
   const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})) })
-    .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && snapshot.seatCarryOn.get(seat.key)?.state === 'asked')))
+    .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && seatAsked(seat))))
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
   // It is the same request store the Room and each conversation answer.
   for (const entry of snapshot.approvals) {

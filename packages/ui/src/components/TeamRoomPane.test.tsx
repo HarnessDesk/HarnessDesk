@@ -690,6 +690,27 @@ it('offers the interrupted-check recovery only once on the Run page', async () =
   expect([...container.querySelectorAll('button')].filter(one => one.textContent === 'Review and run again…')).toHaveLength(1)
 })
 
+it('reads “Needs you” while a seat’s move is asked, and asks it only on the seat’s own card', async () => {
+  const members = [
+    { id: 'alpha', session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Builder' }, openedAt: 1, closed: null },
+  ] as unknown as GoalView['members']
+  const execution: FlowExecution = { version: 2, id: 'asked-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'running',
+    reason: null, operations: [], legacyRun: null,
+    rounds: [{ n: 1, role: 'writer', cards: [], seats: ['alpha'], state: 'running', cause: 'seed', evidence: [] }] }
+  const { store } = rig(undefined, undefined, {}, { ...GOAL, members }, new Map([[execution.id, execution]]))
+  // The run itself waits on nobody: the only question is the seat's move.
+  const asked = { ...store.getSnapshot(), seatCarryOn: new Map([[sessionKey('codex', 'c1'), {
+    incidentId: 'incident-1', runtime: 'codex', sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'credits',
+    from: { name: 'Alpha', account: 'work' }, openedAt: 1, choices: { target: { runtime: 'claude', name: 'Beta', mode: 'handoff', tier: 0 }, wait: false },
+    others: [], alwaysScope: 'desk',
+  }]]) } as unknown as AppSnapshot
+  Object.assign(store, { getSnapshot: () => asked })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(container.querySelector('[data-slot="seat-carry-on"]')?.textContent).toContain('stopped: Alpha · work reached its usage limit.')
+  expect(container.textContent).not.toContain('Review the Board')
+})
+
 it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from capabilities rather than the runtime’s identity', async door => {
   const members = [
     { id: 'alpha', session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Alpha' }, openedAt: 1, closed: null },
