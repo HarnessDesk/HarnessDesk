@@ -390,6 +390,9 @@ const Changes = ({
 
   /** A conflict is resolved in the editor and concluded by a commit; neither staging nor discarding is the way. */
   const shapeable = files.filter((file) => file.status !== 'conflicted')
+  /** What Discard is offered on: not a new folder shown as one row, nor a submodule, which are never discarded from here. */
+  const discardable = (file: GitFileStatus): boolean => file.status !== 'conflicted' && !file.submodule && !(file.status === 'untracked' && file.path.endsWith('/'))
+  const discardableFiles = files.filter(discardable)
   /** One write to the index or the tree, then a fresh read; a refusal is said, never swallowed. */
   const shape = async (write: (root: string) => Promise<unknown>): Promise<void> => {
     if (!root) return
@@ -426,7 +429,7 @@ const Changes = ({
             ) : (
               <>
                 <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file in the next commit" onClick={() => void stage(shapeable.map((file) => file.path))}>Stage all</Button>
-                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file back to what is staged" onClick={() => setDiscarding(shapeable)}>Discard all…</Button>
+                {discardableFiles.length > 0 && <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file back to what is staged" onClick={() => setDiscarding(discardableFiles)}>Discard all…</Button>}
               </>
             )}
           </>
@@ -481,7 +484,7 @@ const Changes = ({
                     ) : (
                       <>
                         <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
-                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>
+                        {discardable(file) && <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>}
                       </>
                     ))}
                   </div>

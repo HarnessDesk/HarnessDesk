@@ -340,6 +340,11 @@ export interface GitFileStatus {
   readonly path: string
   readonly status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
   readonly staged: boolean
+  /**
+   * A working-tree entry that is a submodule (a gitlink, mode 160000): its own repository, so a
+   * "modified" one is dirty inside, which restoring it from here does not touch. Absent otherwise.
+   */
+  readonly submodule?: true
 }
 
 /** An operation a commit concludes, rather than one a commit begins. */

@@ -93,7 +93,9 @@ its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted fil
 offers neither: it is resolved in the editor and concluded by a commit. Staging
 changes only the index. Discarding asks first, names the file, and says
 HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
-where it can be put back. The staged view has no discard. The review page stays a
+where it can be put back. A new folder shown as one row and a submodule (its own
+repository) offer Stage but no discard, and **Discard all…** leaves them out. The
+staged view has no discard. The review page stays a
 reading surface.
 
 Changes and the review page follow the working tree, not only agent turns: they

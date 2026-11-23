@@ -141,6 +141,35 @@ describe('Changes stage, unstage and discard', () => {
     expect(view.calls('git/discard')).toEqual([{ root: '/fixture', paths: ['src/a.ts', 'notes.md'] }])
   })
 
+  it('offers Stage but not Discard on a new folder shown as one row', async () => {
+    const folder: GitFileStatus = { path: 'fresh/', status: 'untracked', staged: false }
+    const view = await open([folder, modified])
+    await view.select('fresh/')
+    expect(view.button('Stage')).toBeDefined()
+    expect(view.button('Discard changes…')).toBeUndefined()
+    // The header's Discard all leaves the folder out; it still stages it.
+    await view.click('Discard all…')
+    const text = document.querySelector('[role="alertdialog"]')!.textContent!
+    expect(text).toContain('a.ts')
+    expect(text).not.toContain('fresh')
+    await view.click('Keep')
+    await view.click('Stage all')
+    expect(view.calls('git/stage')).toEqual([{ root: '/fixture', paths: ['fresh/', 'src/a.ts'] }])
+  })
+
+  it('offers no Discard on a submodule, and Discard all leaves it out', async () => {
+    const sub: GitFileStatus = { path: 'vendor/lib', status: 'modified', staged: false, submodule: true }
+    const only = await open([sub])
+    await only.select('lib')
+    expect(only.button('Discard changes…')).toBeUndefined()
+    expect(only.button('Discard all…')).toBeUndefined()
+    expect(only.button('Stage')).toBeDefined()
+    const both = await open([sub, fresh])
+    await both.click('Discard all…')
+    expect(document.querySelectorAll('[role="alertdialog"]').length).toBeGreaterThan(0)
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).not.toContain('vendor/lib')
+  })
+
   it('reports a refusal instead of swallowing it', async () => {
     const view = await open([modified])
     const request = (view.store.transport.request as ReturnType<typeof vi.fn>)

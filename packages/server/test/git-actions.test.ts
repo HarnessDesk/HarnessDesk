@@ -1147,3 +1147,50 @@ test('discardFiles refuses a nested repository folder instead of trashing it', a
   await assert.rejects(discardFiles(dir, ['vendor/'], trash), /folder|repository/i)
   assert.equal(trashed.length, 0)
 })
+
+test('discardFiles refuses a new folder shown as one row, and leaves everything in it', async () => {
+  const dir = await seedRepo()
+  await mkdir(join(dir, 'fresh'))
+  await writeFile(join(dir, 'fresh', 'one.txt'), '1\n')
+  await writeFile(join(dir, 'fresh', 'two.txt'), '2\n')
+  assert.deepEqual((await status(dir))!.files, [{ path: 'fresh/', status: 'untracked', staged: false }])
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['fresh/'], trash), /folder/i)
+  // The same folder named without its slash is not a path git lists as changed, so nothing happens to it.
+  assert.deepEqual(await discardFiles(dir, ['fresh'], trash), { restored: [], trashed: [] })
+  assert.equal(trashed.length, 0)
+  assert.equal(await readFile(join(dir, 'fresh', 'one.txt'), 'utf8'), '1\n')
+})
+
+/** A repository with a gitlink at `sub` whose own tracked file has been edited. */
+const seedDirtySubmodule = async (): Promise<string> => {
+  const dir = await seedRepo()
+  const sub = join(dir, 'sub')
+  await mkdir(sub)
+  await git(sub, 'init', '-q', '-b', 'main')
+  await configureIdentity(sub)
+  await writeFile(join(sub, 'inner.txt'), 'inside\n')
+  await git(sub, 'add', '.')
+  await git(sub, 'commit', '-qm', 'inner')
+  await git(dir, 'update-index', '--add', '--cacheinfo', `160000,${await sha(sub, 'HEAD')},sub`)
+  await git(dir, 'commit', '-qm', 'add sub')
+  await writeFile(join(sub, 'inner.txt'), 'inside, edited\n')
+  return dir
+}
+
+test('status marks a submodule, and discardFiles refuses it instead of reporting it restored', async () => {
+  const dir = await seedDirtySubmodule()
+  assert.deepEqual((await status(dir))!.files, [{ path: 'sub', status: 'modified', staged: false, submodule: true }])
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['sub'], trash), /own repository/i)
+  assert.equal(trashed.length, 0)
+  assert.equal(await readFile(join(dir, 'sub', 'inner.txt'), 'utf8'), 'inside, edited\n')
+})
+
+test('a file is not marked a submodule, and the dirty submodule does not stop discarding its neighbours', async () => {
+  const dir = await seedDirtySubmodule()
+  await writeFile(join(dir, 'a.txt'), 'changed\n')
+  const files = (await status(dir))!.files
+  assert.deepEqual(files.find((file) => file.path === 'a.txt'), { path: 'a.txt', status: 'modified', staged: false })
+  assert.deepEqual(await discardFiles(dir, ['a.txt'], fakeTrash().trash), { restored: ['a.txt'], trashed: [] })
+})

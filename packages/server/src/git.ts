@@ -24,6 +24,22 @@ const git = async (root: string, args: string[], signal?: AbortSignal): Promise<
   return stdout
 }
 
+/**
+ * Which of these paths are gitlinks (mode 160000 in the index) — submodules, each its own
+ * repository. Asked of `ls-files --stage`, in chunks so a long list stays inside an argument limit.
+ */
+export const gitlinkPaths = async (root: string, paths: readonly string[], signal?: AbortSignal): Promise<Set<string>> => {
+  const found = new Set<string>()
+  for (let at = 0; at < paths.length; at += 200) {
+    const out = await git(root, ['ls-files', '--stage', '-z', '--', ...paths.slice(at, at + 200).map((path) => `:(literal)${path}`)], signal).catch(() => '')
+    for (const record of out.split('\0')) {
+      const tab = record.indexOf('\t')
+      if (tab > 0 && record.startsWith('160000 ')) found.add(record.slice(tab + 1))
+    }
+  }
+  return found
+}
+
 const STATUS_CODES: Record<string, GitFileStatus['status']> = {
   M: 'modified',
   A: 'added',
@@ -121,6 +137,14 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
     }
     if (entry.worktree !== ' ') {
       files.push({ path: entry.path, status: STATUS_CODES[entry.worktree] ?? 'modified', staged: false })
+    }
+  }
+
+  const candidates = files.filter((file) => !file.staged && (file.status === 'modified' || file.status === 'added' || file.status === 'deleted'))
+  if (candidates.length > 0) {
+    const links = await gitlinkPaths(top, candidates.map((file) => file.path), signal)
+    if (links.size > 0) {
+      files.forEach((file, index) => { if (!file.staged && links.has(file.path)) files[index] = { ...file, submodule: true } })
     }
   }
 

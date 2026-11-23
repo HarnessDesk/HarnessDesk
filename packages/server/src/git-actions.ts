@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { readGit } from './git-read.js'
-import { concluding } from './git.js'
+import { concluding, gitlinkPaths } from './git.js'
 import { withGitMutation } from './git-mutation.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { parsePorcelain } from './porcelain.js'
@@ -362,15 +362,18 @@ export const discardFiles = async (
   const byPath = new Map(entries.map((entry) => [entry.path, entry]))
   const restore: string[] = []
   const drop: string[] = []
+  // Restoring a submodule's path succeeds without touching what is dirty inside it, so it would read as discarded.
+  const links = await gitlinkPaths(top, named.map((path) => path.replace(/\/$/, '')))
   for (const path of named) {
     // A folder that is its own repository is listed as `?? dir/`; a per-file
     // verb never trashes one, and naming a folder at all is not naming a file.
     if (path.endsWith('/')) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
     const entry = byPath.get(path)
     if (!entry) {
-      if (byPath.has(`${path}/`)) throw new Error(`"${path}" is a folder that is its own repository — it is not discarded from here.`)
+      if (byPath.has(`${path}/`)) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
       continue
     }
+    if (links.has(path)) throw new Error(`"${path}" is its own repository (a submodule) — what is dirty inside it is not discarded from here.`)
     const code = `${entry.index}${entry.worktree}`
     if (code.includes('U') || code === 'AA' || code === 'DD') {
       throw new Error(`"${path}" is in conflict — resolve it, or abort the merge, instead of discarding it.`)
