@@ -16,6 +16,15 @@ const readFailure = (label: string, error: unknown): SeatOptionsProblem => {
   return error instanceof OptionRefusedError ? unsupported(text) : unavailable(text)
 }
 
+/** A bare Seat uses the same declared default as the desk's model catalogue. */
+export const resolveSeatModel = async (runtime: AgentRuntime, seat: FlowSeat, deadline = SEAT_READ_DEADLINE_MS): Promise<string | undefined> => {
+  if (seat.model) return seat.model
+  const catalogue = await within(() => runtime.knownModels ? runtime.knownModels() : runtime.listModels(), deadline)
+  // No declared default is no choice to impose. Keep model-less runtimes and
+  // unavailable catalogues seatable, without inventing a first-model fallback.
+  return catalogue.settled === 'value' ? catalogue.value?.find(model => model.isDefault)?.id : undefined
+}
+
 /**
  * Ask the runtime what the chosen model's session would offer, then use the
  * same refusal as session opening. ACP's draft read may drop an inapplicable
@@ -42,9 +51,9 @@ export const seatOptionsProblem = async (runtime: AgentRuntime, seat: FlowSeat, 
   if (runtime.health().state === 'idle') return idleProblem()
   // Model first: on ACP it decides which effort and thinking controls exist.
   // Do not pass dimensions here: draft APIs may deliberately drop them.
-  // Fresh drafts start with the project's new-session defaults, rather than
-  // inheriting a composer's last model or dimension picks.
-  const selectedModel = seat.model
+  // Opening explicitly selects the catalogue default for a model-less Seat.
+  // Probe that same model, rather than a project's or an earlier draft's pick.
+  const selectedModel = seat.model ?? model?.id
   const read = await within(() => runtime.defaultSessionOptions!(cwd, selectedModel ? { model: selectedModel } : {}, { fresh: true }), deadline)
   if (runtime.health().state === 'idle') return idleProblem()
   if (read.settled === 'late') return unavailable(`${label}'s session options could not be read within ${deadline} ms. Read the preview again when the agent is ready.`)

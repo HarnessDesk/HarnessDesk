@@ -493,6 +493,26 @@ const runFlow = async (client: Client, work: string, seat: string): Promise<Flow
   return run
 }
 
+for (const surface of ['flow', 'agent'] as const) {
+  test(`a model-less ${surface} seat uses the catalogue default, even when new sessions start elsewhere (#2315)`, async (t) => {
+    const { harness, seats, client, work } = await desk(t)
+    const catalogue = await seats.listModels()
+    // The first model and the agent's unqualified session default are Big;
+    // the desk marks Small as default. Resolve the mark, never list order.
+    t.mock.method(seats, 'listModels', async () => catalogue.map(model => ({ ...model, isDefault: model.id === 'small' })))
+    if (surface === 'flow') {
+      const run = await runFlow(client, work, 'seatfake')
+      assert.equal(run.seats[0]?.seat, 'Seat Fake · Small · Medium')
+    } else {
+      await writeReviewer(harness.stateDir, 'seatfake')
+      const session = await client.call('agent/seat', { id: 'reviewer', cwd: work }) as Session
+      assert.equal(session.settings?.model, 'small')
+    }
+    assert.equal(seats.opened[0]?.values().model, 'small')
+    assert.equal(seats.opened[0]?.sent.length, 1, 'the standing order runs on the selected default')
+  })
+}
+
 test("a flow's seat is opened on its picks, the switches nobody asked for are turned off, and it is labelled for what runs", async (t) => {
   const { seats, client, work, heard } = await desk(t)
   const run = await runFlow(client, work, 'seatfake=big/high')
@@ -513,6 +533,15 @@ test("a flow's seat is opened on its picks, the switches nobody asked for are tu
   assert.equal(opened.sent.length, 1, 'one standing order')
   assert.match(opened.sent[0] ?? '', /Do the one thing\./)
   assert.deepEqual(heard.said.filter((line) => /flow seat/.test(line)), [])
+})
+
+test('an explicit Flow model takes precedence over the catalogue default (#2315)', async (t) => {
+  const { seats, client, work } = await desk(t)
+  const catalogue = await seats.listModels()
+  t.mock.method(seats, 'listModels', async () => catalogue.map(model => ({ ...model, isDefault: model.id === 'small' })))
+  const run = await runFlow(client, work, 'seatfake=big/high')
+  assert.equal(run.seats[0]?.seat, 'Seat Fake · Big · High')
+  assert.equal(seats.opened[0]?.values().model, 'big')
 })
 
 test('a pick the runtime drops is reported in the label and logged, and the flow still seats', async (t) => {
@@ -2240,6 +2269,32 @@ const ranOn = async (truth: string) =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { session: string; model: string; effort: string; thinking: boolean })
+
+test('over ACP: a bare Flow seat runs its order on the desk catalogue default (#2315)', async (t) => {
+  const { harness, client, work } = await desk(t)
+  const truth = join(work, 'truth.jsonl')
+  const runtime = new AcpRuntime({
+    id: 'defaultfake', name: 'Default Fake', command: process.execPath,
+    args: [fileURLToPath(new URL('variant-acp-agent.mjs', ACP_FIXTURES))],
+    env: { VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: work, VARIANT_TRUTH: truth },
+  })
+  harness.host.register(runtime)
+  await runtime.start()
+  t.after(() => runtime.dispose())
+  // The catalogue learned outside this project marks Fam. The agent's own
+  // project default is Fam (next), proving omission would select differently.
+  const catalogue = await client.call('runtime/models', { runtime: 'defaultfake' }) as readonly ModelInfo[]
+  assert.equal(catalogue.find(model => model.isDefault)?.id, 'fam')
+  const raw = await runtime.createSession({ cwd: work })
+  assert.equal(raw.settings().model, 'fam-next')
+  await raw.close()
+
+  const run = await runFlow(client, work, 'defaultfake')
+  const deadline = Date.now() + 5_000
+  while ((await ranOn(truth)).length === 0 && Date.now() < deadline) await new Promise(wake => setTimeout(wake, 20))
+  assert.deepEqual((await ranOn(truth)).map(line => line.model), ['fam'])
+  assert.equal(run.seats[0]?.seat, 'Default Fake · Fam · High')
+})
 
 for (const [answer, how] of [
   ['announce', 'announced before an empty answer, as the Cursor bridge does'],

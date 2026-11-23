@@ -432,11 +432,11 @@ test('idle cached controls cannot authorize a different model', async (t) => {
   assert.deepEqual(await host.call('lane/list', {}), [])
 })
 
-test('a bare effort honors the project model instead of overriding it with the catalogue default', async (t) => {
+test('a bare effort checks the catalogue default that seating will explicitly select (#2315)', async (t) => {
   const { host, root, runtime } = await rig(t, 'codex')
   const read = runtime.defaultSessionOptions!.bind(runtime)
-  // A project pins a model with only Low effort. Preserve the real adapter's
-  // option mapping; emulate only the project configuration readback.
+  // An unqualified session in this project offers only Low effort. A Seat
+  // selects the desk's marked default explicitly, before applying its effort.
   runtime.defaultSessionOptions = async (cwd, values) => {
     const options = await read(cwd, values)
     return values?.['model'] ? options : options.map((option) => option.id === 'effort' && option.type === 'select'
@@ -444,8 +444,7 @@ test('a bare effort honors the project model instead of overriding it with the c
       : option)
   }
   const preview = await host.call('flow/preview', { root, source: source('codex/high') })
-  assert.equal(preview.token, null)
-  assert.match(preview.problems[0]?.text ?? '', /"high" is not one of the values Reasoning effort offers/)
+  assert.ok(preview.token, JSON.stringify(preview.problems))
   assert.deepEqual(await host.call('goal/list', { root }), [])
   assert.deepEqual(await host.call('lane/list', {}), [])
 })
