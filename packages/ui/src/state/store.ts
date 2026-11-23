@@ -4015,6 +4015,7 @@ export class AppStore {
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
         historyLoaded: true,
+        ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
@@ -4047,6 +4048,10 @@ export class AppStore {
       else this.#historyExcluded.add(key)
     }
     const identity = new Map(this.#snapshot.historyIdentity.map(row => [sessionKey(row.runtime, row.id), row]))
+    // Archiving or removing the conversation that finished a turn does not
+    // make the desk new again: the fact is kept before the row leaves.
+    const deskWorked = this.#snapshot.deskWorked === true || upserted.some(row => row.lastCompletedAt !== undefined) ||
+      [...changes].some(([key, row]) => !row && identity.get(key)?.lastCompletedAt !== undefined)
     for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
     const rows = new Map(this.#historyRows.map(row => [sessionKey(row.runtime, row.id), row]))
     for (const [key, row] of changes) {
@@ -4100,7 +4105,37 @@ export class AppStore {
       historyIdentity: [...identity.values()],
       ...(sessions !== this.#snapshot.sessions ? { sessions } : {}),
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+      ...(deskWorked && this.#snapshot.deskWorked !== true ? { deskWorked: true } : {}),
     })
+  }
+
+  /**
+   * Answers whether the desk has worked from the archived conversations the
+   * sidebar index leaves out (#2346): reads them across every runtime until
+   * one has finished a turn. Asked only while the index shows no finished
+   * turn, so a desk that has worked never pays for it.
+   */
+  async checkDeskWorked(): Promise<void> {
+    if (this.#snapshot.deskWorked !== null) return
+    this.#deskWorkedCheck ??= (async () => {
+      try {
+        let cursor: string | undefined
+        for (;;) {
+          const page = await this.transport.request('session/index', { archived: 'only', pageSize: 500, ...(cursor ? { cursor } : {}) })
+          if (this.#snapshot.deskWorked === true) return
+          if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
+          if (!page.nextCursor) break
+          cursor = page.nextCursor
+        }
+        const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
+        this.#patch({ deskWorked: worked })
+      } catch (error) {
+        this.#backgroundNotice('warning', describe(error))
+      } finally {
+        this.#deskWorkedCheck = null
+      }
+    })()
+    await this.#deskWorkedCheck
   }
 
   /** One search across every backend that can search. */
@@ -10696,6 +10731,7 @@ export class AppStore {
   #historyCapacity = 50
   #sessionPinsRevision = 0
   #historyLoaded = false
+  #deskWorkedCheck: Promise<void> | null = null
   #historyRows: readonly SessionSummary[] = []
   #historyAgent: RuntimeId | null = null
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()

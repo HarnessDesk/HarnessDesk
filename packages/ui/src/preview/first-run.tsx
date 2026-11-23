@@ -34,7 +34,7 @@ const store = previewStore({
   accountsByRuntime: Object.fromEntries(registered.map(info => [info.id, query.has('signedout') ? signedOut : signedIn])) as never,
   workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(),
   // The desk's index has answered: a preview never connects, so it says so itself.
-  history: worked, historyIdentity: worked, historyLoaded: true,
+  history: worked, historyIdentity: worked, historyLoaded: true, deskWorked: worked.length > 0,
   teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: (quota ? [spent] : []) as never,
 })
 store.agentCatalog = async () => query.has('none') ? [] : templates

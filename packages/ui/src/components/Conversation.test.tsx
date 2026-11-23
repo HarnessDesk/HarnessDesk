@@ -1691,7 +1691,7 @@ describe('the first-run welcome (#2346)', () => {
   const worked = { id: sessionId('done'), runtime: runtimeId('codex'), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }
 
   it('opens a new draft on a desk that has not finished a turn', async () => {
-    const { store } = rig(null, new Map(), { historyLoaded: true })
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
     vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
     render(store, null)
@@ -1709,7 +1709,7 @@ describe('the first-run welcome (#2346)', () => {
   })
 
   it('an example fills the composer and sends nothing', async () => {
-    const { store } = rig(null, new Map(), { historyLoaded: true })
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     render(store, null)
     await act(async () => {})
     const heard: unknown[] = []
@@ -1725,18 +1725,28 @@ describe('the first-run welcome (#2346)', () => {
     expect(store.send).not.toHaveBeenCalled()
   })
 
+  it('asks about archived work before opening the welcome, and keeps the plain pane meanwhile', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true })
+    store.checkDeskWorked = vi.fn(async () => {})
+    render(store, null)
+    await act(async () => {})
+    expect(store.checkDeskWorked).toHaveBeenCalled()
+    expect(welcome()).toBeNull()
+    expect(container.textContent).toContain('What should we build?')
+  })
+
   it('keeps the plain pane until the index answers, and once the desk has worked', async () => {
     const { store } = rig(null)
     render(store, null)
     await act(async () => {})
     expect(welcome()).toBeNull()
     expect(container.textContent).toContain('What should we build?')
-    const done = rig(null, new Map(), { historyLoaded: true, history: [worked] as never })
+    const done = rig(null, new Map(), { historyLoaded: true, deskWorked: false, history: [worked] as never })
     render(done.store, null)
     await act(async () => {})
     expect(welcome()).toBeNull()
     // A sidebar filtered to another agent still knows the desk has worked.
-    const filtered = rig(null, new Map(), { historyLoaded: true, history: [], historyIdentity: [worked] as never })
+    const filtered = rig(null, new Map(), { historyLoaded: true, deskWorked: false, history: [], historyIdentity: [worked] as never })
     render(filtered.store, null)
     await act(async () => {})
     expect(welcome()).toBeNull()
@@ -1745,7 +1755,7 @@ describe('the first-run welcome (#2346)', () => {
   it('names the moves that make the desk ready while nothing is', async () => {
     const signedOut = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: true } }
     const { store } = rig(null, new Map(), {
-      historyLoaded: true, runtimes: [signedOut] as never, activeRuntime: runtimeId('codex'),
+      historyLoaded: true, deskWorked: false, runtimes: [signedOut] as never, activeRuntime: runtimeId('codex'),
       accountsByRuntime: { codex: { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }] } } as never,
     })
     vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
@@ -1759,7 +1769,7 @@ describe('the first-run welcome (#2346)', () => {
   })
 
   it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {
-    const { store } = rig(null, new Map(), { historyLoaded: true, runtimes: [], activeRuntime: null })
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null })
     render(store, null)
     await act(async () => {})
     expect(welcome()).not.toBeNull()
@@ -1778,7 +1788,7 @@ describe('the first-run welcome (#2346)', () => {
       { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } },
       { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: false } },
     ]
-    const { store } = rig(null, new Map(), { historyLoaded: true, runtimes: runtimes as never, activeRuntime: runtimeId('beta'), usage: [spent] as never })
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('beta'), usage: [spent] as never })
     store.selectRuntime = vi.fn(async () => {})
     render(store, null)
     await act(async () => {})

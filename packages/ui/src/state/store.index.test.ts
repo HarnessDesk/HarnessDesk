@@ -616,3 +616,29 @@ it('marks index completions read in any visible pane and leaves off-screen compl
   change([row('offscreen', { lastOpenedAt: 10, lastCompletedAt: 20 })])
   expect(request).not.toHaveBeenCalledWith('session/opened', expect.anything())
 })
+
+it('a desk whose only finished conversation is archived has worked (first-run check)', async () => {
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: string; cursor?: string }) =>
+    method !== 'session/index' ? null
+      : params.archived !== 'only' ? { data: [], nextCursor: null }
+        : params.cursor === undefined ? { data: [row('old', { archived: true })], nextCursor: 'more' }
+          : { data: [row('done', { archived: true, lastCompletedAt: 5 })], nextCursor: null }) as never)
+  await store.loadHistory({ reset: true })
+  expect(store.getSnapshot().deskWorked).toBeNull()
+  await store.checkDeskWorked()
+  expect(store.getSnapshot().deskWorked).toBe(true)
+  const archivedReads = request.mock.calls.filter(([method, params]: readonly unknown[]) =>
+    method === 'session/index' && (params as { archived?: string }).archived === 'only')
+  expect(archivedReads).toHaveLength(2)
+  expect(archivedReads[0]?.[1]).not.toHaveProperty('runtimes')
+})
+
+it('a desk with no finished turn, archived or not, is new until one finishes and stays worked after archiving it', async () => {
+  await store.loadHistory({ reset: true })
+  await store.checkDeskWorked()
+  expect(store.getSnapshot().deskWorked).toBe(false)
+  change([row('first', { lastCompletedAt: 7 })])
+  change([row('first', { lastCompletedAt: 7, archived: true })])
+  expect(store.getSnapshot().historyIdentity).toHaveLength(0)
+  expect(store.getSnapshot().deskWorked).toBe(true)
+})
