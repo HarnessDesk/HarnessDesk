@@ -73,8 +73,10 @@ export const FirstRunWelcome = ({
   )
   // The draft can take a task unless its runtime is signed out, spent or
   // broken: one still starting or not yet asked about its account answers on
-  // the first send, as it does from the plain pane.
-  const ready = !isBlocking(states.get(draftRuntime.id) ?? 'unknown')
+  // the first send, as it does from the plain pane. A desk with no runtime at
+  // all has only the fallback the draft reads, which can take nothing.
+  const draftState = states.get(draftRuntime.id)
+  const ready = draftState !== undefined && !isBlocking(draftState)
   const outOfQuota = snapshot.runtimes.filter(info => states.get(info.id) === 'limit')
 
   const descOf = (info: RuntimeInfo, state: Readiness): string | undefined => {

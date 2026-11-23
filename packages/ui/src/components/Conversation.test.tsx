@@ -1758,6 +1758,16 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).not.toContain('Or start from an example')
   })
 
+  it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, runtimes: [], activeRuntime: null })
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()).not.toBeNull()
+    expect(welcome()?.textContent).not.toContain('Or start from an example')
+    expect(welcome()?.textContent).not.toContain('Choose folder…')
+    expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime…')).toBe(true)
+  })
+
   it('says who runs the tasks while another runtime is out of quota', async () => {
     const spent = {
       runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
