@@ -1735,6 +1735,10 @@ class PreviewStore {
   openFrontDoor = (context: StartContext, goal?: { readonly id: string; readonly revision: number }): void =>
     this.patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
   closeFrontDoor = (): void => this.patch({ frontDoor: null })
+  confirmFrontDoorIndependent = (role: string): void => {
+    const front = this.#snapshot.frontDoor
+    if (front && !front.independent?.includes(role)) this.patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
+  }
   previewFrontDoor = async (input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> => {
     const preview = frontDoorPreviewFor(input)
     if (options.publish !== false && this.#snapshot.frontDoor) this.patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })

@@ -592,6 +592,14 @@ export interface AppSnapshot {
     readonly context: StartContext
     readonly goal: { readonly id: string; readonly revision: number } | null
     readonly preview: FrontDoorPreview | null
+    /**
+     * Roles the person answered the dry run's one question for: treat them as
+     * independent of the work they review although a provider cannot be read.
+     * Every dry run of this front door carries them, and the token carries
+     * them to the run. Choosing another shape opens the door afresh, so it
+     * asks again.
+     */
+    readonly independent?: readonly string[]
   } | null
   /**
    * The Agent each seated conversation was seated as, read for the folder it

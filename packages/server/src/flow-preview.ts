@@ -87,6 +87,12 @@ export interface FlowPreviewPort {
 }
 
 const TOKEN_TTL_MS = 10 * 60_000
+/**
+ * The roles a person's dry run confirmed. A list, even an empty one, means a
+ * person is there to ask; none means nobody is (a Lead's plan, a trigger),
+ * and the preview only warns.
+ */
+const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
 export const CHANGED_PREVIEW = 'This flow or its seating changed. Review the dry run again before starting.'
 
 interface HeldPreview {
@@ -98,6 +104,11 @@ interface HeldPreview {
   readonly vars: Readonly<Record<string, string>>
   readonly attended: boolean
   readonly overrides: NonNullable<FlowRunOptions['seats']>
+  /**
+   * Roles the person confirmed as independent although a provider cannot be
+   * read; null for a dry run nobody was asked in, which only warns.
+   */
+  readonly independent: readonly string[] | null
   readonly compiled: CompiledFlow
   readonly seats: readonly FlowPreviewSeat[]
   readonly commands: FlowPreview['commands']
@@ -186,7 +197,7 @@ export class FlowPreviews {
     vars: Readonly<Record<string, string>> = {},
     retry?: { readonly run: string; readonly card: number },
     frontDoor?: FrontDoorBinding,
-    options: FlowRunOptions & { readonly continues?: string | null; readonly requireHeld?: true } = {},
+    options: FlowRunOptions & { readonly continues?: string | null; readonly requireHeld?: true; readonly independent?: readonly string[] } = {},
   ): Promise<FlowPreview> {
     this.#sweep()
     options = structuredClone(options)
@@ -221,7 +232,7 @@ export class FlowPreviews {
     }
     const built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd)
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent))
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Goal from the project. Remove base to review a target or reuse a Goal.' }] }
@@ -233,7 +244,7 @@ export class FlowPreviews {
       token = randomUUID()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
-        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {}, compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
+        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {}, independent: options.independent ? [...new Set(options.independent)].sort() : null, compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
         expires: this.#port.now() + TOKEN_TTL_MS, ...(retry ? { retryOf: retry } : {}), ...(retryCheck ? { retryCheck } : {}), ...(frontDoor ? { frontDoor } : {}), consumed: false,
       })
     }
@@ -289,7 +300,12 @@ export class FlowPreviews {
    * each role as a trigger's Goal would be seated — under this machine's
    * unattended ceiling policy — so what an arm shows is what will run.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root): Promise<Omit<FlowPreview, 'token'>> {
+  /**
+   * `confirmed` is null for a statement nobody can answer — a trigger's arm —
+   * which keeps warning and leaves the decision to the step; a person's dry
+   * run passes the roles they confirmed, and asks about every other one.
+   */
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null): Promise<Omit<FlowPreview, 'token'>> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -338,6 +354,7 @@ export class FlowPreviews {
         return pending
       }
       const providersByRole = new Map<string, (string | null)[]>()
+      const asked = new Set<string>()
       const rawByRole = new Map<string, typeof raw>()
       for (const entry of raw) rawByRole.set(entry.role.id, [...(rawByRole.get(entry.role.id) ?? []), entry])
       // A role may be listed before its independent predecessor. Resolve those
@@ -376,20 +393,39 @@ export class FlowPreviews {
           // independence decision when this role is reached; the preview warns
           // rather than refusing a start it cannot judge.
           const canJudgeIndependence = writerProviders.some((one) => one !== null)
-          if (!canJudgeIndependence) problems.push({
+          const writers = role.independentOf.join(', ')
+          // A person's dry run asks once whether to treat the unknown as
+          // independent; the role is then confirmed for the run's life.
+          const ask = confirmed !== null && !confirmed.has(role.id)
+          const askOnce = (text: string): void => {
+            if (asked.has(role.id)) return
+            asked.add(role.id)
+            problems.push({ level: 'error', at: `roles.${role.id}`, text, confirm: { kind: 'independent', role: role.id } })
+          }
+          // What the person chose stays visible, once per role.
+          const noteConfirmed = (): void => {
+            if (asked.has(role.id)) return
+            asked.add(role.id)
+            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You chose to treat ${role.id} as independent of ${writers}, although a provider here can’t be read.` })
+          }
+          if (!canJudgeIndependence && confirmed === null) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
-            text: `Can’t read which provider ${role.independentOf.join(', ')} uses here, so independence is checked when this step is reached.`,
+            text: `Can’t read which provider ${writers} uses here, so independence is checked when this step is reached.`,
           })
+          else if (!canJudgeIndependence && ask) askOnce(`Can’t read which provider ${writers} uses here, so ${role.id} can’t be shown to be independent of it. Treat ${role.id} as independent of ${writers}?`)
+          else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
           const warnUnknown = (label: string) => {
+            if (confirmed?.has(role.id)) return noteConfirmed()
+            if (ask) return askOnce(`Can’t read which provider ${label} uses, so ${role.id} can’t be shown to be independent of ${writers}. Treat ${role.id} as independent of ${writers}?`)
             if (warned.has(label)) return
             warned.add(label)
             problems.push({
               level: 'warning',
               at: `roles.${role.id}`,
-              text: `Can’t confirm that ${label} uses a different provider from ${role.independentOf.join(', ')}, so independence is checked when this step is reached.`,
+              text: `Can’t confirm that ${label} uses a different provider from ${writers}, so independence is checked when this step is reached.`,
             })
           }
           const candidates = [...plan.candidates]
@@ -531,7 +567,7 @@ export class FlowPreviews {
    */
   async redeem(
     token: string, root: string, source: string, vars: Readonly<Record<string, string>>, options: FlowRunOptions & { readonly continues?: string | null } = {},
-  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly continuation?: HeldPreview['continuation'] } | null> {
+  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly independent: readonly string[]; readonly continuation?: HeldPreview['continuation'] } | null> {
     this.#sweep()
     const held = this.#tokens.get(token)
     if (!held || held.consumed) return null
@@ -551,7 +587,7 @@ export class FlowPreviews {
         const fresh = await this.#port.previewCheck(held.retryOf.run, held.retryOf.card)
         if (JSON.stringify(fresh) !== JSON.stringify(held.retryCheck)) return null
       } catch { return null }
-      return { compiled: held.compiled, commands: held.commands, frontDoor: null, attended: held.attended, overrides: held.overrides }
+      return { compiled: held.compiled, commands: held.commands, frontDoor: null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [] }
     }
     if (held.continuation) {
       if (!this.#port.continuation) return null
@@ -560,7 +596,7 @@ export class FlowPreviews {
         if (JSON.stringify(fresh) !== JSON.stringify(held.continuation)) return null
       } catch { return null }
     }
-    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd)
+    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent))
     if (fresh.problems.some((one) => one.level === 'error')) return null
     if (fingerprint({ compiled: fresh.compiled, seats: fresh.seats, commands: fresh.commands }) !== fingerprint(held)) return null
     if (held.frontDoor) {
@@ -574,7 +610,7 @@ export class FlowPreviews {
       }
       if (facts !== held.frontDoor.target.facts) return null
     }
-    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, ...(held.continuation ? { continuation: held.continuation } : {}) }
+    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [], ...(held.continuation ? { continuation: held.continuation } : {}) }
   }
 
   /** The uncertain run/card a check-retry token is bound to, without consuming it — `flow/check/retry`'s own validation. */

@@ -74,6 +74,11 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const seatCandidates = useRef(new Map<string, readonly SeatCandidate[]>())
   const [preview, setPreview] = useState<FlowPreview | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  /* The roles the person answered the dry run's one question for; every dry
+     run carries them and the token takes them to the run. Another flow or
+     another earlier Run asks again. */
+  const independent = useRef<readonly string[]>([])
+  const independentScope = useRef<string | null>(null)
   /* Bumped on every choice or edit, so a preview that lands after a newer one
      was already asked for is a stale reply rather than a late correction. */
   const sequence = useRef(0)
@@ -119,6 +124,12 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
 
   const runPreview = useCallback(
     async (text: string, nextVars: Readonly<Record<string, string>>, nextSeats = seats): Promise<void> => {
+      // A retry needs another token, but consent still belongs to the same source and roles.
+      const scope = JSON.stringify([root, continues, text, nextSeats ?? null])
+      if (independentScope.current !== scope) {
+        independent.current = []
+        independentScope.current = scope
+      }
       const mine = ++sequence.current
       const generation = store.flowGeneration()
       reportChoice(null)
@@ -126,7 +137,9 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       setProblem(null)
       try {
         const options = initial ? { seats: nextSeats, attended: initial.attended, ...(continues ? { continues } : {}) } : undefined
-        const dry = options ? await store.previewFlow(root, text, nextVars, options) : await store.previewFlow(root, text, nextVars)
+        // A person is here to answer, so the dry run asks (#2316); the answer
+        // is the token's to carry, never the start request's.
+        const dry = await store.previewFlow(root, text, nextVars, { ...options, independent: independent.current })
         if (mine !== sequence.current || generation !== store.flowGeneration()) return
         if (initial) {
           for (const seat of dry.seats) {
@@ -178,6 +191,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       sequence.current += 1
       briefReading.current = false
       setId(next)
+      independent.current = []
       setPreview(null)
       setProblem(null)
       setVars({})
@@ -192,6 +206,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         const text = await store.flowSource(root, next)
         if (mine !== sequence.current || generation !== store.flowGeneration()) return
         setSource(text)
+        independentScope.current = JSON.stringify([root, continues, text, seats ?? null])
         // A first, throwaway preview with no variables filled — only to learn
         // what this flow asks for, so their defaults can be previewed for
         // real: the token binds exact variables, and defaults are not "no
@@ -212,7 +227,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         setProblem(error instanceof Error ? error.message : 'That flow could not be read.')
       }
     },
-    [reportChoice, root, runPreview, store],
+    [reportChoice, root, runPreview, store, continues, seats],
   )
 
   const setVar = useCallback(
@@ -243,6 +258,12 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
 
   const errors = (preview?.problems ?? []).filter((one) => one.level === 'error')
   const warnings = (preview?.problems ?? []).filter((one) => one.level === 'warning')
+  /** Each unreadable role gets its own confirmation. */
+  const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
+  const confirmIndependent = (role: string): void => {
+    independent.current = [...new Set([...independent.current, role])]
+    void runPreview(source, vars)
+  }
   const document = preview?.compiled.document ?? null
   // An early host refusal carries an empty legacy document, not a parsed old-format Flow.
   const legacy = document?.format === 'legacy' && document.flow.name !== ''
@@ -281,7 +302,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
       )}
 
       {errors.length > 0 && !legacy && (
-        <Banner tone="danger" title="This flow will not run yet">
+        <Banner tone="danger" title="This flow will not run yet" actions={asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={disabled} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined}>
           <NoteList>
             {errors.map((one) => (
               <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">

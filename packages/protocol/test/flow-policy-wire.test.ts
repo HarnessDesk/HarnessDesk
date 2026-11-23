@@ -116,6 +116,16 @@ test('flow/preview and flow/start-goal reject a caller-supplied authority field 
   assert.doesNotThrow(() => request('flow/start-goal', { root: '/work/repo', source: 'version: 2', token: 't1', sentence: 'Go' }))
 })
 
+// #2316: the roles a person confirmed as independent ride the dry run; the start request never carries them.
+test('flow/preview and the front door dry run take a bounded list of confirmed roles, and flow/start-goal refuses one', () => {
+  assert.doesNotThrow(() => request('flow/preview', { root: '/work/repo', source: 'version: 2', independent: ['reviewer'] }))
+  assert.doesNotThrow(() => request('authoring/start/preview', { context: { kind: 'project', root: '/work/repo' }, source: 'version: 2', vars: {}, independent: [] }))
+  for (const independent of ['reviewer', [''], ['x'.repeat(201)], Array.from({ length: 65 }, (_, n) => `role-${n}`), [1]]) {
+    assert.throws(() => request('flow/preview', { root: '/work/repo', source: 'version: 2', independent }), ValidationError, JSON.stringify(independent).slice(0, 40))
+  }
+  assert.throws(() => request('flow/start-goal', { root: '/work/repo', source: 'version: 2', token: 't1', sentence: 'Go', independent: ['reviewer'] }), ValidationError)
+})
+
 test('flow/check/retry rejects unknown fields, and its ids and card are bounded', () => {
   assert.throws(() => request('flow/check/retry', { run: 'flow-1', card: 1, token: 't1', origin: 'user' }), ValidationError)
   for (const card of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
