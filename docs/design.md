@@ -2601,3 +2601,8 @@ is a small linked From line on the goal. Settings Triggers has independent
 Checks failed and Review comment switches under Follow my pull requests, on by
 default. Open a goal when lists only project Lead targets using their preview
 summary; a row opens the returned project trigger file. It cannot edit or arm.
+
+
+## Local server links in a conversation
+
+A transcript's localhost or loopback URL uses the existing link presentation and opens that conversation's Browser pane on an ordinary click. There is no extra row or control: the destination is the design call. The frame-wall conversation's `frame-local-server` specimen exercises the link and pane in both themes.
