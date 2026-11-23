@@ -299,22 +299,34 @@ export const listRemotes = async (root: string): Promise<string[]> =>
     .split(/[\r\n]+/)
     .filter((line) => line.length > 0)
 
+/** The remote and the ref on it that `branch` tracks, read from its own configuration; null when either is unset. */
+const trackingOf = async (root: string, branch: string): Promise<{ remote: string; ref: string } | null> => {
+  const read = async (key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
+  const remote = await read(`branch.${branch}.remote`)
+  const ref = await read(`branch.${branch}.merge`)
+  return remote && ref ? { remote, ref } : null
+}
+
 /**
  * `expected.branch` is the branch the person was offered to push. A checkout
  * that has switched since is refused rather than pushed: what goes out is
- * then what the button said, or nothing.
+ * then what the button said, or nothing. The check and the push hold the
+ * checkout's mutation queue together, so no host checkout lands between
+ * them, and the push names the branch it checked — `refs/heads/<branch>` —
+ * rather than `HEAD` or whatever `push.default` would choose.
  */
-export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => {
+export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
   if (!branch) throw new Error('HEAD is detached; there is no branch to push.')
   if (expected.branch !== undefined && branch !== expected.branch) {
     throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
   }
   const upstream = await upstreamOf(root)
-  if (upstream) {
-    const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..HEAD`]).catch(() => '')).trim())
+  const tracking = upstream ? await trackingOf(root, branch) : null
+  if (upstream && tracking) {
+    const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..refs/heads/${branch}`]).catch(() => '')).trim())
     try {
-      await personGit(root, ['push'], NETWORK)
+      await personGit(root, ['push', tracking.remote, `refs/heads/${branch}:${tracking.ref}`], NETWORK)
     } catch (error) {
       fail('Could not push', error)
     }
@@ -330,12 +342,12 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
   try {
-    await personGit(root, ['push', '-u', remote, 'HEAD'], NETWORK)
+    await personGit(root, ['push', '-u', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
   } catch (error) {
     fail('Could not push', error)
   }
   return { summary: `Pushed ${branch} to ${remote} and set it to track ${remote}/${branch}.` }
-}
+})
 
 /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
 export const fetch = async (root: string): Promise<{ summary: string }> => {

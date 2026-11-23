@@ -32,6 +32,7 @@ import {
   setGitRunnerForTest,
 } from '../src/git-actions.js'
 import { status } from '../src/git.js'
+import { withGitMutation } from '../src/git-mutation.js'
 
 /**
  * The write verbs against real repositories, one small repository per
@@ -333,6 +334,57 @@ test('push refuses a checkout that has moved off the branch it was asked to push
   await assert.rejects(push(work, { branch: 'main' }), /on feature now, not main/)
   // Nothing went out: the remote never heard of the branch that was checked out.
   assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+test('push waits for a checkout already underway, and then refuses the branch it left', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  // Another host verb holds the checkout and switches it back to main.
+  let entered!: () => void
+  const inside = new Promise<void>((done) => { entered = done })
+  let release!: () => void
+  const gate = new Promise<void>((done) => { release = done })
+  const switching = withGitMutation(work, async () => {
+    entered()
+    await gate
+    await git(work, 'checkout', '-q', 'main')
+  })
+  await inside
+
+  const pushing = push(work, { branch: 'feature' })
+  await new Promise((done) => setTimeout(done, 200))
+  release()
+  await switching
+
+  await assert.rejects(pushing, /on main now, not feature/)
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+test('push sends only the branch it checked, whatever push.default says', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  await push(work)
+  // main moves too, and the configuration would push every matching branch.
+  await git(work, 'checkout', '-q', 'main')
+  await writeFile(join(work, 'a.txt'), 'main moved\n')
+  await git(work, 'commit', '-qam', 'main moves')
+  await git(work, 'checkout', '-q', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature more\n')
+  await git(work, 'commit', '-qam', 'more feature work')
+  await git(work, 'config', 'push.default', 'matching')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  const pushed = await push(work, { branch: 'feature' })
+
+  assert.match(pushed.summary, /Pushed 1 commit to origin\/feature/)
+  assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim())
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'main went out too')
 })
 
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
