@@ -314,6 +314,12 @@ nothing, having no window buttons to clear.
 start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
 
+**⌘F finds in the conversation**: a bar under its header counts the matches in
+the transcript, collapsed work and tool output included (a fold that holds a
+match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
+walk them and Escape closes. A conversation chosen from ⌘K because of a word in
+it opens with that word already found. The Browser pane keeps ⌘F for its page.
+
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
 folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the

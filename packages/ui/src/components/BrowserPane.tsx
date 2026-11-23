@@ -84,6 +84,7 @@ import {
   ToolPaneActivity,
   ToolPaneActivityMark,
   ToolPaneBar,
+  FindBar,
   ToolPaneBody,
   ToolPaneDocumentTab,
   ToolPaneEmptyState,
@@ -1801,60 +1802,19 @@ const BrowserPaneContent = () => {
         it was.
       */}
       {find && (
-        <ToolPaneBar variant="find">
-          <Input
-            ref={findBox}
-            variant="chrome" className={styles.address}
-            value={find.query}
-            placeholder="Find in page"
-            spellCheck={false}
-            autoComplete="off"
-            aria-label="Find in page"
-            onChange={(event) => {
-              setFind({ query: event.target.value, active: 0, total: 0 })
-              search(event.target.value)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                closeFind()
-                return
-              }
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              search(find.query, { next: true, forward: !event.shiftKey })
-            }}
-          />
-          <Text role="muted" ink="muted" align="end" numeric className={styles.findCount} aria-live="polite">
-            {find.query === '' ? '' : find.total === 0 ? 'No results' : `${find.active}/${find.total}`}
-          </Text>
-          <Button variant="ghost"
-            type="button"
-            onClick={() => search(find.query, { next: true, forward: false })}
-            disabled={find.total === 0}
-            title="Previous match"
-            aria-label="Previous match"
-          >
-            <ArrowLeftIcon size={14} />
-          </Button>
-          <Button variant="ghost"
-            type="button"
-            onClick={() => search(find.query, { next: true, forward: true })}
-            disabled={find.total === 0}
-            title="Next match"
-            aria-label="Next match"
-          >
-            <ArrowRightIcon size={14} />
-          </Button>
-          <Button variant="ghost"
-            type="button"
-            onClick={closeFind}
-            title="Close find"
-            aria-label="Close find"
-          >
-            <CrossIcon size={14} />
-          </Button>
-        </ToolPaneBar>
+        <FindBar
+          label="Find in page"
+          inputRef={findBox}
+          query={find.query}
+          onQueryChange={(query) => {
+            setFind({ query, active: 0, total: 0 })
+            search(query)
+          }}
+          position={find.active}
+          total={find.total}
+          onStep={(forward) => search(find.query, { next: true, forward })}
+          onClose={closeFind}
+        />
       )}
       {/*
         A right-click inside the page. Chromium's own menu would offer

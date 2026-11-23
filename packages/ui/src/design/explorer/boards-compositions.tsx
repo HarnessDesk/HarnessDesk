@@ -1,7 +1,7 @@
 import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
-import { InfoCardBody, SubjectActionsMenu } from '..'
+import { FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
 import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
@@ -973,6 +973,13 @@ const ToolPaneBoard = () => {
             <ToolPaneBar variant="address-slim"><Button variant="ghost" size="icon-sm" aria-label="Back"><ArrowLeftIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Forward"><ArrowRightIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Reload"><RetryIcon size={14} /></Button><Input variant="chrome" aria-label="Address" value="https://example.com" readOnly /></ToolPaneBar>
             <ToolPaneBody bleed><ToolPaneMessage>Pages the runtime opens appear here.</ToolPaneMessage></ToolPaneBody>
           </ToolPane>
+        </Case>
+        <Case label="find bar — a query, a count, no results">
+          <div className="flex w-full flex-col" data-catalog-case="find-bar">
+            <FindBar label="Find in page" query="zebra" onQueryChange={() => {}} position={2} total={5} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="giraffe" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+          </div>
         </Case>
         <Case label="integrated tool — page failed to load">
           <ToolPane variant="integrated" className="@container/browser h-56 w-full" data-catalog-case="tool-pane-failure">

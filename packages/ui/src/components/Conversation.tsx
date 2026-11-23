@@ -83,6 +83,8 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { useTranscriptFind } from './ConversationFind'
+import { FindQueryContext } from '../lib/transcript-find'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
 import { TurnFiles } from './TurnFiles'
@@ -643,6 +645,15 @@ export const Conversation = ({
     setPinned(true)
   }, [clearScrollIntent])
 
+  // ⌘F: the find bar for the conversation the keyboard is in. `release` stops
+  // the transcript following its end, which would otherwise carry the reader
+  // off the match they walked to.
+  const find = useTranscriptFind({
+    content: transcriptContent, scroll, sessionKey: key,
+    active: () => focusedPaneNow.current,
+    release: useCallback(() => { clearScrollIntent(); setPinned(false) }, [clearScrollIntent, setPinned]),
+  })
+
   const [renaming, setRenaming] = useState(false)
   const [rename, setRename] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
@@ -675,6 +686,7 @@ export const Conversation = ({
     header && pane !== null)
 
   return (
+    <FindQueryContext.Provider value={find.query}>
     <ConversationShell ref={conversationRoot}>
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
@@ -687,6 +699,7 @@ export const Conversation = ({
         ? close => pane && <PaneProvider scope={pane}><GitControl menu menuClose={close} onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} /></PaneProvider> : undefined} />}
 
       {mainContent ?? <>
+      {find.bar}
       <div className={styles.body}>
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
@@ -839,6 +852,7 @@ export const Conversation = ({
       {bringingHome && worktree && <BringHome worktree={worktree} onClose={() => setBringingHome(false)} />}
       {creatingBranchRoot && <BranchCreateDialog root={creatingBranchRoot} onDone={() => {}} onClose={() => setCreatingBranchRoot(null)} />}
     </ConversationShell>
+    </FindQueryContext.Provider>
   )
 }
 

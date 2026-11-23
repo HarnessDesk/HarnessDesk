@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+
+import { FindBar } from '../design'
+import { FIND_EVENT, findRanges, takeFindFor } from '../lib/transcript-find'
+
+interface FindState {
+  readonly query: string
+  /** Zero-based position of the current match. */
+  readonly index: number
+  readonly total: number
+}
+
+interface HighlightRegistry {
+  set(name: string, highlight: unknown): void
+  delete(name: string): void
+}
+
+const registry = (): HighlightRegistry | null => {
+  const found = (globalThis.CSS as unknown as { highlights?: HighlightRegistry } | undefined)?.highlights
+  return found && typeof (globalThis as { Highlight?: unknown }).Highlight === 'function' ? found : null
+}
+
+/** Each mounted find owns its ranges; the CSS names paint their union. */
+const owners = new Map<object, { readonly ranges: readonly Range[]; readonly index: number }>()
+
+const paint = (owner: object, ranges: readonly Range[], index: number): void => {
+  if (ranges.length) owners.set(owner, { ranges, index })
+  else owners.delete(owner)
+  const highlights = registry()
+  if (!highlights) return
+  const all = [...owners.values()].flatMap(one => one.ranges)
+  const current = [...owners.values()].flatMap(one => one.ranges[one.index] ? [one.ranges[one.index]!] : [])
+  const Highlight = (globalThis as unknown as { Highlight: new (...ranges: Range[]) => unknown }).Highlight
+  if (all.length) highlights.set('hd-find', new Highlight(...all))
+  else highlights.delete('hd-find')
+  if (current.length) highlights.set('hd-find-active', new Highlight(...current))
+  else highlights.delete('hd-find-active')
+}
+
+/** What the reader had selected inside the transcript, as a starting query. */
+const selectedWords = (within: Element | null): string => {
+  const selection = document.getSelection()
+  if (!within || !selection || selection.isCollapsed || !selection.anchorNode || !within.contains(selection.anchorNode)) return ''
+  const text = selection.toString().trim()
+  return text.length > 0 && text.length <= 200 && !text.includes('\n') ? text : ''
+}
+
+/**
+ * Find in a conversation: the state, the highlight and the bar.
+ *
+ * The match list is read from the rendered transcript, re-read whenever it
+ * changes (a streamed token, a fold opening), and the folds are told the query
+ * through `query` so one holding a match is open to be read. Moving to a match
+ * is the only thing that scrolls.
+ */
+export const useTranscriptFind = ({ content, scroll, sessionKey, active, release }: {
+  /** The element whose text is searched. */
+  readonly content: RefObject<HTMLElement | null>
+  /** The scroller that carries it. */
+  readonly scroll: RefObject<HTMLElement | null>
+  /** This conversation, which a search hit may ask to look for its words. */
+  readonly sessionKey: string | null
+  /** Whether this conversation is the one the keyboard is in. */
+  readonly active: () => boolean
+  /** Stops the transcript following its end, so the match stays put. */
+  readonly release: () => void
+}) => {
+  const [find, setFind] = useState<FindState | null>(null)
+  const box = useRef<HTMLInputElement>(null)
+  const owner = useRef({}).current
+  const ranges = useRef<readonly Range[]>([])
+  const state = useRef(find)
+  state.current = find
+  const [focusTick, setFocusTick] = useState(0)
+  // A match to scroll to once there is one: a search hit opens the
+  // conversation before its transcript has finished loading.
+  const owed = useRef(false)
+  const open = find !== null
+  const query = find?.query ?? ''
+
+  const reveal = useCallback((range: Range | undefined) => {
+    const target = range?.startContainer.parentElement
+    if (!target) return
+    release()
+    target.scrollIntoView?.({ block: 'center' })
+  }, [release])
+
+  // Re-read the transcript: what matches now, keeping the current match where
+  // it can be kept.
+  const refresh = useCallback((moveTo?: number) => {
+    const current = state.current
+    const root = content.current
+    const found = current && root ? findRanges(root, current.query) : []
+    ranges.current = found
+    const index = found.length === 0 ? 0 : Math.min(moveTo ?? current?.index ?? 0, found.length - 1)
+    paint(owner, found, index)
+    if (found.length > 0 && (moveTo !== undefined || owed.current)) {
+      owed.current = false
+      reveal(found[index])
+    }
+    setFind(was => was && (was.total !== found.length || was.index !== index) ? { ...was, total: found.length, index } : was)
+  }, [content, reveal, owner])
+
+  // After the commit that opened the folds, so their text is there to read.
+  useLayoutEffect(() => {
+    if (!open) { ranges.current = []; paint(owner, [], 0); return }
+    refresh(0)
+  }, [open, query, refresh, owner])
+
+  useEffect(() => {
+    const root = content.current
+    if (!open || !root || typeof MutationObserver === 'undefined') return
+    let frame = 0
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => refresh())
+    })
+    observer.observe(root, { childList: true, subtree: true, characterData: true })
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+  }, [open, content, refresh])
+
+  useEffect(() => () => paint(owner, [], 0), [owner])
+
+  useEffect(() => {
+    const onFind = (event: Event): void => {
+      const asked = (event as CustomEvent<{ key?: string; query?: string } | null>).detail
+      if (asked?.key) {
+        if (asked.key !== sessionKey) return
+        takeFindFor(asked.key)
+        owed.current = true
+        setFind({ query: asked.query ?? '', index: 0, total: 0 })
+        return
+      }
+      if (!active()) return
+      const starting = selectedWords(scroll.current)
+      setFind(was => was ? (starting ? { query: starting, index: 0, total: 0 } : was) : { query: starting, index: 0, total: 0 })
+      setFocusTick(tick => tick + 1)
+    }
+    window.addEventListener(FIND_EVENT, onFind)
+    return () => window.removeEventListener(FIND_EVENT, onFind)
+  }, [active, scroll, sessionKey])
+
+  // The request that came before this conversation was on screen.
+  useEffect(() => {
+    const query = takeFindFor(sessionKey)
+    owed.current = query !== null
+    setFind(query === null ? null : { query, index: 0, total: 0 })
+  }, [sessionKey])
+
+  useEffect(() => {
+    if (focusTick === 0) return
+    box.current?.focus()
+    box.current?.select()
+  }, [focusTick])
+
+  const close = useCallback(() => setFind(null), [])
+  const step = useCallback((delta: 1 | -1) => {
+    const total = ranges.current.length
+    if (total === 0) return
+    refresh((((state.current?.index ?? 0) + delta) % total + total) % total)
+  }, [refresh])
+
+  const bar = find && (
+    <FindBar
+      label="Find in conversation"
+      inputRef={box}
+      query={find.query}
+      onQueryChange={query => setFind({ query, index: 0, total: 0 })}
+      position={find.index + 1}
+      total={find.total}
+      onStep={forward => step(forward ? 1 : -1)}
+      onClose={close}
+    />
+  )
+
+  return { query, bar }
+}
