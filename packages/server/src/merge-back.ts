@@ -7,7 +7,7 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
 
 import { concluding } from './git.js'
 import { conflictedFiles, merge, mergeAbort } from './git-actions.js'
-import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { changes, list, repositoryRoot, samePath, WorktreeDirtyError } from './worktree.js'
 
@@ -80,9 +80,13 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
  * the tree it wrote; anything else is git refusing the question, which on a
  * git older than 2.38 is the option itself.
  */
-const trialMerge = async (main: string, base: string, branch: string): Promise<readonly string[]> => {
+export const trialMerge = async (main: string, base: string, branch: string): Promise<readonly string[]> => {
   try {
-    await run('git', ['-C', main, ...HARDENED_GIT_CONFIG, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', `refs/heads/${base}`, `refs/heads/${branch}`], {
+    // No program the repository names runs here: not a filter (renormalizing
+    // would start one), not a merge driver. The person has not seen this
+    // merge yet, and an agent in a worktree can write the shared config.
+    const config = [...HARDENED_GIT_CONFIG, '-c', 'merge.renormalize=false', ...(await gitFiltersOff(main)), ...(await gitMergeDriversOff(main))]
+    await run('git', ['-C', main, ...config, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', `refs/heads/${base}`, `refs/heads/${branch}`], {
       timeout: 60_000,
       maxBuffer: 8 * 1024 * 1024,
     })

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
 import { mergeAbort } from '../src/git-actions.js'
+import { trialMerge } from '../src/merge-back.js'
 import { WorktreeDirtyError, Worktrees } from '../src/worktree.js'
 
 /**
@@ -176,4 +177,41 @@ test('a cherry-pick underway in the worktree is named when merging back refuses'
   await assert.rejects(git(tree, 'cherry-pick', pick))
 
   await assert.rejects(worktrees.mergeBack(tree), /A cherry-pick is underway in this worktree/)
+})
+
+/**
+ * The trial merge runs before anyone has looked at the result — at the end of
+ * an agent's turn, for one — so it must not start a program the repository's
+ * own configuration names: an agent in a worktree can write the shared
+ * `.git/config` and `.git/info/attributes`.
+ */
+const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
+
+test('the trial merge starts no clean or smudge filter the repository defines', async (t) => {
+  const { repo, tree } = await fixture(t)
+  const marker = join(repo, '..', 'filter-ran')
+  await git(repo, 'config', 'merge.renormalize', 'true')
+  await git(repo, 'config', 'filter.probe.clean', `touch '${marker}'; cat`)
+  await git(repo, 'config', 'filter.probe.smudge', `touch '${marker}'; cat`)
+  await writeFile(join(repo, '.git', 'info', 'attributes'), '* filter=probe\n')
+  // Both sides change the same file, apart: a three-way content merge, which
+  // is where renormalizing runs the filter.
+  await commit(tree, 'shared.txt', 'ONE\ntwo\nthree\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'one\ntwo\nTHREE\n', 'main edits')
+  await rm(marker, { force: true })
+
+  assert.deepEqual(await trialMerge(repo, 'main', 'harnessdesk/retry-the-call'), [])
+  assert.equal(await exists(marker), false, 'a repository filter ran during the trial merge')
+})
+
+test('the trial merge starts no merge driver the repository defines, and counts the file as conflicting', async (t) => {
+  const { repo, tree } = await fixture(t)
+  const marker = join(repo, '..', 'driver-ran')
+  await git(repo, 'config', 'merge.probe.driver', `touch '${marker}'; cat %A > /dev/null`)
+  await writeFile(join(repo, '.git', 'info', 'attributes'), '* merge=probe\n')
+  await commit(tree, 'shared.txt', 'one\nbranch\nthree\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'main\ntwo\nthree\n', 'main edits')
+
+  assert.deepEqual(await trialMerge(repo, 'main', 'harnessdesk/retry-the-call'), ['shared.txt'])
+  assert.equal(await exists(marker), false, 'a repository merge driver ran during the trial merge')
 })
