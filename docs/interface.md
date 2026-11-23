@@ -2819,3 +2819,8 @@ Details › Servers and an empty Browser pane offer the conversation agent’s r
 ### Saved project run command
 
 Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+
+
+### Worktree setup
+
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.

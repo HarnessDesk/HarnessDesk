@@ -106,7 +106,7 @@ export const workspaceMethods = {
 
   'workspace/commands/set': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    return saveProjectCommands(ctx.state, project, { run: params.run })
+    return saveProjectCommands(ctx.state, project, { run: params.run, ...(params.setup !== undefined ? { setup: params.setup } : {}) })
   },
 
   'workspace/open': (ctx, params) => ctx.workspaces.open(params.path),

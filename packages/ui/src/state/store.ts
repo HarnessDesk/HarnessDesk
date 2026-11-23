@@ -4971,10 +4971,16 @@ export class AppStore {
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
 
+  #armAutomaticWorktree(root: string): Extract<DraftPlace, { kind: 'worktree' }> {
+    const place = { kind: 'worktree' as const, root, name: `session-${crypto.randomUUID()}`, fromDefault: true }
+    this.#patch({ draftPlace: place })
+    return place
+  }
+
   /**
    * Where a draft's session starts. The place chosen for it comes first —
    * an existing worktree, or a new one the host cuts now, on the first
-   * message, and not a moment before. Then a draft carrying a hand-off,
+   * message unless the person explicitly runs setup first. Then a draft carrying a hand-off,
    * which becomes a session in the source conversation's folder: the packet
    * names that folder as ground truth, and an agent dropped anywhere else
    * either wastes a trip finding it or, worse, answers about the folder it
@@ -5008,11 +5014,10 @@ export class AppStore {
       }
     }
     if (workspace && canIsolateDraft(workspace)) {
-      const name = `session-${crypto.randomUUID()}`
       // Keep the choice before allocation so a failed runtime start retries
       // in the checkout already made for this draft.
-      this.#patch({ draftPlace: { kind: 'worktree', root: workspace.path, name, fromDefault: true } })
-      return { cwd: workspace.path, worktree: name, fromDefault: true }
+      const place = this.#armAutomaticWorktree(workspace.path)
+      return { cwd: place.root, worktree: place.name, fromDefault: true }
     }
     return {}
   }
@@ -6806,7 +6811,7 @@ export class AppStore {
   }
 
   /**
-   * Arms the draft to start in a new worktree of `root`, cut on send.
+   * Arms the draft to start in a new worktree of `root`, cut on Send or Run setup.
    *
    * The host cuts a worktree only inside a folder it has open, and a draft
    * belongs to the workspace it is in — so a project reached from its own
@@ -6818,6 +6823,36 @@ export class AppStore {
     if (this.#snapshot.workspace?.path !== root) return false
     this.startDraftIn({ kind: 'worktree', root, name, ...(base ? { base } : {}) })
     return true
+  }
+
+  #worktreeSetupOpening: Promise<boolean> | null = null
+
+  /** Explicit setup is the one draft action that creates its checkout before Send. */
+  runWorktreeSetup(command: string): Promise<boolean> {
+    if (this.#worktreeSetupOpening) return this.#worktreeSetupOpening
+    const navigation = this.#navigationEpoch, runtime = this.#snapshot.activeRuntime
+    if (!runtime || !command.trim()) return Promise.resolve(false)
+    const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
+    const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
+    if (place?.kind !== 'worktree') return Promise.resolve(false)
+    const run = async (): Promise<boolean> => {
+      try {
+        const created = await this.transport.request('worktree/create', { root: place.root, name: place.name,
+          ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) })
+        void this.loadWorktrees()
+        // Allocation belongs to the click, but a newer draft or runtime must
+        // not inherit its command or be repointed by its late answer.
+        if (this.#snapshot.draftPlace !== place || this.#navigationEpoch !== navigation || this.#snapshot.activeRuntime !== runtime) {
+          this.resultNotice('info', 'The worktree was created. Setup was not started because the draft changed.')
+          return false
+        }
+        this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
+        await this.openTerminal({ cwd: created.path, command })
+        return true
+      } catch (error) { this.resultNotice('error', describe(error)); return false }
+    }
+    this.#worktreeSetupOpening = run().finally(() => { this.#worktreeSetupOpening = null })
+    return this.#worktreeSetupOpening
   }
 
   /**

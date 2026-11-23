@@ -5,7 +5,7 @@ import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 
-const useCommands = (root: string) => {
+export const useProjectCommands = (root: string) => {
   const store = useStore(), active = useDestinationActive(), destination = useSnapshot().workbench.navigation.current
   const [read, setRead] = useState<{ root: string; commands: Commands } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -23,27 +23,34 @@ const useCommands = (root: string) => {
 
 export const ProjectCommands = ({ root }: { root: string }) => <ProjectCommandEditor key={root} root={root} />
 const ProjectCommandEditor = ({ root }: { root: string }) => {
-  const { store, commands, problem } = useCommands(root)
+  const { store, commands, problem } = useProjectCommands(root)
   const [draft, setDraft] = useState<string | null>(null), [saved, setSaved] = useState<Commands | null>(null)
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
-  const current = saved ?? commands, value = draft ?? current?.run ?? ''
-  const save = async () => {
+  const [setupDraft, setSetupDraft] = useState<string | null>(null)
+  const current = saved ?? commands, value = draft ?? current?.run ?? '', setupValue = setupDraft ?? current?.setup ?? ''
+  const save = async (kind: 'run' | 'setup') => {
     setBusy(true); setError(null)
-    try { setSaved(await store.transport.request('workspace/commands/set', { root, run: value.trim() ? value : null })); setDraft(null) }
+    try {
+      setSaved(await store.transport.request('workspace/commands/set', { root, run: kind === 'run' ? value.trim() ? value : null : current?.run ?? null, setup: kind === 'setup' ? setupValue.trim() ? setupValue : null : current?.setup ?? null }))
+      if (kind === 'run') setDraft(null); else setSetupDraft(null)
+    }
     catch (thrown) { setError(thrown instanceof Error ? thrown.message : String(thrown)) }
     finally { setBusy(false) }
   }
   return <Section title="Commands" description="Saved on this computer for every worktree of this project. Runs in the terminal’s sandbox, under the same permission rules.">
     <Rows><Row title={<Field label="Run command">{control => <Input {...control} aria-label="Run command" value={value} disabled={!current || busy} placeholder="pnpm dev" onInput={event => setDraft(event.currentTarget.value)} />}</Field>}
-      control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>
-        <Button variant="outline" size="sm" disabled={!current?.run || busy} onClick={() => { if (current?.run) void store.openTerminal({ cwd: root, command: current.run }) }}>Run</Button></Toolbar>} /></Rows>
+      control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save('run')}>{busy ? 'Saving…' : 'Save'}</Button>
+        <Button variant="outline" size="sm" disabled={!current?.run || busy} onClick={() => { if (current?.run) void store.openTerminal({ cwd: root, command: current.run }) }}>Run</Button></Toolbar>} />
+      <Row title={<Field label="Setup command">{control => <Input {...control} aria-label="Setup command" value={setupValue} disabled={!current || busy} placeholder="pnpm install --frozen-lockfile" onInput={event => setSetupDraft(event.currentTarget.value)} />}</Field>}
+        control={<Button variant="secondary" size="sm" disabled={!current || busy || setupValue === (current.setup ?? '')} onClick={() => void save('setup')}>Save setup</Button>} />
+    </Rows>
     {(problem || error) && <ActionError>{problem ?? error}</ActionError>}
   </Section>
 }
 
 /** The saved command executes in this conversation's checkout, never the main checkout by accident. */
 export const ConversationRunCommand = ({ cwd }: { cwd: string }) => {
-  const { store, commands } = useCommands(cwd), [busy, setBusy] = useState(false)
+  const { store, commands } = useProjectCommands(cwd), [busy, setBusy] = useState(false)
   if (!commands?.run) return null
   const command = commands.run
   return <ToolSection label="Run command"><SectionBody spacing="inline"><Rows><Row title={<CodeText>{sanitizeText(command)}</CodeText>}

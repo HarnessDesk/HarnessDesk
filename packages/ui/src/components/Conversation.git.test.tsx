@@ -55,7 +55,7 @@ it.each([false, true])('a successful branch switch closes only its canonical men
   const checkoutBranch = vi.fn(async () => true)
   const closeWindow = vi.spyOn(window, 'close').mockImplementation(() => {})
   const store = {
-    subscribe: () => () => {}, getSnapshot: () => snapshot,
+    subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn(async () => ({ run: null, setup: null })) },
     listBranches: async () => [{ name: 'main', current: true, committedAt: 1 }, { name: 'feature/retry', current: false, committedAt: 2 }],
     checkoutBranch,
   } as unknown as AppStore

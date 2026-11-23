@@ -2276,7 +2276,7 @@ class PreviewStore {
 
   // --- the wire, method-aware ----------------------------------------------
   #previewTicket = 0
-  #projectCommands = { run: new URLSearchParams(location.search).has('frame-run-command') ? 'pnpm dev' : null as string | null }
+  #projectCommands = { run: new URLSearchParams(location.search).has('frame-run-command') ? 'pnpm dev' : null as string | null, setup: new URLSearchParams(location.search).get('frame-setup-command') === '1' ? 'pnpm install --frozen-lockfile' : null as string | null }
 
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
@@ -2368,12 +2368,16 @@ class PreviewStore {
          `terminal-fixture.ts`. Writes and resizes answer `null`, as the host
          does — there is no shell here to receive them. */
       if (method === 'workspace/commands/read') return this.#projectCommands
-      if (method === 'workspace/commands/set') { this.#projectCommands = { run: (params as { run: string | null }).run }; return this.#projectCommands }
+      if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...(params as { run: string | null; setup?: string | null }) }; return this.#projectCommands }
       if (method === 'terminal/stop') {
         for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
         return null
       }
-      if (method === 'terminal/attach') return terminalAttach()
+      if (method === 'terminal/attach') {
+        const query = new URLSearchParams(location.search)
+        const command = query.get('frame-setup-command') === '1' ? this.#projectCommands.setup : query.has('frame-run-command') ? this.#projectCommands.run : null
+        return command ? { ...terminalAttach(), scrollback: btoa(`$ ${command}\r\n${query.get('frame-setup-command') === '1' ? 'Installing project dependencies...' : 'Local: http://localhost:5733/'}\r\n`) } : terminalAttach()
+      }
       if (method === 'tasks/list') {
         const address = params as { runtime: string; sessionId: string }
         return this.#snapshot.tasks.get(sessionKey(address.runtime, address.sessionId)) ?? []

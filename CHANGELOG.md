@@ -11,6 +11,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **A new desk opens on a welcome.** Until a first task has finished, a new conversation shows **Welcome to HarnessDesk**: every runtime with its state and the one button that gets it ready (Sign in, Use, or Add for one installed on this Mac), the folder the task will run in, and three example tasks that fill the message box. It goes away by itself once a task has finished.
 - **A Team agent that runs out asks on Work.** When a seat reaches its usage limit mid-run and the desk is set to ask, the Team's Work page opens with a card naming that agent: move its work to the best agent or account with room, wait for the reset, or stop it, with **Other agent…** for the rest and **Always do this** to make it the rule. Its row in the Agents table reads Needs you; after the move a notice says where it went and opens the new conversation, and the old row reads Moved. The chat's "usage limit" line now only records the stop.
+- New worktrees offer Run setup with the project’s saved setup command; nothing runs before that click (#2329).
+
 - Save one run command per project and start it in a conversation’s sandboxed terminal, with Stop and retained output (#2330).
 
 - **A conversation's open page survives a switch.** The Browser pane of a conversation started in its own worktree, and the page in it, are still there after you switch to another conversation and back, instead of an empty "Nothing open yet" tab.

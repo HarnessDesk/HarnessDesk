@@ -22,19 +22,32 @@ test('saved run commands are shared by project worktrees and survive a host relo
   const worktree = join(root, 'feature'); await mkdir(worktree)
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [root]); return root }, openRoots: () => [root], repoOf: async () => ({ root, worktree: true }), realPath: async (path: string) => path } } as unknown as HostContext
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
   await methods['workspace/commands/set']!(ctx, { root: worktree, run: 'pnpm dev -- --host 127.0.0.1' })
   const reloaded = new StateStore(join(root, 'state.json')); await reloaded.load()
-  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1' })
+  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null })
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'bad\0command' }))
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'x'.repeat(16_385) }))
   await methods['workspace/commands/set']!(ctx, { root, run: null })
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
 })
 test('saving a command refuses unopened roots and invalid command text without spawning anything', async () => {
   assert.equal(typeof methods['workspace/commands/set'], 'function')
   const ctx = { workspaces: { confineProjectRoot: async (path: string) => confine(path, []), openRoots: () => [] } } as unknown as HostContext
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root: '/closed', run: 'pnpm dev' }), /outside every open workspace/)
+})
+
+test('setup is saved explicitly and an older run-only edit preserves it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-setup-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const state = new StateStore(join(root, 'state.json')); await state.load()
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [root]); return root }, openRoots: () => [root], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
+  await methods['workspace/commands/set']!(ctx, { root, run: 'pnpm dev', setup: 'pnpm install --frozen-lockfile' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'pnpm dev', setup: 'pnpm install --frozen-lockfile' })
+  const reloaded = new StateStore(join(root, 'state.json')); await reloaded.load()
+  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev', setup: 'pnpm install --frozen-lockfile' })
+  await methods['workspace/commands/set']!(ctx, { root, run: 'npm run dev' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'npm run dev', setup: 'pnpm install --frozen-lockfile' })
 })
 
 test('project settings can read and save the main checkout when only its linked worktree is open', async t => {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { allItems, type Session } from '@harnessdesk/protocol'
 import { SummaryList, SummaryItem, ToolBody, ToolBodySections, ToolFooterSuppressed, ToolSection, Checklist, ChecklistItem, ToolProse, ToolFold, Chip, BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '../design'
 import { AgentIcon, BranchIcon, FolderIcon, ShieldIcon } from '../components/Icons'
+import { canIsolateDraft } from '../lib/draft-isolation'
 import { folderName } from '../lib/projects'
 import { useSnapshot, useRuntime } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
@@ -16,6 +17,7 @@ import { SeatRecordBlock } from '../components/SeatRecordBlock'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
 import { useStore } from '../state/context'
 import { ConversationServers } from '../components/ConversationServers'
+import { WorktreeSetup } from '../components/WorktreeSetup'
 import { ConversationRunCommand } from '../components/ProjectCommands'
 import { BackgroundTasksView } from '../components/BackgroundTasks'
 import { Slot } from '../slots/registry'
@@ -23,6 +25,7 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
   const store = useStore()
   const snapshot = useSnapshot(), runtime = useRuntime(), seated = useSeatAgent(session)
   const pointed = !session && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.path : null
+  const automaticWorktree = !session && snapshot.draftPlace === null && !snapshot.draftHandoff?.cwd && canIsolateDraft(snapshot.workspace)
   const armed = !session && snapshot.draftPlace?.kind === 'worktree' ? snapshot.draftPlace : null
   const pointedAway = pointed !== null && pointed !== snapshot.workspace?.path
   const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
@@ -54,7 +57,7 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />}>{branch}</SummaryItem>}
       </SummaryList>
       {(shown || context || armed) && <ToolFold label="Details">
-        {armed && <ToolProse>Source folder; the worktree is made when the message goes.</ToolProse>}
+        {armed && <ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse>}
         {shown && <ToolProse>{ceilingTitle(shown.ceiling, shown.note)}</ToolProse>}
         {context && <ToolProse>{context.title}</ToolProse>}
       </ToolFold>}
@@ -63,6 +66,7 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
     {todos.length > 0 && <ToolSection label="Plan" fold value={`${todos.length} ${todos.length === 1 ? 'step' : 'steps'}`}>
       <Checklist surface="panel">{todos.map((todo, index) => <ChecklistItem key={index} state={todoState(todo)}>{sanitizeText(todo.label)}</ChecklistItem>)}</Checklist>
     </ToolSection>}
+    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
     {session && <SeatRecordBlock besideConversation />}
     {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
     {session && <><ConversationServers /><ConversationRunCommand cwd={session.cwd} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}

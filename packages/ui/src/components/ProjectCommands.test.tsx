@@ -33,7 +33,7 @@ it('keeps unsaved edits separate from the command Run executes and saves under t
     const input = host.querySelector('input')!
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'pnpm dev'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Save')!.click())
-    expect(request).toHaveBeenCalledWith('workspace/commands/set', { root: '/project', run: 'pnpm dev' })
+    expect(request).toHaveBeenCalledWith('workspace/commands/set', { root: '/project', run: 'pnpm dev', setup: null })
     await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Run')!.click())
     expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project', command: 'pnpm dev' })
   } finally { act(() => root.unmount()); host.remove() }

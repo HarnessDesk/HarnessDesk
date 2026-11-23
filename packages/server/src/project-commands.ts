@@ -7,12 +7,14 @@ const command = (value: unknown): string | null => typeof value === 'string' && 
 /** Local project preferences, keyed by the host-resolved main checkout identity. */
 export const readProjectCommands = (state: StateStore, project: string): ProjectCommands => {
   const saved = record(record(state.state.preferences['projectCommands'])[project])
-  return { run: command(saved['run']) }
+  return { run: command(saved['run']), setup: command(saved['setup']) }
 }
 
-export const saveProjectCommands = async (state: StateStore, project: string, commands: ProjectCommands): Promise<ProjectCommands> => {
-  if (commands.run !== null && command(commands.run) === null && commands.run.trim() !== '') throw new Error('The command must be at most 16384 characters and contain no NUL.')
-  const saved = { run: command(commands.run) }
+export const saveProjectCommands = async (state: StateStore, project: string, commands: { readonly run: string | null; readonly setup?: string | null }): Promise<ProjectCommands> => {
+  for (const value of [commands.run, commands.setup]) {
+    if (value !== undefined && value !== null && command(value) === null && value.trim() !== '') throw new Error('The command must be at most 16384 characters and contain no NUL.')
+  }
+  const saved = { run: command(commands.run), setup: commands.setup === undefined ? readProjectCommands(state, project).setup : command(commands.setup) }
   await state.setPreferences({ projectCommands: { ...record(state.state.preferences['projectCommands']), [project]: saved } })
   return saved
 }

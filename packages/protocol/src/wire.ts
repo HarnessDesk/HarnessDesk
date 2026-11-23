@@ -786,6 +786,7 @@ export interface TranscriptWatermark {
 }
 
 export interface ProjectCommands {
+  readonly setup: string | null
   readonly run: string | null
 }
 
@@ -1899,7 +1900,7 @@ export interface HostMethods {
 
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
-  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null }; result: ProjectCommands }
+  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
