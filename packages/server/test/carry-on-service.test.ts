@@ -155,6 +155,22 @@ test('waiting for the reset fires just after it, never before', async t => {
   assert.equal(r.published.at(-1)?.incident, null)
 })
 
+test('a reset the failure itself states is the one the card shows when the meter knows none (#2331)', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: null })
+  const stated = 1_000_000_000 + 114 * 60_000
+  await r.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'Usage limit reached. It resets in 1h 54m.', code: 'credits', resetsAt: stated } })
+  assert.equal(r.service.list()[0]?.resetsAt, stated)
+})
+
+test('a fresh meter’s reset still wins over the words, and a stated reset already past is none', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  await r.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'limit', code: 'credits', resetsAt: 1_000_000_000 + 2 * HOUR } })
+  assert.equal(r.service.list()[0]?.resetsAt, 1_000_000_000 + HOUR)
+  const past = await rig(t, { choice: 'ask', resetsAt: null })
+  await past.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'limit', code: 'credits', resetsAt: 1 } })
+  assert.equal(past.service.list()[0]?.resetsAt, undefined)
+})
+
 test('a restart while sending asks again and never resends', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

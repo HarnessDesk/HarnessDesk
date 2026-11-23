@@ -1,4 +1,4 @@
-import type { AgentError } from '@harnessdesk/protocol'
+import { statedResetOf, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 /**
@@ -71,4 +71,57 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
   const text = error instanceof Error ? said(error) : String(error)
   for (const [words, code] of SNIFFED) if (words.test(text)) return code
   return 'unknown'
+}
+
+/**
+ * When a usage limit the turn failed on resets, as the failure's own words
+ * state it — for `credits` and `rateLimit` only, and never shown: the text is
+ * the agent's, read for one timestamp (`statedResetOf`). OpenCode's spent
+ * window, for one, says when it comes back and has no meter to ask (#2331).
+ */
+export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined => {
+  if (code !== 'credits' && code !== 'rateLimit') return undefined
+  const text = error instanceof Error ? said(error) : String(error)
+  // The transport's readable details may omit sibling reset fields. Read only
+  // the scalar reset fields from the original data, without displaying them.
+  const data = error instanceof AcpError ? error.data : null
+  const fields = data && typeof data === 'object' ? Object.entries(data).filter(([key, value]) =>
+    /^(?:retry[-_]?after(?:_?ms)?|resets?_?at)$/i.test(key) && (typeof value === 'string' || typeof value === 'number'))
+    .map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 200) : value]) : []
+  return statedResetOf(text, now) ?? statedResetOf(JSON.stringify(Object.fromEntries(fields)), now)
+}
+
+/**
+ * What a turn that failed on a usage limit says, in the host's own words. The
+ * agent's refusal is untrusted and, for an ACP agent, often a provider's raw
+ * JSON under a bare "Internal error" (#2317): it is read for its reset
+ * (`statedLimitReset`) and its kind, and never shown. When the limit resets
+ * travels on the turn beside this sentence, for the transcript to say.
+ */
+export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', error?: unknown): string => {
+  const text = error === undefined ? '' : error instanceof Error ? said(error) : String(error)
+  // A billing or balance refusal is not a window that comes back: its own reason says what to do (#2511).
+  if (code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)) return billingWords(agent, text)
+  return code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+}
+
+/** A `credits` failure that is about the account's money, not a usage window. */
+const BILLING = /billing|credit balance|out of credits|insufficient[_ ](?:quota|credits?|balance|funds)|exceeded your current quota/i
+/** Words that make it a usage window after all, however the provider names its billing. */
+const SPENT_WINDOW = /usage limit|rate[- ]?limit|too many requests|resets?\s+(?:in|at)|try\s+again\s+in|\bwindow\b/i
+
+/**
+ * A billing refusal in the agent's own reason, cleaned: the provider's `"message"` when the refusal is its JSON,
+ * else the first line that names the billing problem, with any record after it cut, control characters gone and at
+ * most 200 characters. With no such sentence it is the host's own, never the raw refusal.
+ */
+const billingWords = (agent: string, text: string): string => {
+  const quoted = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.){1,400})"/g)]
+    .map((match) => match[1]!.replace(/\\[nrt]/g, ' ').replace(/\\(.)/g, '$1'))
+  for (const raw of [...quoted, ...text.split('\n')]) {
+    const plain = raw.replace(/^\s*(?:internal\s+)?error\s*:\s*/i, '').replace(/\s*:?\s*[{[][\s\S]*$/, '')
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)
+    if (plain && BILLING.test(plain)) return `${agent} was refused for billing: ${/[.!?]$/.test(plain) ? plain : `${plain}.`}`
+  }
+  return `${agent} was refused for its account’s billing or credit balance.`
 }

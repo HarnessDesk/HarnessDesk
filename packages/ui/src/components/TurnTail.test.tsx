@@ -206,6 +206,17 @@ describe('the remedy beside a failed turn', () => {
     expect(button).toBeNull()
   })
 
+  it('says when a usage limit resets, from the reset the adapter read, and only while it is ahead (#2317)', async () => {
+    const resetsAt = new Date(2026, 10, 21, 16, 19).getTime()
+    vi.useFakeTimers({ now: new Date(2026, 10, 21, 14, 0), toFake: ['Date'] })
+    const spent = failedTurn('credits')
+    const { alert } = await renderFailed({ ...spent, error: { message: 'Fake Agent reached its usage limit.', code: 'credits', resetsAt } })
+    const time = new Date(resetsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(alert?.querySelector('[data-slot="alert-content"]')?.textContent).toContain(`Fake Agent reached its usage limit. It resets at ${time}.`)
+    const past = await renderFailed({ ...spent, error: { message: 'Fake Agent reached its usage limit.', code: 'credits', resetsAt: Date.now() - 1 } })
+    expect(past.alert?.textContent).not.toContain('It resets at')
+  })
+
   it('offers nothing while the runtime is retrying on its own', async () => {
     const turn = failedTurn('rateLimit')
     const { button } = await renderFailed({ ...turn, error: { ...turn.error!, retrying: true } })
