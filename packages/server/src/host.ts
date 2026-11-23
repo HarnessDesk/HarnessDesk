@@ -7307,7 +7307,7 @@ export class Host {
         openRoots: () => this.#openRoots(),
         fileRoots: (mode) => this.#fileRoots(mode),
         confineGitRoot: (root) => this.#confineGitRoot(root),
-        confineProvenanceRoot: (root) => this.#confineProvenanceRoot(root),
+        confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
         confineRoom: (folder) => this.#confineRoom(folder),
@@ -7558,12 +7558,12 @@ export class Host {
   }
 
   /**
-   * Provenance is keyed by Git's canonical project rather than a particular
+   * Project preferences and provenance use Git's canonical project rather than a particular
    * checkout. A linked checkout is an open root, but its main checkout is not;
-   * admit precisely that canonical project for provenance controls without
+   * admit precisely that canonical project for these controls without
    * broadening ordinary Git RPC confinement.
    */
-  async #confineProvenanceRoot(root: string): Promise<string> {
+  async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
       const confined = await this.#confineGitRoot(root)
