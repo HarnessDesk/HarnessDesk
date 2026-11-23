@@ -35,7 +35,7 @@ afterEach(() => {
 const KEY = 'codex:thread-1'
 const MAIN: Worktree = { path: '/code/repo', branch: 'main', head: 'a', isMain: true, managed: false }
 const TREE: Worktree = { path: '/state/worktrees/repo-1a/parser', branch: 'harnessdesk/parser', head: 'b', isMain: false, managed: true }
-const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 1, behind: 0, uncommitted: [], merging: false, conflicts: [] }
+const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 const MERGED: WorktreeMergeBack = { kind: 'merged', base: 'main', commit: 'c0ffee1234', root: MAIN.path, upToDate: false, summary: 'Merged harnessdesk/parser into main in repo.' }
 
 const sessionAt = (cwd: string, busy = false) => ({
@@ -72,7 +72,7 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
       return MERGED
     }),
     abortMerge: vi.fn(async () => {
-      current = { ...current, merging: false, conflicts: [] }
+      current = { ...current, merging: false, mergeHead: null, conflicts: [] }
       return 'The merge is aborted.'
     }),
     queue: vi.fn(async () => true),
@@ -145,7 +145,7 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
 })
 
 it('offers the agent, the person or an abort for a conflict in the worktree', async () => {
-  const { store } = await rig({ state: { ...STATE, merging: true, conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
+  const { store } = await rig({ state: { ...STATE, merging: true, mergeHead: 'f00dfeed12', conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
   expect(text()).toContain('The merge into main stopped: 3 files conflict.')
   expect(text()).toContain('parser.ts, lexer.ts and 1 more')
 
@@ -157,7 +157,8 @@ it('offers the agent, the person or an abort for a conflict in the worktree', as
   expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
 
   await act(async () => button('Abort merge')!.click())
-  expect(store.abortMerge).toHaveBeenCalledWith(TREE.path)
+  // Bound to the merge the notice read, so a stale button cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith(TREE.path, { mergeHead: 'f00dfeed12', branch: 'harnessdesk/parser' })
   expect(text()).toContain('Merge 1 commit into main?')
 })
 
@@ -215,5 +216,6 @@ it('does not carry an armed merge to a branch the main checkout switched to duri
 it('offers to bring main in first when it has moved', async () => {
   const { store } = await rig({ state: { ...STATE, behind: 2 } })
   await act(async () => button('Bring main in first')!.click())
-  expect(store.transport.request).toHaveBeenCalledWith('git/merge', { root: TREE.path, ref: 'main' })
+  // Into the branch the notice read, so a worktree switched since is refused.
+  expect(store.transport.request).toHaveBeenCalledWith('git/merge', { root: TREE.path, ref: 'main', expectedBranch: 'harnessdesk/parser' })
 })

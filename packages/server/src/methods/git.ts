@@ -101,7 +101,8 @@ export const gitMethods = {
 
   'git/merge': async (ctx, params) => gitActions.merge(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.expectedBranch),
 
-  'git/mergeAbort': async (ctx, params) => gitActions.mergeAbort(await ctx.workspaces.confineGitRoot(params.root)),
+  'git/mergeAbort': async (ctx, params) =>
+    gitActions.mergeAbort(await ctx.workspaces.confineGitRoot(params.root), { mergeHead: params.mergeHead, ...(params.branch === undefined ? {} : { branch: params.branch }) }),
 
   'git/rebase': async (ctx, params) => gitActions.rebase(await ctx.workspaces.confineGitRoot(params.root), params.onto),
 

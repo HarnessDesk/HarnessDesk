@@ -97,6 +97,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
 
   const choose = (id: MergeBackChoiceId): void => {
     const base = state.base ?? ''
+    const branch = state.branch ?? ''
     // Any other answer replaces one given before: only the two that hand the
     // agent work arm a merge, and they arm it again below.
     store.takeMergeBack(key)
@@ -120,13 +121,16 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         return
       case 'bring':
         void act(async () => {
-          await store.transport.request('git/merge', { root: path, ref: base })
+          // Into the branch this notice read, so a worktree switched since is refused.
+          await store.transport.request('git/merge', { root: path, ref: base, expectedBranch: branch })
           setState(await store.mergeState(path))
         })
         return
       case 'abort':
         void act(async () => {
-          await store.abortMerge(path)
+          // The merge this notice read, never a newer one started since.
+          if (!state.mergeHead) throw new Error('No merge is underway here, so there is nothing to abort.')
+          await store.abortMerge(path, { mergeHead: state.mergeHead, branch })
           setState(await store.mergeState(path))
         })
         return

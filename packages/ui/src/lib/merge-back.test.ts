@@ -4,7 +4,7 @@ import type { WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { mergeBackMark, mergeBackView, someFiles } from './merge-back'
 
-const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 2, behind: 0, uncommitted: [], merging: false, conflicts: [] }
+const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 2, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 
 describe('mergeBackView', () => {
   it('asks nothing without a base to merge into, or with nothing to merge', () => {

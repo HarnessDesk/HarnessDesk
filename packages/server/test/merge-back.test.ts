@@ -115,13 +115,35 @@ test('aborting the merge in the worktree puts it back as it was', async (t) => {
   await commit(repo, 'shared.txt', 'one\nmain\nthree\n', 'main edits')
   const before = (await git(tree, 'rev-parse', 'HEAD')).trim()
   await worktrees.mergeBack(tree)
+  const shown = await worktrees.mergeState(tree)
+  assert.equal(shown.mergeHead, (await git(repo, 'rev-parse', 'main')).trim())
 
-  await mergeAbort(tree)
+  await mergeAbort(tree, { mergeHead: shown.mergeHead!, branch: shown.branch! })
 
   assert.equal((await git(tree, 'rev-parse', 'HEAD')).trim(), before)
   assert.equal(await readFile(join(tree, 'shared.txt'), 'utf8'), 'one\nbranch\nthree\n')
   assert.equal((await worktrees.mergeState(tree)).merging, false)
-  await assert.rejects(mergeAbort(tree), /No merge is underway/)
+  assert.equal((await worktrees.mergeState(tree)).mergeHead, null)
+  await assert.rejects(mergeAbort(tree, { mergeHead: shown.mergeHead!, branch: shown.branch! }), /No merge is underway/)
+})
+
+test('aborting refuses a merge other than the one that was shown', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(tree, 'shared.txt', 'one\nbranch\nthree\n', 'branch edits')
+  await commit(repo, 'shared.txt', 'one\nmain\nthree\n', 'main edits')
+  await worktrees.mergeBack(tree)
+  const shown = await worktrees.mergeState(tree)
+  // That merge is aborted elsewhere, main moves on, and a newer merge stops on conflicts.
+  await git(tree, 'merge', '--abort')
+  await commit(repo, 'shared.txt', 'one\nmain again\nthree\n', 'main edits again')
+  await assert.rejects(git(tree, 'merge', 'main'))
+  const newer = (await git(tree, 'rev-parse', 'MERGE_HEAD')).trim()
+
+  await assert.rejects(mergeAbort(tree, { mergeHead: shown.mergeHead!, branch: shown.branch! }), /not the merge that was shown/)
+  // The newer merge and its conflict are still there to resolve.
+  assert.equal((await git(tree, 'rev-parse', 'MERGE_HEAD')).trim(), newer)
+  await assert.rejects(mergeAbort(tree, { mergeHead: newer, branch: 'harnessdesk/elsewhere' }), /not the merge that was shown/)
+  assert.equal((await git(tree, 'rev-parse', 'MERGE_HEAD')).trim(), newer)
 })
 
 test('merging back refuses uncommitted work, and says when there is nothing to merge', async (t) => {

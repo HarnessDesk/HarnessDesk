@@ -440,6 +440,18 @@ export interface GitMergeOutcome {
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
   readonly merged?: { readonly branch: string; readonly commit: string }
+  /**
+   * A merge that stopped on its conflicts, as it stopped: the branch it was
+   * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
+   * abort a newer merge. Absent for a revert, a cherry-pick or a stash apply.
+   */
+  readonly stopped?: GitStoppedMerge
+}
+
+/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`. */
+export interface GitStoppedMerge {
+  readonly branch: string | null
+  readonly mergeHead: string
 }
 
 /** How far `git/reset` unwinds: keep the work staged, keep it, or erase it. */
@@ -626,6 +638,8 @@ export interface WorktreeMergeState {
   readonly uncommitted: readonly string[]
   /** A merge is underway in the worktree — `base` brought in — and a commit concludes it. */
   readonly merging: boolean
+  /** That merge's `MERGE_HEAD`, which an abort names; null when none is underway. */
+  readonly mergeHead: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
 }
@@ -2806,8 +2820,12 @@ export interface HostMethods {
     params: { readonly root: string; readonly ref: string; readonly expectedBranch?: string }
     result: GitMergeOutcome
   }
-  /** Abandons a merge underway (`git merge --abort`); refused when there is none. */
-  'git/mergeAbort': { params: { readonly root: string }; result: { readonly summary: string } }
+  /**
+   * Abandons a merge underway (`git merge --abort`). Names the merge it was
+   * shown — its `MERGE_HEAD`, and its branch when it had one — and is refused
+   * when none is underway or the one underway is another.
+   */
+  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Rebases the current branch onto a revision; a conflict aborts it whole. */
   'git/rebase': {
     params: { readonly root: string; readonly onto: string }

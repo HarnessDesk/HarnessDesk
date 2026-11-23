@@ -549,11 +549,12 @@ it('a conflicted pull can be aborted from the bar that reports it', async () => 
   const { notice, store } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
-    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
   })
   await act(async () => button('Pull').click())
   await act(async () => button('Abort merge').click())
-  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app')
+  // Bound to the merge this pull stopped, so a stale bar cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app', { mergeHead: 'beef0000123', branch: 'main' })
   expect(notice).toHaveBeenCalledWith('info', 'The merge is aborted; the checkout is as it was before it.')
   expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
 })

@@ -1967,7 +1967,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/push': {},
   'git/fetch': {},
   'git/merge': { ref: 'not-a-branch' },
-  'git/mergeAbort': {},
+  'git/mergeAbort': { mergeHead: 'deadbeef' },
   'git/rebase': { onto: 'not-a-branch' },
   'git/checkoutCommit': { sha: 'deadbeef' },
   'git/renameBranch': { from: 'not-a-branch', to: 'renamed' },

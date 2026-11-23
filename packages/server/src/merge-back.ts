@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { concluding } from './git.js'
-import { conflictedFiles, merge, mergeAbort } from './git-actions.js'
+import { conflictedFiles, merge, mergeAbort, stoppedMerge } from './git-actions.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { changes, list, repositoryRoot, samePath, WorktreeDirtyError } from './worktree.js'
@@ -67,10 +67,11 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
   const { main, target, branch } = await locate(path, options.stateDir)
   const base = await branchOf(main)
   const pending = await changes(target)
+  const underway = await stoppedMerge(target)
   const merging = (await concluding(target)) === 'merge'
   const conflicts = merging ? await conflictedFiles(target) : []
   const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
-  return { base, branch, ...counts, uncommitted: pending.files, merging, conflicts }
+  return { base, branch, ...counts, uncommitted: pending.files, merging, mergeHead: underway?.mergeHead ?? null, conflicts }
 }
 
 /**
@@ -149,7 +150,9 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     // The trial said clean and the merge did not agree: something moved
     // between the two. This call started that merge, so it takes it back out
     // of the main checkout, and the conflict goes where every other one goes.
-    await mergeAbort(main)
+    // This call started that merge, so the abort names it, as any abort does.
+    if (!outcome.stopped) throw new Error(`Merging back into ${base} stopped in ${folder} on a conflict. Conclude or abort it there.`)
+    await mergeAbort(main, outcome.stopped)
   }
 
   const brought = await merge(target, base, branch)

@@ -18,6 +18,7 @@ import type {
   GitLogScope,
   GitLogSearch,
   GitMergeOutcome,
+  GitStoppedMerge,
   GitRefsSummary,
   GitStashRef,
   GitTagRef,
@@ -456,7 +457,8 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   // `merge` is whether the conflict is a merge's — a pull or a merge — the
   // one operation Abort merge can take back; a revert, a cherry-pick or a
   // stash apply stops on conflicts too, and is not.
-  const [conflicted, setConflicted] = useState<(GitTrouble & { readonly merge: boolean }) | null>(null)
+  // `stopped` is that merge as it stopped, which the abort names.
+  const [conflicted, setConflicted] = useState<(GitTrouble & { readonly merge: boolean; readonly stopped: GitStoppedMerge | null }) | null>(null)
   const [asking, setAsking] = useState<GitTrouble | null>(null)
 
   /** Every mutation ends here: the table, the refs and the sidebar re-read. */
@@ -512,6 +514,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           conflicts: outcome.conflicts,
           branch: refsSummary?.branch ?? null,
           merge,
+          stopped: outcome.stopped ?? null,
         })
         return null
       }
@@ -890,7 +893,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           <Button variant="secondary" size="sm" onClick={() => store.openDetailsTab('changes')}>
             Open Changes
           </Button>
-          {conflicted.merge && (
+          {conflicted.merge && conflicted.stopped && (
             <Button
               variant="secondary"
               size="sm"
@@ -898,8 +901,9 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
               title="Puts the checkout back as it was before the merge"
               onClick={() => {
                 const at = conflicted.root
+                const stopped = conflicted.stopped!
                 verb('Aborting…', async () => {
-                  const summary = await store.abortMerge(at)
+                  const summary = await store.abortMerge(at, stopped)
                   setConflicted(null)
                   return summary
                 })

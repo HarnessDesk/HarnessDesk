@@ -21,7 +21,7 @@ import { useTheme } from '../state/theme'
 const NOOP = (): void => {}
 const BASE = 'main'
 const BRANCH = 'harnessdesk/checkout-retry'
-const STATE: WorktreeMergeState = { base: BASE, branch: BRANCH, ahead: 1, behind: 0, uncommitted: [], merging: false, conflicts: [] }
+const STATE: WorktreeMergeState = { base: BASE, branch: BRANCH, ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 
 /** The conversation's header as it is, with the worktree's branch. */
 const ConversationHead = () => (

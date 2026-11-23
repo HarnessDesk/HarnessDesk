@@ -8269,10 +8269,11 @@ export class AppStore {
     }
   }
 
-  /** Aborts the merge underway in `root` (`git/mergeAbort`), putting it back as it was. */
-  async abortMerge(root: string): Promise<string> {
-    return (await this.transport.request('git/mergeAbort', { root })).summary
+  /** Aborts the merge that was shown — its `MERGE_HEAD`, and its branch when it had one — and no other. */
+  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', { root, mergeHead: expected.mergeHead, ...(expected.branch ? { branch: expected.branch } : {}) })).summary
   }
+
 
   /**
    * Conversations whose next turn end should merge their worktree back: the

@@ -374,6 +374,8 @@ test('a conflicted pull stays in the tree with its files named', async () => {
   const outcome = await pull(work)
   assert.deepEqual(outcome.conflicts, ['a.txt'])
   assert.match(outcome.summary, /1 conflict/)
+  // The merge it stopped, as an abort of it names it.
+  assert.deepEqual(outcome.stopped, { branch: 'main', mergeHead: (await git(work, 'rev-parse', 'MERGE_HEAD')).trim() })
   const content = await readFile(join(work, 'a.txt'), 'utf8')
   assert.ok(content.includes('<<<<<<<'))
 })
@@ -486,6 +488,7 @@ test('merge concludes cleanly or stays with named conflicts', async () => {
 
   const conflicted = await merge(dir, 'clash')
   assert.deepEqual(conflicted.conflicts, ['a.txt'])
+  assert.deepEqual(conflicted.stopped, { branch: 'main', mergeHead: (await git(dir, 'rev-parse', 'clash')).trim() })
   // The merge is in progress, concluded by a commit — exactly what commitAll
   // without paths does.
   await writeFile(join(dir, 'a.txt'), 'settled\n')
