@@ -149,6 +149,13 @@ const storeFor = (destination: Destination): AppStore => {
           id: turnId('local-server'), status: 'completed', items: [{ id: itemId('local-server-url'), type: 'assistantMessage', text: 'The app is ready at [Open local app](http://localhost:5733/).' }],
         }] }) })
       }
+      if (new URLSearchParams(location.search).has('frame-servers')) {
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
+          runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
+        store.refreshTasks = async () => 'loaded'
+        store.stopTask = async () => { Object.assign(store.getSnapshot(), { tasks: new Map() }); store.notice('info', 'Server stopped.') }
+      }
       return store
     }
     case 'draft': return popupContent(showing(previewStore(), { kind: 'conversation', session: null }, null))

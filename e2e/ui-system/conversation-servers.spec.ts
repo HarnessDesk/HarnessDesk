@@ -1,0 +1,16 @@
+import { expect, test } from '@playwright/test'
+for (const theme of ['light', 'dark']) test(`conversation servers open in the owning Browser pane in ${theme}`, async ({ page }) => {
+  await page.goto(`/preview.html?frame-wall=conversation&frame-servers=1&theme=${theme}`)
+  const url = page.getByRole('button', { name: 'http://localhost:5733/', exact: true })
+  await expect(url.first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop pnpm dev', exact: true }).first()).toBeVisible()
+  await page.screenshot({ path: `output/conversation-servers/details-${theme}.png` })
+  await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Browser', exact: true }).click()
+  await expect(page.getByText('Nothing open yet', { exact: true })).toBeVisible()
+  await expect(url.first()).toBeVisible()
+  await page.screenshot({ path: `output/conversation-servers/empty-browser-${theme}.png` })
+  await url.first().click()
+  await expect(page.getByRole('textbox', { name: 'Address', exact: true })).toHaveValue('http://localhost:5733/')
+  expect(page.context().pages()).toHaveLength(1)
+  await page.screenshot({ path: `output/conversation-servers/${theme}.png` })
+})
