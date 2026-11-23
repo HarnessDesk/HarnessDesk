@@ -92,6 +92,19 @@ export const gitMethods = {
       params.paths ? [...params.paths] : undefined,
     ),
 
+  'git/stage': async (ctx, params) => {
+    await gitActions.stageFiles(await ctx.workspaces.confineGitRoot(params.root), params.paths)
+    return null
+  },
+
+  'git/unstage': async (ctx, params) => {
+    await gitActions.unstageFiles(await ctx.workspaces.confineGitRoot(params.root), params.paths)
+    return null
+  },
+
+  'git/discard': async (ctx, params) =>
+    gitActions.discardFiles(await ctx.workspaces.confineGitRoot(params.root), params.paths, ctx.options.trashPath),
+
   'git/pull': async (ctx, params) => gitActions.pull(await ctx.workspaces.confineGitRoot(params.root)),
 
   'git/push': async (ctx, params) => gitActions.push(await ctx.workspaces.confineGitRoot(params.root)),

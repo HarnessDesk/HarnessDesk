@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { readGit } from './git-read.js'
-import { concluding } from './git.js'
+import { concluding, gitlinkPaths } from './git.js'
 import { withGitMutation } from './git-mutation.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { parsePorcelain } from './porcelain.js'
@@ -247,6 +247,160 @@ export const commitAll = async (
     fail('Could not commit', error)
   }
   return { sha: (await head(root)) ?? '' }
+})
+
+// ------------------------------------------------- stage, unstage, discard
+
+/**
+ * Paths a per-file verb may name: repository-relative, forward-slashed, and
+ * never leaving the checkout. Refused in words, because "the renderer sent
+ * it" is not a boundary — and refused as a set, so one bad name leaves every
+ * file as it was rather than half of them moved.
+ */
+const checkoutPaths = (paths: readonly string[]): string[] => {
+  if (paths.length === 0) throw new Error('No files were chosen.')
+  return [...new Set(paths.map((path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.includes('\0')) {
+      throw new Error('That is not a usable path.')
+    }
+    // A backslash is a separator only on Windows; elsewhere it is part of the name.
+    const normal = sep === '\\' ? path.replaceAll('\\', '/') : path
+    if (normal.startsWith('/') || /^[A-Za-z]:/.test(normal) || normal.split('/').includes('..')) {
+      throw new Error(`"${path}" is not inside this checkout.`)
+    }
+    return normal
+  }))]
+}
+
+/** A pathspec that means this one path, from the top of the checkout. */
+const spec = (path: string): string => `:(top,literal)${path}`
+
+/**
+ * The checkout's own top level, made real. Paths in status are relative to
+ * it, so every verb below runs from here whichever folder the pane named.
+ */
+const checkoutTop = async (root: string): Promise<string> => {
+  try {
+    return await realpath((await git(root, ['rev-parse', '--show-toplevel'])).trim())
+  } catch (error) {
+    return fail('Not a git repository', error)
+  }
+}
+
+/** Refuses a path whose parent folders lead out of the checkout through a link; answers where it is on disk. */
+const assertInside = async (top: string, path: string): Promise<string> => {
+  const target = join(top, path)
+  // The nearest folder that exists: a deleted file may sit in a folder that
+  // is gone too, and what must hold is that whatever *is* there stays inside.
+  let parent: string | null = null
+  for (let at = dirname(target); parent === null && at.length >= top.length; at = dirname(at)) {
+    parent = await realpath(at).catch(() => null)
+  }
+  const from = parent === null ? null : relative(top, parent)
+  if (from === null || from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) {
+    throw new Error(`"${path}" is not inside this checkout.`)
+  }
+  return target
+}
+
+/** Brings the named files' working-tree state into the index — a new file, an edit or a deletion. */
+export const stageFiles = async (root: string, paths: readonly string[]): Promise<void> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  for (const path of named) await assertInside(top, path)
+  try {
+    await personGit(top, ['add', '-A', '--', ...named.map(spec)])
+  } catch (error) {
+    fail('Could not stage', error)
+  }
+})
+
+/**
+ * Takes the named files out of the index and leaves their work in the tree.
+ * A staged rename is widened to carry its origin, as a partial commit does,
+ * or the destination alone would leave the deletion staged behind it.
+ */
+export const unstageFiles = async (root: string, paths: readonly string[]): Promise<void> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  for (const path of named) await assertInside(top, path)
+  const { renames } = await treeState(top)
+  const widened = [...new Set(named.flatMap((path) => {
+    const from = renames.get(path)
+    return from ? [path, from] : [path]
+  }))]
+  try {
+    if (await head(top)) await personGit(top, ['restore', '--staged', '--', ...widened.map(spec)])
+    // Before the first commit there is no HEAD to restore from; the index is
+    // simply emptied of these paths.
+    else await personGit(top, ['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...widened.map(spec)])
+  } catch (error) {
+    fail('Could not unstage', error)
+  }
+})
+
+/**
+ * Puts the named files' working tree back to what the index holds — a loss
+ * the desk cannot undo, so it is narrow on purpose:
+ *
+ * - a tracked file is restored from the index, so what was *staged* is kept;
+ * - an untracked file (or one only intended with `add -N`) goes to the Trash
+ *   through `trash`, where it can be put back — never deleted — and without a
+ *   Trash the verb refuses and the file stays;
+ * - a conflicted file, or a folder that is its own repository, is refused in
+ *   words; a file with nothing to discard is left alone.
+ */
+export const discardFiles = async (
+  root: string,
+  paths: readonly string[],
+  trash: ((path: string) => Promise<void>) | undefined,
+): Promise<{ restored: string[]; trashed: string[] }> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  const targets = new Map<string, string>()
+  for (const path of named) targets.set(path, await assertInside(top, path.replace(/\/$/, '')))
+  const entries = parsePorcelain(await git(top, ['status', '--porcelain=v1', '-z', '-uall']))
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]))
+  const restore: string[] = []
+  const drop: string[] = []
+  // Restoring a submodule's path succeeds without touching what is dirty inside it, so it would read as discarded.
+  const links = await gitlinkPaths(top, named.map((path) => path.replace(/\/$/, '')))
+  for (const path of named) {
+    // A folder that is its own repository is listed as `?? dir/`; a per-file
+    // verb never trashes one, and naming a folder at all is not naming a file.
+    if (path.endsWith('/')) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
+    const entry = byPath.get(path)
+    if (!entry) {
+      if (byPath.has(`${path}/`)) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
+      continue
+    }
+    if (links.has(path)) throw new Error(`"${path}" is its own repository (a submodule) — what is dirty inside it is not discarded from here.`)
+    const code = `${entry.index}${entry.worktree}`
+    if (code.includes('U') || code === 'AA' || code === 'DD') {
+      throw new Error(`"${path}" is in conflict — resolve it, or abort the merge, instead of discarding it.`)
+    }
+    if (code === '??' || entry.worktree === 'A') drop.push(path)
+    else if (entry.worktree === 'M' || entry.worktree === 'D' || entry.worktree === 'T') restore.push(path)
+  }
+  if (drop.length > 0 && !trash) throw new Error('Moving a new file to the Trash needs the desktop app, so it was not discarded.')
+  for (const path of drop) {
+    if ((await lstat(targets.get(path)!).catch(() => null))?.isDirectory()) throw new Error(`"${path}" is a folder, not a file.`)
+  }
+  // The Trash can refuse; a restored edit cannot come back. So the new files
+  // go first, and a refusal leaves every tracked edit as it was.
+  const trashed: string[] = []
+  for (const path of drop) {
+    await trash!(targets.get(path)!)
+    trashed.push(path)
+  }
+  try {
+    if (restore.length > 0) await personGit(top, ['restore', '--worktree', '--', ...restore.map(spec)])
+    const intended = drop.filter((path) => byPath.get(path)?.worktree === 'A')
+    if (intended.length > 0) await personGit(top, ['rm', '--cached', '-q', '--', ...intended.map(spec)])
+  } catch (error) {
+    fail('Could not discard', error)
+  }
+  return { restored: restore, trashed }
 })
 
 // ------------------------------------------------------------ pull and push

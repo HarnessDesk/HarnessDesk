@@ -33,7 +33,7 @@ import { RunDockFrame } from './frames-run-dock'
 import { IconFollowupsFrames } from './frames-icon-followups'
 import { TurnPolishFrames } from './frames-turn-polish'
 import { capabilityListsStore } from './capability-lists-fixture'
-import { CompactPanelFrames, compactAgentsStore, compactChangesStore } from './compact-panels-fixture'
+import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChangesStore } from './compact-panels-fixture'
 import { quoteChangesStore } from './diff-quote-fixture'
 import { TablesFamily } from '../design/explorer/tables-family'
 import { NoticesFrame } from './frames-notices'
@@ -1089,6 +1089,19 @@ const PreviewContent = () => {
               }}
             >
               <StoreProvider store={compactChangesStore}><ChangesView /></StoreProvider>
+            </PaneProvider>
+          </div>
+        </Frame>
+        <Frame id="panel-changes-shape" title="Side panel — Changes, stage and discard">
+          <div className="h-[420px]">
+            <PaneProvider
+              scope={{
+                paneId: 'preview' as never,
+                view: { kind: 'conversation', session: PREVIEW_SESSION_KEY } as never,
+                sessionKey: PREVIEW_SESSION_KEY,
+              }}
+            >
+              <StoreProvider store={shapeChangesStore}><ChangesView /></StoreProvider>
             </PaneProvider>
           </div>
         </Frame>

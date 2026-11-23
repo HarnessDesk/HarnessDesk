@@ -17,8 +17,9 @@ import { useWorkingTree } from '../lib/tree-refresh'
  * Changes as a review workspace: the captured working tree in main,
  * grouped by folder, every hunk carrying the one action a multi-agent tool
  * should own — "revise this hunk", which quotes the hunk into the composer
- * for the work that opened this review. Staging stays git's: nothing
- * here writes to the index, and the staged toggle only changes what is read.
+ * for the work that opened this review. Staging is the Changes
+ * pane's: nothing here writes to the index, and the staged toggle only changes
+ * what is read.
  *
  * The side panel's Changes tab answers "what just happened" beside the
  * conversation; this is where a person goes to *read* a day's work, which
@@ -207,7 +208,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                   title={git === null
                     ? 'This folder is not a git repository, so there is nothing to compare against.'
                     : staged
-                      ? 'Nothing staged. Staging stays in git — stage there, review here.'
+                      ? 'Nothing staged.'
                       : 'No uncommitted changes.'}
                 />
               )}

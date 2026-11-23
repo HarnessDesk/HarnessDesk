@@ -110,6 +110,17 @@ page, answered only while it is the page in view and only when nothing that
 takes typing — the filter, a menu, a dialog — has the focus, so they are not in
 the window's ⌘ table on the Keyboard shortcuts page.
 
+In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
+view) and **Discard changes…**, and each section header offers the same for all
+its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
+offers neither: it is resolved in the editor and concluded by a commit. Staging
+changes only the index. Discarding asks first, names the file, and says
+HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
+where it can be put back. A new folder shown as one row and a submodule (its own
+repository) offer Stage but no discard, and **Discard all…** leaves them out. The
+staged view has no discard. The review page stays a
+reading surface.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front

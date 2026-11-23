@@ -6794,3 +6794,13 @@ J and K, not ⌘-chords: the window's table is ⌘ chords only, every plain key 
 
 Not done: collapsing a lockfile or other huge file by default, and counting an untracked file — the other two findings of the issue.
 
+## The Changes pane stages, unstages and discards one file — 2026-11-22
+
+*Issue #2339.* The pane showed staged against unstaged as a view filter and had no way to change either, so shaping a commit, or putting one file back, took a terminal or an agent turn.
+
+- **Three verbs, host-side, one checkout.** `git/stage`, `git/unstage` and `git/discard` take a list of repository-relative paths and run in the repository's top level, each path a literal pathspec. A path that is absolute, climbs out with `..` or reaches the checkout's edge through a link is refused for the whole set, so a bad name leaves every file as it was. They share the host's one mutation queue with commit and reset.
+- **Discard is narrow, and is the only verb that loses work.** A tracked file goes back to what is *staged*, so staged work is kept. An untracked file, or one only intended with `add -N`, goes to the Trash through the desktop's `trashPath` and never deletes; without a Trash the verb refuses and the file stays. A conflicted file, a folder that is its own repository, and a file with nothing to discard are not discarded (the first two refuse in words, the last is left alone, so a repeated click is harmless).
+- **The question names what is lost.** It is the canonical `ConfirmDialog`: the file by name, one sentence that HarnessDesk cannot bring the changes back, and where a new file goes. More than one file says how many. The verbs are "Discard changes" and "Keep".
+- **Discard lives in the working-tree view only.** The staged view offers Unstage; a staged change is discarded by unstaging it and then discarding the file, so each click means one thing. A staged rename is unstaged with its origin, as a partial commit carries it, and before the first commit unstage drops the entry from the index.
+- **Where the controls sit.** A file's actions sit in its open row beside Open and Revise…, where the diff already is; the section header carries the whole-group verbs through a new `actions` slot on `GroupLine`, so the header keeps one anatomy. A conflicted file offers neither.
+- **The review page stays a reading surface.** It still writes nothing to the index. Rejected: Stage on every review row (a second place to keep in step with this one, for a page whose job is reading), and a confirm for Stage and Unstage (both are undone by the other verb).

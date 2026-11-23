@@ -50,7 +50,7 @@ const PanelFooter = ({ left, right }: { left: ReactNode; right: ReactNode }) => 
  * without the heading that says which group it is in — a turn of a
  * trajectory, say.
  */
-const GroupLine = ({ left, right, sticky = false, as = 'div' }: { left: ReactNode; right?: ReactNode; sticky?: boolean; as?: 'div' | 'h3' }) => {
+const GroupLine = ({ left, right, actions, sticky = false, as = 'div' }: { left: ReactNode; right?: ReactNode; /** Verbs that act on the whole group — small ghost buttons, after the reading. */ actions?: ReactNode; sticky?: boolean; as?: 'div' | 'h3' }) => {
   const Element = as
   return <Element
     data-slot="inspector-group"
@@ -61,6 +61,7 @@ const GroupLine = ({ left, right, sticky = false, as = 'div' }: { left: ReactNod
     <Text role="meta" weight="medium" ink="secondary" className="shrink-0 whitespace-nowrap">{left}</Text>
     <span className="flex-1" />
     {right != null && <Text role="meta" truncate title={typeof right === 'string' ? right : undefined} className="min-w-0">{right}</Text>}
+    {actions != null && <span data-slot="inspector-group-actions" className="flex shrink-0 items-center gap-1">{actions}</span>}
   </Element>
 }
 
