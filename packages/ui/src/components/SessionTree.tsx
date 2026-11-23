@@ -1171,7 +1171,7 @@ const pinnedRowsOf = (
  */
 export const useConversationOrder = (): readonly string[] => {
   const snapshot = useSnapshot()
-  const { groups, noFolder, hiddenPinned } = useProjectList()
+  const { groups, noFolder, hiddenPinned, chatFolders } = useProjectList()
   const teamKeys = useTeamKeys()
   const { pinnedSessions, collapsed: folded, pinned: pinnedProjects, othersOpen } = snapshot.listPrefs
   return useMemo(() => {
@@ -1184,15 +1184,22 @@ export const useConversationOrder = (): readonly string[] => {
     const closed = new Set(migratedRoots(folded, snapshot.workspace, groups))
     const pinnedRoots = migratedRoots(pinnedProjects, snapshot.workspace, groups)
     const current = groupHolding(groups, snapshot.workspace)
+    const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
+    const roomsByProject = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], false)
+    const shownTeams = new Set(teamsInput(snapshot).filter(input => teamInSidebar(teamListRow(input))).map(input => input.team.id))
+    const teamsIn = (roots: readonly string[]) => roots.flatMap(root => roomsByProject.get(root) ?? [])
+      .filter(room => shownTeams.has(room.id))
+      .map(room => ({ updatedAt: room.updatedAt, sessions: roomMembers(room, [], snapshot, lifted, historyByKey) }))
     return conversationOrder({
       pinned,
       projects: groups.map((group) => {
         const near = group === current || pinnedRoots.includes(group.root) || groups.length <= 2
-        return { open: !closed.has(group.root) && (near || othersOpen), sessions: group.sessions.filter(loose) }
+        return { open: !closed.has(group.root) && (near || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
       }),
       chats: noFolder.filter(loose),
+      chatTeams: teamsIn(chatFolders),
     })
-  }, [groups, noFolder, hiddenPinned, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot.workspace])
+  }, [groups, noFolder, hiddenPinned, chatFolders, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot])
 }
 
 /** The projects alone: what the section's own controls act on. */

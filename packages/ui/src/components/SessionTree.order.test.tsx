@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import { sessionKey, type SessionSummary } from '@harnessdesk/protocol'
+import { sessionKey, type SessionSummary, type TeamState, type Session } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -42,12 +42,12 @@ const Probe = () => {
   return null
 }
 
-const orderOf = async (history: readonly SessionSummary[], prefs: Partial<AppSnapshot['listPrefs']> = {}): Promise<readonly string[]> => {
+const orderOf = async (history: readonly SessionSummary[], prefs: Partial<AppSnapshot['listPrefs']> = {}, extra: Partial<AppSnapshot> = {}): Promise<readonly string[]> => {
   const open = { path: '/work/alpha', name: 'alpha', lastOpenedAt: 1 }
   const snapshot = {
     ...emptySnapshot(), status: 'open', runtimes: [], history, historyIdentity: history,
     workspace: open, workspaces: [open],
-    listPrefs: { ...emptySnapshot().listPrefs, ...prefs },
+    listPrefs: { ...emptySnapshot().listPrefs, ...prefs }, ...extra,
   } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><Probe /></StoreProvider>))
@@ -77,4 +77,40 @@ it('skips a project the list has folded', async () => {
     { collapsed: ['/work/beta'] },
   )
   expect(order).toEqual([key('a-1')])
+})
+
+const team = (id: string, updatedAt: number, members: string[], root = '/work/alpha'): TeamState => ({
+  id, name: id, updatedAt, root, members, messaging: true, intents: [], channel: [],
+}) as unknown as TeamState
+
+it('walks Team seats in roster order at their Team’s position among loose conversations', async () => {
+  const members = [summary('seat-first', '/work/clone', 5), summary('seat-second', '/work/alpha', 90)]
+  const order = await orderOf([
+    summary('loose-new', '/work/alpha', 100), ...members,
+    summary('loose-old', '/work/alpha', 10),
+  ], { pinnedSessions: [key('seat-second')] }, {
+    teams: new Map([['build', team('build', 50, members.map(one => String(sessionKey(one.runtime, one.id))))]]),
+  })
+  expect(order).toEqual(['loose-new', 'seat-first', 'seat-second', 'loose-old'].map(key))
+})
+
+it('includes live-only seats and excludes seats with no openable conversation', async () => {
+  const live = { ...summary('live-seat', '/work/alpha', 1), turns: [], itemsLoaded: true } as unknown as Session
+  const order = await orderOf([], {}, {
+    teams: new Map([['build', team('build', 50, [key('absent-seat'), key('live-seat')])]]),
+    sessions: new Map([[sessionKey('codex', 'live-seat'), live]]),
+  })
+  expect(order).toEqual([key('live-seat')])
+})
+
+it('skips Team seats when their project is folded or its folder is gone', async () => {
+  const members = [summary('folded-seat', '/work/alpha', 5), summary('gone-seat', '/work/beta', 5)]
+  const order = await orderOf(members, { collapsed: ['/work/alpha'] }, {
+    teams: new Map([
+      ['folded', team('folded', 50, [key('folded-seat')])],
+      ['gone', team('gone', 50, [key('gone-seat')], '/work/beta')],
+    ]),
+    foldersGone: new Map([['/work/beta', 'gone']]),
+  })
+  expect(order).toEqual([])
 })

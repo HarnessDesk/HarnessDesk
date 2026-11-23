@@ -6,19 +6,26 @@ import { sessionKey, type SessionSummary } from '@harnessdesk/protocol'
  * Previous and next conversation, and ⌘1–9, all mean "in the order the list
  * shows them", so the order is one function rather than a thing each key
  * works out for itself: Pinned first, in the order they were pinned; then each
- * project that is open, newest conversation first; then Chats. A project the
+ * project that is open, newest row first, with each Team’s conversations
+ * in roster order at its row; then Chats. A project the
  * list has folded is skipped, because its rows are not on screen to be walked
  * through, and a conversation is named once however many of those hold it.
  * The sidebar's own "Show more" cut-off does not limit it: the row is
  * brought into view when it becomes the open one.
  */
-export interface ConversationLists {
-  readonly pinned: readonly SessionSummary[]
-  readonly projects: readonly { readonly open: boolean; readonly sessions: readonly SessionSummary[] }[]
-  readonly chats: readonly SessionSummary[]
+interface ConversationTeam {
+  readonly updatedAt: number
+  readonly sessions: readonly SessionSummary[]
 }
 
-export const conversationOrder = ({ pinned, projects, chats }: ConversationLists): string[] => {
+export interface ConversationLists {
+  readonly pinned: readonly SessionSummary[]
+  readonly projects: readonly { readonly open: boolean; readonly sessions: readonly SessionSummary[]; readonly teams?: readonly ConversationTeam[] }[]
+  readonly chats: readonly SessionSummary[]
+  readonly chatTeams?: readonly ConversationTeam[]
+}
+
+export const conversationOrder = ({ pinned, projects, chats, chatTeams = [] }: ConversationLists): string[] => {
   const seen = new Set<string>()
   const order: string[] = []
   const add = (summary: SessionSummary): void => {
@@ -27,11 +34,15 @@ export const conversationOrder = ({ pinned, projects, chats }: ConversationLists
     seen.add(key)
     order.push(key)
   }
+  const addRows = (sessions: readonly SessionSummary[], teams: readonly ConversationTeam[] = []): void => {
+    const rows = [...teams, ...sessions.map(summary => ({ updatedAt: summary.updatedAt, sessions: [summary] }))]
+    rows.sort((a, b) => b.updatedAt - a.updatedAt).forEach(row => row.sessions.forEach(add))
+  }
   pinned.forEach(add)
   for (const project of projects) {
-    if (project.open) [...project.sessions].sort((a, b) => b.updatedAt - a.updatedAt).forEach(add)
+    if (project.open) addRows(project.sessions, project.teams)
   }
-  chats.forEach(add)
+  addRows(chats, chatTeams)
   return order
 }
 

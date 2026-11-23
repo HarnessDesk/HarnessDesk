@@ -317,8 +317,9 @@ slash commands, grouped in a fixed order and scored within each group.
 
 **⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
 go to the nth, in the order the sidebar lists them: Pinned, then each open
-project newest first, then Chats. A project the list has folded is skipped, and
-the order is the same with the sidebar folded away. The arrows wrap at the
+project newest first, then Chats. Team seats follow their roster order at the
+Team’s position among loose conversations; choosing one reveals its Team. A
+project the list has folded is skipped, and the order is the same with the sidebar folded away. The arrows wrap at the
 ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
 current name selected.
 
