@@ -1973,7 +1973,12 @@ the merge step, **Merge Attempt A into main…** opens the merge question and
 a manual merge. Neither path records `merged` until the host verifies that
 the selected commit is reachable from the named destination branch; a refusal
 keeps the question open. A recorded person choice says **You picked A**. No
-recorded selected attempt means no decision card.
+recorded selected attempt means no decision card. When the selected attempt's
+branch moved after the review approved it, a note names both short commits
+("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
+**Review again** sends the step back to the reviewer on the new commit; the
+dialog closes and a new person step follows the next approval. Merged and
+Dropped stay available, and Dropped still asks which attempt.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the

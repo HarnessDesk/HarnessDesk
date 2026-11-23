@@ -3,6 +3,8 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import type { ReviewCandidate } from '@harnessdesk/protocol'
+
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
 import { answer, board, claimed, cwdOf, desk, E2E, git, person, review, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
 
@@ -63,14 +65,61 @@ test('Write and review reaches its person referee after an independent review', 
   await review(d, reviewer!, 'approve')
   const handoff = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'publication approval')
   assert.equal(handoff.title, 'Approve publishing the reviewed change')
-  assert.ok(handoff.detail?.includes(head), 'the person sees the revision independently reviewed')
-  assert.match(handoff.detail!, /branch named in the writer/)
+  assert.ok(handoff.detail?.includes(`revision ${head.slice(0, 7)} on ${branch}`), `the person sees the short revision and its branch: ${handoff.detail}`)
+  assert.ok(!handoff.detail?.includes(head), 'the card names a short revision, never the full one')
   assert.equal(await git(d.root, 'symbolic-ref', '--short', 'HEAD'), branch)
   assert.equal(d.forge.open.size, 0, 'no pull request exists before the person approves publishing')
   assert.equal(d.forge.pullRequests.size, 0)
   await person(d, run.goal, 'referee', 'dropped')
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map((one) => one.role), ['fixer', 'reviewer', 'referee'])
+})
+
+test('Write and review offers another review when the branch moved after the approval', E2E, async (t) => {
+  const d = await desk(t)
+  const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
+  await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
+  const run = await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task })
+  const [fixer] = await claimed(d, run.goal, 'fixer', 1)
+  const cwd = cwdOf(d, fixer!)
+  const branch = await git(cwd, 'symbolic-ref', '--short', 'HEAD')
+  const approved = await write(d, fixer!, 'written', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve')
+  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the first referee')
+  const candidates = async (card: number): Promise<readonly ReviewCandidate[]> =>
+    await d.host.call('flow/review/candidates', { run: run.id, card }) as readonly ReviewCandidate[]
+
+  // 1. The approved head is the branch tip: nothing is unreviewed, and another review is refused.
+  const [first] = await candidates(referee.id)
+  assert.equal(first?.at, approved)
+  assert.equal(first?.unreviewed, undefined, 'the approved head is the head the person sees')
+  await assert.rejects(d.host.call('flow/review/again', { run: run.id, card: referee.id }), /has not moved/)
+
+  // 2. The writer commits on top: the person is told which commit the review approved.
+  await writeFile(join(cwd, 'attempt.txt'), 'written, then changed\n')
+  await git(cwd, 'commit', '-q', '-am', 'changed after the review')
+  const moved = await git(cwd, 'rev-parse', 'HEAD')
+  const [later] = await candidates(referee.id)
+  assert.equal(later?.at, moved)
+  assert.deepEqual(later?.unreviewed, { approved })
+
+  // 3. Review again: the referee card is set aside and a reviewer reads the moved head.
+  await d.host.call('flow/review/again', { run: run.id, card: referee.id })
+  const setAside = (await board(d, run.goal)).find(card => card.id === referee.id)
+  assert.equal(setAside?.state, 'abandoned')
+  const [second] = await claimed(d, run.goal, 'reviewer', 1)
+  await review(d, second!, 'approve', moved)
+
+  // 4. A second referee names the new short revision, and its answer ends the run.
+  const again = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the second referee')
+  assert.notEqual(again.id, referee.id)
+  assert.ok(again.detail?.includes(`revision ${moved.slice(0, 7)} on ${branch}`), `the second referee names the moved head: ${again.detail}`)
+  const [settledCandidate] = await candidates(again.id)
+  assert.equal(settledCandidate?.unreviewed, undefined)
+  await d.host.call('flow/review/decide', { run: run.id, card: again.id, candidate: settledCandidate!.id, verdict: 'dropped' })
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.rounds.map((one) => one.role), ['fixer', 'reviewer', 'referee', 'reviewer', 'referee'])
+  assert.equal(done.findings?.closedRounds.length, 5, 'every round, the set-aside referee included, counts against the budget')
 })
 
 test('every flow that ships is one the flow-host-evidence files run to its end', async () => {
