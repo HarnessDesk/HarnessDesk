@@ -2152,6 +2152,15 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
 
+When the reviewer's provider, or the writer's, cannot be read, **This will not
+run yet** asks once whether to treat the reviewer as independent of the
+writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
+seats again and lets the Team start; the Run keeps the answer, so it is not
+asked again on a restart. A failed start refreshes its token and keeps these
+confirmations for a retry; changing the source or Seat choices asks again.
+**Run again** asks the same way. A writer and reviewer
+known to share a provider are still refused.
+
 The form shows placeholder rows while it reads the chosen shape and checks
 its seats. When **Start Team** is disabled, one line by the action explains what is
 needed, such as **Add a task first** or **Checking the seats and inputs…**.

@@ -297,6 +297,13 @@ export interface FlowProblem {
    * binds nothing of it, and a trigger's dispatch reads it again.
    */
   readonly availability?: true
+  /**
+   * Set on an error the person can settle in the start dialog. `independent`:
+   * the provider of `role`'s Seat, or of the work it must be independent of,
+   * cannot be read. An unknown provider is never taken as independent on its
+   * own; the person may confirm it once, and the start records that choice.
+   */
+  readonly confirm?: { readonly kind: 'independent'; readonly role: string }
 }
 
 /** A seat the flow would open, and what opening it costs. */

@@ -7,9 +7,12 @@ export const INDEPENDENT_PROVIDER = 'This step needs an independent provider. Ch
 export const independentProviderReason = (
   candidate: string | null,
   writers: ReadonlySet<string | null>,
+  confirmed = false,
 ): SeatReason | null => {
   // A known clash is named first: an unreadable second writer never hides it.
   if (candidate !== null && writers.has(candidate)) return { kind: 'sameProvider' }
-  if (writers.has(null) || candidate === null) return { kind: 'unknownProvider' }
+  // An unread provider is never independent on its own; only the person's
+  // answer at start, recorded on the run, lets it through.
+  if (writers.has(null) || candidate === null) return confirmed ? null : { kind: 'unknownProvider' }
   return null
 }
