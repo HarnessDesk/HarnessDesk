@@ -85,6 +85,13 @@ it('says where a moved seat went, opens the conversation it continued in, and ca
   expect(container.textContent).not.toContain('moved to')
 })
 
+it('opens the seat’s own conversation after a same-thread move, which the host leaves unlinked', async () => {
+  const { onOpen } = mount([incident({ state: 'moved', to: { name: 'Alpha', account: 'personal' }, mode: 'sameThread' })])
+  expect(container.textContent).toContain('Same conversation, same task.')
+  await act(async () => { button('Open conversation')!.click() })
+  expect(onOpen).toHaveBeenCalledWith(SEAT)
+})
+
 it('shows nothing for a seat whose incident is not asking or moved, or that is not in this Team', () => {
   mount([incident({ state: 'sending' }), incident({ incidentId: 'elsewhere', sessionId: 'seat-9' as SessionId })])
   expect(container.innerHTML).toBe('')

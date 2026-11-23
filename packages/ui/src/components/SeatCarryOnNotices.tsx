@@ -56,7 +56,9 @@ export const SeatCarryOnNotices = ({ seats, onOpen }: {
       ))}
       {moved.map(({ seat, incident }) => {
         const to = incident.to ? sanitizeText(carryOnName(incident.to)) : null
-        const link = incident.link
+        // A handoff names the new conversation; a same-thread move stays in
+        // the seat's own, which the host does not repeat as a link.
+        const link = incident.link ?? (incident.mode === 'sameThread' ? { runtime: incident.runtime, sessionId: incident.sessionId } : undefined)
         return (
           <Banner key={incident.incidentId} tone="success"
             title={sanitizeText(seat.name) + (to ? ` moved to ${to}` : ' moved')}
