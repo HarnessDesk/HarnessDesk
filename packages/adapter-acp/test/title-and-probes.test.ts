@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { AgentEvent } from '@harnessdesk/protocol'
@@ -86,7 +86,7 @@ test('the draft probe is reopened after it rests, not opened again as a new sess
   assert.deepEqual((await runtime.listSessions()).data, [], 'the probe is still hidden')
 })
 
-test('a probe reopened after an idle restart still marks the default model (#2315)', async (t) => {
+const restartKeepsDefault = async (t: TestContext, freshFirst: boolean): Promise<void> => {
   const dir = await scratch(t)
   const closes = join(dir, 'closes.log')
   const opens = join(dir, 'opens.ndjson')
@@ -106,8 +106,13 @@ test('a probe reopened after an idle restart still marks the default model (#231
   await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
   assert.equal(await runtime.stopForIdle(), true)
   await runtime.start()
+  if (freshFirst) await runtime.defaultSessionOptions(undefined, {}, { fresh: true })
   assert.equal((await runtime.listModels()).find((model) => model.isDefault)?.id, marked, 'the restarted process marks it too')
-})
+}
+
+test('a probe reopened after an idle restart still marks the default model (#2315)', (t) => restartKeepsDefault(t, false))
+
+test('a fresh read before the catalogue after an idle restart still leaves the default marked (#2315)', (t) => restartKeepsDefault(t, true))
 
 test('a closed probe is deleted from the agent\'s history where the agent offers deletion (#2300)', async (t) => {
   const dir = await scratch(t)

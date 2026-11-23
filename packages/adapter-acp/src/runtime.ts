@@ -1435,6 +1435,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeOptionsAt = null
     this.#folderOptions.clear()
     this.#folderDefaultModels.clear()
+    this.#draftDefaultRead.clear()
     this.#catalogKnown = false
     this.#catalogDefault = null
     this.#commandsKnown = false
@@ -3300,12 +3301,17 @@ export class AcpRuntime implements AgentRuntime {
     // A reopened spare says what its stored session runs, not what this
     // process's configuration would choose for a new one. Until this process
     // has read the folder's default from an untouched probe (a restart clears
-    // it), the probe is a new session; later rests reopen that one.
-    const spare = this.#folderDefaultModels.has(where) ? this.#spareProbe(where) : null
+    // it), the probe is a new session; later rests reopen that one. A one-off
+    // fresh read fills the recommendation but is not that reading: the
+    // catalogue learns its default only from a draft probe.
+    const spare = this.#draftDefaultRead.has(where) ? this.#spareProbe(where) : null
     const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
       await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
     const probe = AcpSession.probe(this, opened, where)
-    if (spare === null) this.#rememberDefaultModel(where, probe)
+    if (spare === null) {
+      this.#rememberDefaultModel(where, probe)
+      this.#draftDefaultRead.add(where)
+    }
     this.#declaredByProbe.set(probe.id, opened)
     this.#rememberProbe(probe.id)
     // Registered so the agent's follow-up notifications (an agent may
@@ -3407,6 +3413,8 @@ export class AcpRuntime implements AgentRuntime {
   #folderOptions = new Map<string, readonly ConfigOption[]>()
   /** Untouched session defaults, separate from the shared draft's changing picks. */
   readonly #folderDefaultModels = new Map<string, string | null>()
+  /** Folders whose draft probe this process opened new, so a spare there may be reopened. */
+  readonly #draftDefaultRead = new Set<string>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
