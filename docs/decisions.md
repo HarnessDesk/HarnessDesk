@@ -7,6 +7,19 @@ the rule is the last line of its section.
 
 ---
 
+## A stopped seat's question is asked on Work, and the channel keeps the record — 2026-11-22
+
+The 2026-11-11 entry below put a seat's carry-on question on the Team's own `usage limit` notice. That put the one decision that stops a Run inside the chat scrollback, while the person watching a Run is on Work, where the Agents table only said the seat was idle. Now the question is a card at the top of Work (above the Flow while a Run draws one), built from the same `DecisionNotice` a conversation's own carry-on card uses, with the seat's name in front: the top candidate as the primary answer, Wait until reset, Stop, the other candidates behind one link, and "Always do this". The seat's Agents row reads Needs you with the same reason and is not listed a second time under Needs you. After a move, a success notice names where the seat went and opens the conversation it continued in; the old seat's row, closed with `limit`, folds under done as Moved. The channel's notice stays, as the record of the stop, with no answers on it.
+
+Nothing about the move itself changed: the same `carryOn/decide`, the same replacement seat, the same independence check.
+
+Rejected:
+
+- **Answers on both the notice and Work.** Two places to answer one question is how a second answer gets refused; the record and the question are different jobs.
+- **A dialog from the seat's menu as the only way.** The person would have to notice the stop before being asked about it; the card asks where they already look.
+
+**Rule:** a stopped seat's question is asked on its Team's Work page; the channel notice only records the stop.
+
 ## A quota observation and a retry have separate clocks — 2026-11-14
 
 A ten-day-old Claude Code cache said 0% used, and the compact menu presented 100% left. Re-reading that file
@@ -125,7 +138,7 @@ While an incident is live, the seat's own recovery (re-arming the card, retrying
 Rejected:
 
 - **Changing the seat's conversation in place.** The run's journal, its evidence and the `#sameSeat` check all rely on a seat keeping its conversation; a moved seat would read as one that silently changed agents.
-- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice.
+- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice. (Reversed 2026-11-22: the card is on Work and the notice became the record only.)
 - **Letting the seat's recovery run beside the question.** Both would hand the card out, once to the stuck account and once to the replacement.
 
 **Rule:** a seat is carried on by a replacement for the same card that passes the run's independence check; the old seat stays in the round, closed with `limit`; and nothing hands the card back while the question is open.

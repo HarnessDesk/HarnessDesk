@@ -36,6 +36,7 @@ import { clientSnapshot } from '../lib/client-snapshot'
 import { runReasonWords } from '../lib/run-reason'
 import { runSeatCosts } from '../lib/run-cost'
 import { TeamOverview } from './TeamOverview'
+import { SeatCarryOnNotices, stuckOf } from './SeatCarryOnNotices'
 import { TeamRunView } from './TeamRunView'
 import { TeamRuns, teamTriggerLabel, useTeamTrigger } from './TeamRuns'
 import { StopRunFailure } from './StopRunDialog'
@@ -780,6 +781,7 @@ export const TeamRoomPane = ({
       runtime: snapshot.runtimes.find(one => one.id === seat.record.session.runtime) ?? null,
       session: snapshot.sessions.get(seat.key) ?? null,
       paused: snapshot.queues.get(seat.key)?.status === 'paused',
+      stuck: stuckOf(snapshot.seatCarryOn.get(seat.key)),
       unreadSince: snapshot.inbox.find(one => !one.read && one.from?.runtime === seat.record.session.runtime && one.from?.sessionId === seat.record.session.sessionId)?.at ?? null,
       approvals: snapshot.approvals.filter(one => one.key === seat.key).map(one => one.approval),
     })),
@@ -787,7 +789,7 @@ export const TeamRoomPane = ({
     findingRun: flowExecution ? snapshot.findingRuns.get(flowExecution.id) : null,
     publicationOn: goal?.goal.findingPublication !== false,
     report: report?.goal === room ? report : null,
-  }), [heldClient, room, intents, entries, seats, members, displayMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
+  }), [heldClient, room, intents, entries, seats, members, displayMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
   const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats }) : null,
   [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats])
   const comparisonTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, {
@@ -1003,7 +1005,10 @@ export const TeamRoomPane = ({
    * exactly the bug this constant exists to close.
    */
   const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget'
+  // A stopped seat whose move is asked is answered on its own card above the
+  // list, so the list does not ask a second time.
   const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})) })
+    .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && snapshot.seatCarryOn.get(seat.key)?.state === 'asked')))
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
   // It is the same request store the Room and each conversation answer.
   for (const entry of snapshot.approvals) {
@@ -1191,8 +1196,11 @@ export const TeamRoomPane = ({
     show('overview')
     store.chooseWorkTool('details', 'run-details')
   }
+  // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
+  const seatNotices = <SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} />
   const workSummary = (
-<TeamOverview pendingInChat onTask={openRecordedCard} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
+<TeamOverview pendingInChat onTask={openRecordedCard}
+              notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
               faces={new Map(seats.map(seat => {
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
                 const brand = runtime ? brandForRuntime(runtime) : null
@@ -1278,7 +1286,7 @@ export const TeamRoomPane = ({
           ) : workOpen && !timelineRun ? workSummary : open === 'runs' ? null : workOpen && timelineRun ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
-              <TeamRunView key={timelineRun.id} insight={report} execution={timelineRun} unified recordRequest={recordRequest} introduction={timelineRun.id === flowExecution?.id ? workSummary : undefined}
+              <TeamRunView key={timelineRun.id} insight={report} execution={timelineRun} unified recordRequest={recordRequest} lead={seatNotices} introduction={timelineRun.id === flowExecution?.id ? workSummary : undefined}
                 waitingSeats={waitingSeats}
                 stopRefusal={record ? RECORD_REASON : undefined}
                 onStop={!record ? () => setStoppingRun(timelineRun.id) : undefined}
