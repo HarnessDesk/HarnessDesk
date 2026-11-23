@@ -3297,7 +3297,11 @@ export class AcpRuntime implements AgentRuntime {
     const where = cwd ?? homedir()
     // Nothing is awaited unless there is a spare: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
-    const spare = this.#spareProbe(where)
+    // A reopened spare says what its stored session runs, not what this
+    // process's configuration would choose for a new one. Until this process
+    // has read the folder's default from an untouched probe (a restart clears
+    // it), the probe is a new session; later rests reopen that one.
+    const spare = this.#folderDefaultModels.has(where) ? this.#spareProbe(where) : null
     const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
       await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
     const probe = AcpSession.probe(this, opened, where)
