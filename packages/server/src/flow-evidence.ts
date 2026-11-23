@@ -168,7 +168,12 @@ export function chooseFact(
 
 // -------------------------------------------------------------- renderEvidence
 
-const EVIDENCE_FIELD = /^(check\.(at|name|exit)|ci\.at|review\.(at|verdict|by)|pr\.(head|number)|diff\.(from|to))$/
+const EVIDENCE_FIELD = /^(check\.(at|name|exit)|ci\.at|review\.(at|short|branch|verdict|by)|pr\.(head|number)|diff\.(from|to))$/
+
+/** How many characters of a commit id `review.short` keeps: git's own default abbreviation. */
+const SHORT_SHA = 7
+/** `review.branch` for a review read on a checkout with no branch, so a card can still name where it was. */
+const DETACHED = 'a detached HEAD'
 
 /**
  * One-pass field substitution: `{{evidence.check.at}}` and the like, from a
@@ -211,6 +216,8 @@ export const namesEvidence = (template: string | null | undefined): boolean => /
  * The template values a set of facts supports: each field only when every
  * fact of its kind agrees on it. Two reviews naming two revisions give no
  * `review.at` at all rather than the first or the last of them.
+ * `review.short` and `review.branch` are the host's own reading of the same
+ * review: its commit abbreviated, and the branch its checkout was on.
  */
 export function evidenceValues(records: readonly EvidenceRecord[]): Readonly<Record<string, string>> {
   const seen = new Map<string, Set<string>>()
@@ -220,11 +227,14 @@ export function evidenceValues(records: readonly EvidenceRecord[]): Readonly<Rec
     set.add(String(value))
     seen.set(path, set)
   }
-  for (const { fact } of records) {
+  for (const { fact, checkout } of records) {
     if (fact.kind === 'check' && fact.advisory) continue
     if (fact.kind === 'check') { put('check.at', fact.at); put('check.name', fact.name); put('check.exit', fact.exit) }
     else if (fact.kind === 'ci') put('ci.at', fact.at)
-    else if (fact.kind === 'review') { put('review.at', fact.at); put('review.verdict', fact.verdict); put('review.by', fact.by) }
+    else if (fact.kind === 'review') {
+      put('review.at', fact.at); put('review.short', fact.at.slice(0, SHORT_SHA)); put('review.verdict', fact.verdict); put('review.by', fact.by)
+      put('review.branch', checkout ? checkout.branch ?? DETACHED : null)
+    }
     else if (fact.kind === 'pr') { put('pr.head', fact.head); put('pr.number', fact.number) }
     else if (fact.kind === 'diff') { put('diff.from', fact.from); put('diff.to', fact.to) }
   }
@@ -438,6 +448,8 @@ export interface ReviewBinding {
   readonly subjects: readonly FlowSubject[]
   /** Predecessor writers with no clean head right now: still owed a review, but not one that can be recorded yet. */
   readonly unsettled?: readonly { readonly card: number; readonly why: string }[]
+  /** A `review: true` person step's opening review records — the approvals its round was opened on — for `reviewGap`. */
+  readonly reviewed?: readonly EvidenceRecord[]
 }
 
 /** What appending one review record found already durable: a fresh write, an identical repeat, or a genuine conflict. */
@@ -473,6 +485,32 @@ const targetProblem = (result: boolean | string | undefined): string | null =>
 
 /** Valid stable evidence identity for a person reviewer; person decisions have no runtime Seat. */
 export const PERSON_REVIEWER_ID: SeatId = '00000000-0000-4000-8000-000000000001'
+
+/**
+ * Whether a person review step's subject moved after the agent review that
+ * approved it: the step's opening approvals read this checkout at another
+ * commit, and no agent review has read its current head since. The answer is
+ * the approved commit, for the person to see beside the head they would
+ * publish; null when the head is what was approved or was reviewed again.
+ * Shared by the candidate a person is offered and the engine's "Review
+ * again", so the button and its refusal can never disagree.
+ */
+export const reviewGap = (
+  subject: FlowSubject,
+  reviewed: readonly EvidenceRecord[],
+  facts: readonly EvidenceView[],
+): { readonly approved: string } | null => {
+  const approvals = reviewed.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
+    !record.restored && record.checkout?.cwd === subject.checkout.cwd)
+  const last = approvals.at(-1)
+  if (last?.fact.kind !== 'review' || approvals.some((record) => record.fact.kind === 'review' && record.fact.at === subject.at)) return null
+  const readSince = facts.some((view) => {
+    const { record } = view
+    return record.fact.kind === 'review' && !record.restored && record.fact.by !== PERSON_REVIEWER_ID &&
+      record.fact.at === subject.at && record.checkout?.cwd === subject.checkout.cwd && record.observedAt > last.observedAt
+  })
+  return readSince ? null : { approved: last.fact.at }
+}
 
 const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject, includeChecks = false): readonly string[] =>
   facts
@@ -609,11 +647,13 @@ export class FlowReview implements FlowReviewPort {
     for (const subject of bound.subjects) {
       if (!current.subjects.some(one => one.card === subject.card && one.at === subject.at && sameReviewTarget(one.reviewTarget, subject.reviewTarget) && one.checkout.cwd === subject.checkout.cwd && one.checkout.branch === subject.checkout.branch)) continue
       const evidence = candidateEvidence(facts, subject, true)
+      const gap = bound.reviewed ? reviewGap(subject, bound.reviewed, facts) : null
       const id = mintId()
       const candidate: ReviewCandidate = {
         id, card: subject.card, at: subject.at, branch: subject.checkout.branch, evidence,
         ...(subject.reviewTarget ? { reviewTarget: subject.reviewTarget } : {}),
         ...(subject.holder ? { holder: subject.holder } : {}),
+        ...(gap ? { unreviewed: gap } : {}),
       }
       this.#candidates.set(id, {
         candidate, checkout: subject.checkout, goal: bound.goal, card, round: bound.round, seat: bound.seat,

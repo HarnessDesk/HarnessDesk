@@ -532,6 +532,8 @@ test("the writing and comparison shapes' card instructions render with no unreso
     const vars = {
       ...Object.fromEntries([...BUILT_IN_SLOTS, ...flow.inputs.map(input => input.id)].map(key => [key, 'Test value'])),
       'evidence.review.at': 'a'.repeat(40),
+      'evidence.review.short': 'a'.repeat(7),
+      'evidence.review.branch': 'work',
       'findings.open': '2',
     }
     for (const step of [flow.seed, ...flow.rules.map(rule => rule.then)]) {

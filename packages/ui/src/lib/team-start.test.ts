@@ -150,7 +150,8 @@ it('restores the separate publication handoff after changing the review outcome 
   const automatic = withReviewHandoff(EDIT_TEAM_START_POLICY, 'merge')
   const waiting = withReviewHandoff(automatic, 'wait')
   expect(waiting.roles.find(role => role.id === 'fixer')).toMatchObject({ grant: 'edit' })
-  expect(waiting.roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'person' })
+  expect(waiting.roles.find(role => role.id === 'referee')).toEqual(EDIT_TEAM_START_POLICY.roles.find(role => role.id === 'referee'))
+  expect(waiting.roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'person', review: true })
   expect(waiting.rules.find(rule => rule.then.role === 'referee')?.then).toMatchObject({
     title: 'Approve publishing the reviewed change',
     detail: EDIT_TEAM_START_POLICY.rules.find(rule => rule.then.role === 'referee')!.then.detail,

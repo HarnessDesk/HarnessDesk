@@ -2289,6 +2289,12 @@ export interface HostMethods {
    * `merge` performs the selected merge on the host before verifying and recording `merged`.
    */
   'flow/review/decide': { params: { readonly run: string; readonly card: number; readonly candidate: string; readonly verdict: string; readonly expectedBranch?: string; readonly merge?: boolean }; result: FlowExecution }
+  /**
+   * Sends a `review: true` person card back for another agent review, because the branch moved after the review that
+   * approved it (`ReviewCandidate.unreviewed`). The card is set aside and a reviewer round opens on the moved head; it
+   * counts against the run's round budget. Refused while nothing moved.
+   */
+  'flow/review/again': { params: { readonly run: string; readonly card: number }; result: FlowExecution }
   /** What updating this project flow to the Agent format would write, previewed before anything is touched. */
   'flow/update/preview': { params: { readonly root: string; readonly id: string }; result: FlowUpdatePreview }
   /** Applies a previously previewed update, exactly as shown. */
