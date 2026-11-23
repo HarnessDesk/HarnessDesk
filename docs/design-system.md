@@ -2360,7 +2360,7 @@ Content blocks share a page's stack; fact cards and captions use the smaller nam
 
 A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
 `stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
-body scrolls (taller than the window, it scrolls on its own), and when the columns fold it leads rather than trails.
+body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
 
 ### `PageControls`
 

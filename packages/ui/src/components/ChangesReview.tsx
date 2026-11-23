@@ -34,14 +34,19 @@ const dirname = (path: string): string => {
 }
 const basename = (path: string): string => path.split('/').pop() || path
 
-/** The top edge of the box a section scrolls in — the window's own when nothing in between clips. */
-const scrollTop = (from: Element | undefined): number => {
+/** The box a section scrolls in — null when nothing in between clips, so the window itself scrolls. */
+const scrollBox = (from: Element | undefined): Element | null => {
   for (let node = from?.parentElement ?? null; node; node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY
-    if (overflow === 'auto' || overflow === 'scroll') return node.getBoundingClientRect().top
+    if (overflow === 'auto' || overflow === 'scroll') return node
   }
-  return 0
+  return null
 }
+
+/** Whether a scrollable box (or the window) is scrolled to its end. A box with nothing to scroll is not "at the end". */
+const atEnd = (box: Element | null): boolean => box
+  ? box.scrollHeight > box.clientHeight + 1 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1
+  : document.documentElement.scrollHeight > window.innerHeight + 1 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1
 
 interface FolderGroup {
   readonly folder: string
@@ -146,11 +151,15 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
       if (delta === 0) return
       const from = event.target instanceof Element ? event.target : null
       if (from?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
-      const top = scrollTop(sections.current.get(paths[0]!))
-      let current = 0
+      const box = scrollBox(sections.current.get(paths[0]!))
+      const top = box ? box.getBoundingClientRect().top : 0
+      // -1 above the first file, so J reaches it rather than skipping it.
+      let current = -1
       paths.forEach((path, index) => {
         if ((sections.current.get(path)?.getBoundingClientRect().top ?? Infinity) <= top + 8) current = index
       })
+      // A last file shorter than the box never gets its top to the box's edge; at the end of the scroll it is where we are.
+      if (atEnd(box)) current = paths.length - 1
       const next = paths[current + delta]
       if (next === undefined) return
       event.preventDefault()

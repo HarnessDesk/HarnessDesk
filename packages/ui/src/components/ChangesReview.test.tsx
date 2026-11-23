@@ -368,6 +368,39 @@ describe('which view a file is in (#180)', () => {
       expect(scrolled).toHaveLength(2)
     })
 
+    /** Puts each file's top at the given offset, and the scroll box (the test's container) at the bottom or not. */
+    const layout = (tops: readonly number[], atBottom = false): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: tops[index]!, bottom: tops[index]! + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+      container.style.overflowY = 'auto'
+      Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 })
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: atBottom ? 1400 : 0 })
+    }
+
+    it('J from above the first file goes to the first, and K there goes nowhere', async () => {
+      mount(() => true)
+      await flush()
+      layout([300, 1100])
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('at the bottom of a short last file, K goes to the file before it and J stays', async () => {
+      mount(() => true)
+      await flush()
+      // The last file is shorter than the box, so its top never reaches the box's top edge.
+      layout([-500, 300], true)
+      expect(press('j').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('k').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
     it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
       mount(() => true)
       await flush()

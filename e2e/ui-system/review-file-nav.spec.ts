@@ -46,3 +46,18 @@ test('when the columns fold, the file list leads the diffs', async ({ page }) =>
   const first = (await review.locator('[data-review-file="docs/guide.md"]').boundingBox())!
   expect(list.y + list.height).toBeLessThanOrEqual(first.y)
 })
+
+test('a long list is bounded to the scrolling box, not the window', async ({ page }) => {
+  await openFrame(page, QUERY, 'light')
+  await page.setViewportSize({ width: 1440, height: 380 })
+  const review = page.locator(REVIEW)
+  await review.locator('[data-review-file="src/d.ts"]').scrollIntoViewIfNeeded()
+  const aside = review.locator('[data-slot="page-aside"]')
+  const edges = await aside.evaluate(node => {
+    let box: Element | null = node.parentElement
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+    return { aside: node.getBoundingClientRect().bottom, box: box!.getBoundingClientRect().bottom, scrolls: node.scrollHeight > node.clientHeight }
+  })
+  expect(edges.scrolls).toBe(true)
+  expect(edges.aside).toBeLessThanOrEqual(edges.box)
+})

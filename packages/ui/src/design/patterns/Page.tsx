@@ -65,7 +65,7 @@ export const PageStack = ({ spacing = 'page', children, ...props }: Omit<HTMLAtt
 /**
  * A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
  * `stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
- * body scrolls (taller than the window, it scrolls on its own), and when the columns fold it leads rather than trails.
+ * body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
  */
 export const PageColumns = ({ children, aside, asideProps, stuck = false, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
   readonly children: ReactNode
@@ -75,6 +75,6 @@ export const PageColumns = ({ children, aside, asideProps, stuck = false, ...pro
 }) => <div data-slot="page-columns" {...props} className="grid min-w-0 grid-cols-1 items-start gap-(--hd-space-4) lg:grid-cols-[minmax(0,1fr)_var(--hd-page-aside)]">
   {children}
   {stuck
-    ? <div data-slot="page-aside" className="min-w-0 max-lg:order-first lg:sticky lg:top-(--hd-space-4) lg:max-h-[calc(100dvh-var(--hd-space-8))] lg:overflow-y-auto"><PageStack spacing="compact" {...asideProps}>{aside}</PageStack></div>
+    ? <div data-slot="page-aside" className="min-w-0 max-lg:order-first lg:sticky lg:top-(--hd-space-4) lg:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8))] lg:overflow-y-auto"><PageStack spacing="compact" {...asideProps}>{aside}</PageStack></div>
     : <PageStack spacing="compact" {...asideProps}>{aside}</PageStack>}
 </div>

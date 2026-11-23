@@ -125,6 +125,8 @@ it('keeps a stuck aside in view while the body scrolls, and leads with it when t
     expect(aside.className).toContain('lg:sticky')
     expect(aside.className).toContain('lg:top-(--hd-space-4)')
     expect(aside.className).toContain('lg:overflow-y-auto')
+    // Bounded to the scrolling box under the bar, not to the window.
+    expect(aside.className).toContain('lg:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8))]')
     expect(aside.className).toContain('max-lg:order-first')
     // Without it the aside stays a plain column.
     act(() => root.render(<PageColumns aside={<span>Facts</span>}>Definition</PageColumns>))
