@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process'
 import { lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
+
+import type { GitStoppedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
 import { concluding, gitlinkPaths } from './git.js'
@@ -112,7 +114,7 @@ const literal = (path: string): string => {
 }
 
 /** The paths a merge-like verb left conflicted, straight from status. */
-const conflictedFiles = async (root: string): Promise<string[]> => {
+export const conflictedFiles = async (root: string): Promise<string[]> => {
   const out = await git(root, ['status', '--porcelain=v1', '-z'])
   /* Through the shared reader, so a copy's origin is never tested as a status
      record. Split by hand it was: an origin named `Utils.ts` has `Ut` in its
@@ -157,6 +159,8 @@ export interface MergeOutcome {
   /** Paths left conflicted in the working tree; empty when the verb concluded. */
   readonly conflicts: readonly string[]
   readonly merged?: { readonly branch: string; readonly commit: string }
+  /** A merge left stopped on its conflicts: what an abort of it names. */
+  readonly stopped?: GitStoppedMerge
 }
 
 // ------------------------------------------------------------------- commit
@@ -420,9 +424,11 @@ export const pull = async (root: string): Promise<MergeOutcome> => withGitMutati
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
+      const stopped = await stoppedMerge(root)
       return {
         summary: `The pull hit ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; resolve and commit to conclude the merge.`,
         conflicts,
+        ...(stopped ? { stopped } : {}),
       }
     }
     fail('Could not pull', error)
@@ -447,35 +453,90 @@ export const listRemotes = async (root: string): Promise<string[]> =>
     .split(/[\r\n]+/)
     .filter((line) => line.length > 0)
 
-export const push = async (root: string): Promise<{ summary: string }> => {
+const configValue = async (root: string, key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
+
+/** The push remote configured for `branch`: `branch.<name>.pushRemote`, then `remote.pushDefault`; null when neither is set. */
+const pushRemoteOf = async (root: string, branch: string): Promise<string | null> =>
+  (await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')) || null
+
+/** Every remote-tracking ref and the commit it names. */
+const remoteRefs = async (root: string): Promise<Map<string, string>> => {
+  const out = await git(root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes']).catch(() => '')
+  return new Map(out.split('\n').filter(Boolean).map((line) => {
+    const space = line.indexOf(' ')
+    return [line.slice(space + 1), line.slice(0, space)] as const
+  }))
+}
+
+/**
+ * What a push did, read from git rather than predicted: the remote-tracking
+ * refs it moved or created (named and counted), or else the refs its
+ * `--porcelain` report says it sent. Nothing moved and nothing sent is
+ * "Everything up to date."
+ */
+const pushSummary = async (root: string, before: Map<string, string>, porcelain: string): Promise<string> => {
+  const after = await remoteRefs(root)
+  const said: string[] = []
+  for (const [ref, sha] of after) {
+    const was = before.get(ref)
+    if (was === sha) continue
+    const name = ref.slice('refs/remotes/'.length)
+    if (!was) { said.push(`Pushed ${name.slice(name.indexOf('/') + 1)} to ${name}.`); continue }
+    const count = Number((await git(root, ['rev-list', '--count', `${was}..${sha}`]).catch(() => '')).trim())
+    said.push(Number.isFinite(count) && count > 0 ? `Pushed ${count} commit${count === 1 ? '' : 's'} to ${name}.` : `Updated ${name}.`)
+  }
+  if (said.length > 0) return said.join(' ')
+  const short = (ref: string): string => ref.replace(/^refs\/heads\//, '')
+  const sent = porcelain.split('\n')
+    .map((line) => /^([ +*-])\t([^:\t]+):([^\t]+)\t/.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => `Pushed ${short(match[2]!)} to ${short(match[3]!)}.`)
+  return sent.length > 0 ? sent.join(' ') : 'Everything up to date.'
+}
+
+/**
+ * `expected.branch` is the branch the person was offered to push. A checkout
+ * that has switched since is refused rather than pushed: what goes out is
+ * then what the button said, or nothing. The check and the push hold the
+ * checkout's mutation queue together, so no host checkout lands between
+ * them and the branch git pushes is the branch that was checked.
+ *
+ * Where a tracked branch goes is git's to decide. A branch with an upstream
+ * runs plain `git push`, so `branch.<name>.pushRemote`, `remote.pushDefault`,
+ * `push.default` and `simple`'s refusal all apply as they would in a
+ * terminal, and the summary reports what git did. A branch with no upstream
+ * is a first push and ours to place: it goes to its configured push remote,
+ * or else `origin` (or the one remote), under its own name, and starts
+ * tracking it there.
+ */
+export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
   if (!branch) throw new Error('HEAD is detached; there is no branch to push.')
-  const upstream = await upstreamOf(root)
-  if (upstream) {
-    const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..HEAD`]).catch(() => '')).trim())
+  if (expected.branch !== undefined && branch !== expected.branch) {
+    throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
+  }
+  if (await upstreamOf(root)) {
+    const before = await remoteRefs(root)
+    let porcelain = ''
     try {
-      await personGit(root, ['push'], NETWORK)
+      porcelain = await personGit(root, ['push', '--porcelain'], NETWORK)
     } catch (error) {
       fail('Could not push', error)
     }
-    return {
-      summary:
-        Number.isFinite(ahead) && ahead > 0
-          ? `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${upstream}.`
-          : 'Everything up to date.',
-    }
+    return { summary: await pushSummary(root, before, porcelain) }
   }
   const remotes = await listRemotes(root)
   if (remotes.length === 0) throw new Error('This repository has no remote to push to.')
-  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
+  const remote = (await pushRemoteOf(root, branch)) ?? (remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null)
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
+  if (remote.startsWith('-')) throw new Error(`The remote "${remote}" is not a name git can push to.`)
   try {
-    await personGit(root, ['push', '-u', remote, 'HEAD'], NETWORK)
+    await personGit(root, ['push', '-u', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
   } catch (error) {
     fail('Could not push', error)
   }
   return { summary: `Pushed ${branch} to ${remote} and set it to track ${remote}/${branch}.` }
-}
+})
 
 /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
 export const fetch = async (root: string): Promise<{ summary: string }> => {
@@ -601,9 +662,11 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
+      const stopped = await stoppedMerge(root)
       return {
         summary: `Merging ${ref} hit ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; resolve and commit to conclude it.`,
         conflicts,
+        ...(stopped ? { stopped } : {}),
       }
     }
     fail(`Could not merge ${ref}`, error)
@@ -617,6 +680,34 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
     ...(branch && after ? {merged:{branch, commit:after}} : {}),
   }
 }
+
+/** The merge underway in `root` — its `MERGE_HEAD` and branch — or null when there is none. */
+export const stoppedMerge = async (root: string): Promise<GitStoppedMerge | null> => {
+  if ((await concluding(root)) !== 'merge') return null
+  const mergeHead = (await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim()
+  return mergeHead ? { branch: await currentBranch(root), mergeHead } : null
+}
+
+/**
+ * Abandons a merge underway and puts the checkout back as it was before it
+ * began: `git merge --abort`. Only the merge that was shown: `expected` is its
+ * `MERGE_HEAD`, and its branch when it had one, so a stale button can neither
+ * reset a checkout that has moved on nor abort a newer merge — with whatever
+ * was resolved in it so far. A cherry-pick or a revert is not touched.
+ */
+export const mergeAbort = async (root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<{ summary: string }> => withGitMutation(root, async () => {
+  const underway = await stoppedMerge(root)
+  if (!underway) throw new Error('No merge is underway here, so there is nothing to abort.')
+  if (underway.mergeHead !== expected.mergeHead || (expected.branch != null && underway.branch !== expected.branch)) {
+    throw new Error('This is not the merge that was shown here: it ended, or another one started since, so nothing was aborted. Look again before aborting.')
+  }
+  try {
+    await personGit(root, ['merge', '--abort'])
+  } catch (error) {
+    fail('Could not abort the merge', error)
+  }
+  return { summary: 'The merge is aborted; the checkout is as it was before it.' }
+})
 
 /** A person's merge answer is earned by reachability on the named destination. */
 export const verifyMerge = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> =>

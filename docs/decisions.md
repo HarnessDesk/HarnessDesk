@@ -6804,3 +6804,15 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 - **Discard lives in the working-tree view only.** The staged view offers Unstage; a staged change is discarded by unstaging it and then discarding the file, so each click means one thing. A staged rename is unstaged with its origin, as a partial commit carries it, and before the first commit unstage drops the entry from the index.
 - **Where the controls sit.** A file's actions sit in its open row beside Open and Revise…, where the diff already is; the section header carries the whole-group verbs through a new `actions` slot on `GroupLine`, so the header keeps one anatomy. A conflicted file offers neither.
 - **The review page stays a reading surface.** It still writes nothing to the index. Rejected: Stage on every review row (a second place to keep in step with this one, for a page whose job is reading), and a confirm for Stage and Unstage (both are undone by the other verb).
+
+## A worktree merges back from its conversation, and a conflict stays in the worktree — 2026-11-22
+
+*Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
+
+- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
+- **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
+- **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
+
+Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
+

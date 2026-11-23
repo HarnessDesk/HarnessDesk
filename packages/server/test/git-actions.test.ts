@@ -35,6 +35,7 @@ import {
   unstageFiles,
 } from '../src/git-actions.js'
 import { status } from '../src/git.js'
+import { withGitMutation } from '../src/git-mutation.js'
 
 /**
  * The write verbs against real repositories, one small repository per
@@ -326,6 +327,125 @@ test('push sets upstream on the first push and counts commits after', async () =
   assert.match(second.summary, /Pushed 1 commit to origin\/feature/)
 })
 
+test('push refuses a checkout that has moved off the branch it was asked to push', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+
+  await assert.rejects(push(work, { branch: 'main' }), /on feature now, not main/)
+  // Nothing went out: the remote never heard of the branch that was checked out.
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+test('push waits for a checkout already underway, and then refuses the branch it left', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  // Another host verb holds the checkout and switches it back to main.
+  let entered!: () => void
+  const inside = new Promise<void>((done) => { entered = done })
+  let release!: () => void
+  const gate = new Promise<void>((done) => { release = done })
+  const switching = withGitMutation(work, async () => {
+    entered()
+    await gate
+    await git(work, 'checkout', '-q', 'main')
+  })
+  await inside
+
+  const pushing = push(work, { branch: 'feature' })
+  await new Promise((done) => setTimeout(done, 200))
+  release()
+  await switching
+
+  await assert.rejects(pushing, /on main now, not feature/)
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+/** A `feature` branch that tracks `origin/main`, one commit ahead of it. */
+const featureTrackingMain = async (): Promise<{ origin: string; work: string }> => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature', '--track', 'origin/main')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  return { origin, work }
+}
+
+test('push leaves the destination to push.default: current creates the branch under its own name', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'current')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  const pushed = await push(work, { branch: 'feature' })
+
+  assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim())
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'the upstream main was advanced')
+  assert.match(pushed.summary, /Pushed feature to origin\/feature/)
+})
+
+test('push under simple refuses an upstream of another name with git\'s own reason', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'simple')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  await assert.rejects(push(work, { branch: 'feature' }), /Could not push: .*upstream branch of your current branch does not match/s)
+
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'main was pushed anyway')
+  await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, 'feature was pushed anyway')
+})
+
+test('push goes to the remote git would push to, not the one the branch tracks', async () => {
+  for (const setting of ['branch.feature.pushRemote', 'remote.pushDefault'] as const) {
+    const { origin, work } = await seedRemote()
+    const fork = await tempDir()
+    await git(fork, 'init', '-q', '--bare', '-b', 'main')
+    await git(work, 'remote', 'add', 'fork', fork)
+    await git(work, 'checkout', '-qb', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature\n')
+    await git(work, 'add', '.')
+    await git(work, 'commit', '-qm', 'feature work')
+    await git(work, 'push', '-qu', 'origin', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature more\n')
+    await git(work, 'commit', '-qam', 'more feature work')
+    await git(work, 'config', setting, 'fork')
+    const originFeature = (await git(origin, 'rev-parse', 'feature')).trim()
+
+    const pushed = await push(work, { branch: 'feature' })
+
+    assert.equal((await git(fork, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim(), `${setting}: nothing reached the fork`)
+    assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), originFeature, `${setting}: the tracked remote was pushed instead`)
+    assert.match(pushed.summary, /fork\/feature/)
+    assert.equal((await git(work, 'config', '--get', 'branch.feature.remote')).trim(), 'origin', `${setting}: the branch stopped tracking origin`)
+  }
+})
+
+test('a first push with only a push remote set goes there and starts tracking it', async () => {
+  for (const setting of ['branch.feature.pushRemote', 'remote.pushDefault'] as const) {
+    const { origin, work } = await seedRemote()
+    const fork = await tempDir()
+    await git(fork, 'init', '-q', '--bare', '-b', 'main')
+    await git(work, 'remote', 'add', 'fork', fork)
+    await git(work, 'checkout', '-qb', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature\n')
+    await git(work, 'add', '.')
+    await git(work, 'commit', '-qm', 'feature work')
+    await git(work, 'config', 'push.default', 'simple')
+    await git(work, 'config', setting, 'fork')
+
+    const pushed = await push(work, { branch: 'feature' })
+
+    assert.equal((await git(fork, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim(), `${setting}: nothing reached the fork`)
+    await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, `${setting}: origin got the branch`)
+    assert.match(pushed.summary, /Pushed feature to fork and set it to track fork\/feature/)
+    assert.equal((await git(work, 'rev-parse', '--abbrev-ref', 'feature@{u}')).trim(), 'fork/feature')
+  }
+})
+
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
   const { origin, work } = await seedRemote()
   // A second clone advances the shared history.
@@ -365,6 +485,8 @@ test('a conflicted pull stays in the tree with its files named', async () => {
   const outcome = await pull(work)
   assert.deepEqual(outcome.conflicts, ['a.txt'])
   assert.match(outcome.summary, /1 conflict/)
+  // The merge it stopped, as an abort of it names it.
+  assert.deepEqual(outcome.stopped, { branch: 'main', mergeHead: (await git(work, 'rev-parse', 'MERGE_HEAD')).trim() })
   const content = await readFile(join(work, 'a.txt'), 'utf8')
   assert.ok(content.includes('<<<<<<<'))
 })
@@ -477,6 +599,7 @@ test('merge concludes cleanly or stays with named conflicts', async () => {
 
   const conflicted = await merge(dir, 'clash')
   assert.deepEqual(conflicted.conflicts, ['a.txt'])
+  assert.deepEqual(conflicted.stopped, { branch: 'main', mergeHead: (await git(dir, 'rev-parse', 'clash')).trim() })
   // The merge is in progress, concluded by a commit — exactly what commitAll
   // without paths does.
   await writeFile(join(dir, 'a.txt'), 'settled\n')

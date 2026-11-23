@@ -162,6 +162,8 @@ import {
   type InsightOrderQuery,
   type InsightOrderPreview,
   type Worktree,
+  type WorktreeMergeBack,
+  type WorktreeMergeState,
   type AgentFieldEdit,
   type AuthoringDocument,
   type AuthoringPending,
@@ -8355,6 +8357,62 @@ export class AppStore {
     } catch {
       this.#patch({ worktrees: [] })
     }
+  }
+
+  /** What stands between a worktree's work and the main checkout's branch. */
+  async mergeState(path: string): Promise<WorktreeMergeState> {
+    return this.transport.request('worktree/mergeState', { path })
+  }
+
+  /**
+   * Merges a worktree's branch into the branch the main checkout is on
+   * (`worktree/mergeBack`). A merge that would conflict changes nothing in
+   * the main checkout and stops in the worktree instead; the outcome says
+   * which. Refusals reject, in the host's own words, for the notice that
+   * asked to show where the click was.
+   */
+  async mergeWorktreeBack(path: string, base: string): Promise<WorktreeMergeBack> {
+    try {
+      return await this.transport.request('worktree/mergeBack', { path, base })
+    } finally {
+      await this.loadWorktrees()
+    }
+  }
+
+  /** Aborts the merge that was shown — its `MERGE_HEAD`, and its branch when it had one — and no other. */
+  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', { root, mergeHead: expected.mergeHead, ...(expected.branch ? { branch: expected.branch } : {}) })).summary
+  }
+
+
+  /**
+   * Conversations whose next turn end should merge their worktree back: the
+   * person asked the agent to commit, or to resolve a conflict, and then to
+   * merge, in one answer. Held here rather than in the notice so the answer
+   * survives the conversation being looked away from mid-turn.
+   */
+  #mergeBackArmed = new Map<SessionKey, string>()
+  /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
+  #mergeBackDismissed = new Map<SessionKey, string>()
+
+  /** Arms a merge back into `base`, the branch the person was offered. */
+  armMergeBack(key: SessionKey, base: string): void {
+    this.#mergeBackArmed.set(key, base)
+  }
+
+  /** The branch a merge back was armed into for `key`, or null; disarms it. */
+  takeMergeBack(key: SessionKey): string | null {
+    const base = this.#mergeBackArmed.get(key) ?? null
+    this.#mergeBackArmed.delete(key)
+    return base
+  }
+
+  dismissMergeBack(key: SessionKey, at: string): void {
+    this.#mergeBackDismissed.set(key, at)
+  }
+
+  mergeBackDismissed(key: SessionKey, at: string): boolean {
+    return this.#mergeBackDismissed.get(key) === at
   }
 
   /**

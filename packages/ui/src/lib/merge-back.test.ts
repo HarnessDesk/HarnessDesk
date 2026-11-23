@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest'
+
+import type { WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { mergeBackMark, mergeBackView, someFiles } from './merge-back'
+
+const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 2, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+
+describe('mergeBackView', () => {
+  it('asks nothing without a base to merge into, or with nothing to merge', () => {
+    expect(mergeBackView({ ...STATE, base: null })).toBeNull()
+    expect(mergeBackView({ ...STATE, base: 'harnessdesk/parser' })).toBeNull()
+    expect(mergeBackView({ ...STATE, ahead: 0 })).toBeNull()
+  })
+
+  it('offers to bring the base in first only when it has moved', () => {
+    expect(mergeBackView(STATE)?.choices.map((choice) => choice.id)).toEqual(['merge', 'later'])
+    const behind = mergeBackView({ ...STATE, behind: 3 })
+    expect(behind?.detail).toBe('main has 3 new commits since this branch started')
+    expect(behind?.choices.map((choice) => choice.id)).toEqual(['merge', 'bring', 'later'])
+  })
+
+  it('asks for a commit before a merge, and for an abort while one is underway', () => {
+    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed' })
+    const resolved = mergeBackView({ ...STATE, merging: true })
+    expect(resolved?.detail).toBe('Conflicts resolved, not committed')
+    expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed')
+    expect(resolved?.choices.map((choice) => choice.id)).toEqual(['commit', 'review', 'abort'])
+  })
+
+  it('puts a conflict first, as a warning', () => {
+    expect(mergeBackView({ ...STATE, uncommitted: ['x.ts'], merging: true, conflicts: ['x.ts'] })).toMatchObject({
+      kind: 'conflicts',
+      tone: 'warning',
+      message: 'The merge into main stopped: x.ts conflicts.',
+    })
+  })
+
+  it('offers the push only for a merge that made a commit', () => {
+    const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '' } as const
+    expect(mergeBackView(STATE, { ...merged, upToDate: false })?.choices.map((choice) => choice.id)).toEqual(['push', 'remove', 'done'])
+    expect(mergeBackView(STATE, { ...merged, upToDate: true })?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
+  })
+})
+
+it('names a few files and counts the rest', () => {
+  expect(someFiles(['src/a.ts'])).toBe('a.ts')
+  expect(someFiles(['src/a.ts', 'b.ts', 'c.ts', 'd.ts'])).toBe('a.ts, b.ts and 2 more')
+})
+
+it('marks new work as different from what was dismissed', () => {
+  expect(mergeBackMark(STATE)).toBe(mergeBackMark({ ...STATE }))
+  expect(mergeBackMark(STATE)).not.toBe(mergeBackMark({ ...STATE, ahead: 3 }))
+})

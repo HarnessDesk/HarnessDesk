@@ -911,6 +911,22 @@ The roster keeps two facts distinct: the Agent file's declared level and the
 effective would-be seat after the seating grant narrows it. A plain conversation
 has no ceiling chip.
 
+**A worktree's work merges back from its conversation.** When a turn ends in
+one of HarnessDesk's own worktrees with work that is not in the branch the main
+checkout is on, a notice over the composer asks, and each step after the
+answer arrives as the same notice changing. Work not committed yet: **Commit
+and merge into main** asks the agent to commit and merges once that turn ends;
+**Review first** opens Changes. Committed work: **Merge into main**, with
+**Bring main in first** when main has moved. The merge is tried before it is
+made, so a merge that would conflict never touches the main checkout — the
+person may have edits open there. It merges main into the worktree instead and
+stops there, where **Let the agent resolve it** hands the agent the files and
+merges once its turn ends, **Resolve myself** opens Changes, and **Abort
+merge** puts the worktree back. Merged: **Push main** or **Remove the
+worktree…**, which is the removal dialog. **Not now** keeps the notice away
+until there is new work. It waits while a conversation in the worktree is
+working. The Git pane's conflict bar also offers **Abort merge**.
+
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
 checks the worktree's branch out in the main checkout and removes the worktree
 — a checkout, not a merge, so nothing is folded into whatever the main tree was
