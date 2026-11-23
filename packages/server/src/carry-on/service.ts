@@ -278,6 +278,15 @@ export class CarryOnService {
     return !!record && LIVE_STATES.has(record.state)
   }
 
+  /**
+   * Whether this conversation's limit card waits for the person's answer: a seat's or a chat's incident in
+   * `asked`. A Lead's question is never one, and one waiting for its reset waits on the clock, not on a person.
+   */
+  asked(runtime: string, sessionId: string): boolean {
+    const record = this.#incidents.get(runtime, sessionId)
+    return !!record && record.state === 'asked' && record.owner !== 'lead'
+  }
+
   /** What a reconnecting window loads: every live incident the composer shows. */
   list(): readonly CarryOnIncidentView[] {
     // A seat's question is listed too (its Team notice answers it); a Lead's never is. And one whose marker the

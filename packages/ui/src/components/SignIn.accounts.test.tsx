@@ -38,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.useRealTimers()
 })
 
 const runtime = (over: Record<string, unknown>): RuntimeInfo =>
@@ -110,6 +111,17 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   })
   return store
 }
+
+it('clears the rail’s stated-limit mark at reset without a snapshot update', async () => {
+  vi.useFakeTimers()
+  const now = Date.now()
+  const sessions = new Map([['codex:s1', { runtime: 'codex', turns: [{ id: 't1', status: 'failed', completedAt: now,
+    error: { code: 'credits', message: 'Usage limit reached.', resetsAt: now + 1000 }, items: [] }] }]]) as unknown as AppSnapshot['sessions']
+  await mount({ runtimes: [PRIMARY], usage: [], sessions, accountsByRuntime: { [PRIMARY.id]: status([{ kind: 'oauth', label: 'dev@example.com' }], []) } })
+  expect(document.querySelector('[data-slot="dot"][data-state="limit"]')).not.toBeNull()
+  await act(async () => { vi.advanceTimersByTime(1000) })
+  expect(document.querySelector('[data-slot="dot"][data-state="limit"]')).toBeNull()
+})
 
 it('says a new account is still starting rather than that it needs none', async () => {
   // The host has registered the runtime and told every client, but the agent

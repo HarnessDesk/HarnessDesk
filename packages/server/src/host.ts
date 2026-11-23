@@ -2450,7 +2450,9 @@ export class Host {
           return sessions.some(session => session.runtime === sender['runtime'] && session.sessionId === sender['sessionId']) ? [at] : []
         }))
       },
-      waits: () => false,
+      // A Seat whose usage-limit card waits for the person's answer waits on the person, like any card that
+      // needs one (#2317): its Team reads "Needs you" until it is answered.
+      waits: (session) => this.#carryOn?.asked(session.runtime, session.sessionId) ?? false,
       stranded: (goal: string, card: number) => this.#goalStranded(goal, card),
       held: (goal: string) => this.#goalState(goal).channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
       settledFor: async (goal: string) => {
@@ -6806,7 +6808,14 @@ export class Host {
         recover: (runtime, sessionId) => { if (!this.#disposed) this.#recoverSeat(runtime as RuntimeId, sessionId) },
       },
       record: (runtime, sessionId, item, turnId) => this.#recordCarryOn(runtime, sessionId, item, turnId),
-      publish: (at, incident) => this.#push({ method: 'carryOn/changed', params: { incident, key: at } }),
+      publish: (at, incident) => {
+        this.#push({ method: 'carryOn/changed', params: { incident, key: at } })
+        // A Seat's card opening or being answered moves its Team in or out of waiting on the person (#2317).
+        const goals = new Set(this.#evidence.seats.all()
+          .filter((seat) => seat.session.runtime === at.runtime && seat.session.sessionId === at.sessionId)
+          .map((seat) => seat.board))
+        for (const goal of goals) if (goal !== null && this.#goalStore.standing(goal)) void this.#goals.refresh(goal, { install: false }).catch(() => {})
+      },
       writeRule: async (scope, agent, choice) => {
         const current = preferences()
         const patch = scope === 'desk'

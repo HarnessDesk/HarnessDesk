@@ -65,6 +65,8 @@ test('statedLimitReset reads a spent window’s reset from the message and the d
   const spent = new AcpError('Internal error', -32603, 'OpenCode Go 5 hour usage limit reached. It resets in 1h 54m.')
   assert.equal(classifyAcpError(spent), 'credits')
   assert.equal(statedLimitReset(spent, classifyAcpError(spent), now), now + 114 * 60_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached. Resets in 1h54m.'), 'credits', now), now + 114 * 60_000)
+  assert.equal(statedLimitReset(new Error('Usage limit reached. Resets in 1d3h.'), 'credits', now), now + 27 * 60 * 60_000)
   const throttled = new AcpError('Internal error', -32603, '{"status":429,"retryAfterMs":45000}')
   assert.equal(statedLimitReset(throttled, 'rateLimit', now), now + 45_000)
   assert.equal(statedLimitReset(new Error('Usage limit reached.'), 'credits', now), undefined, 'no time said is no time')

@@ -87,6 +87,7 @@ import { ComparisonActions } from './ComparisonActions'
 import { ComparisonSummary, ChangeStats, Row, Rows } from '../design'
 import { comparisonMergeOf, type ComparisonMergeReceipt } from '../lib/comparison-merge'
 import { sanitizeText } from '../lib/sanitize'
+import { limitCardWaits } from '../lib/seat-carry-on'
 import { PersonStepDialog } from './PersonStepDialog'
 import { comparisonVerdictOf } from '../lib/comparison-verdict'
 import { ChannelStream, channelSignalBatches, readChannel } from './Channel'
@@ -1002,7 +1003,10 @@ export const TeamRoomPane = ({
    * to "Needs you" — the two surfaces disagreeing about the same run is
    * exactly the bug this constant exists to close.
    */
-  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget'
+  /* A Seat's usage-limit card waiting for its answer is a card that needs the person like any other (#2317). The
+     host says so through the Goal's activity too; read here as well, the chip moves with the card itself. */
+  const limitCardOpen = roster.some((one) => limitCardWaits(snapshot, one.key))
+  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || limitCardOpen || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget'
   const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})) })
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
   // It is the same request store the Room and each conversation answer.
@@ -1132,7 +1136,7 @@ export const TeamRoomPane = ({
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
       ].filter(Boolean).map(one => ` · ${one}`).join('') : seat.role ?? 'Recorded Seat'),
-      state: stopped ? 'Stopped' : member && snapshot.approvals.some(one => one.key === member.key) ? 'Needs you' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
+      state: stopped ? 'Stopped' : member && (snapshot.approvals.some(one => one.key === member.key) || limitCardWaits(snapshot, member.key)) ? 'Needs you' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
