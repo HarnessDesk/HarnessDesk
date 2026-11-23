@@ -299,12 +299,27 @@ export const listRemotes = async (root: string): Promise<string[]> =>
     .split(/[\r\n]+/)
     .filter((line) => line.length > 0)
 
+const configValue = async (root: string, key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
+
 /** The remote and the ref on it that `branch` tracks, read from its own configuration; null when either is unset. */
 const trackingOf = async (root: string, branch: string): Promise<{ remote: string; ref: string } | null> => {
-  const read = async (key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
-  const remote = await read(`branch.${branch}.remote`)
-  const ref = await read(`branch.${branch}.merge`)
+  const remote = await configValue(root, `branch.${branch}.remote`)
+  const ref = await configValue(root, `branch.${branch}.merge`)
   return remote && ref ? { remote, ref } : null
+}
+
+/**
+ * The remote a push of `branch` goes to when it is not the one the branch
+ * tracks, in git's own order: `branch.<name>.pushRemote`, then
+ * `remote.pushDefault`. Null when neither is set.
+ */
+const pushRemoteOf = async (root: string, branch: string): Promise<string | null> =>
+  (await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')) || null
+
+/** A remote name read from configuration, refused when git would read it as an option. */
+const remoteName = (name: string): string => {
+  if (name.startsWith('-')) throw new Error(`The remote "${name}" is not a name git can push to.`)
+  return name
 }
 
 /**
@@ -314,6 +329,11 @@ const trackingOf = async (root: string, branch: string): Promise<{ remote: strin
  * checkout's mutation queue together, so no host checkout lands between
  * them, and the push names the branch it checked — `refs/heads/<branch>` —
  * rather than `HEAD` or whatever `push.default` would choose.
+ *
+ * The destination is the remote git would push to: `branch.<name>.pushRemote`,
+ * then `remote.pushDefault`, then the remote the branch tracks. A push remote
+ * other than the tracked one gets the branch under its own name, as git's
+ * default does there, and the branch keeps tracking what it tracked.
  */
 export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
@@ -323,10 +343,30 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   }
   const upstream = await upstreamOf(root)
   const tracking = upstream ? await trackingOf(root, branch) : null
+  const pushTo = await pushRemoteOf(root, branch)
+  if (pushTo && pushTo !== tracking?.remote) {
+    const remote = remoteName(pushTo)
+    const there = `refs/remotes/${remote}/${branch}`
+    const known = await git(root, ['rev-parse', '-q', '--verify', there]).then(() => true, () => false)
+    const ahead = known ? Number((await git(root, ['rev-list', '--count', `${there}..refs/heads/${branch}`]).catch(() => '')).trim()) : NaN
+    try {
+      await personGit(root, ['push', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
+    } catch (error) {
+      fail('Could not push', error)
+    }
+    return {
+      summary:
+        !known
+          ? `Pushed ${branch} to ${remote}/${branch}.`
+          : Number.isFinite(ahead) && ahead > 0
+            ? `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${remote}/${branch}.`
+            : 'Everything up to date.',
+    }
+  }
   if (upstream && tracking) {
     const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..refs/heads/${branch}`]).catch(() => '')).trim())
     try {
-      await personGit(root, ['push', tracking.remote, `refs/heads/${branch}:${tracking.ref}`], NETWORK)
+      await personGit(root, ['push', '--', remoteName(tracking.remote), `refs/heads/${branch}:${tracking.ref}`], NETWORK)
     } catch (error) {
       fail('Could not push', error)
     }
@@ -342,7 +382,7 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
   try {
-    await personGit(root, ['push', '-u', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
+    await personGit(root, ['push', '-u', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
   } catch (error) {
     fail('Could not push', error)
   }
