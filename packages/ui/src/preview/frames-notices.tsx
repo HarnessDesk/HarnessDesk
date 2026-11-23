@@ -1,7 +1,7 @@
 import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useEffect, useMemo, useRef } from 'react'
-import { reduceSession, type AgentEvent, type Session } from '@harnessdesk/protocol'
+import { reduceSession, type AgentEvent, type Session, type Worktree, type WorktreeMergeState } from '@harnessdesk/protocol'
 import { AppStore, type AppSnapshot } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -17,6 +17,10 @@ import { emptyWorkbench } from '../state/workbench'
 
 const config: AgentEvent = { type: 'notice', level: 'warning', message: 'Ignored configuration settings', kind: 'runtime:config', detail: { summary: 'Ignored configuration settings', settings: ['profiles.local.forced_login_method', 'profiles.local.base_url'], file: '/workspace/.agent/config.toml', details: 'These settings are ignored.' } } as AgentEvent
 const depreciation: AgentEvent = { type: 'notice', level: 'info', message: 'A setting you use is being retired', kind: 'runtime:deprecation', detail: { summary: 'A setting you use is being retired', settings: [], details: 'Use the current setting on your next configuration change.' } } as AgentEvent
+/** The merge-back scene: a conversation in a worktree whose one commit is not in main yet. */
+const MERGE_BACK_TREE: Worktree = { path: '/workspace/.worktrees/checkout-retry', branch: 'harnessdesk/checkout-retry', head: 'b2c3d4e', isMain: false, managed: true }
+const MERGE_BACK_TREES: readonly Worktree[] = [{ path: '/workspace', branch: 'main', head: 'a1b2c3d', isMain: true, managed: false }, MERGE_BACK_TREE]
+const MERGE_BACK_STATE: WorktreeMergeState = { base: 'main', branch: MERGE_BACK_TREE.branch, ahead: 1, behind: 0, uncommitted: [], merging: false, conflicts: [] }
 const compacted: AgentEvent = { type: 'notice', level: 'info', sessionId: 's1', kind: 'conversation:compacted', message: 'Context was compacted to make room for more of this conversation.' } as AgentEvent
 
 /** An isolated real store and placeholder transport: no desktop or vendor calls. */
@@ -24,7 +28,8 @@ export const NoticesFrame = () => {
   useTheme()
   const scene = new URLSearchParams(window.location.search).get('notices') ?? 'startup'
   const carryOnScene = scene.startsWith('carry-on')
-  const conversationScene = scene.startsWith('conversation-') || carryOnScene
+  const mergeBackScene = scene === 'merge-back'
+  const conversationScene = scene.startsWith('conversation-') || carryOnScene || mergeBackScene
   const store = useMemo(() => {
     const own = new AppStore('ws://localhost:0/')
     const base = fixture.getSnapshot()
@@ -36,7 +41,7 @@ export const NoticesFrame = () => {
       ? {
           id: original.id,
           runtime: original.runtime,
-          cwd: '/workspace/demo-project',
+          cwd: mergeBackScene ? MERGE_BACK_TREE.path : '/workspace/demo-project',
           status: { type: 'idle' as const },
           createdAt: original.createdAt,
           updatedAt: restoreScene ? original.createdAt + 1 : original.createdAt,
@@ -71,10 +76,12 @@ export const NoticesFrame = () => {
     }
     const session = carryOnScene
       ? stuckConversation
+      : mergeBackScene
+      ? { ...stuckConversation, turns: stuckConversation.turns.slice(0, 1) }
       : conversationScene && afterScene
       ? reduceSession(emptyConversation, { type: 'notice', sessionId: original.id, class: 'conversation', level: 'warning', message: 'A tool was unavailable when this conversation opened.', id: 'notice-preview-1' })
       : emptyConversation
-    Object.assign(own.getSnapshot(), { ...base, home: conversationScene ? '/workspace' : '/workspace', inbox: [], agentNotices: [], notices: [], health: { state: 'ready' }, workbench, layout: workbench.main, sessions: new Map([[PREVIEW_SESSION_KEY, session]]), activeSessionKey: PREVIEW_SESSION_KEY, preferencesLoaded: false } satisfies Partial<AppSnapshot>)
+    Object.assign(own.getSnapshot(), { ...base, home: conversationScene ? '/workspace' : '/workspace', inbox: [], agentNotices: [], notices: [], health: { state: 'ready' }, workbench, layout: workbench.main, sessions: new Map([[PREVIEW_SESSION_KEY, session]]), ...(mergeBackScene ? { worktrees: MERGE_BACK_TREES } : {}), activeSessionKey: PREVIEW_SESSION_KEY, preferencesLoaded: false } satisfies Partial<AppSnapshot>)
     const surface = window as unknown as { noticeReveals: unknown[] }
     surface.noticeReveals = []
     own.transport.request = (async (method: string, params: unknown) => {
@@ -84,6 +91,8 @@ export const NoticesFrame = () => {
       if (method === 'session/list') return { data: [], nextCursor: null }
       if (method === 'workspace/recent') return []
       if (method === 'session/tasks') return []
+      if (method === 'worktree/mergeState') return MERGE_BACK_STATE
+      if (method === 'worktree/list' && mergeBackScene) return MERGE_BACK_TREES
       return null
     }) as typeof own.transport.request
     return own

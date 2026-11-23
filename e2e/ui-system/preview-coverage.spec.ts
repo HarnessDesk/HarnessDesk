@@ -776,6 +776,22 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
+    test('coverage merge-back card over a worktree conversation', async () => {
+      test.setTimeout(120_000)
+      // The notice reads the worktree's state from the scene's own store, so it gets a page of its own.
+      const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      try {
+        await page.goto('/preview.html?notices=merge-back')
+        await expect(page.getByRole('button', { name: 'Merge into main', exact: true })).toBeVisible({ timeout: 30_000 })
+        const result = await collectCoverage(page)
+        expect(result.covered).toEqual(expect.arrayContaining([
+          'components/MergeBackNotice.tsx#MergeBackNotice',
+          'components/MergeBackNotice.tsx#MergeBackCard',
+        ]))
+        for (const file of result.covered) covered.add(file)
+      } finally { await page.context().close() }
+    })
+
     for (const query of ['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
