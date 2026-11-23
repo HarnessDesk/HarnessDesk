@@ -49,7 +49,7 @@ test('the staged relay flow reaches its end', E2E, async (t) => {
   await settled(d, run.id)
 })
 
-test('Write and review reaches its person referee after an independent review', E2E, async (t) => {
+for (const merge of [false, true]) test(`Write and review offers the reviewed attempt on the shared merge destination (${merge ? 'Merge' : 'I merged it'})`, E2E, async (t) => {
   const d = await desk(t)
   // Keep the shipped writer's answers and maximum; the Flow narrows it to
   // edit and routes on committed work without a pull request.
@@ -65,13 +65,24 @@ test('Write and review reaches its person referee after an independent review', 
   await review(d, reviewer!, 'approve')
   const handoff = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'publication approval')
   assert.equal(handoff.title, 'Approve publishing the reviewed change')
+  // Like the repository UI: leave the writer's shared checkout for the
+  // destination; the person either merges externally or uses the dialog.
+  await git(d.root, 'checkout', '-q', 'main')
+  if (!merge) await git(d.root, 'merge', '-q', '--no-ff', branch, '-m', 'Merge the reviewed attempt')
+  const candidates = await d.host.call('flow/review/candidates', { run: run.id, card: handoff.id }) as readonly ReviewCandidate[]
+  assert.deepEqual(candidates.map(({ card, at, branch }) => ({ card, at, branch })), [
+    { card: fixer!.id, at: head, branch },
+  ], 'the publication referee offers exactly the committed attempt the independent reviewer approved')
+  assert.equal(candidates[0]!.unreviewed, undefined)
   assert.ok(handoff.detail?.includes(`revision ${head.slice(0, 7)} on ${branch}`), `the person sees the short revision and its branch: ${handoff.detail}`)
   assert.ok(!handoff.detail?.includes(head), 'the card names a short revision, never the full one')
-  assert.equal(await git(d.root, 'symbolic-ref', '--short', 'HEAD'), branch)
+  assert.equal(await git(d.root, 'symbolic-ref', '--short', 'HEAD'), 'main')
   assert.equal(d.forge.open.size, 0, 'no pull request exists before the person approves publishing')
   assert.equal(d.forge.pullRequests.size, 0)
-  await person(d, run.goal, 'referee', 'dropped')
+  await d.host.call('flow/review/decide', { run: run.id, card: handoff.id, candidate: candidates[0]!.id, verdict: 'merged', expectedBranch: 'main', merge })
   const done = await settled(d, run.id)
+  await git(d.root, 'merge-base', '--is-ancestor', head, 'main')
+  assert.equal((await board(d, run.goal)).find(card => card.id === handoff.id)?.outcome, 'merged')
   assert.deepEqual(done.rounds.map((one) => one.role), ['fixer', 'reviewer', 'referee'])
 })
 
@@ -102,6 +113,14 @@ test('Write and review offers another review when the branch moved after the app
   const [later] = await candidates(referee.id)
   assert.equal(later?.at, moved)
   assert.deepEqual(later?.unreviewed, { approved })
+  // Leaving the shared checkout for the destination still follows the
+  // attempt's current branch tip, rather than freezing the old approval.
+  await git(cwd, 'checkout', '-q', 'main')
+  const [away] = await candidates(referee.id)
+  assert.equal(away?.at, moved)
+  assert.equal(away?.branch, branch)
+  assert.deepEqual(away?.unreviewed, { approved })
+  await git(cwd, 'checkout', '-q', branch)
 
   // 3. Review again: the referee card is set aside and a reviewer reads the moved head.
   await d.host.call('flow/review/again', { run: run.id, card: referee.id })

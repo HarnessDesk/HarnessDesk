@@ -316,6 +316,8 @@ export interface FlowExecutionPort {
   ): Promise<{ readonly at: string; readonly number: number; readonly reviewTarget?: ReviewTargetBinding } | { readonly why: string }>
   /** A review checkout can read the exact base commit, not only its head. */
   hasReviewCommit?(cwd: string, sha: string): Promise<boolean>
+  /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
+  branchHeadOf?(cwd: string, branch: string): Promise<string | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
   fetchBase?(root: string, base: FlowBase, run: string): Promise<FlowBasePin>
   /** Deletes only an aborted, unadopted run’s retained base ref. */
@@ -1886,16 +1888,17 @@ export class FlowExecutions {
    * card's head read now, never trusted from when its Seat opened. Every
    * card the walk crossed is returned too — those are the cards whose facts
    * may speak for the subjects. Bounded, so a corrupt or cyclic `dependsOn`
-   * cannot loop.
+   * cannot loop. An explicit person review may read a completed writer's
+   * named branch while the shared checkout is on the merge destination.
    */
-  async #closure(run: StoredFlowExecution, start: readonly number[]): Promise<FlowClosure> {
+  async #closure(run: StoredFlowExecution, start: readonly number[], personReview = false): Promise<FlowClosure> {
     const board = this.#team.stateFor(run.goal)
     const crossed = new Set<number>()
     let frontier = [...new Set(start)]
     for (let hop = 0; hop < 50 && frontier.length > 0; hop += 1) {
       for (const card of frontier) crossed.add(card)
       const writers = frontier.filter((card) => this.#writer(run, card))
-      if (writers.length > 0) return { ...(await this.#heads(run, writers)), cards: [...crossed] }
+      if (writers.length > 0) return { ...(await this.#heads(run, writers, personReview)), cards: [...crossed] }
       const next = new Set<number>()
       for (const card of frontier) {
         for (const dep of board.intents.find((one) => one.id === card)?.dependsOn ?? []) if (!crossed.has(dep)) next.add(dep)
@@ -1964,7 +1967,7 @@ export class FlowExecutions {
     return { subjects: [{ card, round: round.n, checkout: seat.checkout, at: target.at, ...(binding ? { reviewTarget: binding } : {}) }], unsettled: [] }
   }
 
-  async #heads(run: StoredFlowExecution, cards: readonly number[]): Promise<Omit<FlowClosure, 'cards'>> {
+  async #heads(run: StoredFlowExecution, cards: readonly number[], personReview = false): Promise<Omit<FlowClosure, 'cards'>> {
     const subjects: FlowSubject[] = []
     const unsettled: FlowClosure['unsettled'][number][] = []
     for (const card of cards) {
@@ -1983,7 +1986,15 @@ export class FlowExecutions {
       const stopped = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)?.untilBranch
       if (!head.at) unsettled.push({ card, why: 'its checkout has no commit to judge', checkout: seat.checkout })
       else if (stopped !== undefined && head.branch !== undefined && head.branch !== stopped) {
-        unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
+        // A person must leave a shared writer checkout to select the merge
+        // destination. Keep offering that completed attempt's branch, read
+        // fresh so a later commit still carries the review-gap warning.
+        // Agent reviews and isolated comparison lanes retain the checkout fence.
+        const team = this.#team.stateFor(run.goal)
+        const at = personReview && stopped !== null && !head.dirty && sameCanonicalPath(seat.checkout.cwd, team.cwd ?? team.root)
+          ? await this.#port.branchHeadOf?.(seat.checkout.cwd, stopped) : null
+        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at })
+        else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
       else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout })
@@ -2429,7 +2440,7 @@ export class FlowExecutions {
     if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
-    const closure = await this.#closure(run, intent.dependsOn)
+    const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
