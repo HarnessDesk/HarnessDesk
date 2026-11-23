@@ -38,6 +38,7 @@ outcomes here.
 | The agent backgrounds a command | The rail's Background tasks section appears, with a card carrying the description, the command, and a running clock |
 | You type `/tasks` | The background tasks open beside the conversation |
 | You open a conversation with a job already running | The list is read on open, not waited for ✓ |
+| A running task prints to its known output file | The same card updates within about a second, even between turns |
 | A task ends while you are doing nothing | The card moves to *Completed* when it ends, not when you next type, and its output appears beneath the command ✓ |
 | The task printed more than 64 KB | The card shows the tail, and notes that it is showing the end of a longer log ✓ |
 | The output file lands a moment after completion | The card says *Fetching what it printed…*, then displays the text ✓ |
@@ -69,8 +70,8 @@ Each card carries:
 - **The command**: displayed under a `$` prompt mark in monospace when the task
   executed a command line.
 - **The output**: scrollable in a box capped at 360 pixels. While the task is
-  running, the box notes *Nothing printed yet.* Once finished, it shows what the
-  process printed, or *(no output)* if nothing was emitted. If the output file
+  running, the box shows what it has printed so far, or *Nothing printed yet.*
+  Once finished, it shows the final snapshot, or *(no output)* if nothing was emitted. If the output file
   is still being retrieved from disk, it reads *Fetching what it printed…*; if
   retrieval timed out, it reads *Its output was never found.* If the output was
   truncated at 64 KB, a note confirms it is *Showing the end of a longer log.*
@@ -94,15 +95,18 @@ assigns an ID and writes output to a file on disk. The command text is captured
 from the tool call.
 
 - **The output is on disk, not on the stream.** Claude Code names the output
-  file when the task finishes and does not stream output text over the wire.
-  The bridge reads the file from disk when the task ends — taking the last
-  64 KB, cut cleanly at the first whole line — attaches it to the task, and
-  publishes the updated list.
+  file in the backgrounded call’s result and does not stream output text over the wire.
+  The bridge reads that known file once a second while the task runs, then
+  once more when it ends. Every read takes at most the last 64 KiB, preferring
+  whole lines, and only changed snapshots publish an updated list. A task
+  whose wire names its file only at completion still gets its output then.
 - **Handling output races.** The completion notification and the final file
   write can race. If the file is not yet on disk when the notification arrives,
   the bridge retries on a doubling schedule (250 ms, 500 ms, 1 s, 2 s, 4 s, 8 s
-  — six attempts over roughly sixteen seconds). Opening the panel triggers an
-  immediate eager read. If all retries expire without finding the file, the task
+  — six attempts over roughly sixteen seconds). Running tasks keep looking
+  without spending this completion retry budget. A file that disappears after
+  a running snapshot leaves that last snapshot visible.
+  If all completion retries expire without finding the file, the task
   is marked missing so the card can state *Its output was never found.* rather
   than waiting forever.
 - **Continuous stream draining.** The standard ACP bridge drains the event

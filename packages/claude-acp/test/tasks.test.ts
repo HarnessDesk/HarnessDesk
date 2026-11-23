@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -198,6 +199,35 @@ test('a finished task waits for its output until it is handed one, and only once
   // The same text again changes nothing, so nothing is published twice.
   assert.equal(registry.attachOutput('o1', 'pass 1\n', true), false)
   assert.equal(registry.attachOutput('nobody', 'x'), false)
+})
+
+test('running output stays readable, and completion takes one final snapshot', () => {
+  const registry = new TaskRegistry()
+  registry.observe({ type: 'user', message: { content: [{
+    type: 'tool_result', tool_use_id: 'live-tool',
+    content: 'Command running in background with ID: live. Output is being written to: /tmp/live.output',
+  }] } })
+  const pending = [{ id: 'live', outputFile: '/tmp/live.output' }]
+  assert.deepEqual(registry.awaitingOutput(), pending)
+  assert.equal(registry.markOutputMissing('live'), false, 'a running task can print later')
+  assert.equal(registry.attachOutput('live', 'ready\n'), true)
+  assert.deepEqual(registry.awaitingOutput(), pending, 'a snapshot does not finish a running log')
+  assert.equal(registry.attachOutput('live', 'ready\nreload\n'), true)
+  registry.observe({ type: 'system', subtype: 'task_notification', task_id: 'live', status: 'completed' })
+  assert.deepEqual(registry.awaitingOutput(), pending, 'the last running snapshot is not the final output')
+  assert.equal(registry.attachOutput('live', 'ready\nreload\ndone\n'), true)
+  assert.deepEqual(registry.awaitingOutput(), [])
+  assert.equal(registry.list()[0]?.output, 'ready\nreload\ndone\n')
+})
+
+test('an unchanged final snapshot settles retrieval, and truncation changes are published', () => {
+  const registry = new TaskRegistry()
+  registry.observe({ type: 'system', subtype: 'task_notification', task_id: 'same', status: 'completed', output_file: '/tmp/same.output' })
+  assert.equal(registry.attachOutput('same', 'same', false), true)
+  assert.equal(registry.attachOutput('same', 'same', false), false)
+  assert.equal(registry.attachOutput('same', 'same', true), true)
+  assert.equal(registry.list()[0]?.outputTruncated, true)
+  assert.deepEqual(registry.awaitingOutput(), [])
 })
 
 test('a task whose output was never found says so, and is not asked about again', () => {
@@ -577,6 +607,80 @@ test('the 2.1.258 wire announces the same task, named and ended, through the bri
     assert.equal(done[0]?.label, 'Run pnpm test --watch')
     const spoken = await tape.settle((tasks) => typeof tasks[0]?.output === 'string')
     assert.equal(typeof spoken[0]?.output, 'string')
+    await session.close()
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+for (const wire of ['modern', 'original']) {
+  test(`${wire}: running output grows between turns and includes the final write`, async () => {
+    const outputDir = scratch('claude-acp-live-output-')
+    const runtime = make({ FAKE_CLAUDE_TASK_WIRE: wire, FAKE_CLAUDE_TASK_OUTPUT_DIR: outputDir,
+      CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS: '20,20' })
+    await runtime.start()
+    try {
+      const tape = record(runtime)
+      const session = await runtime.createSession({ cwd: WORKDIR })
+      await send(session, tape, 'bg pnpm dev')
+      const [task] = await tape.settle(tasks => tasks.length === 1 && tasks[0]?.state === 'running')
+      // No SDK messages accompany these writes. In particular, the file can
+      // first appear long after the finished-task retry budget has expired.
+      await new Promise(resolve => setTimeout(resolve, 150))
+      assert.equal(tape.tasks()[0]?.outputMissing, undefined)
+      const file = join(outputDir, `${task!.id}.output`)
+      writeFileSync(file, 'Local: http://localhost:5733/\n')
+      await tape.settle(tasks => tasks[0]?.state === 'running' && tasks[0]?.output?.includes('localhost:5733') === true)
+      appendFileSync(file, 'reload src/main.ts\n')
+      await tape.settle(tasks => tasks[0]?.state === 'running' && tasks[0]?.output?.includes('reload src/main.ts') === true)
+      // The fake overwrites its output at completion. The bridge must read it
+      // even though it already holds the running snapshot.
+      await send(session, tape, `endbg ${task!.id}`)
+      await tape.settle(tasks => tasks[0]?.state === 'completed' && tasks[0]?.output === '')
+      await session.close()
+    } finally {
+      await runtime.dispose()
+    }
+  })
+}
+
+test('an empty running log keeps the running placeholder until it prints', async () => {
+  const outputDir = scratch('claude-acp-empty-output-')
+  const runtime = make({ FAKE_CLAUDE_TASK_WIRE: 'modern', FAKE_CLAUDE_TASK_OUTPUT_DIR: outputDir,
+    CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS: '20,20' })
+  await runtime.start()
+  try {
+    const tape = record(runtime)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    await send(session, tape, 'bg pnpm dev')
+    const [task] = await tape.settle(tasks => tasks.length === 1 && tasks[0]?.state === 'running')
+    const file = join(outputDir, `${task!.id}.output`)
+    writeFileSync(file, '')
+    await new Promise(resolve => setTimeout(resolve, 1300))
+    assert.equal(tape.tasks()[0]?.output, undefined, 'an empty log is not a result while the task runs')
+    appendFileSync(file, 'Local: http://localhost:5733/\n')
+    await tape.settle(tasks => tasks[0]?.output === 'Local: http://localhost:5733/\n')
+    await session.close()
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a new running log is not delayed by another task’s completion backoff', async () => {
+  const outputDir = scratch('claude-acp-overlapping-output-')
+  const runtime = make({ FAKE_CLAUDE_TASK_WIRE: 'modern', FAKE_CLAUDE_TASK_OUTPUT_DIR: outputDir,
+    FAKE_CLAUDE_LATE_OUTPUT: 'never', CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS: '5000' })
+  await runtime.start()
+  try {
+    const tape = record(runtime)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    await send(session, tape, 'bg first')
+    await send(session, tape, 'endbg bg1')
+    // Let the first missing-file read enter its five-second backoff.
+    await new Promise(resolve => setTimeout(resolve, 1200))
+    await send(session, tape, 'bg second')
+    writeFileSync(join(outputDir, 'bg2.output'), 'second is ready\n')
+    await tape.settle(tasks => tasks.some(task => task.id === 'bg2' && task.state === 'running' && task.output === 'second is ready\n'), 2500)
     await session.close()
   } finally {
     await runtime.dispose()

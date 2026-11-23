@@ -549,6 +549,10 @@ design system usually gives it.
 output: Markdown code spans and blocks, diffs, the terminal, log lines, tokens
 counted in a monospace column.
 
+A background task’s running and finished output use the same `CodeBlock`
+plate. Log snapshots refresh its text without adding a second surface or
+changing the task’s state.
+
 It is **not** for names that merely came from a machine. A branch, a folder, a
 file in a list of files is a name, and names are set in the interface's own font.
 A menu that mixes the two faces reads as two menus.
