@@ -1645,12 +1645,18 @@ rules:
       // held with no error — the same seating #927's own regression proves.
       // When the rig cannot show which provider a writer uses, the dry run
       // asks once whether to treat the reviewing role as independent (#2316);
-      // the person here answers yes, as the shipped shape intends.
+      // the person here answers yes once, as the shipped shape intends. The
+      // answer is a toggle, so the poll must not click it again while the
+      // dry run it restarted is still checking.
       await waitForSnapshot(
         () => cdp.eval(`(() => {
           const buttons = [...document.querySelectorAll(${q(`${picker} button`)})]
           const ask = buttons.find((one) => /^Treat .+ as independent$/.test(one.textContent?.trim() ?? '') && !one.disabled)
-          if (ask) { ask.click(); return false }
+          if (ask && !window.__hdShotsAnsweredIndependence) {
+            window.__hdShotsAnsweredIndependence = true
+            ask.click()
+            return false
+          }
           const button = buttons.find((one) => one.textContent?.trim() === 'Start Team')
           return Boolean(button) && !button.disabled
         })()`),
