@@ -967,6 +967,9 @@ class PreviewStore {
       ...emptySnapshot(),
       status: 'open',
       preferencesLoaded: true,
+      // The fixture desk has worked: its drafts open on the plain pane, and
+      // only the first-run entry (`first-run.tsx`) shows a new desk's welcome.
+      deskWorked: true,
       // The sidebar wants a real project open; the team room wants its board,
       // and the board is keyed on the folder — so the fixture folder is the
       // sidebar's own root and the board moves to it.

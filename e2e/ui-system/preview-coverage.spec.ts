@@ -2,7 +2,7 @@ import { cataloguePageCases, PAGE_ITEMS } from './catalogue-sweep'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { teamDetails, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 /**
  * Every shipped component renders somewhere the design system can see it.
@@ -901,6 +901,23 @@ test.describe('preview coverage', () => {
       const serversCoverage = await collectCoverage(page)
       expect(serversCoverage.covered).toContain('components/ConversationServers.tsx#ConversationServers')
       for (const component of serversCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-run-command=1')
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
+      const runCommandCoverage = await collectCoverage(page)
+      expect(runCommandCoverage.covered).toContain('components/ProjectCommands.tsx#ConversationRunCommand')
+      for (const component of runCommandCoverage.covered) covered.add(component)
+      // A new desk's welcome has its own entry, so the shared frame never shows it (first-run.spec.ts).
+      const firstRun = async (route: Route) => {
+        const response = await route.fetch()
+        await route.fulfill({ response, body: (await response.text()).replace('/src/preview/main.tsx', '/src/preview/first-run.tsx') })
+      }
+      await page.route('**/preview.html?first-run*', firstRun)
+      await page.goto('/preview.html?first-run')
+      await expect(page.locator('[data-first-run="welcome"]')).toBeVisible()
+      const firstRunCoverage = await collectCoverage(page)
+      expect(firstRunCoverage.covered).toContain('components/FirstRunWelcome.tsx#FirstRunWelcome')
+      for (const component of firstRunCoverage.covered) covered.add(component)
+      await page.unroute('**/preview.html?first-run*', firstRun)
     })
 
     test(`coverage page 10`, async () => {

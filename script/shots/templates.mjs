@@ -514,7 +514,7 @@ try {
         const toggle = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
         const opened = await toggle.getAttribute('aria-pressed') !== 'true'
         if (opened) await toggle.click()
-        await expect(page.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Progress$/ }) })).toContainText('Round 3 of 7')
+        await expect(page.locator('[aria-label="Team Run facts"] [data-slot="summary-item"]').filter({ has: page.locator('dt', { hasText: /^Progress$/ }) })).toContainText('Round 1 of 3')
         if (opened) await toggle.click()
       }
       // The board settles before the final turn/activity event reaches the

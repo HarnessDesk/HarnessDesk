@@ -1290,12 +1290,13 @@ test('discardFiles refuses a nested repository folder instead of trashing it', a
   assert.equal(trashed.length, 0)
 })
 
-test('discardFiles refuses a new folder shown as one row, and leaves everything in it', async () => {
+test('discardFiles refuses a new folder named as one path, and leaves everything in it', async () => {
   const dir = await seedRepo()
   await mkdir(join(dir, 'fresh'))
   await writeFile(join(dir, 'fresh', 'one.txt'), '1\n')
   await writeFile(join(dir, 'fresh', 'two.txt'), '2\n')
-  assert.deepEqual((await status(dir))!.files, [{ path: 'fresh/', status: 'untracked', staged: false }])
+  // Status names each new file, so a folder is never a row of its own.
+  assert.deepEqual((await status(dir))!.files.map(file => file.path), ['fresh/one.txt', 'fresh/two.txt'])
   const { trashed, trash } = fakeTrash()
   await assert.rejects(discardFiles(dir, ['fresh/'], trash), /folder/i)
   // The same folder named without its slash is not a path git lists as changed, so nothing happens to it.
