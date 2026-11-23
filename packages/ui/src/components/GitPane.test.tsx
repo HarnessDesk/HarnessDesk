@@ -171,6 +171,7 @@ const mount = async (script: Script) => {
     openDetailsTab,
     notice,
     checkoutBranch: vi.fn(async () => true),
+    abortMerge: vi.fn(async () => 'The merge is aborted; the checkout is as it was before it.'),
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
@@ -542,6 +543,19 @@ it('pull reports its summary, and a conflicted pull opens the Changes surface', 
   // so the toggling setter is exactly the wrong door here.
   expect(openDetailsTab).toHaveBeenCalledWith('changes')
   expect(setDetailsTab).not.toHaveBeenCalled()
+})
+
+it('a conflicted pull can be aborted from the bar that reports it', async () => {
+  const { notice, store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
+  })
+  await act(async () => button('Pull').click())
+  await act(async () => button('Abort merge').click())
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app')
+  expect(notice).toHaveBeenCalledWith('info', 'The merge is aborted; the checkout is as it was before it.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
 })
 
 it('the commit dialog commits the checked files exactly, and all files plainly', async () => {

@@ -887,6 +887,22 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             Open Changes
           </Button>
           <Button
+            variant="secondary"
+            size="sm"
+            disabled={working !== null}
+            title="Puts the checkout back as it was before the merge"
+            onClick={() => {
+              const at = conflicted.root
+              verb('Aborting…', async () => {
+                const summary = await store.abortMerge(at)
+                setConflicted(null)
+                return summary
+              })
+            }}
+          >
+            Abort merge
+          </Button>
+          <Button
             type="button"
             variant="ghost" size="icon-sm" className={styles.troubleClose}
             aria-label="Dismiss"

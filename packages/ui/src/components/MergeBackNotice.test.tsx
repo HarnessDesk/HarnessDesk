@@ -1,0 +1,184 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import type { Worktree, WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { commitPrompt, resolvePrompt } from '../lib/merge-back'
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { MergeBackNotice } from './MergeBackNotice'
+
+/**
+ * The merge-back notice over a worktree conversation. What it must do: ask
+ * only when a turn has ended and there is work to bring back, carry the
+ * person's one answer through the agent's turn to the merge, and keep a
+ * conflict where an abort is safe.
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const KEY = 'codex:thread-1'
+const MAIN: Worktree = { path: '/code/repo', branch: 'main', head: 'a', isMain: true, managed: false }
+const TREE: Worktree = { path: '/state/worktrees/repo-1a/parser', branch: 'harnessdesk/parser', head: 'b', isMain: false, managed: true }
+const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 1, behind: 0, uncommitted: [], merging: false, conflicts: [] }
+const MERGED: WorktreeMergeBack = { kind: 'merged', base: 'main', commit: 'c0ffee1234', root: MAIN.path, upToDate: false, summary: 'Merged harnessdesk/parser into main in repo.' }
+
+const sessionAt = (cwd: string, busy = false) => ({
+  id: 'thread-1',
+  runtime: 'codex',
+  cwd,
+  status: { type: busy ? 'active' : 'idle' },
+  turns: [],
+})
+
+const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false }: { state?: WorktreeMergeState; cwd?: string; busy?: boolean; armed?: boolean } = {}) => {
+  let snapshot = {
+    ...emptySnapshot(),
+    status: 'open',
+    worktrees: [MAIN, TREE],
+    sessions: new Map([[KEY, sessionAt(cwd, busy)]]),
+  } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  let current = state
+  let isArmed = armed
+  const dismissed = new Map<string, string>()
+  const store = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getSnapshot: () => snapshot,
+    transport: { request: vi.fn(async () => ({ summary: 'Pushed main.' })) },
+    mergeState: vi.fn(async () => current),
+    mergeWorktreeBack: vi.fn(async (): Promise<WorktreeMergeBack> => {
+      current = { ...current, ahead: 0 }
+      return MERGED
+    }),
+    abortMerge: vi.fn(async () => {
+      current = { ...current, merging: false, conflicts: [] }
+      return 'The merge is aborted.'
+    }),
+    queue: vi.fn(async () => true),
+    armMergeBack: vi.fn(() => {
+      isArmed = true
+    }),
+    takeMergeBack: vi.fn(() => {
+      const was = isArmed
+      isArmed = false
+      return was
+    }),
+    dismissMergeBack: vi.fn((key: string, at: string) => dismissed.set(key, at)),
+    mergeBackDismissed: vi.fn((key: string, at: string) => dismissed.get(key) === at),
+    openDetailsTab: vi.fn(),
+    resultNotice: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <MergeBackNotice sessionKey={KEY as never} />
+      </StoreProvider>,
+    )
+  })
+  const settle = async (next: Partial<WorktreeMergeState>, turnBusy: boolean) => {
+    current = { ...current, ...next }
+    snapshot = { ...snapshot, sessions: new Map([[KEY, sessionAt(cwd, turnBusy)]]) } as unknown as AppSnapshot
+    await act(async () => listeners.forEach((listener) => listener()))
+  }
+  return { store, settle }
+}
+
+const button = (text: string): HTMLButtonElement | undefined =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)
+
+const text = (): string => document.body.textContent ?? ''
+
+it('asks to merge committed work, merges it, then offers the push', async () => {
+  const { store } = await rig()
+  expect(text()).toContain('Merge 1 commit into main?')
+
+  await act(async () => button('Merge into main')!.click())
+
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path)
+  expect(text()).toContain('Merged into main.')
+  expect(text()).toContain('As c0ffee1, not pushed')
+
+  await act(async () => button('Push main')!.click())
+  expect(store.transport.request).toHaveBeenCalledWith('git/push', { root: MAIN.path })
+  expect(store.resultNotice).toHaveBeenCalledWith('info', 'Pushed main.')
+})
+
+it('hands uncommitted work to the agent and merges when its turn ends', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  expect(text()).toContain('This work is not in main yet.')
+  expect(text()).toContain('1 file not committed')
+
+  await act(async () => button('Commit and merge into main')!.click())
+  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
+  expect(store.armMergeBack).toHaveBeenCalledWith(KEY)
+
+  await settle({}, true)
+  expect(text()).toBe('')
+  // The agent committed: the turn ends with one commit and nothing loose.
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path)
+  expect(text()).toContain('Merged into main.')
+})
+
+it('offers the agent, the person or an abort for a conflict in the worktree', async () => {
+  const { store } = await rig({ state: { ...STATE, merging: true, conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
+  expect(text()).toContain('The merge into main stopped: 3 files conflict.')
+  expect(text()).toContain('parser.ts, lexer.ts and 1 more')
+
+  await act(async () => button('Let the agent resolve it')!.click())
+  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: resolvePrompt('main', ['src/parser.ts', 'src/lexer.ts', 'README.md']) }], KEY)
+  expect(store.armMergeBack).toHaveBeenCalledWith(KEY)
+
+  await act(async () => button('Resolve myself')!.click())
+  expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
+
+  await act(async () => button('Abort merge')!.click())
+  expect(store.abortMerge).toHaveBeenCalledWith(TREE.path)
+  expect(text()).toContain('Merge 1 commit into main?')
+})
+
+it('says nothing in the main checkout, while a turn runs, or with nothing to merge', async () => {
+  await rig({ cwd: MAIN.path })
+  expect(text()).toBe('')
+  act(() => root.unmount())
+  root = createRoot(container)
+  await rig({ busy: true })
+  expect(text()).toBe('')
+  act(() => root.unmount())
+  root = createRoot(container)
+  await rig({ state: { ...STATE, ahead: 0 } })
+  expect(text()).toBe('')
+})
+
+it('stays dismissed until there is new work', async () => {
+  const { settle } = await rig()
+  await act(async () => button('Not now')!.click())
+  expect(text()).toBe('')
+
+  await settle({}, true)
+  await settle({}, false)
+  expect(text()).toBe('')
+
+  await settle({ ahead: 2 }, true)
+  await settle({}, false)
+  expect(text()).toContain('Merge 2 commits into main?')
+})

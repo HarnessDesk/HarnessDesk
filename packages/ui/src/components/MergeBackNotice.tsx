@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { ActionError, DecisionNotice } from '../design'
+import { commitPrompt, mergeBackMark, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { useSnapshot, useStore } from '../state/context'
+import { RemoveWorktree } from './RemoveWorktree'
+
+type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
+
+/**
+ * The question over a worktree conversation whose work is not in the main
+ * checkout's branch yet, asked when a turn ends: commit and merge, merge,
+ * resolve a conflict, push. Every step lands as this one notice changing,
+ * in the conversation that made the work, rather than in a pane the person
+ * has to go and find.
+ *
+ * Answers that need the agent — commit the work, resolve the conflict — are
+ * queued to it as an ordinary message and arm a merge for when that turn
+ * ends, so one click carries the work the whole way. A conflict never lands
+ * in the main checkout: the host tries the merge first and, when it would
+ * conflict, merges the other way, into this worktree, where the agent can
+ * write and an abort risks nothing of the person's.
+ *
+ * It fills in `DecisionNotice` and adds nothing of its own to draw.
+ */
+export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey }) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const session = snapshot.sessions.get(key)
+  const worktree = session ? snapshot.worktrees.find((entry) => entry.managed && !entry.isMain && entry.path === session.cwd) : undefined
+  const busy = session ? isBusy(session) : false
+  const path = worktree?.path ?? null
+
+  const [state, setState] = useState<WorktreeMergeState | null>(null)
+  const [merged, setMerged] = useState<Merged | null>(null)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const reads = useRef(0)
+
+  const act = useCallback(async (step: () => Promise<void>): Promise<void> => {
+    setWorking(true)
+    setError(null)
+    try {
+      await step()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setWorking(false)
+    }
+  }, [])
+
+  const merge = useCallback(async (at: string): Promise<void> => {
+    const outcome = await store.mergeWorktreeBack(at)
+    if (outcome.kind === 'merged') setMerged(outcome)
+    setState(await store.mergeState(at))
+  }, [store])
+
+  // Read when the conversation opens and each time a turn ends — never while
+  // the agent is still writing, when the answer would be out of date at once.
+  useEffect(() => {
+    if (!path || busy) return
+    const read = ++reads.current
+    let current = true
+    void store.mergeState(path).then(
+      (next) => {
+        if (!current || read !== reads.current) return
+        setState(next)
+        setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
+        // The answer given before the turn: merge once the agent is done.
+        if (store.takeMergeBack(key)) {
+          const view = mergeBackView(next)
+          if (view?.kind === 'ready') void act(() => merge(path))
+        }
+      },
+      () => {
+        if (current) setState(null)
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [store, key, path, busy, act, merge])
+
+  if (!path || !worktree || busy || !state) return null
+  const view = mergeBackView(state, merged)
+  if (!view || (dismissed && !merged)) return null
+
+  const choose = (id: MergeBackChoiceId): void => {
+    const base = state.base ?? ''
+    switch (id) {
+      case 'commit':
+        void act(async () => {
+          if (await store.queue([{ type: 'text', text: commitPrompt(base) }], key)) store.armMergeBack(key)
+        })
+        return
+      case 'agent':
+        void act(async () => {
+          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key)
+        })
+        return
+      case 'review':
+      case 'self':
+        store.openDetailsTab('changes')
+        return
+      case 'merge':
+        void act(() => merge(path))
+        return
+      case 'bring':
+        void act(async () => {
+          await store.transport.request('git/merge', { root: path, ref: base })
+          setState(await store.mergeState(path))
+        })
+        return
+      case 'abort':
+        void act(async () => {
+          await store.abortMerge(path)
+          setState(await store.mergeState(path))
+        })
+        return
+      case 'push':
+        void act(async () => {
+          if (!merged) return
+          store.resultNotice('info', (await store.transport.request('git/push', { root: merged.root })).summary)
+          setMerged(null)
+        })
+        return
+      case 'remove':
+        setRemoving(true)
+        return
+      case 'later':
+      case 'done':
+        store.dismissMergeBack(key, mergeBackMark(state))
+        setMerged(null)
+        setDismissed(true)
+        return
+    }
+  }
+
+  return (
+    <>
+      <MergeBackCard view={view} busy={working} error={error} onChoose={choose} />
+      {removing && <RemoveWorktree worktree={worktree} onClose={() => setRemoving(false)} />}
+    </>
+  )
+}
+
+/** The card alone, for the preview rig and the tests: one view, its answers. */
+export const MergeBackCard = ({
+  view,
+  busy = false,
+  error = null,
+  onChoose,
+}: {
+  view: MergeBackView
+  busy?: boolean
+  error?: string | null
+  onChoose: (id: MergeBackChoiceId) => void
+}) => (
+  <DecisionNotice
+    message={view.message}
+    {...(view.detail ? { detail: view.detail } : {})}
+    tone={view.tone}
+    choices={view.choices}
+    busy={busy}
+    onChoose={(id) => onChoose(id as MergeBackChoiceId)}
+  >
+    {error ? <ActionError>{error}</ActionError> : null}
+  </DecisionNotice>
+)

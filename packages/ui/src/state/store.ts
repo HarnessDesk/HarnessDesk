@@ -162,6 +162,8 @@ import {
   type InsightOrderQuery,
   type InsightOrderPreview,
   type Worktree,
+  type WorktreeMergeBack,
+  type WorktreeMergeState,
   type AgentFieldEdit,
   type AuthoringDocument,
   type AuthoringPending,
@@ -8245,6 +8247,56 @@ export class AppStore {
     } catch {
       this.#patch({ worktrees: [] })
     }
+  }
+
+  /** What stands between a worktree's work and the main checkout's branch. */
+  async mergeState(path: string): Promise<WorktreeMergeState> {
+    return this.transport.request('worktree/mergeState', { path })
+  }
+
+  /**
+   * Merges a worktree's branch into the branch the main checkout is on
+   * (`worktree/mergeBack`). A merge that would conflict changes nothing in
+   * the main checkout and stops in the worktree instead; the outcome says
+   * which. Refusals reject, in the host's own words, for the notice that
+   * asked to show where the click was.
+   */
+  async mergeWorktreeBack(path: string): Promise<WorktreeMergeBack> {
+    const outcome = await this.transport.request('worktree/mergeBack', { path })
+    await this.loadWorktrees()
+    return outcome
+  }
+
+  /** Aborts the merge underway in `root` (`git/mergeAbort`), putting it back as it was. */
+  async abortMerge(root: string): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', { root })).summary
+  }
+
+  /**
+   * Conversations whose next turn end should merge their worktree back: the
+   * person asked the agent to commit, or to resolve a conflict, and then to
+   * merge, in one answer. Held here rather than in the notice so the answer
+   * survives the conversation being looked away from mid-turn.
+   */
+  #mergeBackArmed = new Set<SessionKey>()
+  /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
+  #mergeBackDismissed = new Map<SessionKey, string>()
+
+  armMergeBack(key: SessionKey): void {
+    this.#mergeBackArmed.add(key)
+  }
+
+  /** Whether a merge back was armed for `key`, disarming it. */
+  takeMergeBack(key: SessionKey): boolean {
+    return this.#mergeBackArmed.delete(key)
+  }
+
+  dismissMergeBack(key: SessionKey, at: string): void {
+    this.#mergeBackDismissed.set(key, at)
+  }
+
+  mergeBackDismissed(key: SessionKey, at: string): boolean {
+    return this.#mergeBackDismissed.get(key) === at
   }
 
   /**
