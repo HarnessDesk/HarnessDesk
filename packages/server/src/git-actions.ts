@@ -301,25 +301,43 @@ export const listRemotes = async (root: string): Promise<string[]> =>
 
 const configValue = async (root: string, key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
 
-/** The remote and the ref on it that `branch` tracks, read from its own configuration; null when either is unset. */
-const trackingOf = async (root: string, branch: string): Promise<{ remote: string; ref: string } | null> => {
-  const remote = await configValue(root, `branch.${branch}.remote`)
-  const ref = await configValue(root, `branch.${branch}.merge`)
-  return remote && ref ? { remote, ref } : null
+/** Whether `branch` names a push remote of its own, or the repository a default one. */
+const hasPushRemote = async (root: string, branch: string): Promise<boolean> =>
+  Boolean((await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')))
+
+/** Every remote-tracking ref and the commit it names. */
+const remoteRefs = async (root: string): Promise<Map<string, string>> => {
+  const out = await git(root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes']).catch(() => '')
+  return new Map(out.split('\n').filter(Boolean).map((line) => {
+    const space = line.indexOf(' ')
+    return [line.slice(space + 1), line.slice(0, space)] as const
+  }))
 }
 
 /**
- * The remote a push of `branch` goes to when it is not the one the branch
- * tracks, in git's own order: `branch.<name>.pushRemote`, then
- * `remote.pushDefault`. Null when neither is set.
+ * What a push did, read from git rather than predicted: the remote-tracking
+ * refs it moved or created (named and counted), or else the refs its
+ * `--porcelain` report says it sent. Nothing moved and nothing sent is
+ * "Everything up to date."
  */
-const pushRemoteOf = async (root: string, branch: string): Promise<string | null> =>
-  (await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')) || null
-
-/** A remote name read from configuration, refused when git would read it as an option. */
-const remoteName = (name: string): string => {
-  if (name.startsWith('-')) throw new Error(`The remote "${name}" is not a name git can push to.`)
-  return name
+const pushSummary = async (root: string, before: Map<string, string>, porcelain: string): Promise<string> => {
+  const after = await remoteRefs(root)
+  const said: string[] = []
+  for (const [ref, sha] of after) {
+    const was = before.get(ref)
+    if (was === sha) continue
+    const name = ref.slice('refs/remotes/'.length)
+    if (!was) { said.push(`Pushed ${name.slice(name.indexOf('/') + 1)} to ${name}.`); continue }
+    const count = Number((await git(root, ['rev-list', '--count', `${was}..${sha}`]).catch(() => '')).trim())
+    said.push(Number.isFinite(count) && count > 0 ? `Pushed ${count} commit${count === 1 ? '' : 's'} to ${name}.` : `Updated ${name}.`)
+  }
+  if (said.length > 0) return said.join(' ')
+  const short = (ref: string): string => ref.replace(/^refs\/heads\//, '')
+  const sent = porcelain.split('\n')
+    .map((line) => /^([ +*-])\t([^:\t]+):([^\t]+)\t/.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => `Pushed ${short(match[2]!)} to ${short(match[3]!)}.`)
+  return sent.length > 0 ? sent.join(' ') : 'Everything up to date.'
 }
 
 /**
@@ -327,13 +345,14 @@ const remoteName = (name: string): string => {
  * that has switched since is refused rather than pushed: what goes out is
  * then what the button said, or nothing. The check and the push hold the
  * checkout's mutation queue together, so no host checkout lands between
- * them, and the push names the branch it checked — `refs/heads/<branch>` —
- * rather than `HEAD` or whatever `push.default` would choose.
+ * them and the branch git pushes is the branch that was checked.
  *
- * The destination is the remote git would push to: `branch.<name>.pushRemote`,
- * then `remote.pushDefault`, then the remote the branch tracks. A push remote
- * other than the tracked one gets the branch under its own name, as git's
- * default does there, and the branch keeps tracking what it tracked.
+ * Where the branch goes is git's to decide. A branch with an upstream or a
+ * push remote runs plain `git push`, so `branch.<name>.pushRemote`,
+ * `remote.pushDefault`, `push.default` and `simple`'s refusal all apply as
+ * they would in a terminal, and the summary reports what git did. Only a
+ * branch with neither is ours to place: it goes to `origin` (or the one
+ * remote) under its own name, and starts tracking it there.
  */
 export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
@@ -341,46 +360,21 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   if (expected.branch !== undefined && branch !== expected.branch) {
     throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
   }
-  const upstream = await upstreamOf(root)
-  const tracking = upstream ? await trackingOf(root, branch) : null
-  const pushTo = await pushRemoteOf(root, branch)
-  if (pushTo && pushTo !== tracking?.remote) {
-    const remote = remoteName(pushTo)
-    const there = `refs/remotes/${remote}/${branch}`
-    const known = await git(root, ['rev-parse', '-q', '--verify', there]).then(() => true, () => false)
-    const ahead = known ? Number((await git(root, ['rev-list', '--count', `${there}..refs/heads/${branch}`]).catch(() => '')).trim()) : NaN
+  if ((await upstreamOf(root)) || (await hasPushRemote(root, branch))) {
+    const before = await remoteRefs(root)
+    let porcelain = ''
     try {
-      await personGit(root, ['push', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
+      porcelain = await personGit(root, ['push', '--porcelain'], NETWORK)
     } catch (error) {
       fail('Could not push', error)
     }
-    return {
-      summary:
-        !known
-          ? `Pushed ${branch} to ${remote}/${branch}.`
-          : Number.isFinite(ahead) && ahead > 0
-            ? `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${remote}/${branch}.`
-            : 'Everything up to date.',
-    }
-  }
-  if (upstream && tracking) {
-    const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..refs/heads/${branch}`]).catch(() => '')).trim())
-    try {
-      await personGit(root, ['push', '--', remoteName(tracking.remote), `refs/heads/${branch}:${tracking.ref}`], NETWORK)
-    } catch (error) {
-      fail('Could not push', error)
-    }
-    return {
-      summary:
-        Number.isFinite(ahead) && ahead > 0
-          ? `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${upstream}.`
-          : 'Everything up to date.',
-    }
+    return { summary: await pushSummary(root, before, porcelain) }
   }
   const remotes = await listRemotes(root)
   if (remotes.length === 0) throw new Error('This repository has no remote to push to.')
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
+  if (remote.startsWith('-')) throw new Error(`The remote "${remote}" is not a name git can push to.`)
   try {
     await personGit(root, ['push', '-u', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
   } catch (error) {

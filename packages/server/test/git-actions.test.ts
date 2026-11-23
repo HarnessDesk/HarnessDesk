@@ -363,28 +363,37 @@ test('push waits for a checkout already underway, and then refuses the branch it
   assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
 })
 
-test('push sends only the branch it checked, whatever push.default says', async () => {
+/** A `feature` branch that tracks `origin/main`, one commit ahead of it. */
+const featureTrackingMain = async (): Promise<{ origin: string; work: string }> => {
   const { origin, work } = await seedRemote()
-  await git(work, 'checkout', '-qb', 'feature')
+  await git(work, 'checkout', '-qb', 'feature', '--track', 'origin/main')
   await writeFile(join(work, 'f.txt'), 'feature\n')
   await git(work, 'add', '.')
   await git(work, 'commit', '-qm', 'feature work')
-  await push(work)
-  // main moves too, and the configuration would push every matching branch.
-  await git(work, 'checkout', '-q', 'main')
-  await writeFile(join(work, 'a.txt'), 'main moved\n')
-  await git(work, 'commit', '-qam', 'main moves')
-  await git(work, 'checkout', '-q', 'feature')
-  await writeFile(join(work, 'f.txt'), 'feature more\n')
-  await git(work, 'commit', '-qam', 'more feature work')
-  await git(work, 'config', 'push.default', 'matching')
+  return { origin, work }
+}
+
+test('push leaves the destination to push.default: current creates the branch under its own name', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'current')
   const originMain = (await git(origin, 'rev-parse', 'main')).trim()
 
   const pushed = await push(work, { branch: 'feature' })
 
-  assert.match(pushed.summary, /Pushed 1 commit to origin\/feature/)
   assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim())
-  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'main went out too')
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'the upstream main was advanced')
+  assert.match(pushed.summary, /Pushed feature to origin\/feature/)
+})
+
+test('push under simple refuses an upstream of another name with git\'s own reason', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'simple')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  await assert.rejects(push(work, { branch: 'feature' }), /Could not push: .*upstream branch of your current branch does not match/s)
+
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'main was pushed anyway')
+  await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, 'feature was pushed anyway')
 })
 
 test('push goes to the remote git would push to, not the one the branch tracks', async () => {
