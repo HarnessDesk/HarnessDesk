@@ -301,9 +301,9 @@ export const listRemotes = async (root: string): Promise<string[]> =>
 
 const configValue = async (root: string, key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
 
-/** Whether `branch` names a push remote of its own, or the repository a default one. */
-const hasPushRemote = async (root: string, branch: string): Promise<boolean> =>
-  Boolean((await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')))
+/** The push remote configured for `branch`: `branch.<name>.pushRemote`, then `remote.pushDefault`; null when neither is set. */
+const pushRemoteOf = async (root: string, branch: string): Promise<string | null> =>
+  (await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')) || null
 
 /** Every remote-tracking ref and the commit it names. */
 const remoteRefs = async (root: string): Promise<Map<string, string>> => {
@@ -347,12 +347,13 @@ const pushSummary = async (root: string, before: Map<string, string>, porcelain:
  * checkout's mutation queue together, so no host checkout lands between
  * them and the branch git pushes is the branch that was checked.
  *
- * Where the branch goes is git's to decide. A branch with an upstream or a
- * push remote runs plain `git push`, so `branch.<name>.pushRemote`,
- * `remote.pushDefault`, `push.default` and `simple`'s refusal all apply as
- * they would in a terminal, and the summary reports what git did. Only a
- * branch with neither is ours to place: it goes to `origin` (or the one
- * remote) under its own name, and starts tracking it there.
+ * Where a tracked branch goes is git's to decide. A branch with an upstream
+ * runs plain `git push`, so `branch.<name>.pushRemote`, `remote.pushDefault`,
+ * `push.default` and `simple`'s refusal all apply as they would in a
+ * terminal, and the summary reports what git did. A branch with no upstream
+ * is a first push and ours to place: it goes to its configured push remote,
+ * or else `origin` (or the one remote), under its own name, and starts
+ * tracking it there.
  */
 export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
@@ -360,7 +361,7 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   if (expected.branch !== undefined && branch !== expected.branch) {
     throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
   }
-  if ((await upstreamOf(root)) || (await hasPushRemote(root, branch))) {
+  if (await upstreamOf(root)) {
     const before = await remoteRefs(root)
     let porcelain = ''
     try {
@@ -372,7 +373,7 @@ export const push = async (root: string, expected: { readonly branch?: string } 
   }
   const remotes = await listRemotes(root)
   if (remotes.length === 0) throw new Error('This repository has no remote to push to.')
-  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
+  const remote = (await pushRemoteOf(root, branch)) ?? (remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null)
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
   if (remote.startsWith('-')) throw new Error(`The remote "${remote}" is not a name git can push to.`)
   try {

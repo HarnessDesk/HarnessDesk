@@ -421,6 +421,28 @@ test('push goes to the remote git would push to, not the one the branch tracks',
   }
 })
 
+test('a first push with only a push remote set goes there and starts tracking it', async () => {
+  for (const setting of ['branch.feature.pushRemote', 'remote.pushDefault'] as const) {
+    const { origin, work } = await seedRemote()
+    const fork = await tempDir()
+    await git(fork, 'init', '-q', '--bare', '-b', 'main')
+    await git(work, 'remote', 'add', 'fork', fork)
+    await git(work, 'checkout', '-qb', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature\n')
+    await git(work, 'add', '.')
+    await git(work, 'commit', '-qm', 'feature work')
+    await git(work, 'config', 'push.default', 'simple')
+    await git(work, 'config', setting, 'fork')
+
+    const pushed = await push(work, { branch: 'feature' })
+
+    assert.equal((await git(fork, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim(), `${setting}: nothing reached the fork`)
+    await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, `${setting}: origin got the branch`)
+    assert.match(pushed.summary, /Pushed feature to fork and set it to track fork\/feature/)
+    assert.equal((await git(work, 'rev-parse', '--abbrev-ref', 'feature@{u}')).trim(), 'fork/feature')
+  }
+})
+
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
   const { origin, work } = await seedRemote()
   // A second clone advances the shared history.
