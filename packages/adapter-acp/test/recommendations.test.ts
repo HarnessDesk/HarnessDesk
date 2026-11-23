@@ -19,6 +19,14 @@ test('ACP reports stable native model and effort recommendations after a draft p
 import { recommendAcpOptions } from '../src/recommendations.js'
 import type { ConfigOption } from '@harnessdesk/protocol'
 
+test('a current model pick is not a default recommendation without a native default observation (#2315)', () => {
+  const options = recommendAcpOptions([{
+    id: 'model', category: 'model', label: 'Model', type: 'select', currentValue: 'picked',
+    choices: [{ value: 'native', label: 'Native' }, { value: 'picked', label: 'Picked' }],
+  }], null)
+  assert.equal(options[0]?.recommendedValue, undefined)
+})
+
 test('ACP recommends workspace editing and native default effort without widening disabled controls', () => {
   const select = (id: string, category: ConfigOption['category'], currentValue: string, values: string[]): ConfigOption => ({
     id, category, label: id, type: 'select', currentValue, choices: values.map(value => ({ value, label: value })),

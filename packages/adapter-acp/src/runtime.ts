@@ -1434,7 +1434,10 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeOptions = null
     this.#probeOptionsAt = null
     this.#folderOptions.clear()
+    this.#folderDefaultModels.clear()
+    this.#draftDefaultRead.clear()
     this.#catalogKnown = false
+    this.#catalogDefault = null
     this.#commandsKnown = false
     this.#draftValues = {}
     // Read beside the start, never ahead of it; `providerAt` waits for it.
@@ -2153,10 +2156,11 @@ export class AcpRuntime implements AgentRuntime {
    * own bridges put per-model levels in `_meta`, because Claude Code's Haiku
    * has none while its Opus has five — and otherwise from the session's own
    * `thought_level` option, which is the best a conforming agent offers.
-   * `currentModelId` is the default only on the first declaration: the probe's
-   * model changes as drafts are tried, and the agent's default does not.
+   * Only an untouched home probe can declare the runtime's default. A project
+   * session, a requested model or a resumed draft says what that session runs,
+   * not what the runtime's own configuration would choose for a new one.
    */
-  #learnCatalog(result: AcpNewSessionResult): void {
+  #learnCatalog(result: AcpNewSessionResult, observesDefault = false): void {
     // A conversation opened, so the agent has said what it offers — nothing included.
     this.#catalogKnown = true
     const configOptions = flatConfigOptions(result.configOptions)
@@ -2170,9 +2174,12 @@ export class AcpRuntime implements AgentRuntime {
       }))
     if (models.length === 0) return
     const shared = levelsOfOptions(configOptions)
-    const currentModelId = result.models?.currentModelId ?? (modelOption ? String(modelOption.currentValue) : null)
-    const isDefault = (modelId: string): boolean =>
-      this.#catalogDefault === null ? modelId === currentModelId : modelId === this.#catalogDefault
+    // The declared config control is authoritative, as it is in options()
+    // and setOption(). A peer may still carry a different v1 currentModelId.
+    // An empty control says unknown; the legacy value cannot fill that gap.
+    const currentModelId = modelOption ? modelIn(configOptions) : result.models?.currentModelId ?? null
+    if (observesDefault && this.#catalogDefault === null) this.#catalogDefault = currentModelId
+    const isDefault = (modelId: string): boolean => modelId === this.#catalogDefault
     const catalog = models.map((model): ModelInfo => {
       const own = levelsOfModel(model) ?? levelsOfModelOption(modelOption ?? ({} as AcpConfigOption), model.modelId)
       return {
@@ -2191,7 +2198,6 @@ export class AcpRuntime implements AgentRuntime {
         ...(isDefault(model.modelId) ? { isDefault: true } : {}),
       }
     })
-    if (this.#catalogDefault === null) this.#catalogDefault = currentModelId
     if (JSON.stringify(catalog) === JSON.stringify(this.#catalog)) return
     this.#catalog = catalog
     // Learning it before anyone asked is not news: `listModels` opens the
@@ -3102,8 +3108,17 @@ export class AcpRuntime implements AgentRuntime {
     values?: Readonly<Record<string, OptionValue>>,
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) return recommendAcpOptions(await this.#freshSessionOptions(cwd, values), this.#catalogDefault)
+    if (request?.fresh) return this.#recommendOptions(await this.#freshSessionOptions(cwd, values), cwd)
     return this.#sessionOptions(cwd, values)
+  }
+
+  #recommendOptions(options: readonly ConfigOption[], cwd?: string): readonly ConfigOption[] {
+    return recommendAcpOptions(options, this.#folderDefaultModels.get(cwd ?? homedir()) ?? null)
+  }
+
+  #rememberDefaultModel(cwd: string, probe: AcpSession): void {
+    const model = findOption(probe.options(), 'model')?.currentValue
+    this.#folderDefaultModels.set(cwd, typeof model === 'string' && model.trim() ? model : null)
   }
 
   /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
@@ -3120,6 +3135,7 @@ export class AcpRuntime implements AgentRuntime {
         ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
       }, undefined, true)
       probe = AcpSession.probe(this, opened, where)
+      if (values?.['model'] === undefined) this.#rememberDefaultModel(where, probe)
       this.#rememberProbe(probe.id)
       this.#sessions.set(probe.id, probe)
       return await this.#draftOptions(probe, values)
@@ -3167,7 +3183,7 @@ export class AcpRuntime implements AgentRuntime {
           )
         }
       }
-      return recommendAcpOptions(options, this.#catalogDefault)
+      return this.#recommendOptions(options, cwd)
     }
     // The shared draft, open, opening or cached, belongs to another folder:
     // read this one on a probe of its own, and leave the draft where it is.
@@ -3176,23 +3192,23 @@ export class AcpRuntime implements AgentRuntime {
     if (elsewhere(this.#probe?.settings().cwd ?? (this.#opening ? this.#openingAt : this.#probeOptionsAt))) {
       const asked = Object.keys(values ?? {}).length > 0
       const known = asked ? undefined : this.#folderOptions.get(where)
-      if (known) return recommendAcpOptions(known, this.#catalogDefault)
+      if (known) return this.#recommendOptions(known, cwd)
       // A draft still opening elsewhere settles first, as a reader sharing it
       // would have waited: the runtime is not left mid-open when this answers.
       if (this.#opening) await this.#opening.catch(() => {})
       const read = await this.#freshSessionOptions(cwd, values)
       if (!asked) this.#folderOptions.set(where, read)
-      return recommendAcpOptions(read, this.#catalogDefault)
+      return this.#recommendOptions(read, cwd)
     }
     if (!values || Object.keys(values).length === 0) {
-      if (this.#probeOptions && !this.#opening && !this.#probe) return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
+      if (this.#probeOptions && !this.#opening && !this.#probe) return this.#recommendOptions(this.#probeOptions, cwd)
     }
     return this.#useProbe(cwd, async (probe) => {
       this.#probeOptions = await this.#draftOptions(probe, { ...this.#draftValues, ...values })
       this.#draftValues = Object.fromEntries(this.#probeOptions
         .filter(option => !option.disabled)
         .map(option => [option.id, option.currentValue]))
-      return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
+      return this.#recommendOptions(this.#probeOptions, cwd)
     })
   }
 
@@ -3282,10 +3298,20 @@ export class AcpRuntime implements AgentRuntime {
     const where = cwd ?? homedir()
     // Nothing is awaited unless there is a spare: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
-    const spare = this.#spareProbe(where)
+    // A reopened spare says what its stored session runs, not what this
+    // process's configuration would choose for a new one. Until this process
+    // has read the folder's default from an untouched probe (a restart clears
+    // it), the probe is a new session; later rests reopen that one. A one-off
+    // fresh read fills the recommendation but is not that reading: the
+    // catalogue learns its default only from a draft probe.
+    const spare = this.#draftDefaultRead.has(where) ? this.#spareProbe(where) : null
     const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
       await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
     const probe = AcpSession.probe(this, opened, where)
+    if (spare === null) {
+      this.#rememberDefaultModel(where, probe)
+      this.#draftDefaultRead.add(where)
+    }
     this.#declaredByProbe.set(probe.id, opened)
     this.#rememberProbe(probe.id)
     // Registered so the agent's follow-up notifications (an agent may
@@ -3296,7 +3322,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeId = probe.id
     this.#probeOptions = probe.options()
     this.#probeOptionsAt = where
-    this.#learnCatalog(opened)
+    this.#learnCatalog(opened, where === homedir() && spare === null)
     return probe
   }
 
@@ -3385,6 +3411,10 @@ export class AcpRuntime implements AgentRuntime {
   #probeOptionsAt: string | null = null
   /** Defaults read on a one-off probe in a folder other than the shared draft's, by folder. */
   #folderOptions = new Map<string, readonly ConfigOption[]>()
+  /** Untouched session defaults, separate from the shared draft's changing picks. */
+  readonly #folderDefaultModels = new Map<string, string | null>()
+  /** Folders whose draft probe this process opened new, so a spare there may be reopened. */
+  readonly #draftDefaultRead = new Set<string>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
@@ -5189,7 +5219,7 @@ const overlaid = (
 /** The model a `model` control holds, when there is one holding a model id. */
 const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   const control = options.find((option) => option.id === 'model')
-  return typeof control?.currentValue === 'string' ? control.currentValue : null
+  return typeof control?.currentValue === 'string' && control.currentValue.trim() ? control.currentValue : null
 }
 
 class AcpSession implements AgentSession {
@@ -5374,8 +5404,8 @@ class AcpSession implements AgentSession {
 
   settings(): SessionSettings {
     const declaredModel = this.#configOptions.find((option) => option.id === 'model')
-    const configModel = declaredModel && typeof declaredModel.currentValue === 'string' ? declaredModel.currentValue : null
-    return { cwd: this.#cwd, model: this.#models?.currentModelId ?? configModel ?? this.#host.agentName }
+    const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
+    return { cwd: this.#cwd, model: model ?? this.#host.agentName }
   }
 
   /**
@@ -5511,7 +5541,7 @@ class AcpSession implements AgentSession {
       // Claude Code records every model change as a `/model` command in its
       // own transcript, and that echo is read back on the next open.
       const modelOption = this.#configOptions.find((entry) => entry.id === 'model')
-      const currentModel = this.#models?.currentModelId ?? (modelOption && typeof modelOption.currentValue === 'string' ? modelOption.currentValue : null)
+      const currentModel = modelOption ? modelIn(this.#configOptions) : this.#models?.currentModelId
       if (currentModel === value) return
       const before = { ...this.#announced }
       const response = await this.#host.connectionFor(this.id).request<{

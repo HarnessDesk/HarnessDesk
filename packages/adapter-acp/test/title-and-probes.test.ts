@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { AgentEvent } from '@harnessdesk/protocol'
@@ -85,6 +85,34 @@ test('the draft probe is reopened after it rests, not opened again as a new sess
   assert.equal(rows.filter((row) => row.method === 'session/load').length, 1, 'the second read reopened it')
   assert.deepEqual((await runtime.listSessions()).data, [], 'the probe is still hidden')
 })
+
+const restartKeepsDefault = async (t: TestContext, freshFirst: boolean): Promise<void> => {
+  const dir = await scratch(t)
+  const closes = join(dir, 'closes.log')
+  const opens = join(dir, 'opens.ndjson')
+  const runtime = new AcpRuntime({
+    id: 'spare-default', name: 'Spare default', command: process.execPath, args: [FAKE],
+    probeSessionsFile: join(dir, 'probes.jsonl'),
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: opens, FAKE_ACP_CLOSES: closes },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const marked = (await runtime.listModels()).find((model) => model.isDefault)?.id
+  assert.ok(marked, 'the first process marks a default')
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
+  assert.equal(await runtime.stopForIdle(), true)
+  await runtime.start()
+  if (freshFirst) await runtime.defaultSessionOptions(undefined, {}, { fresh: true })
+  assert.equal((await runtime.listModels()).find((model) => model.isDefault)?.id, marked, 'the restarted process marks it too')
+}
+
+test('a probe reopened after an idle restart still marks the default model (#2315)', (t) => restartKeepsDefault(t, false))
+
+test('a fresh read before the catalogue after an idle restart still leaves the default marked (#2315)', (t) => restartKeepsDefault(t, true))
 
 test('a closed probe is deleted from the agent\'s history where the agent offers deletion (#2300)', async (t) => {
   const dir = await scratch(t)
