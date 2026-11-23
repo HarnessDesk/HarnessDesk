@@ -1,4 +1,4 @@
-import { DEFAULT_LANE_PREFERENCES } from '@harnessdesk/protocol'
+import { DEFAULT_LANE_PREFERENCES, parseClientMessage } from '@harnessdesk/protocol'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore, type AppSnapshot } from '../state/store'
 import type { HostMethodName, HostParams, RuntimeId, SessionId } from '@harnessdesk/protocol'
@@ -18,6 +18,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
   // Capture after the scene applies its initial facts; keep the full index
   // when the store replaces its displayed first page with a smaller slice.
   let indexedHistory: AppSnapshot['history'] | null = null
+  let terminalSequence = 0
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
     // Page terminals admit their named folder without navigating the fixture.
     if (method === 'workspace/open' && store.getSnapshot().workbench.navigation.current.kind !== 'work') {
@@ -203,7 +204,17 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'git/branches') return fixture.listBranches(query.root)
     if (method === 'runtime/installs') return null
     if (method === 'runtime/warm') return {ready:true}
-    if (method === 'terminal/open') return {terminalId:'frame-pty',runtime:seed.activeRuntime}
+    if (method === 'terminal/stop') {
+      const { terminalId } = params as HostParams<'terminal/stop'>
+      ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode: 0 } })
+      return null
+    }
+    if (method === 'terminal/open') {
+      // Exercise the host wire's shell-text/argv contract in the preview too.
+      parseClientMessage({ id: 1, method, params })
+      const terminalId = ++terminalSequence === 1 ? 'frame-pty' : `frame-pty-${terminalSequence}`
+      return {terminalId,runtime:seed.activeRuntime}
+    }
     const reading = await fixtureRequest(method, params as never)
     if (reading !== null && reading !== undefined) return reading
     if (method === 'storage/usage') return {database:{bytes:148*1024**2,computing:false},snapshots:{count:3,bytes:420*1024**2,computing:false},cachedPreviews:{count:18,bytes:86*1024**2},worktrees:{count:24,bytes:8.6*1024**3,kept:0,computing:false}}

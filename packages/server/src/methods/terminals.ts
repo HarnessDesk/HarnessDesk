@@ -65,7 +65,8 @@ export const terminalMethods = {
       cwd,
       size: params.size,
       ...(params.sessionId && provider === requested ? { sessionId: makeSessionId(params.sessionId) } : {}),
-      ...(params.command ? { command: params.command } : {}),
+      // Shell text stays text until the terminal host selects its platform's shell.
+      ...(params.command !== undefined ? { command: params.command } : {}),
     })
     return { terminalId, runtime: provider.info.id }
   },
@@ -79,6 +80,11 @@ export const terminalMethods = {
 
   'terminal/resize': async (ctx, params) => {
     await ctx.terminals.resize(params.terminalId, params.size)
+    return null
+  },
+
+  'terminal/stop': async (ctx, params) => {
+    await ctx.terminals.stop(params.terminalId)
     return null
   },
 

@@ -55,7 +55,7 @@ const waitForProject = async (host: Host, root: string, project: string): Promis
 test('every named-root handler confines before reaching its narrow provenance port', async () => {
   const calls: unknown[] = []
   const ctx = {
-    workspaces: { confineProvenanceRoot: async (root: string) => { calls.push(['confine', root]); return '/work/project' } },
+    workspaces: { confineProjectRoot: async (root: string) => { calls.push(['confine', root]); return '/work/project' } },
     provenance: {
       read: async (root: string, shas: readonly string[]) => {
         calls.push(['read', root, shas])
@@ -89,7 +89,7 @@ test('every named-root handler confines before reaching its narrow provenance po
 test('a confinement refusal never reaches the provenance service', async () => {
   let reads = 0
   const ctx = {
-    workspaces: { confineProvenanceRoot: async () => { throw new Error('outside workspace') } },
+    workspaces: { confineProjectRoot: async () => { throw new Error('outside workspace') } },
     provenance: { read: async () => { reads += 1 } },
   } as unknown as HostContext
   await assert.rejects(provenanceMethods['provenance/commits'](ctx, { root: '/outside', shas: [] }), /outside workspace/)

@@ -57,6 +57,12 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  * code, the socket is a loopback port that other local processes can reach.
  */
 
+const projectCommand: Validator<string | null> = (value, path = '') => {
+  const command = nullableString(value, path)
+  if (command !== null && (command.length > 16_384 || command.includes('\0'))) throw new ValidationError(path, 'a command of at most 16384 characters without NUL')
+  return command
+}
+
 const storageAge: Validator<30 | 60 | 90> = (value, path = '') => {
   if (value === 30 || value === 60 || value === 90) return value
   throw new ValidationError(path, 'expected 30, 60 or 90 days')
@@ -1448,6 +1454,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'acp/update': shape({ runtime: isString }),
 
   'workspace/recent': isObject,
+  'workspace/commands/read': shape({ root: isString }),
+  'workspace/commands/set': shape({ root: isString, run: projectCommand }),
   'workspace/open': shape({ path: isString }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
@@ -1500,11 +1508,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     cwd: isString,
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
-    command: optional(arrayOf(isString)),
+    command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
   }),
   'terminal/attach': shape({ terminalId: isString }),
   'terminal/write': shape({ terminalId: isString, data: isString }),
   'terminal/resize': shape({ terminalId: isString, size: shape({ rows: isNumber, cols: isNumber }) }),
+  'terminal/stop': shape({ terminalId: isString }),
   'terminal/close': shape({ terminalId: isString }),
 
   'worktree/list': shape({ root: isString }),

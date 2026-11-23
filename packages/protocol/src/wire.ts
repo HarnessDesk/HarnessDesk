@@ -785,6 +785,10 @@ export interface TranscriptWatermark {
   readonly sequence: number
 }
 
+export interface ProjectCommands {
+  readonly run: string | null
+}
+
 export interface HostMethods {
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1894,6 +1898,8 @@ export interface HostMethods {
   }
 
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
+  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
+  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
@@ -1992,8 +1998,8 @@ export interface HostMethods {
       readonly size: TerminalSize
       /** Run under this conversation's permissions. */
       readonly sessionId?: SessionId
-      /** A one-off command instead of a shell; the terminal ends when it exits. */
-      readonly command?: readonly string[]
+      /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
+      readonly command?: string | readonly string[]
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */
@@ -2011,6 +2017,7 @@ export interface HostMethods {
   }
   'terminal/write': { params: { readonly terminalId: string; readonly data: string }; result: null }
   'terminal/resize': { params: { readonly terminalId: string; readonly size: TerminalSize }; result: null }
+  'terminal/stop': { params: { readonly terminalId: string }; result: null }
   'terminal/close': { params: { readonly terminalId: string }; result: null }
 
   // -- worktrees: one checkout per conversation that asks for one

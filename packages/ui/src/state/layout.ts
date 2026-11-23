@@ -29,7 +29,7 @@ export interface TerminalView {
   readonly cwd: string
   /** The conversation whose permissions it runs under, if any. */
   readonly session?: SessionKey
-  readonly command?: readonly string[]
+  readonly command?: string | readonly string[]
 }
 
 /**
@@ -891,7 +891,7 @@ export const readView = (raw: unknown): PaneView => {
       const cwd = str('cwd')
       if (!terminalId || !runtime || !cwd) return EMPTY
       const session = str('session')
-      const command = Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null
+      const command = str('command') ?? (Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null)
       return {
         kind: 'terminal',
         terminalId,

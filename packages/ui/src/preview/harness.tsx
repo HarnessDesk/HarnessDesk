@@ -1458,7 +1458,7 @@ class PreviewStore {
   openGitHistory(): void { this.showViewIn('right', { kind: 'git', root: PREVIEW_ROOT }) }
   openFile(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'file', path, runtime: this.#snapshot.activeRuntime }) }
   openPreview(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'preview', path, runtime: this.#snapshot.activeRuntime }) }
-  async openTerminal(): Promise<void> {
+  async openTerminal(options: { cwd?: string; command?: readonly string[] } = {}): Promise<void> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -1466,7 +1466,7 @@ class PreviewStore {
     if (!this.#snapshot.activeRuntime) return
     const subject = this.workSubject()
     const before = this.#snapshot.workbench
-    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: PREVIEW_ROOT }, subject ?? undefined)
+    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: options.cwd ?? PREVIEW_ROOT, ...(options.command ? { command: options.command } : {}) }, subject ?? undefined)
     const entry = dockViews(next.bottom).find(one => one.view.kind === 'terminal' && !before.toolOwners[one.id])
     this.#workbench({ ...next, toolOwners: entry && subject ? { ...next.toolOwners, [entry.id]: subject } : next.toolOwners })
     this.chooseWorkTool('terminal')
@@ -2276,6 +2276,8 @@ class PreviewStore {
 
   // --- the wire, method-aware ----------------------------------------------
   #previewTicket = 0
+  #projectCommands = { run: new URLSearchParams(location.search).has('frame-run-command') ? 'pnpm dev' : null as string | null }
+
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
       if (method === 'app/features/read') return this.#snapshot.features
@@ -2365,6 +2367,12 @@ class PreviewStore {
       /* A terminal redraws from its scrollback before anything else; see
          `terminal-fixture.ts`. Writes and resizes answer `null`, as the host
          does — there is no shell here to receive them. */
+      if (method === 'workspace/commands/read') return this.#projectCommands
+      if (method === 'workspace/commands/set') { this.#projectCommands = { run: (params as { run: string | null }).run }; return this.#projectCommands }
+      if (method === 'terminal/stop') {
+        for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
+        return null
+      }
       if (method === 'terminal/attach') return terminalAttach()
       if (method === 'tasks/list') {
         const address = params as { runtime: string; sessionId: string }

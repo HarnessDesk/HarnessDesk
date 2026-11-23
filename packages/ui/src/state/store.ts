@@ -396,7 +396,7 @@ export type UnheldCeilings = 'seat' | 'refuse'
 
 interface TerminalOpenOptions {
   readonly cwd?: string
-  readonly command?: readonly string[]
+  readonly command?: string | readonly string[]
   readonly size?: TerminalSize
 }
 

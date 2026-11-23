@@ -117,6 +117,7 @@ const rig = (
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
+    transport: { request: vi.fn(async () => ({ run: null })) },
     workSubject: () => one ? `session:${KEY}` : 'draft:p1',
     send: vi.fn(),
     setOption: vi.fn(),
