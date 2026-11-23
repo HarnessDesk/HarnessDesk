@@ -67,4 +67,19 @@ describe('quoting diff lines into the conversation (#2341)', () => {
     press(named('Quote in message')!)
     expect(send).toHaveBeenCalledWith('src/cart.js:2 (before the change)\n```diff\n-const b = 2\n```\n')
   })
+
+  it('drops a pick when the display filter moves the rows under it', () => {
+    const spaced = ['--- a/x.js', '+++ b/x.js', '@@ -1,4 +1,4 @@', '-  a', '+a', ' ctx', '-b', '+c'].join('\n')
+    const prefs = { wrap: true, highlightWords: true, hideWhitespace: false, showFiles: true, groupByFolder: false }
+    const send = vi.fn()
+    const render = (hideWhitespace: boolean) => act(() => root.render(
+      <DiffView diff={spaced} preferences={{ ...prefs, hideWhitespace }} options={false} quote={{ path: 'x.js', send }} />,
+    ))
+    render(false)
+    press(pick('Quote line 2'))
+    expect(named('Quote in message')).toBeDefined()
+    render(true)
+    expect(named('Quote in message')).toBeUndefined()
+    expect(container.querySelector('[data-picked]')).toBeNull()
+  })
 })

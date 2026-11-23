@@ -302,6 +302,9 @@ const Changes = ({
     }
     let cancelled = false
     const key = JSON.stringify([root, selected, staged])
+    // A refresh of the same file keeps what is drawn; another file (or the other view) must not
+    // leave the previous diff on screen, where its lines would be quotable under the new path.
+    if (shown.current !== key) setFileDiff('')
     void store.transport
       .request('git/diff', { root, path: selected, ...(staged ? { staged: true } : {}) })
       .then((result) => {

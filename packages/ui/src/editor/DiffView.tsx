@@ -98,7 +98,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     [displayLines],
   )
 
-  useEffect(() => { setPicked(null) }, [diff])
+  // A pick is a pair of display rows, so it ends when the rows change under it: a new diff, or a filter that hides or reorders lines.
+  useEffect(() => { setPicked(null) }, [displayLines])
 
   useEffect(() => {
     setHunk((current) => (hunkRows.length === 0 ? 0 : Math.min(current, hunkRows.length - 1)))
