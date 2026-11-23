@@ -6717,7 +6717,7 @@ export class AppStore {
           return false
         }
         this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
-        await this.openTerminal({ cwd: created.path, command: ['/bin/sh', '-c', command] })
+        await this.openTerminal({ cwd: created.path, command })
         return true
       } catch (error) { this.resultNotice('error', describe(error)); return false }
     }

@@ -17,6 +17,10 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('button', { name: 'Stop command', exact: true })).toBeVisible()
     await expect(page.getByText('Synthetic page fixture has no answer for workspace/open', { exact: true })).toHaveCount(0)
     await page.screenshot({ path: `output/worktree-setup/running-${theme}.png` })
+    await page.getByRole('button', { name: 'Stop command', exact: true }).click()
+    await expect(page.getByText('Finished.', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Run again', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Stop command', exact: true })).toBeVisible()
   })
   test(`missing setup opens the project editor in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=draft&frame-worktree-setup=1&theme=${theme}`)

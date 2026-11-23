@@ -16,7 +16,7 @@ it.each([null, '/project/feature'])('offers setup without running it until click
     const button = [...host.querySelectorAll('button')].find(one => one.textContent === 'Run setup')
     expect(button).toBeTruthy()
     await act(async () => button!.click())
-    if (cwd) expect(openTerminal).toHaveBeenCalledWith({ cwd, command: ['/bin/sh', '-c', 'pnpm install'] })
+    if (cwd) expect(openTerminal).toHaveBeenCalledWith({ cwd, command: 'pnpm install' })
     else expect(runWorktreeSetup).toHaveBeenCalledWith('pnpm install')
   } finally { act(() => root.unmount()); host.remove() }
 })
