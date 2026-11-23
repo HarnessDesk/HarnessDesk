@@ -102,6 +102,6 @@ export const worktreeMethods = {
         throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
       }
     }
-    return ctx.worktrees.mergeBack(params.path)
+    return ctx.worktrees.mergeBack(params.path, params.base)
   },
 } satisfies MethodsUnder<'worktree/'>

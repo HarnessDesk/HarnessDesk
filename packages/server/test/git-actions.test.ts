@@ -323,6 +323,18 @@ test('push sets upstream on the first push and counts commits after', async () =
   assert.match(second.summary, /Pushed 1 commit to origin\/feature/)
 })
 
+test('push refuses a checkout that has moved off the branch it was asked to push', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+
+  await assert.rejects(push(work, { branch: 'main' }), /on feature now, not main/)
+  // Nothing went out: the remote never heard of the branch that was checked out.
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
   const { origin, work } = await seedRemote()
   // A second clone advances the shared history.

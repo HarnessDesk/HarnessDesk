@@ -56,8 +56,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }, [])
 
-  const merge = useCallback(async (at: string): Promise<void> => {
-    const outcome = await store.mergeWorktreeBack(at)
+  const merge = useCallback(async (at: string, base: string): Promise<void> => {
+    const outcome = await store.mergeWorktreeBack(at, base)
     if (outcome.kind === 'merged') setMerged(outcome)
     setState(await store.mergeState(at))
   }, [store])
@@ -73,11 +73,11 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         if (!current || read !== reads.current) return
         setState(next)
         setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
-        // The answer given before the turn: merge once the agent is done.
-        if (store.takeMergeBack(key)) {
-          const view = mergeBackView(next)
-          if (view?.kind === 'ready') void act(() => merge(path))
-        }
+        // The answer given before the turn: merge once the agent is done —
+        // into the branch it was given for, never one the main checkout
+        // switched to meanwhile, which asks again instead.
+        const armed = store.takeMergeBack(key)
+        if (armed !== null && next.base === armed && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, armed))
       },
       () => {
         // An answer armed for a turn whose end cannot be read is dropped,
@@ -103,12 +103,12 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     switch (id) {
       case 'commit':
         void act(async () => {
-          if (await store.queue([{ type: 'text', text: commitPrompt(base) }], key)) store.armMergeBack(key)
+          if (await store.queue([{ type: 'text', text: commitPrompt(base) }], key)) store.armMergeBack(key, base)
         })
         return
       case 'agent':
         void act(async () => {
-          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key)
+          if (await store.queue([{ type: 'text', text: resolvePrompt(base, state.conflicts) }], key)) store.armMergeBack(key, base)
         })
         return
       case 'review':
@@ -116,7 +116,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         store.openDetailsTab('changes')
         return
       case 'merge':
-        void act(() => merge(path))
+        void act(() => merge(path, base))
         return
       case 'bring':
         void act(async () => {
@@ -133,7 +133,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
       case 'push':
         void act(async () => {
           if (!merged) return
-          store.resultNotice('info', (await store.transport.request('git/push', { root: merged.root })).summary)
+          // The branch the merge landed on, so a checkout switched since is refused, not pushed.
+          store.resultNotice('info', (await store.transport.request('git/push', { root: merged.root, branch: merged.base })).summary)
           setMerged(null)
         })
         return

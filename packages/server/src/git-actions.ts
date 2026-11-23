@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { readGit } from './git-read.js'
@@ -293,9 +293,17 @@ export const listRemotes = async (root: string): Promise<string[]> =>
     .split(/[\r\n]+/)
     .filter((line) => line.length > 0)
 
-export const push = async (root: string): Promise<{ summary: string }> => {
+/**
+ * `expected.branch` is the branch the person was offered to push. A checkout
+ * that has switched since is refused rather than pushed: what goes out is
+ * then what the button said, or nothing.
+ */
+export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => {
   const branch = await currentBranch(root)
   if (!branch) throw new Error('HEAD is detached; there is no branch to push.')
+  if (expected.branch !== undefined && branch !== expected.branch) {
+    throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
+  }
   const upstream = await upstreamOf(root)
   if (upstream) {
     const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..HEAD`]).catch(() => '')).trim())

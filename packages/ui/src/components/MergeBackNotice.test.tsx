@@ -55,7 +55,9 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
   } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
   let current = state
-  let isArmed = armed
+  // Any arm is remembered, with or without a branch, so a merge armed without
+  // one shows up as merging rather than as never armed.
+  let isArmed: string | true | null = armed ? 'main' : null
   const dismissed = new Map<string, string>()
   const store = {
     subscribe: (listener: () => void) => {
@@ -74,12 +76,12 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
       return 'The merge is aborted.'
     }),
     queue: vi.fn(async () => true),
-    armMergeBack: vi.fn(() => {
-      isArmed = true
+    armMergeBack: vi.fn((_key: string, base?: string) => {
+      isArmed = base ?? true
     }),
     takeMergeBack: vi.fn(() => {
       const was = isArmed
-      isArmed = false
+      isArmed = null
       return was
     }),
     dismissMergeBack: vi.fn((key: string, at: string) => dismissed.set(key, at)),
@@ -113,12 +115,15 @@ it('asks to merge committed work, merges it, then offers the push', async () => 
 
   await act(async () => button('Merge into main')!.click())
 
-  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path)
+  // The branch the button named goes with the request, so a main checkout
+  // that has switched since is refused rather than merged into.
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
   expect(text()).toContain('Merged into main.')
   expect(text()).toContain('As c0ffee1, not pushed')
 
   await act(async () => button('Push main')!.click())
-  expect(store.transport.request).toHaveBeenCalledWith('git/push', { root: MAIN.path })
+  // And the push names the branch the merge recorded, not whatever is checked out by then.
+  expect(store.transport.request).toHaveBeenCalledWith('git/push', { root: MAIN.path, branch: 'main' })
   expect(store.resultNotice).toHaveBeenCalledWith('info', 'Pushed main.')
 })
 
@@ -129,13 +134,13 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
 
   await act(async () => button('Commit and merge into main')!.click())
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
-  expect(store.armMergeBack).toHaveBeenCalledWith(KEY)
+  expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
 
   await settle({}, true)
   expect(text()).toBe('')
   // The agent committed: the turn ends with one commit and nothing loose.
   await settle({ ahead: 1, uncommitted: [] }, false)
-  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path)
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
   expect(text()).toContain('Merged into main.')
 })
 
@@ -146,7 +151,7 @@ it('offers the agent, the person or an abort for a conflict in the worktree', as
 
   await act(async () => button('Let the agent resolve it')!.click())
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: resolvePrompt('main', ['src/parser.ts', 'src/lexer.ts', 'README.md']) }], KEY)
-  expect(store.armMergeBack).toHaveBeenCalledWith(KEY)
+  expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
 
   await act(async () => button('Resolve myself')!.click())
   expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
@@ -195,6 +200,16 @@ it('drops an armed merge when the turn end cannot be read', async () => {
   await settle({}, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
   expect(text()).toContain('Merge 1 commit into main?')
+})
+
+it('does not carry an armed merge to a branch the main checkout switched to during the turn', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge into main')!.click())
+  await settle({}, true)
+  // The agent committed, and meanwhile the main checkout moved to another branch.
+  await settle({ ahead: 1, uncommitted: [], base: 'release' }, false)
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  expect(text()).toContain('Merge 1 commit into release?')
 })
 
 it('offers to bring main in first when it has moved', async () => {

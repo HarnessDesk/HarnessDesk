@@ -2112,7 +2112,8 @@ export interface HostMethods {
    * conflicts there: the worktree is where the agent that made the work runs,
    * and where `git/mergeAbort` puts things back.
    */
-  'worktree/mergeBack': { params: { readonly path: string }; result: WorktreeMergeBack }
+  /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
+  'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
 
   // -- the team: one board and one channel per workspace, host-owned.
   // Agents reach the same state through plugin tools; these methods are the
@@ -2796,7 +2797,8 @@ export interface HostMethods {
    */
   'git/pull': { params: { readonly root: string }; result: GitMergeOutcome }
   /** Pushes the current branch; a first push sets upstream on origin itself. */
-  'git/push': { params: { readonly root: string }; result: { readonly summary: string } }
+  /** `branch` is the branch the person was offered to push; a checkout on another branch now is refused. */
+  'git/push': { params: { readonly root: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
   'git/fetch': { params: { readonly root: string }; result: { readonly summary: string } }
   /** Merges a revision into the current branch; conflicts stay, named. */

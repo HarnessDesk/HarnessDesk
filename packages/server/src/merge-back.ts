@@ -103,13 +103,21 @@ const trialMerge = async (main: string, base: string, branch: string): Promise<r
   }
 }
 
-export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
+/**
+ * `options.base` is the branch the person was offered to merge into. A main
+ * checkout that has switched since — even during the agent's turn that
+ * committed the work — is refused, never merged into instead.
+ */
+export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly base?: string; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   if (!branch) throw new Error(`${path} is not on a branch, so there is nothing to merge back. Make a branch there first.`)
   const base = await branchOf(main)
   const folder = basename(main)
   if (!base) throw new Error(`${folder} is not on a branch, so there is nowhere to merge into. Check out a branch there first.`)
   if (base === branch) throw new Error(`${folder} already has ${branch} checked out.`)
+  if (options.base !== undefined && base !== options.base) {
+    throw new Error(`${folder} is on ${base} now, not ${options.base}, so nothing was merged. Look again before merging back.`)
+  }
   const underway = await concluding(target)
   if (underway !== null) {
     throw new Error(`A ${underway} is underway in this worktree. Conclude it, or abort it, before merging back.`)

@@ -94,7 +94,8 @@ export const gitMethods = {
 
   'git/pull': async (ctx, params) => gitActions.pull(await ctx.workspaces.confineGitRoot(params.root)),
 
-  'git/push': async (ctx, params) => gitActions.push(await ctx.workspaces.confineGitRoot(params.root)),
+  'git/push': async (ctx, params) =>
+    gitActions.push(await ctx.workspaces.confineGitRoot(params.root), params.branch === undefined ? {} : { branch: params.branch }),
 
   'git/fetch': async (ctx, params) => gitActions.fetch(await ctx.workspaces.confineGitRoot(params.root)),
 

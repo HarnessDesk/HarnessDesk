@@ -145,6 +145,18 @@ test('merging back refuses the main checkout and a detached one', async (t) => {
   await assert.rejects(worktrees.mergeBack(tree), /is not on a branch, so there is nowhere to merge into/)
 })
 
+test('merging back refuses a main checkout that moved off the branch it was asked to merge into', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(tree, 'retry.txt', 'retry\n', 'add retry')
+  await git(repo, 'checkout', '-qb', 'release')
+
+  await assert.rejects(worktrees.mergeBack(tree, 'main'), /on release now, not main/)
+  // Neither branch took the work.
+  const main = (await git(repo, 'rev-parse', 'main')).trim()
+  assert.equal((await git(repo, 'rev-parse', 'release')).trim(), main)
+  assert.equal((await git(repo, 'branch', '--contains', 'harnessdesk/retry-the-call')).includes('release'), false)
+})
+
 test('a conflicted file with a space in its name is named as it is', async (t) => {
   const { repo, worktrees, tree } = await fixture(t)
   await commit(tree, 'my notes.txt', 'branch\n', 'branch notes')

@@ -334,8 +334,8 @@ export class Worktrees {
     return mergeState(path, { stateDir: this.stateDir })
   }
 
-  mergeBack(path: string): Promise<WorktreeMergeBack> {
-    return mergeBack(path, { stateDir: this.stateDir })
+  mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }) })
   }
 }
 

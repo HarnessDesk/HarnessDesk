@@ -1508,7 +1508,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),
   'worktree/mergeState': shape({ path: isString }),
-  'worktree/mergeBack': shape({ path: isString }),
+  'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
 
   'team/state': shape({ room: isString }),
   'team/add': shape({
@@ -1744,7 +1744,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/createBranch': shape({ root: isString, name: isString, at: isString, checkout: optional(isBoolean) }),
   'git/commitAll': shape({ root: isString, message: isString, paths: optional(arrayOf(isString)) }),
   'git/pull': shape({ root: isString }),
-  'git/push': shape({ root: isString }),
+  'git/push': shape({ root: isString, branch: optional(isString) }),
   'git/fetch': shape({ root: isString }),
   'git/merge': shape({ root: isString, ref: isString, expectedBranch: optional(isString) }),
   'git/mergeAbort': shape({ root: isString }),

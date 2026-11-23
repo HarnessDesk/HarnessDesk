@@ -8261,9 +8261,9 @@ export class AppStore {
    * which. Refusals reject, in the host's own words, for the notice that
    * asked to show where the click was.
    */
-  async mergeWorktreeBack(path: string): Promise<WorktreeMergeBack> {
+  async mergeWorktreeBack(path: string, base: string): Promise<WorktreeMergeBack> {
     try {
-      return await this.transport.request('worktree/mergeBack', { path })
+      return await this.transport.request('worktree/mergeBack', { path, base })
     } finally {
       await this.loadWorktrees()
     }
@@ -8280,17 +8280,20 @@ export class AppStore {
    * merge, in one answer. Held here rather than in the notice so the answer
    * survives the conversation being looked away from mid-turn.
    */
-  #mergeBackArmed = new Set<SessionKey>()
+  #mergeBackArmed = new Map<SessionKey, string>()
   /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
   #mergeBackDismissed = new Map<SessionKey, string>()
 
-  armMergeBack(key: SessionKey): void {
-    this.#mergeBackArmed.add(key)
+  /** Arms a merge back into `base`, the branch the person was offered. */
+  armMergeBack(key: SessionKey, base: string): void {
+    this.#mergeBackArmed.set(key, base)
   }
 
-  /** Whether a merge back was armed for `key`, disarming it. */
-  takeMergeBack(key: SessionKey): boolean {
-    return this.#mergeBackArmed.delete(key)
+  /** The branch a merge back was armed into for `key`, or null; disarms it. */
+  takeMergeBack(key: SessionKey): string | null {
+    const base = this.#mergeBackArmed.get(key) ?? null
+    this.#mergeBackArmed.delete(key)
+    return base
   }
 
   dismissMergeBack(key: SessionKey, at: string): void {
