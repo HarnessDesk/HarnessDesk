@@ -2047,6 +2047,26 @@ it('the header\'s one state chip reads "Needs you" and pulses while a member\'s 
 })
 
 /**
+ * A Seat's usage-limit card is a card that needs the person like any other
+ * (#2317): while it waits for an answer the run reads "Needs you", never
+ * "Running", and the Seat's own row says the same rather than "Idle".
+ */
+it('reads "Needs you" while a Seat\'s usage-limit card waits for an answer, and not once it has one', async () => {
+  const { store } = rig(undefined, undefined, {}, GOAL)
+  const key = sessionKey('codex', 'c1')
+  const incident = (state: string) => new Map([[String(key), { incidentId: 'i1', runtime: 'codex', sessionId: 'c1', owner: 'seat', state, cause: 'limit', from: {}, openedAt: 0, choices: { wait: true }, others: [], alwaysScope: 'desk' }]])
+  const asked = { ...store.getSnapshot(), seatCarryOn: incident('asked') as never }
+  Object.assign(store, { getSnapshot: () => asked })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"][aria-label="Needs you"]'), 'the run waits on the card').toBeTruthy()
+
+  const waiting = { ...store.getSnapshot(), seatCarryOn: incident('waiting-reset') as never }
+  Object.assign(store, { getSnapshot: () => waiting })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"][aria-label="Needs you"]'), 'a wait for the reset waits on the clock, not the person').toBeNull()
+})
+
+/**
  * The thread's own tail, at the room's default (plain-chat) view: one live
  * line, naming whoever is on it and for how long — or what it is waiting on
  * a person for, which outranks merely working (the header's own rule,

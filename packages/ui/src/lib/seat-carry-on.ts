@@ -61,3 +61,12 @@ export const latestLimitNotices = (entries: readonly TeamEntry[]): ReadonlyMap<s
   }
   return new Map([...last].map(([key, id]) => [id, key]))
 }
+
+/**
+ * Whether this Seat's usage-limit card waits for the person's answer (#2317):
+ * its incident is `asked`. A card that waits for the reset waits on the clock,
+ * and one already answered waits on nobody. Read wherever a card that needs a
+ * person makes a run read "Needs you".
+ */
+export const limitCardWaits = (snapshot: { readonly seatCarryOn: ReadonlyMap<string, CarryOnIncidentView> }, key: string): boolean =>
+  snapshot.seatCarryOn.get(String(key))?.state === 'asked'
