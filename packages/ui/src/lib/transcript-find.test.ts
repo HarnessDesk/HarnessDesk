@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { itemId, type AgentItem } from '@harnessdesk/protocol'
 
-import { findRanges, itemSearchText, textMatches } from './transcript-find'
+import { findRanges, itemSearchText, itemsMatch, textMatches } from './transcript-find'
 
 const id = itemId('i-1')
 
@@ -28,4 +28,31 @@ it('finds every occurrence in the rendered text, in reading order, skipping what
   const ranges = findRanges(root, 'needle')
   expect(ranges).toHaveLength(3)
   expect(ranges.map(range => range.toString())).toEqual(['Needle', 'needle', 'NEEDLE'])
+})
+
+it('reveals folded tool output containing JSON numbers, booleans and null', () => {
+  const tool = { id, type: 'toolCall', tool: 'fetch', source: { kind: 'builtin' }, status: 'completed', args: {},
+    result: [{ type: 'json', value: { statusCode: 404, success: false, empty: null, nested: [200, true] } }],
+  } as AgentItem
+  for (const query of ['404', 'false', 'null', '200', 'true']) {
+    expect(itemsMatch([tool], query), query).toBe(true)
+  }
+})
+
+it('maps lowercase expansions back to the original UTF-16 text offsets', () => {
+  const root = document.createElement('div')
+  root.textContent = 'İ after İ'
+  const ranges = findRanges(root, 'İ')
+  expect(ranges.map(range => range.toString())).toEqual(['İ', 'İ'])
+  expect(ranges.map(range => [range.startOffset, range.endOffset])).toEqual([[0, 1], [8, 9]])
+  expect(findRanges(root, 'after').map(range => range.toString())).toEqual(['after'])
+  expect(findRanges(root, 'i').map(range => range.toString())).toEqual(['İ', 'İ'])
+})
+
+it('keeps source offsets after supplementary characters and contextual lowercase', () => {
+  const root = document.createElement('div')
+  root.textContent = '😀İ ΟΣ after'
+  expect(findRanges(root, 'İ').map(range => range.toString())).toEqual(['İ'])
+  expect(findRanges(root, 'ος').map(range => range.toString())).toEqual(['ΟΣ'])
+  expect(findRanges(root, 'after').map(range => range.toString())).toEqual(['after'])
 })

@@ -227,3 +227,21 @@ it('unions highlights across panes and releases only an unmounted pane’s range
   expect(highlights.has('hd-find')).toBe(false)
   expect(highlights.has('hd-find-active')).toBe(false)
 })
+
+it.each(['404', 'false', 'null'])('finds %s in a completed tool’s folded structured result', async query => {
+  const store = rig()
+  const original = session()
+  const structured = { ...original, turns: [{ ...original.turns[0], items: [{
+    id: itemId('tool-json'), type: 'toolCall', tool: 'fetch', source: { kind: 'builtin' },
+    status: 'completed', args: {}, result: [{ type: 'json', value: { statusCode: 404, success: false, empty: null } }],
+  }] }] } as unknown as Session
+  Object.assign(store.getSnapshot(), { sessions: new Map([[KEY, structured]]) })
+  await act(async () => render(store))
+  expect(container.textContent).not.toContain('statusCode')
+  openFind()
+  type(query)
+  expect(count()).toBe('1/1')
+  expect(container.textContent).toContain('statusCode')
+  press('Escape')
+  expect(container.textContent).not.toContain('statusCode')
+})

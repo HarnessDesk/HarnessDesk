@@ -43,11 +43,15 @@ export const FindRevealContext = createContext(false)
 /** Keys that carry bookkeeping rather than words a reader sees. */
 const NOT_WORDS = new Set(['id', 'type', 'status', 'source', 'exitCode', 'processId', 'lastEventId', 'contentKey'])
 
-/** Every string an item can put on screen, folded or not. */
+/** Text and JSON primitive values an item can put on screen, folded or not. */
 export const itemSearchText = (item: AgentItem): string => {
   const parts: string[] = []
   const walk = (value: unknown, depth: number): void => {
-    if (depth > 8 || value === null || value === undefined) return
+    if (depth > 8 || value === undefined) return
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+      parts.push(JSON.stringify(value))
+      return
+    }
     if (typeof value === 'string') {
       // An inlined image is bytes, not text.
       if (!value.startsWith('data:')) parts.push(value)
@@ -91,10 +95,22 @@ export const findRanges = (root: Element, query: string): Range[] => {
     if (!text.toLowerCase().includes(needle)) continue
     if (node.parentElement?.closest(HIDDEN)) continue
     const lower = text.toLowerCase()
+    // Lowercasing can expand a source character (İ becomes i + a combining
+    // dot). Search the whole lowercase string to preserve contextual casing,
+    // but paint each match against the original UTF-16 character boundaries.
+    const offsets: { start: number; end: number }[] = []
+    if (lower.length !== text.length) {
+      let source = 0
+      for (const character of text) {
+        const end = source + character.length
+        for (let unit = 0; unit < character.toLowerCase().length; unit++) offsets.push({ start: source, end })
+        source = end
+      }
+    }
     for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
       const range = document.createRange()
-      range.setStart(node, at)
-      range.setEnd(node, at + needle.length)
+      range.setStart(node, offsets[at]?.start ?? at)
+      range.setEnd(node, offsets[at + needle.length - 1]?.end ?? at + needle.length)
       ranges.push(range)
     }
   }

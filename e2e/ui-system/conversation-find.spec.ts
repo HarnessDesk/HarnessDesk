@@ -82,3 +82,24 @@ test('two conversation panes retain their own native highlights when one steps o
   await expect.poll(painted).toEqual([false, true])
   await expect(tiles.nth(1).getByRole('textbox', { name: 'Find in conversation' })).toBeVisible()
 })
+
+test('lowercase expansion highlights source characters without breaking native ranges', async ({ page }) => {
+  await page.goto('/preview.html')
+  const transcript = page.locator(`${frame} [data-transcript-content]`)
+  await expect(transcript).toBeVisible()
+  await transcript.evaluate(element => {
+    const text = document.createElement('p')
+    text.textContent = 'İ after İ'
+    element.append(text)
+  })
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('harnessdesk:find', { detail: { key: 'codex\u0000s1', query: 'İ' } })))
+  await expect(page.locator(`${frame} [data-find-count]`)).toHaveText('1/2')
+  const highlighted = () => page.evaluate(() => {
+    const highlights = (CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights
+    return [...(highlights.get('hd-find') ?? [])].map(range => range.toString())
+  })
+  await expect.poll(highlighted).toEqual(['İ', 'İ'])
+  const box = page.locator(frame).getByRole('textbox', { name: 'Find in conversation' })
+  await box.fill('after')
+  await expect.poll(highlighted).toEqual(['after'])
+})
