@@ -19,6 +19,9 @@ The first-run offer composes `InlineParts`, meta `Text` and small outline
 second line or explanatory paragraph. The group wraps with the system's chip
 gap when needed. The preview specimen is `packages/ui/src/preview/first-run.tsx`, exercised
 through `preview.html` by `e2e/ui-system/first-run.spec.ts` in both themes.
+On a desk that has not finished a turn yet the offers are rows of the
+first-run welcome instead (First-run composition), each with the runtime's
+face and one small Add button.
 
 ## The typographic scale
 
@@ -2364,7 +2367,20 @@ what was typed.
 The empty pane has one heading and one line of task guidance. Installed
 agents follow in a compact, vertically centred row of names and small
 secondary Add buttons beside **Installed on this Mac**. Neither the pane nor
-the sidebar explains other clients' history. The sidebar has no global empty-state text. Projects retains its heading and
+the sidebar explains other clients' history.
+
+Until the desk has finished a turn, a new draft's empty pane is the
+**welcome** instead (`FirstRunWelcome`): a page-role title, one prose line
+of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
+measure with one `Row` per runtime (face, readiness `Chip` beside the name,
+one small secondary control: Sign in, Use or Add), the folder as a meta line
+with a **Change** link or one outline **Choose folder…** button, and three
+small secondary example buttons under a meta label. Only the draft's runtime
+earns a second line (**Runs your tasks.**, naming any runtime out of quota),
+as do a broken runtime's error and an offer's **Installed on this Mac.** While
+nothing can run, the folder and examples give way to one meta line naming the
+moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
+reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
 with a full-path title, a known branch, and a plan only when one exists; no
 context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.

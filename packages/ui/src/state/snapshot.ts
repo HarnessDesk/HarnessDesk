@@ -417,6 +417,14 @@ export interface AppSnapshot {
   readonly historyIdentity: readonly SessionSummary[]
   readonly history: readonly SessionSummary[]
   readonly historyLoading: boolean
+  /** The desk's index has answered once: until then an empty `history` means "not read yet", not "nothing here". */
+  readonly historyLoaded: boolean
+  /**
+   * Whether any conversation on this desk, archived ones included, has
+   * finished a turn: null until asked. The sidebar index leaves archived rows
+   * out, so it alone cannot say a desk is new (#2346). Once true it stays true.
+   */
+  readonly deskWorked: boolean | null
   readonly historyCursor: string | null
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
@@ -975,6 +983,8 @@ const EMPTY: AppSnapshot = {
   historyIdentity: [],
   history: [],
   historyLoading: false,
+  historyLoaded: false,
+  deskWorked: null,
   historyCursor: null,
   usage: [],
   scan: null,

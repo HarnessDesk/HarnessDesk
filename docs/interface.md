@@ -1118,6 +1118,21 @@ empty Plan card. The sidebar has no global empty-state text: Projects retains it
 filter, options and + even without projects. Each project owns its empty row. Neither pane names
 another client or a history source.
 
+Until a conversation on this desk, archived ones included, has finished a
+turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
+for, and a list of runtimes. Each runtime on the desk shows its state and its
+one next move (Sign in, or Use for a ready one that is not the draft's); the
+draft's own says **Runs your tasks.** (or names the runtime that is out of
+quota); each runtime installed on this Mac is a row with **Add**. Below it, the
+folder (**Working in storefront · Change**, or **Choose folder…**) and three
+examples (**Explain this project**, **Find and fix a failing test**, **Add a
+README**) that fill the text box without sending. While no runtime can run, the
+folder and examples give way to a line naming what would fix that, and Add
+reads **Add and use**; with no runtime on the desk and none installed, that
+line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+unavailable panes described below until the desk has worked, and it never
+appears before the desk's conversation index has answered.
+
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
 **Installed on this Mac**. The pane draws before the background scan answers;

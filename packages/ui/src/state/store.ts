@@ -4014,6 +4014,8 @@ export class AppStore {
         ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+        historyLoaded: true,
+        ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
@@ -4046,6 +4048,10 @@ export class AppStore {
       else this.#historyExcluded.add(key)
     }
     const identity = new Map(this.#snapshot.historyIdentity.map(row => [sessionKey(row.runtime, row.id), row]))
+    // Archiving or removing the conversation that finished a turn does not
+    // make the desk new again: the fact is kept before the row leaves.
+    const deskWorked = this.#snapshot.deskWorked === true || upserted.some(row => row.lastCompletedAt !== undefined) ||
+      [...changes].some(([key, row]) => !row && identity.get(key)?.lastCompletedAt !== undefined)
     for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
     const rows = new Map(this.#historyRows.map(row => [sessionKey(row.runtime, row.id), row]))
     for (const [key, row] of changes) {
@@ -4099,7 +4105,52 @@ export class AppStore {
       historyIdentity: [...identity.values()],
       ...(sessions !== this.#snapshot.sessions ? { sessions } : {}),
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+      ...(deskWorked && this.#snapshot.deskWorked !== true ? { deskWorked: true } : {}),
     })
+  }
+
+  /**
+   * Answers whether the desk has worked (#2346). The sidebar index holds only
+   * its newest page and leaves archived conversations out, so this reads the
+   * whole index, unarchived and then archived, across every runtime, until a
+   * conversation has finished a turn. Asked only while the loaded index shows
+   * no finished turn, so a desk whose recent work shows never pays for it. A
+   * failed read is asked again after a growing wait rather than leaving the
+   * answer unknown.
+   */
+  async checkDeskWorked(): Promise<void> {
+    if (this.#snapshot.deskWorked !== null) return
+    this.#deskWorkedCheck ??= (async () => {
+      try {
+        for (const archived of [undefined, 'only'] as const) {
+          let cursor: string | undefined
+          for (;;) {
+            const page = await this.transport.request('session/index', {
+              pageSize: 500, ...(archived ? { archived } : {}), ...(cursor ? { cursor } : {}),
+            })
+            if (this.#snapshot.deskWorked === true) return
+            if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
+            if (!page.nextCursor) break
+            cursor = page.nextCursor
+          }
+        }
+        const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
+        this.#patch({ deskWorked: worked })
+        this.#deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
+      } catch (error) {
+        this.#backgroundNotice('warning', describe(error))
+        const delay = this.#deskWorkedRetryDelay
+        this.#deskWorkedRetryDelay = Math.min(delay * 2, ACCOUNT_RETRY_LAST_MS)
+        if (this.#deskWorkedRetry) clearTimeout(this.#deskWorkedRetry)
+        this.#deskWorkedRetry = setTimeout(() => {
+          this.#deskWorkedRetry = null
+          void this.checkDeskWorked()
+        }, delay)
+      } finally {
+        this.#deskWorkedCheck = null
+      }
+    })()
+    await this.#deskWorkedCheck
   }
 
   /** One search across every backend that can search. */
@@ -10719,6 +10770,9 @@ export class AppStore {
   #historyCapacity = 50
   #sessionPinsRevision = 0
   #historyLoaded = false
+  #deskWorkedCheck: Promise<void> | null = null
+  #deskWorkedRetry: ReturnType<typeof setTimeout> | null = null
+  #deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
   #historyRows: readonly SessionSummary[] = []
   #historyAgent: RuntimeId | null = null
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()
