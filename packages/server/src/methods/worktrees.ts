@@ -2,7 +2,7 @@ import { resolve, sep } from 'node:path'
 
 import { isBusy } from '@harnessdesk/protocol'
 
-import { confineToOpenRepository, openRepositoryRoot } from '../worktree.js'
+import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
 import type { MethodsUnder } from './context.js'
 
 /**
@@ -84,14 +84,24 @@ export const worktreeMethods = {
 
   // Held while a conversation in the worktree is working, as bringing it
   // home is: a turn writing files there would race the merge's read of them.
+  // So is one working in the main checkout, where a clean merge writes. A
+  // conversation in another worktree nested under it is not in the way.
   'worktree/mergeBack': async (ctx, params) => {
     await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
     const target = resolve(params.path)
-    const working = ctx.registry.snapshot().find((session) => {
-      const cwd = resolve(session.cwd)
-      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
-    })
-    if (working) throw new Error(`A conversation in ${params.path} is still working. Merge it back once its turn ends.`)
+    const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
+    const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
+    if (busy.some((cwd) => inside(cwd, target))) {
+      throw new Error(`A conversation in ${params.path} is still working. Merge it back once its turn ends.`)
+    }
+    const main = await repositoryRoot(params.path)
+    if (main !== null) {
+      const home = resolve(main)
+      const others = (await ctx.worktrees.list(home)).filter((entry) => !entry.isMain).map((entry) => resolve(entry.path))
+      if (busy.some((cwd) => inside(cwd, home) && !others.some((other) => inside(cwd, other)))) {
+        throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
+      }
+    }
     return ctx.worktrees.mergeBack(params.path)
   },
 } satisfies MethodsUnder<'worktree/'>

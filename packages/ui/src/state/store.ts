@@ -8262,9 +8262,11 @@ export class AppStore {
    * asked to show where the click was.
    */
   async mergeWorktreeBack(path: string): Promise<WorktreeMergeBack> {
-    const outcome = await this.transport.request('worktree/mergeBack', { path })
-    await this.loadWorktrees()
-    return outcome
+    try {
+      return await this.transport.request('worktree/mergeBack', { path })
+    } finally {
+      await this.loadWorktrees()
+    }
   }
 
   /** Aborts the merge underway in `root` (`git/mergeAbort`), putting it back as it was. */

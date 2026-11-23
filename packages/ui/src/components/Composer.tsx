@@ -1161,7 +1161,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         <ComposerNotices />
         {session && key && <LeadChatNotice runtime={session.runtime} sessionId={session.id} />}
         {session && key && <CarryOnNotice runtime={session.runtime} sessionId={session.id} />}
-        {session && key && <MergeBackNotice sessionKey={key} />}
+        {session && key && <MergeBackNotice key={key} sessionKey={key} />}
         {session && key && <SubagentStrip />}
         {!key && <PromptLinkMarker text={text} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (

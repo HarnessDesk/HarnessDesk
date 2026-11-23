@@ -182,3 +182,23 @@ it('stays dismissed until there is new work', async () => {
   await settle({}, false)
   expect(text()).toContain('Merge 2 commits into main?')
 })
+
+it('drops an armed merge when the turn end cannot be read', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge into main')!.click())
+  ;(store.mergeState as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('git is gone'))
+  await settle({}, true)
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  expect(store.takeMergeBack).toHaveBeenCalled()
+  // The next turn ends with work to merge, and the notice asks rather than merging.
+  await settle({}, true)
+  await settle({}, false)
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  expect(text()).toContain('Merge 1 commit into main?')
+})
+
+it('offers to bring main in first when it has moved', async () => {
+  const { store } = await rig({ state: { ...STATE, behind: 2 } })
+  await act(async () => button('Bring main in first')!.click())
+  expect(store.transport.request).toHaveBeenCalledWith('git/merge', { root: TREE.path, ref: 'main' })
+})

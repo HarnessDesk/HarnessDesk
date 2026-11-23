@@ -10,6 +10,9 @@ import { RemoveWorktree } from './RemoveWorktree'
 type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
 
 /**
+ * Mounted with the conversation's key, so nothing read for one conversation
+ * — a merge just made, a dismissal — is shown over another.
+ *
  * The question over a worktree conversation whose work is not in the main
  * checkout's branch yet, asked when a turn ends: commit and merge, merge,
  * resolve a conflict, push. Every step lands as this one notice changing,
@@ -77,6 +80,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         }
       },
       () => {
+        // An answer armed for a turn whose end cannot be read is dropped,
+        // not left to merge at the end of some later, unrelated turn.
+        store.takeMergeBack(key)
         if (current) setState(null)
       },
     )
@@ -91,6 +97,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
 
   const choose = (id: MergeBackChoiceId): void => {
     const base = state.base ?? ''
+    // Any other answer replaces one given before: only the two that hand the
+    // agent work arm a merge, and they arm it again below.
+    store.takeMergeBack(key)
     switch (id) {
       case 'commit':
         void act(async () => {

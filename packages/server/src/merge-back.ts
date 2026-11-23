@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { concluding } from './git.js'
-import { conflictedFiles, merge } from './git-actions.js'
+import { conflictedFiles, merge, mergeAbort } from './git-actions.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { changes, list, repositoryRoot, samePath, WorktreeDirtyError } from './worktree.js'
@@ -82,32 +82,37 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
  */
 const trialMerge = async (main: string, base: string, branch: string): Promise<readonly string[]> => {
   try {
-    await run('git', ['-C', main, ...HARDENED_GIT_CONFIG, 'merge-tree', '--write-tree', '--name-only', '--no-messages', `refs/heads/${base}`, `refs/heads/${branch}`], {
+    await run('git', ['-C', main, ...HARDENED_GIT_CONFIG, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', `refs/heads/${base}`, `refs/heads/${branch}`], {
       timeout: 60_000,
       maxBuffer: 8 * 1024 * 1024,
     })
     return []
   } catch (error) {
-    const failed = error as { code?: number; stdout?: string; stderr?: string }
+    const failed = error as { code?: number | string; stdout?: string; stderr?: string }
+    // `-z`: the tree, then each conflicted path, NUL-terminated and unquoted.
     if (failed.code === 1 && typeof failed.stdout === 'string') {
-      const [, ...files] = failed.stdout.split('\n').map((line) => line.trim())
-      const named = [...new Set(files.filter((line) => line.length > 0))]
+      const [, ...files] = failed.stdout.split('\0')
+      const named = [...new Set(files.filter((path) => path.length > 0))]
       if (named.length > 0) return named
     }
     const said = (failed.stderr ?? '').trim()
-    throw new Error(`Git could not try the merge before making it, so nothing changed. Merging back needs git 2.38 or newer.${said ? ` (${said})` : ''}`)
+    if (failed.code === 129 || /unknown option|usage: git merge-tree/.test(said)) {
+      throw new Error('Git could not try the merge before making it, so nothing changed. Merging back needs git 2.38 or newer.')
+    }
+    throw new Error(`Git could not try the merge before making it, so nothing changed.${said ? ` ${said}` : ''}`)
   }
 }
 
-export const mergeBack = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeBack> => {
+export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   if (!branch) throw new Error(`${path} is not on a branch, so there is nothing to merge back. Make a branch there first.`)
   const base = await branchOf(main)
   const folder = basename(main)
   if (!base) throw new Error(`${folder} is not on a branch, so there is nowhere to merge into. Check out a branch there first.`)
   if (base === branch) throw new Error(`${folder} already has ${branch} checked out.`)
-  if ((await concluding(target)) !== null) {
-    throw new Error('A merge is underway in this worktree. Conclude it with a commit, or abort it, before merging back.')
+  const underway = await concluding(target)
+  if (underway !== null) {
+    throw new Error(`A ${underway} is underway in this worktree. Conclude it, or abort it, before merging back.`)
   }
   const pending = await changes(target)
   if (pending.modified > 0 || pending.untracked > 0) throw new WorktreeDirtyError(target, pending)
@@ -121,8 +126,7 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     return { kind: 'merged', base, commit, root: main, upToDate: true, summary: `${base} already has everything on ${branch}.` }
   }
 
-  const clashing = await trialMerge(main, base, branch)
-  if (clashing.length === 0) {
+  if ((await trialMerge(main, base, branch)).length === 0) {
     // `merge` holds the main checkout's lock, pins the branch it resolved,
     // and refuses if the main checkout switched branch since it was read.
     const outcome = await merge(main, branch, base)
@@ -131,16 +135,18 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
       return { kind: 'merged', base, commit, root: main, upToDate: false, summary: `Merged ${branch} into ${base} in ${folder}.` }
     }
     // The trial said clean and the merge did not agree: something moved
-    // between the two. The conflict is in the main checkout now, where the
-    // person's own git surfaces show it; say so rather than pretend.
-    throw new Error(`${base} moved while merging and the merge stopped on conflicts in ${folder}: ${outcome.conflicts.join(', ')}. Resolve or abort it there.`)
+    // between the two. This call started that merge, so it takes it back out
+    // of the main checkout, and the conflict goes where every other one goes.
+    await mergeAbort(main)
   }
 
   const brought = await merge(target, base, branch)
   if (brought.conflicts.length === 0) {
     // The worktree took the base cleanly after all — the trial and the merge
     // disagree only when something moved — so the merge back is clean now.
-    return mergeBack(path, options)
+    // Once only: a second disagreement means the branches keep moving.
+    if (options.retried) throw new Error(`${base} kept moving while merging back, so it stopped. Try again once it settles.`)
+    return mergeBack(path, { ...options, retried: true })
   }
   const files = brought.conflicts
   return {

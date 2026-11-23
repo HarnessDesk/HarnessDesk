@@ -144,3 +144,24 @@ test('merging back refuses the main checkout and a detached one', async (t) => {
   await git(repo, 'checkout', '-q', '--detach')
   await assert.rejects(worktrees.mergeBack(tree), /is not on a branch, so there is nowhere to merge into/)
 })
+
+test('a conflicted file with a space in its name is named as it is', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(tree, 'my notes.txt', 'branch\n', 'branch notes')
+  await commit(repo, 'my notes.txt', 'main\n', 'main notes')
+
+  const stopped = await worktrees.mergeBack(tree)
+
+  assert.equal(stopped.kind, 'conflicts')
+  if (stopped.kind === 'conflicts') assert.deepEqual(stopped.conflicts, ['my notes.txt'])
+})
+
+test('a cherry-pick underway in the worktree is named when merging back refuses', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(repo, 'shared.txt', 'one\nmain\nthree\n', 'main edits')
+  const pick = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  await commit(tree, 'shared.txt', 'one\nbranch\nthree\n', 'branch edits')
+  await assert.rejects(git(tree, 'cherry-pick', pick))
+
+  await assert.rejects(worktrees.mergeBack(tree), /A cherry-pick is underway in this worktree/)
+})

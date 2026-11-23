@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -903,19 +903,25 @@ test('a worktree is not brought home while a conversation in it is working', asy
 })
 
 test('a worktree is not merged back while a conversation in it is working', async () => {
-  const quiet = { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }
-  const repo = tempDir('hd-methods-merge-busy-')
+  const quiet = { env: { ...process.env, GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' } }
+  const repo = realpathSync(tempDir('hd-methods-merge-busy-'))
   execFileSync('git', ['init', '-q', '-b', 'main', repo], quiet)
   execFileSync('git', ['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init'], quiet)
   const tree = join(tempDir('hd-methods-merge-state-'), 'wt')
   execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'wt', tree], quiet)
   const working = { id: 's-1', runtime: 'fake', cwd: join(tree, 'src'), status: { type: 'active' }, turns: [] }
+  const nested = join(repo, '.worktrees', 'other')
   let asked = 0
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
       registry: { snapshot: () => sessions },
       worktrees: {
+        list: async () => [
+          { path: repo, branch: 'main', head: 'a', isMain: true, managed: false },
+          { path: tree, branch: 'wt', head: 'b', isMain: false, managed: true },
+          { path: nested, branch: 'other', head: 'c', isMain: false, managed: false },
+        ],
         mergeBack: async () => {
           asked += 1
           return { kind: 'merged', base: 'main', commit: 'a'.repeat(40), root: repo, upToDate: false, summary: 'Merged.' }
@@ -926,7 +932,12 @@ test('a worktree is not merged back while a conversation in it is working', asyn
   await assert.rejects(dispatch(ctx([working]), 'worktree/mergeBack', { path: tree }), /still working/)
   assert.equal(asked, 0, 'nothing is asked of git while the turn runs')
 
-  await dispatch(ctx([{ ...working, status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
+  // The main checkout is where a clean merge writes, so a turn there holds it
+  // too; one in another worktree that happens to sit under it does not.
+  await assert.rejects(dispatch(ctx([{ ...working, cwd: repo }]), 'worktree/mergeBack', { path: tree }), /the merge writes there/)
+  assert.equal(asked, 0)
+
+  await dispatch(ctx([{ ...working, cwd: join(nested, 'src') }, { ...working, id: 's-2', status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
   assert.equal(asked, 1, 'and it goes once the turn is over')
 })
 
