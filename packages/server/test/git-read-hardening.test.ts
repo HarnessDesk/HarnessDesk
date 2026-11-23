@@ -121,7 +121,7 @@ test('parent status reads child changes without running child filters', async (t
   assert.equal(await f.marker(), '')
 
   await writeFile(join(child, 'page.txt'), 'changed child content\n')
-  const modified = [{ path: 'child', status: 'modified', staged: false }]
+  const modified = [{ path: 'child', status: 'modified', staged: false, submodule: true }]
   assert.deepEqual((await status(f.root))?.files, modified, 'child content changes stay visible')
   await childGit('-c', 'filter.child.clean=cat', 'commit', '-qam', 'Change child content')
   assert.deepEqual((await status(f.root))?.files, modified, 'child commit changes stay visible')
