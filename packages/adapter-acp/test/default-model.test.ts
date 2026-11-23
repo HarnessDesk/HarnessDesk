@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { findOption } from '@harnessdesk/protocol'
@@ -9,6 +12,31 @@ const make = (env: Record<string, string>) => new AcpRuntime({
   id: 'defaultfake', name: 'Default Fake', command: process.execPath,
   args: [fileURLToPath(new URL('./fixtures/variant-acp-agent.mjs', import.meta.url))],
   env: { VARIANT_MODEL_OPTION: 'model', ...env },
+})
+
+test('a configured checkout default survives a different spelling of the same directory (#2315)', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'hd-default-model-path-'))
+  let runtime: AcpRuntime | undefined
+  t.after(async () => { await runtime?.dispose(); await rm(base, { recursive: true, force: true }) })
+  const project = join(base, 'project')
+  const alias = join(base, 'project-alias')
+  const truth = join(base, 'truth.jsonl')
+  await mkdir(project)
+  await symlink(project, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const canonical = await realpath(alias)
+  runtime = make({ VARIANT_PROJECT: alias, VARIANT_TRUTH: truth })
+  await runtime.start()
+  assert.equal((await runtime.listModels()).find(model => model.isDefault)?.id, 'fam')
+  const defaults = await runtime.defaultSessionOptions(alias, {}, { fresh: true })
+  assert.equal(findOption(defaults, 'model')?.currentValue, 'fam-next')
+  const bare = await runtime.createSession({ cwd: canonical })
+  assert.equal(findOption(bare.options(), 'model')?.currentValue, 'fam-next')
+  assert.equal(bare.settings().model, 'fam-next')
+  await bare.send([{ type: 'text', text: 'Record the configured model.' }])
+  for (let n = 0; n < 100 && !await readFile(truth, 'utf8').catch(() => ''); n++) await new Promise(resolve => setTimeout(resolve, 20))
+  const used = (await readFile(truth, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { model: string })
+  assert.ok(used.length > 0)
+  assert.deepEqual([...new Set(used.map(line => line.model))], ['fam-next'])
 })
 
 test('the catalogue default follows the configured model control, not a stale legacy model (#2315)', async (t) => {
