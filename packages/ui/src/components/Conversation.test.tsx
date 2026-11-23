@@ -1778,6 +1778,19 @@ describe('the first-run welcome (#2346)', () => {
     expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime…')).toBe(true)
   })
 
+  it('Add and use on a desk with no runtime makes the added one the draft runtime', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+    store.selectRuntime = vi.fn(async () => {})
+    render(store, null)
+    await act(async () => {})
+    const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
+    expect(add.textContent).toBe('Add and use')
+    await act(async () => add.click())
+    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+  })
+
   it('says who runs the tasks while another runtime is out of quota', async () => {
     const spent = {
       runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,

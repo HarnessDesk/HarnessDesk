@@ -103,11 +103,13 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       const source = offers.find(offer => offer.key === key)?.source
       const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
-        // The draft's runtime cannot run (out of its window, signed out, broken): the one just added is why the
-        // person pressed Add, so new drafts run on it (#2333). Not saved, like any pick the desk makes for them.
+        // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
+        // the one just added is why the person pressed Add, so new drafts run on it (#2333). Not saved, like any
+        // pick the desk makes for them.
         const snapshot = store.getSnapshot()
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
-        if (current && isBlocking(readinessOfRuntime(current, snapshot))) void store.selectRuntime(added, { remember: false })
+        const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
+        if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
         scans.get(store)?.added.add(key)
         if (mounted.current) {
           setTemplates(current => current.filter(template => template.key !== key))
