@@ -550,6 +550,7 @@ const roomMembers = (
   snapshot: AppSnapshot,
   hiddenKeys: ReadonlySet<string>,
   historyByKey: ReadonlyMap<string, SessionSummary>,
+  options: { readonly keepGone?: boolean } = {},
 ): SessionSummary[] => {
   const shown = new Map(sessions.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
   const filtered = snapshot.listPrefs.agent !== null
@@ -557,12 +558,12 @@ const roomMembers = (
     .filter(hasConversation)
     .map(({key, record}) => {
       const recorded = historyByKey.get(String(key))
-      const listed = shown.get(String(key)) ?? (recorded && !snapshot.foldersGone.has(recorded.cwd) ? recorded : undefined)
+      const listed = shown.get(String(key)) ?? (recorded && (options.keepGone || !snapshot.foldersGone.has(recorded.cwd)) ? recorded : undefined)
       if (listed) return listed
       const live = snapshot.sessions.get(key)
       // A search already put its matches in `shown`. Outside that list, a
       // hidden gone-folder member must not be recreated from its Seat record.
-      if (snapshot.foldersGone.has(recorded?.cwd ?? live?.cwd ?? room.cwd ?? room.root)) return undefined
+      if (!options.keepGone && snapshot.foldersGone.has(recorded?.cwd ?? live?.cwd ?? room.cwd ?? room.root)) return undefined
       return live ?? ((record.openedAt > 0 || snapshot.goals.get(room.id)?.receipt) ? {
         id: record.session.sessionId as SessionSummary['id'], runtime: record.session.runtime as SessionSummary['runtime'],
         // The Seat's job is the fallback; its agent's name is not a title.
@@ -1189,7 +1190,11 @@ export const useConversationOrder = (): readonly string[] => {
     const shownTeams = new Set(teamsInput(snapshot).filter(input => teamInSidebar(teamListRow(input))).map(input => input.team.id))
     const teamsIn = (roots: readonly string[]) => roots.flatMap(root => roomsByProject.get(root) ?? [])
       .filter(room => shownTeams.has(room.id))
-      .map(room => ({ updatedAt: room.updatedAt, sessions: roomMembers(room, [], snapshot, lifted, historyByKey) }))
+      .map(room => ({ updatedAt: room.updatedAt, sessions: roomMembers(room, [], snapshot, lifted, historyByKey, {
+        // Unfiltered RoomRow keeps a Seat openable from its retained history,
+        // even when that Seat’s separate checkout has since disappeared.
+        keepGone: snapshot.listPrefs.agent === null,
+      }) }))
     return conversationOrder({
       pinned,
       projects: groups.map((group) => {

@@ -114,3 +114,12 @@ it('skips Team seats when their project is folded or its folder is gone', async 
   })
   expect(order).toEqual([])
 })
+
+it('keeps an openable seat under its visible Team when the seat’s own checkout is gone', async () => {
+  const member = summary('kept-seat', '/work/deleted-clone', 5)
+  const order = await orderOf([member], {}, {
+    teams: new Map([['build', team('build', 50, [key('kept-seat')])]]),
+    foldersGone: new Map([['/work/deleted-clone', 'gone']]),
+  })
+  expect(order).toEqual([key('kept-seat')])
+})
