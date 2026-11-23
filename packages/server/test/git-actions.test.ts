@@ -1096,6 +1096,25 @@ test('discardFiles on an untracked file without a Trash refuses and keeps the fi
   assert.equal(await readFile(join(dir, 'scratch.txt'), 'utf8'), 'mine\n')
 })
 
+test('discardFiles leaves every tracked edit when the Trash refuses a new file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'edited\n')
+  await writeFile(join(dir, 'scratch.txt'), 'mine\n')
+  const refuse = async (): Promise<void> => { throw new Error('Trash is unavailable') }
+  await assert.rejects(discardFiles(dir, ['a.txt', 'scratch.txt'], refuse), /Trash is unavailable/)
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'edited\n')
+  assert.equal(await readFile(join(dir, 'scratch.txt'), 'utf8'), 'mine\n')
+})
+
+test('a backslash is part of a file name where it is not a separator', { skip: process.platform === 'win32' }, async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a\\b.txt'), 'odd\n')
+  await stageFiles(dir, ['a\\b.txt'])
+  assert.match(await porcelain(dir), /^A {2}"a\\\\b\.txt"$/)
+  await unstageFiles(dir, ['a\\b.txt'])
+  assert.match(await porcelain(dir), /^\?\? "a\\\\b\.txt"$/)
+})
+
 test('discardFiles on an intent-to-add file drops the entry and trashes the file', async () => {
   const dir = await seedRepo()
   await writeFile(join(dir, 'planned.txt'), 'mine\n')

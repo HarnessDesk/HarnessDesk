@@ -263,7 +263,8 @@ const checkoutPaths = (paths: readonly string[]): string[] => {
     if (typeof path !== 'string' || path.length === 0 || path.includes('\0')) {
       throw new Error('That is not a usable path.')
     }
-    const normal = path.replaceAll('\\', '/')
+    // A backslash is a separator only on Windows; elsewhere it is part of the name.
+    const normal = sep === '\\' ? path.replaceAll('\\', '/') : path
     if (normal.startsWith('/') || /^[A-Za-z]:/.test(normal) || normal.split('/').includes('..')) {
       throw new Error(`"${path}" is not inside this checkout.`)
     }
@@ -385,17 +386,19 @@ export const discardFiles = async (
   for (const path of drop) {
     if ((await lstat(targets.get(path)!).catch(() => null))?.isDirectory()) throw new Error(`"${path}" is a folder, not a file.`)
   }
+  // The Trash can refuse; a restored edit cannot come back. So the new files
+  // go first, and a refusal leaves every tracked edit as it was.
+  const trashed: string[] = []
+  for (const path of drop) {
+    await trash!(targets.get(path)!)
+    trashed.push(path)
+  }
   try {
     if (restore.length > 0) await personGit(top, ['restore', '--worktree', '--', ...restore.map(spec)])
     const intended = drop.filter((path) => byPath.get(path)?.worktree === 'A')
     if (intended.length > 0) await personGit(top, ['rm', '--cached', '-q', '--', ...intended.map(spec)])
   } catch (error) {
     fail('Could not discard', error)
-  }
-  const trashed: string[] = []
-  for (const path of drop) {
-    await trash!(targets.get(path)!)
-    trashed.push(path)
   }
   return { restored: restore, trashed }
 })
