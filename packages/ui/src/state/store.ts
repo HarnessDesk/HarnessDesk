@@ -4110,27 +4110,42 @@ export class AppStore {
   }
 
   /**
-   * Answers whether the desk has worked from the archived conversations the
-   * sidebar index leaves out (#2346): reads them across every runtime until
-   * one has finished a turn. Asked only while the index shows no finished
-   * turn, so a desk that has worked never pays for it.
+   * Answers whether the desk has worked (#2346). The sidebar index holds only
+   * its newest page and leaves archived conversations out, so this reads the
+   * whole index, unarchived and then archived, across every runtime, until a
+   * conversation has finished a turn. Asked only while the loaded index shows
+   * no finished turn, so a desk whose recent work shows never pays for it. A
+   * failed read is asked again after a growing wait rather than leaving the
+   * answer unknown.
    */
   async checkDeskWorked(): Promise<void> {
     if (this.#snapshot.deskWorked !== null) return
     this.#deskWorkedCheck ??= (async () => {
       try {
-        let cursor: string | undefined
-        for (;;) {
-          const page = await this.transport.request('session/index', { archived: 'only', pageSize: 500, ...(cursor ? { cursor } : {}) })
-          if (this.#snapshot.deskWorked === true) return
-          if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
-          if (!page.nextCursor) break
-          cursor = page.nextCursor
+        for (const archived of [undefined, 'only'] as const) {
+          let cursor: string | undefined
+          for (;;) {
+            const page = await this.transport.request('session/index', {
+              pageSize: 500, ...(archived ? { archived } : {}), ...(cursor ? { cursor } : {}),
+            })
+            if (this.#snapshot.deskWorked === true) return
+            if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
+            if (!page.nextCursor) break
+            cursor = page.nextCursor
+          }
         }
         const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
         this.#patch({ deskWorked: worked })
+        this.#deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
       } catch (error) {
         this.#backgroundNotice('warning', describe(error))
+        const delay = this.#deskWorkedRetryDelay
+        this.#deskWorkedRetryDelay = Math.min(delay * 2, ACCOUNT_RETRY_LAST_MS)
+        if (this.#deskWorkedRetry) clearTimeout(this.#deskWorkedRetry)
+        this.#deskWorkedRetry = setTimeout(() => {
+          this.#deskWorkedRetry = null
+          void this.checkDeskWorked()
+        }, delay)
       } finally {
         this.#deskWorkedCheck = null
       }
@@ -10732,6 +10747,8 @@ export class AppStore {
   #sessionPinsRevision = 0
   #historyLoaded = false
   #deskWorkedCheck: Promise<void> | null = null
+  #deskWorkedRetry: ReturnType<typeof setTimeout> | null = null
+  #deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
   #historyRows: readonly SessionSummary[] = []
   #historyAgent: RuntimeId | null = null
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()
