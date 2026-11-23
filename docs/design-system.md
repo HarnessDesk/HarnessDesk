@@ -1351,13 +1351,9 @@ because the difference between "still reading" and "ran out of its window
 forty minutes ago" is the whole reason the row exists, and a grey sentence
 in a busy channel is not that difference.
 
-When the stop waits on the person, the same row carries the decision:
-`choices` as a line of buttons under the sentence, the first one the
-filled act the composer's own decision card draws, `always` as the box that
-turns the answer into the rule from now on (its label states its scope, and
-it is unticked each time the question is shown), and `note` for the one
-fact that varies (a candidate that was skipped and why). A Team never gets a second card for it — the notice is where the
-room already says the member stopped.
+It is the record of the stop, never the question: when the stop waits on
+the person (a seat out of its usage limit that could go on elsewhere), the
+Team's Work page asks it, with the same decision card a conversation uses.
 
 ### `Checklist`
 
@@ -1864,6 +1860,22 @@ The retained frame's containing block, shared by standing and floating modes.
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
 
+### `FindBar`
+
+`packages/ui/src/design/patterns/FindBar.tsx`
+
+The find bar: a query, a count, the way between matches and the way out.
+
+It sits in the flow under whatever heads the thing being searched, never
+floating over it, because a floating bar covers the very text it just found.
+Enter walks forward, ⇧Enter back and Escape closes — the three keys every
+find bar has taught people — so the pattern answers them and the screen only
+says what each one does to its own content. The browser pane and a
+conversation wear the same bar; what they look for is theirs.
+
+The count reads `n/total`, "No results" for a query nothing matches, and
+nothing at all before there is a query. It is a polite live region.
+
 ### `FixedShell`
 
 `packages/ui/src/design/patterns/FixedShell.tsx`
@@ -2215,7 +2227,7 @@ remove the body's inset. `reading` is an inset document or facts column.
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-One same-height footer band, with an optional quiet link at the left and actions at the right.
+One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right.
 
 ### `modalSurfaceClass`
 
@@ -2359,6 +2371,8 @@ Content blocks share a page's stack; fact cards and captions use the smaller nam
 `packages/ui/src/design/patterns/Page.tsx`
 
 A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
+`stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
+body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
 
 ### `PageControls`
 
@@ -3141,7 +3155,7 @@ before anyone edits the source.
 | `conversation-file` | 9 | 3 | 1 |
 | `conversation-terminal` | 9 | 3 | 0 |
 | `conversation-tasks` | 9 | 3 | 0 |
-| `changes-review` | 5 | 1 | 0 |
+| `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
 | `conversation-status-tasks` | 8 | 3 | 0 |
@@ -3215,4 +3229,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 705 | 162 | 10 |
+| **total** | 709 | 162 | 10 |

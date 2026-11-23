@@ -171,6 +171,7 @@ const mount = async (script: Script) => {
     openDetailsTab,
     notice,
     checkoutBranch: vi.fn(async () => true),
+    abortMerge: vi.fn(async () => 'The merge is aborted; the checkout is as it was before it.'),
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
@@ -542,6 +543,36 @@ it('pull reports its summary, and a conflicted pull opens the Changes surface', 
   // so the toggling setter is exactly the wrong door here.
   expect(openDetailsTab).toHaveBeenCalledWith('changes')
   expect(setDetailsTab).not.toHaveBeenCalled()
+})
+
+it('a conflicted pull can be aborted from the bar that reports it', async () => {
+  const { notice, store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
+  })
+  await act(async () => button('Pull').click())
+  await act(async () => button('Abort merge').click())
+  // Bound to the merge this pull stopped, so a stale bar cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app', { mergeHead: 'beef0000123', branch: 'main' })
+  expect(notice).toHaveBeenCalledWith('info', 'The merge is aborted; the checkout is as it was before it.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+})
+
+it('a conflicted revert keeps its bar but offers no Abort merge, which only a merge can take', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip: the latest work')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/revert': { summary: 'The revert hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
+  })
+  const row = [...document.body.querySelectorAll('[role="row"][aria-selected]')].find((node) =>
+    node.textContent?.includes('tip: the latest work'),
+  )!
+  await rightClick(row)
+  await act(async () => button('Revert this commit').click())
+  expect(document.body.textContent).toContain('The revert hit 1 conflict; resolve and commit.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  expect(store.abortMerge).not.toHaveBeenCalled()
 })
 
 it('the commit dialog commits the checked files exactly, and all files plainly', async () => {

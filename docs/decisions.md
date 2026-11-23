@@ -14,6 +14,18 @@ A background server's card said "Nothing printed yet" until Stop, even though th
 A running snapshot never counts as the final read. Completion reads again, with the existing bounded retries if the file is absent. A running task never exhausts those retries or says its output was never found: it can still print later. With no running or pending output left, the timer ends; deleting the conversation cancels it. Rejected: a second log surface, a renderer file watcher and taking ownership of the agent's process. Output remains plain text in the existing code plate.
 
 **Rule:** a running task's log is the same read-only output as a finished task's, refreshed by the bridge that already reads it; a partial snapshot must never prevent the final read.
+## A stopped seat's question is asked on Work, and the channel keeps the record — 2026-11-22
+
+The 2026-11-11 entry below put a seat's carry-on question on the Team's own `usage limit` notice. That put the one decision that stops a Run inside the chat scrollback, while the person watching a Run is on Work, where the Agents table only said the seat was idle. Now the question is a card at the top of Work (above the Flow while a Run draws one), built from the same `DecisionNotice` a conversation's own carry-on card uses, with the seat's name in front: the top candidate as the primary answer, Wait until reset, Stop, the other candidates behind one link, and "Always do this". The seat's Agents row reads Needs you with the same reason and is not listed a second time under Needs you. After a move, a success notice names where the seat went and opens the conversation it continued in; the old seat's row, closed with `limit`, folds under done as Moved. The channel's notice stays, as the record of the stop, with no answers on it.
+
+Nothing about the move itself changed: the same `carryOn/decide`, the same replacement seat, the same independence check.
+
+Rejected:
+
+- **Answers on both the notice and Work.** Two places to answer one question is how a second answer gets refused; the record and the question are different jobs.
+- **A dialog from the seat's menu as the only way.** The person would have to notice the stop before being asked about it; the card asks where they already look.
+
+**Rule:** a stopped seat's question is asked on its Team's Work page; the channel notice only records the stop.
 
 ## A quota observation and a retry have separate clocks — 2026-11-14
 
@@ -133,7 +145,7 @@ While an incident is live, the seat's own recovery (re-arming the card, retrying
 Rejected:
 
 - **Changing the seat's conversation in place.** The run's journal, its evidence and the `#sameSeat` check all rely on a seat keeping its conversation; a moved seat would read as one that silently changed agents.
-- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice.
+- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice. (Reversed 2026-11-22: the card is on Work and the notice became the record only.)
 - **Letting the seat's recovery run beside the question.** Both would hand the card out, once to the stuck account and once to the replacement.
 
 **Rule:** a seat is carried on by a replacement for the same card that passes the run's independence check; the old seat stays in the round, closed with `limit`; and nothing hands the card back while the question is open.
@@ -6704,3 +6716,103 @@ The Servers section projects running command tasks from the conversation’s run
 - **Without a stated time the old rule stands.** A limit is not inferred from a failed request alone: a 429 from a proxy is not a plan window that is over, and a refusal with no reset gives no end to the reading.
 - **A Seat's limit card is a card that needs the person.** While the incident is `asked`, the Goal plane's `waits` says yes for that Seat, so the Team's activity is Needs you and the card it holds sits under Needs you, through the same path any person wait takes; the room's header and the Seat's row read it from the card too. A card waiting for its reset waits on the clock, not the person, and does not count.
 - **Rejected:** a new run state for "waiting on a limit card" (the person's answer is what it waits for, and Needs you already says that), and reading `limit` from any failed turn (the rule above).
+## A Team counts a write and its review as one round — 2026-11-22
+
+*Issue #2322. Owner decision: 2026-11-22.* The Team's Run facts read "Round 2 of 7" while the first review was still running and "Round 3 of 7" on the person's card, while the same Flow's summary says "up to three rounds" and its start dialog offers **Review rounds, at most** 1 to 3. The facts counted engine rounds against the engine budget, which spends a round on every write, review, check and person card.
+
+A Flow with a review loop (a rule that leads back to the step the seed opens) is now counted the way a person reads it: one write and its review are one round, and the person's card after a review belongs to that round. The limit is the engine budget divided by the loop's length, reserving one last round only when a rule leaves the loop for a final repair or handoff. Thus `rounds: 7` with a write, a review and a handoff is three, and a plain write/review loop with `rounds: 6` is also three; a loop with a check between them takes three engine rounds a round. The Run facts and the Teams list say the same number. A Flow with no loop keeps counting its own rounds, and the budget itself, its stop and the timeline's recorded rounds are unchanged.
+
+The graph library's attribution mark stays visible, as decided 2026-10-05 (see the builder entry above).
+
+Rejected: renaming the engine count ("Step 3 of 7"), which keeps a number nobody chose, and counting reviews only, which shows nothing while the first write runs.
+## ⌘F finds in the conversation, by what is on screen and what a fold hides — 2026-11-22
+
+*Issue #2350.* ⌘F did nothing in a conversation; find existed only in the Browser pane, and a long transcript could be searched only by scrolling.
+
+⌘F is a window chord (`find`, under Finding things) that the conversation the keyboard is in answers with a find bar under its header, the same bar the Browser pane wears (`ToolPaneBar` find). It counts what the reader can see, Enter and ⇧Enter walk the matches and wrap, Escape closes, and the current match is the one scrolled to. The browser pane keeps ⌘F while it is the pane in use (its capture handler runs first), and an editor that handles the chord itself marks it handled, so neither is searched twice.
+
+- **The match list is read from the rendered text, painted with the CSS Custom Highlight API.** The transcript's markup is never touched, there is nothing to unwrap on close, and a streamed token or a fold opening only re-reads the list. A match that spans two elements (a word split by inline code) is not found; matching is within one run of text.
+- **A fold holding a match opens, and only that fold.** A closed fold is not mounted, so the DOM cannot say what it hides. While the bar holds a query, the turn's work fold, a step group, a tool or command row, a diff row and a long or collapsed note ask the item model (`itemSearchText`) and open when their items contain the query. The open state is derived, not stored: closing the bar, or changing the query, puts every fold back the way the reader left it. Rejected: opening every fold while the bar is open (a long transcript becomes a wall of output), and searching the model only (the count and the highlight would stop agreeing with the page).
+- **Moving to a match stops the transcript following its end**, so a streaming turn does not carry the reader off the match.
+- **A search hit opens on its words.** Choosing a conversation in ⌘K that was found by a transcript or preview match opens it with the bar already holding the typed words, scrolled to the first match once the transcript has loaded. A hit found only by its title opens as before.
+- **Not in the native menu.** The chord lives in the shortcut table, which also prints the Keyboard shortcuts page. A menu accelerator would be taken by the menu before the Browser pane could claim it.
+## Conversations have keys, the palette finds projects, and a rename opens selected — 2026-11-22
+
+*Issue #2352.* Moving between conversations took the mouse, the palette found a project's conversations but never the project, and a rename field opened with the cursor at the end of the old title, so typing appended to it.
+
+- **⌥⌘↑ and ⌥⌘↓ step to the previous and next conversation; ⌘1 to ⌘9 go to the nth.** Both read one list, `conversationOrder`: Pinned first in pin order, then each open project newest first, then Chats. The list is built from the model the sidebar is drawn from (`useConversationOrder`), not from the drawn rows, so the keys work with the sidebar folded away or narrow. A project the list has folded is skipped, because its rows are not there to be walked through; the Teams' seats stay under their Teams in roster order, at the Team's updated position among loose conversations; a conversation is named once. The sidebar's "Show more" cut-off does not limit it, and the row is brought into view when it becomes the open one. The arrows wrap at either end, the way a tab strip does, and start from the end they are heading away from when the open page is not in the list (a Team, a page). ⌘9 is the ninth, not the last: a list that is walked by position keeps one meaning for each number. A number past the end does nothing.
+- **The chords.** The arrows carry Option because ⌘↑ and ⌘↓ already move a text field's caret to either end of what it holds; ⌥⌘↑ is spent nowhere in the window, the native menu or the composer. The plain ⌘ digits are free (the approval card's `1`–`9` answer only without a modifier), and sit beside ⌥⌘1–4, which focus a tile, without sharing a chord with them. A test fails if two rows of the table claim the same chord. The shortcuts page folds the nine jumps into one row, "Go to conversation 1 – 9", the way the four tiles are one.
+- **The palette lists projects.** A **Projects** group and filter hold each project the sidebar lists, in the sidebar's order, with its conversation count; picking one opens it as the working folder, the same act as choosing it in the workspace menu. Typing a project's name now finds the project as well as its conversations. Rejected: opening the project's newest conversation (a project is a place, and what is wanted there is a choice the person has not made), and folding projects into Sessions (a filter that mixes what opens a conversation with what opens a folder says neither).
+- **A rename opens with the title selected.** The sidebar's inline rename, a conversation's Rename dialog and a Team's share one handler, `selectOnFocus`, so typing replaces the name and an arrow key still places the caret. Rejected: clearing the field (the old name is the starting point for a small change), and a design-system `Input` prop (three call sites do not make a variant).
+
+**Rule:** a key that moves through conversations reads `conversationOrder`; it never counts the rows on screen.
+## A person sends a moved branch back for another review — 2026-11-22
+
+*Issue #2320.* The person card at the end of Write and review named a full revision and no branch, offered no diff, accepted Merged with nothing merged, and kept naming the approved commit after the writer committed on top of it, so the newer commit was never reviewed.
+
+The card is now a full person review step (`review: true`): it reads `revision {{evidence.review.short}} on {{evidence.review.branch}}`, the attempt dialog offers the diff before a merge, and Merged is recorded only once the host finds the picked commit on the destination branch. When the branch moved after the approving review, the attempt reads both commits and offers **Review again** (`flow/review/again`). The host refuses it unless the head really moved, abandons the person card with "Sent back for another review", and opens a new review round on the moved head, briefed like the round that approved; an approve there opens a fresh person card on the new commit. The sent-back round is stored on the run (`reviewAgain`), so a restart replays it, and it counts against the round budget like any other.
+
+Rejected: a third outcome on the person step in the Flow file (`review-again` beside merged and dropped). An outcome is an answer the run ends or routes on, every Flow that wanted the same thing would have to spell the same rule, and nothing in a Flow file can check that the branch actually moved, so the button would be offered, and accepted, on a commit a reviewer had already read. The engine knows both commits, so the engine decides when the action exists.
+
+## A new desk opens drafts on a welcome — 2026-11-22
+
+*Issues #2346 and #2333; the engine half landed as #2514.* A person who had just installed the app met a draft that asked **What should we build?** with nothing to say which runtime would answer, whether it could, or what a first task might be. The owner was shown three options as pictures, each in four states (nothing signed in, one ready, one out of quota, no folder), light and dark, and picked **Option A**: a welcome in the empty pane.
+
+- **The welcome is the empty pane, not a step before it.** Title, a one-sentence pitch, one row per runtime with its readiness chip and its one next move (Sign in, Use), each runtime installed on this Mac as a row with Add, the folder the task will run in, and three example tasks. Nothing covers the composer, so typing a task is never blocked by it.
+- **It goes away on its own.** It shows on a new draft until the desk's index answers with a conversation that finished a turn here (`isFirstRun` in `lib/first-run.ts`, using #2514's `hasWorkedHere`). Until the index answers the plain pane stands, so a desk that has worked never flashes it; the full index read (`historyIdentity`) counts too, so a sidebar filtered to one agent does not bring it back. The sidebar holds only the index's newest page and leaves archived conversations out, so while it shows no finished turn the pane first reads the whole index, unarchived then archived (`checkDeskWorked`, which stops at the first finished one and asks again after a growing wait if a read fails), and the answer is kept: archiving the only finished conversation does not bring the welcome back (Codex review of #2536).
+- **It stands in for the sign-in, plan-window and broken-runtime panes on a new desk.** Each of those said one runtime's bad news; the list says every runtime's, with the move that fixes it. Once the desk has worked, those panes are as before.
+- **It decides nothing new.** Readiness is `readinessOfRuntime`, the offers are `useInstalledAgents`, Add is the strip's Add (which makes the added runtime the draft's when the draft's cannot run), Choose folder is the composer's own choice, and an example only fills the composer: sending stays the person's.
+- **The layout is a design-system block.** `ConversationEmptySection` holds a title with its sentence, a list at the copy measure, and the examples, so the screen supplies words and rows, not layout.
+
+Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).
+
+
+## A saved project command is a terminal command — 2026-11-22
+
+A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings admits the canonical main checkout of an open linked worktree through the same repository-aware admission as provenance controls; unrelated repositories remain refused. Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is sent as shell text to terminal/open; the host selects the same executable as an ordinary terminal (COMSPEC on Windows, SHELL or /bin/sh elsewhere) and its command flags, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
+
+
+## Worktree setup is an explicit terminal action — 2026-11-22
+
+A project’s setup command is saved beside its run command (#2329). Details offers Run setup for a draft defaulting to a new worktree, an explicitly armed draft or an existing worktree, and Save setup command opens the project settings when none is saved. Setup never runs from a mount, a save, worktree creation, or Send. Run setup on an armed draft creates its checkout before any agent session or turn and then uses the same terminal/open process provider introduced for saved run commands (#2330); setup is sent as shell text for host-platform selection, and output and Stop stay in the terminal. A late allocation cannot repoint a newer draft or run under a changed runtime. Once created, the draft points at the existing checkout so Send or retry does not make another one. Rejected: inferred installation commands, automatic installs, and a second process runner.
+## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
+
+*Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.
+
+The line number in a diff is the control: a click picks the line, Shift-click extends to a range, and a bar over the diff says how many are picked and offers **Quote in message** and **Clear**. It is a property of `DiffView`, switched on by a `quote` prop (`path` and a `send` callback), so the same behaviour serves the Changes file diff and each review hunk, and a diff that is only read (a turn card, history) stays free of controls. The text is built in `quote.ts` beside the editor's own quote, so the two read the same: `path:first–last` over a fenced block, new-side numbers, and a removed-only quote numbered by its old lines and marked *(before the change)*. `send` is the existing hand-over (`handOverToComposer`), with the same "did not take it" warning, so nothing new reaches the composer.
+
+The line number is a plain button inside the gutter rather than a new column or a hover icon: it costs no width in the narrow side pane, is reachable by keyboard, and picked rows are tinted from `--hd-accent`. A selection is capped at 1 800 characters with an ellipsis so a whole-file pick cannot flood the message box, and it is dropped when the diff underneath changes.
+
+Not done: comments kept on the diff for later (a review thread). The quote goes into the message now; saving it as a pending comment is a larger design.
+## The review page's file list is a stuck column, and J and K step files — 2026-11-22
+
+*Issue #2343.* The review page put its file list at the top and the diffs below it, so the list scrolled away with the first screen of a long change and the only way back to another file was to scroll up; the pane had a hunk navigator and nothing for files.
+
+The list (filter, totals, files by folder) is now the aside of `PageColumns`, which gained a `stuck` option rather than the screen owning a sticky style: the aside is sticky under the page's top edge, capped to the scrolling box under the bar (not the window) so it scrolls by itself when it is longer, and below the large breakpoint it leads the diffs instead of trailing them. It stays a column on the right like every other `PageColumns` page; a left rail would have been a second layout for one screen.
+
+J and K, not ⌘-chords: the window's table is ⌘ chords only, every plain key belongs to the surface that has the focus, and a global plain key would take typing. They are a page-level handler that runs only while the review is the page in view and not when an input, menu, dialog or listbox has the focus, or any modifier is held, and no other surface in the app binds a plain J or K (checked in the keyboard handlers). "Where we are" is read from the page (the last file whose top has reached the top of the scrolling box) rather than remembered, so a hand scroll and the keys never disagree. Rejected: ⌘↑/⌘↓ (macOS's own meaning in text fields, and ⌘[ ⌘] already mean back and forward), and a visible Previous/Next pair (every row of the page already is the way to a file; the keys are for reading).
+
+Not done: collapsing a lockfile or other huge file by default, and counting an untracked file — the other two findings of the issue.
+
+## The Changes pane stages, unstages and discards one file — 2026-11-22
+
+*Issue #2339.* The pane showed staged against unstaged as a view filter and had no way to change either, so shaping a commit, or putting one file back, took a terminal or an agent turn.
+
+- **Three verbs, host-side, one checkout.** `git/stage`, `git/unstage` and `git/discard` take a list of repository-relative paths and run in the repository's top level, each path a literal pathspec. A path that is absolute, climbs out with `..` or reaches the checkout's edge through a link is refused for the whole set, so a bad name leaves every file as it was. They share the host's one mutation queue with commit and reset.
+- **Discard is narrow, and is the only verb that loses work.** A tracked file goes back to what is *staged*, so staged work is kept. An untracked file, or one only intended with `add -N`, goes to the Trash through the desktop's `trashPath` and never deletes; without a Trash the verb refuses and the file stays. A conflicted file, a folder that is its own repository, and a file with nothing to discard are not discarded (the first two refuse in words, the last is left alone, so a repeated click is harmless).
+- **The question names what is lost.** It is the canonical `ConfirmDialog`: the file by name, one sentence that HarnessDesk cannot bring the changes back, and where a new file goes. More than one file says how many. The verbs are "Discard changes" and "Keep".
+- **Discard lives in the working-tree view only.** The staged view offers Unstage; a staged change is discarded by unstaging it and then discarding the file, so each click means one thing. A staged rename is unstaged with its origin, as a partial commit carries it, and before the first commit unstage drops the entry from the index.
+- **Where the controls sit.** A file's actions sit in its open row beside Open and Revise…, where the diff already is; the section header carries the whole-group verbs through a new `actions` slot on `GroupLine`, so the header keeps one anatomy. A conflicted file offers neither.
+- **The review page stays a reading surface.** It still writes nothing to the index. Rejected: Stage on every review row (a second place to keep in step with this one, for a page whose job is reading), and a confirm for Stage and Unstage (both are undone by the other verb).
+
+## A worktree merges back from its conversation, and a conflict stays in the worktree — 2026-11-22
+
+*Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
+
+- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
+- **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
+- **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
+
+Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
+

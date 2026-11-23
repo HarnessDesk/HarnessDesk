@@ -4,9 +4,10 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 
 import { editorConversation } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
+import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
-import { useInstalledAgents } from '../lib/first-run'
+import { isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
 import { splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import {
@@ -83,6 +84,8 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { useTranscriptFind } from './ConversationFind'
+import { FindQueryContext } from '../lib/transcript-find'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
 import { TurnFiles } from './TurnFiles'
@@ -95,6 +98,7 @@ import { BringHome } from './BringHome'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { SetupDesk } from './SetupDesk'
+import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
 import { describeLimits } from '../lib/limits'
 import { sessionLabel } from '../lib/sessions'
@@ -176,6 +180,13 @@ const ConversationEmpty = ({
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
   const installed = useInstalledAgents(store, snapshot.runtimes)
+  // The sidebar index leaves archived conversations out, so a new draft on a
+  // desk whose index shows no finished turn asks about those before it can
+  // open on the welcome; the plain pane stands meanwhile.
+  const askDeskWorked = !session && needsDeskWorkedCheck(snapshot)
+  useEffect(() => {
+    if (askDeskWorked) void store.checkDeskWorked()
+  }, [askDeskWorked, store])
   /* The answer can land seconds after first paint, so the strip takes no
      height of its own: it hangs in the pane's bottom padding, and the words
      above it stay where they were drawn. */
@@ -200,6 +211,13 @@ const ConversationEmpty = ({
         <EmptyBody>{unavailableSessionMessage}</EmptyBody>
       </ConversationEmptyState>
     )
+  }
+
+  // A new draft on a desk that has never finished a turn opens on the
+  // welcome (#2346): it lists every runtime with its one next move, so it
+  // stands in for the sign-in, plan-window and broken-runtime panes below.
+  if (!session && isFirstRun(snapshot)) {
+    return <FirstRunWelcome height={height} onSignIn={onSignIn} onOpenRuntimes={onOpenRuntimes} />
   }
 
   if (health && health.state === 'unavailable') {
@@ -643,6 +661,15 @@ export const Conversation = ({
     setPinned(true)
   }, [clearScrollIntent])
 
+  // ⌘F: the find bar for the conversation the keyboard is in. `release` stops
+  // the transcript following its end, which would otherwise carry the reader
+  // off the match they walked to.
+  const find = useTranscriptFind({
+    content: transcriptContent, scroll, sessionKey: key,
+    active: () => focusedPaneNow.current,
+    release: useCallback(() => { clearScrollIntent(); setPinned(false) }, [clearScrollIntent, setPinned]),
+  })
+
   const [renaming, setRenaming] = useState(false)
   const [rename, setRename] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
@@ -675,11 +702,12 @@ export const Conversation = ({
     header && pane !== null)
 
   return (
+    <FindQueryContext.Provider value={find.query}>
     <ConversationShell ref={conversationRoot}>
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
         <Button variant="quiet" onClick={() => setRenaming(false)}>Cancel</Button>
-      </>}><FormStack><Field label="Name">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus
+      </>}><FormStack><Field label="Name">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus onFocus={selectOnFocus}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>
         {renameError && <ActionError>{renameError}</ActionError>}
       </Dialog>}
@@ -687,6 +715,7 @@ export const Conversation = ({
         ? close => pane && <PaneProvider scope={pane}><GitControl menu menuClose={close} onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} /></PaneProvider> : undefined} />}
 
       {mainContent ?? <>
+      {find.bar}
       <div className={styles.body}>
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
@@ -839,6 +868,7 @@ export const Conversation = ({
       {bringingHome && worktree && <BringHome worktree={worktree} onClose={() => setBringingHome(false)} />}
       {creatingBranchRoot && <BranchCreateDialog root={creatingBranchRoot} onDone={() => {}} onClose={() => setCreatingBranchRoot(null)} />}
     </ConversationShell>
+    </FindQueryContext.Provider>
   )
 }
 

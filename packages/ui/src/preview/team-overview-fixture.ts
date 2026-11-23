@@ -32,9 +32,17 @@ export const overviewInput = (scene:OverviewScene):TeamOverviewInput => {
 export const overviewModel = (scene:OverviewScene) => teamOverview(overviewInput(scene))
 
 /** Membership shape measured on the host rig, with the older list emptied to cover #1278. */
-export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'needs-you' | 'stalled' | 'no-run' | keyof typeof OVERVIEW_RUN_REASONS = 'done') => {
+/* The writer's account ran out mid-run and the desk asks where its work goes: the question is on Work, over the Agents table. */
+const STUCK_INCIDENT = {
+ incidentId:'overview-stuck',runtime:runtimeId('codex'),sessionId:sessionId('overview-0'),owner:'seat',state:'asked',cause:'credits',
+ from:{name:'Alpha',account:'account 1'},openedAt:at,resetsAt:at+3*60*60_000,
+ choices:{target:{runtime:runtimeId('claude'),name:'Beta',mode:'handoff',tier:0},wait:true},
+ others:[{runtime:runtimeId('cursor'),name:'Gamma',mode:'handoff',tier:1}],alwaysScope:'desk',
+} as const satisfies import('@harnessdesk/protocol').CarryOnIncidentView
+export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'needs-you' | 'stalled' | 'no-run' | 'seat-stuck' | keyof typeof OVERVIEW_RUN_REASONS = 'done') => {
+ const stuck=scene==='seat-stuck'
  const evidenceWait=scene==='waiting-evidence'||scene==='findings-and-posting'||scene==='unreadable-ledger'
- const input=overviewInput(evidenceWait?'idle':scene==='stopped-unknown'?'running':scene==='unrouted'?'done':scene)
+ const input=overviewInput(evidenceWait?'idle':scene==='stopped-unknown'||stuck?'running':scene==='unrouted'?'done':scene)
  const seats=input.seats.slice(0,2).map(one=>one.record as SeatRecord)
  const board={...PREVIEW_GOAL.board,id:'overview-team',name:'Retry the checkout call',root:'/work/storefront',members:[],intents:scene==='unchecked'?Array.from({length:141},(_,n)=>({...input.cards[0]!,id:n+1,state:'done' as const,claim:null})):input.cards.slice(0,2),channel:input.signals!.slice(0,2),nicknames:{}}
  const goal:GoalView={...PREVIEW_GOAL,...(scene==='unchecked'?{uncheckedDone:141,readyAt:at}:{}),goal:{...PREVIEW_GOAL.goal,id:board.id,sentence:board.name,root:board.root,cwd:board.root,origin:{kind:'person'}},board,members:seats,activity:scene==='done'||scene==='unchecked'?'ready-to-wrap':null}
@@ -50,7 +58,7 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
  const seededFindings = scene==='running'||scene==='findings-and-posting'
  const findings = { filter: 'all' as const, rows: ledger, totals: { all: 3, open: 3, blocking: 3 }, next: null, problem: null, loading: false, loadingMore: false, error: null, stale: false }
  const requestedTheme = new URLSearchParams(location.search).get('theme')
- const base=previewStore({theme:requestedTheme==='light'||requestedTheme==='dark'?requestedTheme:'system',findings:seededFindings?new Map([[board.id,findings]]):new Map(),teams:new Map([[board.id,board]]),goals:new Map([[board.id,goal]]),flowExecutions:scene==='no-run'||scene==='unchecked'?new Map():new Map([[run.id,run]]),findingRuns:seededFindings?new Map([[run.id,findingRun]]):new Map(),sessions,history:[...sessions.values()],inbox:[],approvals,workspace:{path:board.root,name:'Storefront',lastOpenedAt:at},workspaces:[{path:board.root,name:'Storefront',lastOpenedAt:at}],listPrefs:{...previewStore().getSnapshot().listPrefs,collapsed:[],pinned:[]}})
+ const base=previewStore({theme:requestedTheme==='light'||requestedTheme==='dark'?requestedTheme:'system',findings:seededFindings?new Map([[board.id,findings]]):new Map(),teams:new Map([[board.id,board]]),goals:new Map([[board.id,goal]]),flowExecutions:scene==='no-run'||scene==='unchecked'?new Map():new Map([[run.id,run]]),findingRuns:seededFindings?new Map([[run.id,findingRun]]):new Map(),sessions,history:[...sessions.values()],inbox:[],approvals,...(stuck?{seatCarryOn:new Map([[sessionKey(runtimeId('codex'),'overview-0'),STUCK_INCIDENT]])}:{}),workspace:{path:board.root,name:'Storefront',lastOpenedAt:at},workspaces:[{path:board.root,name:'Storefront',lastOpenedAt:at}],listPrefs:{...previewStore().getSnapshot().listPrefs,collapsed:[],pinned:[]}})
  const loadFindings = base.loadFindings
  if (seededFindings) Object.assign(base, { loadFindings: async (requestedGoal: string, filter: 'all' | 'open' | 'blocking' = 'all') => {
    if (requestedGoal !== board.id) return loadFindings(requestedGoal, filter)

@@ -330,7 +330,8 @@ export const TEAM_START_POLICIES = {
         "outcomes": [
           "merged",
           "dropped"
-        ]
+        ],
+        "review": true
       }
     ],
     "rules": [
@@ -393,7 +394,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "referee",
           "title": "Approve publishing the reviewed change",
-          "detail": "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
+          "detail": "Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
         }
       }
     ],

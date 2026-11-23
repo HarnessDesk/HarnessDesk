@@ -103,11 +103,13 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       const source = offers.find(offer => offer.key === key)?.source
       const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
-        // The draft's runtime cannot run (out of its window, signed out, broken): the one just added is why the
-        // person pressed Add, so new drafts run on it (#2333). Not saved, like any pick the desk makes for them.
+        // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
+        // the one just added is why the person pressed Add, so new drafts run on it (#2333). Not saved, like any
+        // pick the desk makes for them.
         const snapshot = store.getSnapshot()
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
-        if (current && isBlocking(readinessOfRuntime(current, snapshot))) void store.selectRuntime(added, { remember: false })
+        const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
+        if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
         scans.get(store)?.added.add(key)
         if (mounted.current) {
           setTemplates(current => current.filter(template => template.key !== key))
@@ -133,3 +135,21 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
  */
 export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
   snapshot.history.some(row => row.lastCompletedAt !== undefined)
+
+const activeIndexWorked = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity'>): boolean =>
+  hasWorkedHere(snapshot) || hasWorkedHere({ history: snapshot.historyIdentity })
+
+/**
+ * Whether a new draft opens on the welcome rather than the plain empty pane:
+ * the desk's index has answered, no conversation in it has finished a turn
+ * (in the page the sidebar shows or anywhere else it has read, so a sidebar
+ * filtered to one agent does not bring the welcome back), and none has among
+ * the archived ones either. Until all of that is known the plain pane stands,
+ * so a desk that has worked never flashes the welcome.
+ */
+export const isFirstRun = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+  snapshot.historyLoaded && snapshot.deskWorked === false && !activeIndexWorked(snapshot)
+
+/** The sidebar index shows no finished turn, so only the archived conversations can still say whether the desk is new. */
+export const needsDeskWorkedCheck = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+  snapshot.historyLoaded && snapshot.deskWorked === null && !activeIndexWorked(snapshot)

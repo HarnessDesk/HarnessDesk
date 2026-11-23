@@ -87,6 +87,40 @@ filtering Changes narrows its displayed turn total and outside count.
 quoted hunk into its message box and leaves the cursor there, even when the
 review was opened from a docked Changes panel.
 
+In a file's diff in Changes, and in each hunk on the review page, the line
+number is a button: click it to pick that line, Shift-click another to pick
+the range between them. A bar over the diff counts the picked lines and offers
+**Quote in message** and **Clear**. Quoting puts the lines into the
+conversation's message box as `path:first–last` over a fenced `diff` block, so
+the agent gets the file and the line numbers with the text; a removed line is
+numbered by where it was and marked *(before the change)*. A long selection is
+cut with an ellipsis rather than flooding the box. A diff that is only read —
+a turn's card, a history view — has no line buttons.
+
+The review page keeps its file list — the filter, the totals and the files by
+folder — in a column beside the diffs, and the column stays in view while the
+diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is
+too narrow for two columns the list comes first, above the diffs. **J** goes
+to the next file and **K** to the previous one, from whichever file is at the
+top of the page, so scrolling by hand and then pressing J carries on from
+there. Above the first file J goes to the first, and at the end of the scroll K
+steps back from the last file even when it is too short to reach the top;
+neither runs past the first or last file. They are plain keys of the
+page, answered only while it is the page in view and only when nothing that
+takes typing — the filter, a menu, a dialog — has the focus, so they are not in
+the window's ⌘ table on the Keyboard shortcuts page.
+
+In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
+view) and **Discard changes…**, and each section header offers the same for all
+its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
+offers neither: it is resolved in the editor and concluded by a commit. Staging
+changes only the index. Discarding asks first, names the file, and says
+HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
+where it can be put back. A new folder shown as one row and a submodule (its own
+repository) offer Stage but no discard, and **Discard all…** leaves them out. The
+staged view has no discard. The review page stays a
+reading surface.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front
@@ -310,9 +344,24 @@ top-left, the workbench marks it, and every row that can land there starts
 after `--titlebar-inset`. The browser build sets no such mark and indents
 nothing, having no window buttons to clear.
 
-**⌘K** is the way through the app without more chrome: actions, Agents to
+**⌘K** is the way through the app without more chrome: actions, projects
+(opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
+
+**⌘F finds in the conversation**: a bar under its header counts the matches in
+the transcript, collapsed work and tool output included (a fold that holds a
+match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
+walk them and Escape closes. A conversation chosen from ⌘K because of a word in
+it opens with that word already found. The Browser pane keeps ⌘F for its page.
+
+**⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
+go to the nth, in the order the sidebar lists them: Pinned, then each open
+project newest first, then Chats. Team seats follow their roster order at the
+Team’s position among loose conversations; choosing one reveals its Team. A
+project the list has folded is skipped, and the order is the same with the sidebar folded away. The arrows wrap at the
+ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
+current name selected.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
@@ -862,6 +911,22 @@ The roster keeps two facts distinct: the Agent file's declared level and the
 effective would-be seat after the seating grant narrows it. A plain conversation
 has no ceiling chip.
 
+**A worktree's work merges back from its conversation.** When a turn ends in
+one of HarnessDesk's own worktrees with work that is not in the branch the main
+checkout is on, a notice over the composer asks, and each step after the
+answer arrives as the same notice changing. Work not committed yet: **Commit
+and merge into main** asks the agent to commit and merges once that turn ends;
+**Review first** opens Changes. Committed work: **Merge into main**, with
+**Bring main in first** when main has moved. The merge is tried before it is
+made, so a merge that would conflict never touches the main checkout — the
+person may have edits open there. It merges main into the worktree instead and
+stops there, where **Let the agent resolve it** hands the agent the files and
+merges once its turn ends, **Resolve myself** opens Changes, and **Abort
+merge** puts the worktree back. Merged: **Push main** or **Remove the
+worktree…**, which is the removal dialog. **Not now** keeps the notice away
+until there is new work. It waits while a conversation in the worktree is
+working. The Git pane's conflict bar also offers **Abort merge**.
+
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
 checks the worktree's branch out in the main checkout and removes the worktree
 — a checkout, not a merge, so nothing is folded into whatever the main tree was
@@ -1102,6 +1167,21 @@ nothing before. Drafts omit unreported permissions and branches and an
 empty Plan card. The sidebar has no global empty-state text: Projects retains its heading,
 filter, options and + even without projects. Each project owns its empty row. Neither pane names
 another client or a history source.
+
+Until a conversation on this desk, archived ones included, has finished a
+turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
+for, and a list of runtimes. Each runtime on the desk shows its state and its
+one next move (Sign in, or Use for a ready one that is not the draft's); the
+draft's own says **Runs your tasks.** (or names the runtime that is out of
+quota); each runtime installed on this Mac is a row with **Add**. Below it, the
+folder (**Working in storefront · Change**, or **Choose folder…**) and three
+examples (**Explain this project**, **Find and fix a failing test**, **Add a
+README**) that fill the text box without sending. While no runtime can run, the
+folder and examples give way to a line naming what would fix that, and Add
+reads **Add and use**; with no runtime on the desk and none installed, that
+line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+unavailable panes described below until the desk has worked, and it never
+appears before the desk's conversation index has answered.
 
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
@@ -1501,7 +1581,8 @@ that exception beside their title.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap
-per key, with the four focus-tile shortcuts grouped as 1 – 4.
+per key, with the four focus-tile shortcuts grouped as 1 – 4 and the nine
+conversation jumps as 1 – 9.
 
 Every form — a custom endpoint, a permission rule, a custom runtime, a gateway
 account, a preset — is a dialog with labelled fields, never a stack of
@@ -1973,7 +2054,12 @@ the merge step, **Merge Attempt A into main…** opens the merge question and
 a manual merge. Neither path records `merged` until the host verifies that
 the selected commit is reachable from the named destination branch; a refusal
 keeps the question open. A recorded person choice says **You picked A**. No
-recorded selected attempt means no decision card.
+recorded selected attempt means no decision card. When the selected attempt's
+branch moved after the review approved it, a note names both short commits
+("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
+**Review again** sends the step back to the reviewer on the new commit; the
+dialog closes and a new person step follows the next approval. Merged and
+Dropped stay available, and Dropped still asks which attempt.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
@@ -2437,7 +2523,12 @@ pull-request link.
 
 The Team's Details rail keeps folded **Run** and **Seats** sections; **Toggle rail**
 puts them away and brings them back. Run shows state, Flow, progress and elapsed
-time, with less frequent facts in **Record details**. Unavailable costs remain
+time, with less frequent facts in **Record details**. Progress counts a Flow
+with a review loop the way its summary and the start dialog's **Review rounds,
+at most** do: one write and its review are one round, and the person's card
+after a review belongs to that round, so a Write and review Run reads **Round 1
+of 3** until its second write starts. The Teams list names the same round. A
+Flow with no loop back to the step that writes counts its own rounds. Unavailable costs remain
 explicit. Selecting a timeline row opens its recorded detail and actions in a
 Details inspector. Graph selection and the full record keep the corresponding
 node and round selected, including steps the Run has not reached. There is no
@@ -2774,3 +2865,12 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 ### Conversation servers
 
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
+
+### Saved project run command
+
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+
+
+### Worktree setup
+
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.

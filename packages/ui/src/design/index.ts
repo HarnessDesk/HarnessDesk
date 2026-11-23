@@ -149,7 +149,7 @@ export {
 } from './patterns/Notices'
 
 export { ConfirmDialog } from './patterns/ConfirmDialog'
-export { ConversationEmptyState, ConversationEmptyAside } from './patterns/ConversationEmptyState'
+export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection } from './patterns/ConversationEmptyState'
 export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
 export { FlowExample, type FlowExampleProps } from './patterns/FlowExample'
 export { FlowGraph, FlowRoleConfiguration, type FlowGraphProps } from './patterns/FlowGraph'
@@ -160,6 +160,7 @@ export { FlowStepRow, RunStateChip } from './patterns/FlowStepRow'
 export { AgentFlowCard, AgentLanes, AGENT_FLOW_TONE, type AgentFlowChild, type AgentFlowPhase, type AgentLane } from './patterns/AgentFlow'
 export { CopyButton, copyButtonIconMarkup } from './patterns/CopyButton'
 export { ActionError } from './patterns/ActionError'
+export { FindBar } from './patterns/FindBar'
 export * from './patterns/InspectorPanel'
 export { Page, PageStack, PageColumns, type PageWidth } from './patterns/Page'
 export { FRAME, FRAME_TOKENS } from './frame'
@@ -232,7 +233,6 @@ export {
   ChannelNotice,
   ChannelSignal,
   type ChannelMessageProps,
-  type ChannelNoticeChoice,
   type ChannelState,
 } from './patterns/ChannelMessage'
 export { AgentCard, MemberName, CardBand, CardCrest, CardCrestBody, CardShell, type AgentCardAction, type AgentCardCaution, type AgentCardSubject } from './patterns/AgentCard'

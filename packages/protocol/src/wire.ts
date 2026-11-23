@@ -340,6 +340,11 @@ export interface GitFileStatus {
   readonly path: string
   readonly status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
   readonly staged: boolean
+  /**
+   * A working-tree entry that is a submodule (a gitlink, mode 160000): its own repository, so a
+   * "modified" one is dirty inside, which restoring it from here does not touch. Absent otherwise.
+   */
+  readonly submodule?: true
 }
 
 /** An operation a commit concludes, rather than one a commit begins. */
@@ -440,6 +445,18 @@ export interface GitMergeOutcome {
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
   readonly merged?: { readonly branch: string; readonly commit: string }
+  /**
+   * A merge that stopped on its conflicts, as it stopped: the branch it was
+   * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
+   * abort a newer merge. Absent for a revert, a cherry-pick or a stash apply.
+   */
+  readonly stopped?: GitStoppedMerge
+}
+
+/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`. */
+export interface GitStoppedMerge {
+  readonly branch: string | null
+  readonly mergeHead: string
 }
 
 /** How far `git/reset` unwinds: keep the work staged, keep it, or erase it. */
@@ -607,6 +624,50 @@ export interface WorktreeChanges {
   readonly ignored: readonly string[]
   readonly ignoredCount: number
 }
+
+/**
+ * Where a worktree's work stands against the branch the main checkout is
+ * on, which is where merging it back takes it. Read by the conversation's
+ * merge-back card each time a turn ends.
+ */
+export interface WorktreeMergeState {
+  /** The main checkout's branch, which the work merges into; null when it is detached. */
+  readonly base: string | null
+  /** The worktree's own branch; null when it is detached. */
+  readonly branch: string | null
+  /** Commits on the worktree's branch that `base` does not have. */
+  readonly ahead: number
+  /** Commits on `base` that the worktree's branch does not have. */
+  readonly behind: number
+  /** Files git would report as changed or new in the worktree, conflicted ones included. */
+  readonly uncommitted: readonly string[]
+  /** A merge is underway in the worktree — `base` brought in — and a commit concludes it. */
+  readonly merging: boolean
+  /** That merge's `MERGE_HEAD`, which an abort names; null when none is underway. */
+  readonly mergeHead: string | null
+  /** The files that merge left in conflict; empty once they are all resolved. */
+  readonly conflicts: readonly string[]
+}
+
+/**
+ * What merging a worktree back did. `merged`: `base` in the main checkout
+ * now has the work, as `commit`. `conflicts`: the two would not merge
+ * cleanly, so the main checkout was left as it was and `base` was merged into
+ * the worktree instead, where the conversation that made the work can resolve
+ * it; the conflicted files are in the worktree, not the main checkout.
+ */
+export type WorktreeMergeBack =
+  | {
+      readonly kind: 'merged'
+      readonly base: string
+      readonly commit: string
+      /** The main checkout. */
+      readonly root: string
+      /** Nothing was merged: `base` already had every commit. */
+      readonly upToDate: boolean
+      readonly summary: string
+    }
+  | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
 export interface WorkspaceEntry {
   readonly path: string
@@ -783,6 +844,11 @@ export interface TranscriptWatermark {
   readonly generation: string
   readonly revision: number
   readonly sequence: number
+}
+
+export interface ProjectCommands {
+  readonly setup: string | null
+  readonly run: string | null
 }
 
 export interface HostMethods {
@@ -1894,6 +1960,8 @@ export interface HostMethods {
   }
 
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
+  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
+  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
@@ -1992,8 +2060,8 @@ export interface HostMethods {
       readonly size: TerminalSize
       /** Run under this conversation's permissions. */
       readonly sessionId?: SessionId
-      /** A one-off command instead of a shell; the terminal ends when it exits. */
-      readonly command?: readonly string[]
+      /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
+      readonly command?: string | readonly string[]
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */
@@ -2011,6 +2079,7 @@ export interface HostMethods {
   }
   'terminal/write': { params: { readonly terminalId: string; readonly data: string }; result: null }
   'terminal/resize': { params: { readonly terminalId: string; readonly size: TerminalSize }; result: null }
+  'terminal/stop': { params: { readonly terminalId: string }; result: null }
   'terminal/close': { params: { readonly terminalId: string }; result: null }
 
   // -- worktrees: one checkout per conversation that asks for one
@@ -2053,6 +2122,25 @@ export interface HostMethods {
     params: { readonly path: string }
     result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
   }
+  /** Where the worktree's work stands against the main checkout's branch. Only for a worktree HarnessDesk made. */
+  'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }
+  /**
+   * Merges the worktree's branch into the branch the main checkout is on,
+   * in the main checkout. Only for a worktree HarnessDesk made, of a
+   * repository opened here, and not while a conversation in it is working.
+   * Refused while the worktree has uncommitted work (the same list
+   * `worktree/remove` refuses with), while a merge is underway in either
+   * checkout, and when the main checkout is detached. Git's own refusal —
+   * the main checkout's own edits in the way — changes nothing.
+   *
+   * The merge is tried before it is made (`git merge-tree`, git 2.38 or
+   * newer). When it would conflict the main checkout is left alone and the
+   * main checkout's branch is merged into the worktree instead, leaving the
+   * conflicts there: the worktree is where the agent that made the work runs,
+   * and where `git/mergeAbort` puts things back.
+   */
+  /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
+  'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
 
   // -- the team: one board and one channel per workspace, host-owned.
   // Agents reach the same state through plugin tools; these methods are the
@@ -2289,6 +2377,12 @@ export interface HostMethods {
    * `merge` performs the selected merge on the host before verifying and recording `merged`.
    */
   'flow/review/decide': { params: { readonly run: string; readonly card: number; readonly candidate: string; readonly verdict: string; readonly expectedBranch?: string; readonly merge?: boolean }; result: FlowExecution }
+  /**
+   * Sends a `review: true` person card back for another agent review, because the branch moved after the review that
+   * approved it (`ReviewCandidate.unreviewed`). The card is set aside and a reviewer round opens on the moved head; it
+   * counts against the run's round budget. Refused while nothing moved.
+   */
+  'flow/review/again': { params: { readonly run: string; readonly card: number }; result: FlowExecution }
   /** What updating this project flow to the Agent format would write, previewed before anything is touched. */
   'flow/update/preview': { params: { readonly root: string; readonly id: string }; result: FlowUpdatePreview }
   /** Applies a previously previewed update, exactly as shown. */
@@ -2736,6 +2830,20 @@ export interface HostMethods {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
     result: { readonly sha: string }
   }
+  /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
+  'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /** Takes the named files out of the index; their work stays in the tree. A staged rename comes back whole. */
+  'git/unstage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /**
+   * Puts the named files' working tree back to what is staged. A change cannot
+   * be recovered afterwards from the desk, except for a new file, which goes to
+   * the Trash. A conflicted file and a folder are refused; a file with nothing
+   * to discard is left alone.
+   */
+  'git/discard': {
+    params: { readonly root: string; readonly paths: readonly string[] }
+    result: { readonly restored: readonly string[]; readonly trashed: readonly string[] }
+  }
   /**
    * Pulls the current branch from what it tracks. A conflicted merge stays
    * in the working tree with its files named; resolve and commit concludes
@@ -2743,7 +2851,8 @@ export interface HostMethods {
    */
   'git/pull': { params: { readonly root: string }; result: GitMergeOutcome }
   /** Pushes the current branch; a first push sets upstream on origin itself. */
-  'git/push': { params: { readonly root: string }; result: { readonly summary: string } }
+  /** `branch` is the branch the person was offered to push; a checkout on another branch now is refused. */
+  'git/push': { params: { readonly root: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
   'git/fetch': { params: { readonly root: string }; result: { readonly summary: string } }
   /** Merges a revision into the current branch; conflicts stay, named. */
@@ -2751,6 +2860,12 @@ export interface HostMethods {
     params: { readonly root: string; readonly ref: string; readonly expectedBranch?: string }
     result: GitMergeOutcome
   }
+  /**
+   * Abandons a merge underway (`git merge --abort`). Names the merge it was
+   * shown — its `MERGE_HEAD`, and its branch when it had one — and is refused
+   * when none is underway or the one underway is another.
+   */
+  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Rebases the current branch onto a revision; a conflict aborts it whole. */
   'git/rebase': {
     params: { readonly root: string; readonly onto: string }

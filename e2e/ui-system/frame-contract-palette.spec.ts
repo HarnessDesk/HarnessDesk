@@ -70,7 +70,8 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     await field.fill('flaky')
     const result = panel.locator('[data-palette-result]')
     await expect(result).toContainText('flaky')
-    await expect(panel.locator('[role="tab"]')).toHaveCount(5)
+    await expect(panel.locator('[role="tab"]')).toHaveCount(6)
+    await expect(panel.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Include tool output' })).toBeVisible()
     await expect(panel).toContainText('Close')
     await expect(panel).toContainText('Change type')
@@ -95,3 +96,26 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     expect(typedBounds?.y).toBe(emptyBounds?.y)
   })
 }
+
+
+test('a project result reopens its recorded workspace alias', async ({ page }) => {
+  await mountFocusFixture(page)
+  await page.evaluate(() => {
+    const held = window as unknown as { __hdPreview: { store: {
+      patch(value: object): void
+      openWorkspace(path: string): Promise<boolean>
+    } }; paletteOpened?: string }
+    const store = held.__hdPreview.store
+    const history = [{ id: 'notes-thread', runtime: 'sample-agent', title: 'Notes conversation', preview: '',
+      cwd: '/work/notes', status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 20, git: null, repo: null }]
+    store.patch({ history, historyIdentity: history, runtimes: [], workspace: null,
+      workspaces: [{ path: '/links/notes', realPath: '/work/notes', name: 'notes', lastOpenedAt: 1 }] })
+    store.openWorkspace = async path => { held.paletteOpened = path; return true }
+  })
+  await page.getByRole('button', { name: 'Open palette', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Command palette' })
+  await panel.getByRole('tab', { name: 'Projects', exact: true }).click()
+  await panel.getByRole('searchbox').fill('notes')
+  await panel.getByRole('option').filter({ hasText: '1 conversation' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { paletteOpened?: string }).paletteOpened)).toBe('/links/notes')
+})

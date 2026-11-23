@@ -24,8 +24,8 @@ import styles from './NewWorktree.module.css'
  *
  * It points the draft; it does not cut the checkout. The composer's Work in
  * control then says "New worktree" over the message being written, and the
- * host makes the worktree when that message goes — so a draft abandoned
- * after this dialog leaves no branch and no folder behind, the same bargain
+ * host makes the worktree when that message goes, or on Run setup in Details — so a draft abandoned
+ * before either action leaves no branch and no folder behind, the same bargain
  * a draft already keeps with the agent's history. A checkout wanted for its
  * own sake, with no conversation in it, is the history pane's to make.
  *
@@ -143,7 +143,7 @@ export const NewWorktree = ({
     >
       <Note>
         A separate checkout on a branch of its own, for the conversation you are starting. It is
-        made when you send the first message, and the working tree you have now is left alone.
+        made when you send the first message or choose Run setup in Details. The working tree you have now is left alone.
       </Note>
 
       <div className={styles.field}>

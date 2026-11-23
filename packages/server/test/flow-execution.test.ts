@@ -2353,6 +2353,65 @@ rules: []
   })
 }
 
+for (const restart of [false, true]) {
+  test(`ordinary abandonment after a failed Review again follows the Flow${restart ? ' after restart' : ''}`, async t => {
+    let refuseAbandon = false
+    const rig = await goalRig(t, {
+      mutate: async (snapshot, refused) => {
+        if (refuseAbandon && snapshot()?.intents.some(card => card.role === 'referee' && card.state === 'abandoned')) {
+          const error = new Error('the person-card save failed')
+          refused?.(error)
+          throw error
+        }
+      },
+    })
+    const old = 'a'.repeat(40), moved = 'b'.repeat(40)
+    rig.heads.set('/repo', { at: old, dirty: false })
+    const entry = agent('reviewer', ['approve'])
+    const reviewer = { ...entry, definition: { ...entry.definition!, ceiling: 'read' as const, produces: ['review' as const] } }
+    const run = await rig.start(`
+version: 2
+name: Review again
+budget: { rounds: 7, without-progress: 7 }
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read }
+  referee: { kind: person, review: true, outcomes: [dropped] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, then: { role: reviewer, title: Read the committed work } }
+  - { id: decide, on: reviewer, when: { evidence: [{ review: approve }] }, then: { role: referee, title: Decide } }
+`, [agent('writer', ['done']), reviewer])
+    await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+    await rig.flows.flush()
+    const scope = rig.sessionOf('seat-2')
+    const [candidate] = await rig.review.candidates(2, scope)
+    await rig.review.record({ intent: 2, candidate: candidate!.id, verdict: 'approve' }, scope)
+    await rig.team.complete(2, { outcome: 'approve' }, scope)
+    await rig.flows.flush()
+    const referee = rig.board(run.goal).intents.find(card => card.role === 'referee')!
+    rig.heads.set('/repo', { at: moved, dirty: false })
+
+    refuseAbandon = true
+    await assert.rejects(rig.flows.reviewAgain(run.id, referee.id), /card could not be set aside/i)
+    assert.equal(rig.board(run.goal).intents.find(card => card.id === referee.id)?.state, 'open', 'the failed board save rolled back')
+    assert.ok(rig.executions.stored(run.id)!.reviewAgain?.['3'], 'the Review again decision was already journaled')
+    refuseAbandon = false
+    if (restart) {
+      await rig.restart()
+      await rig.flows.resume()
+      await rig.flows.flush()
+      assert.ok(rig.executions.stored(run.id)!.reviewAgain?.['3'], 'the journal entry survives recovery')
+    }
+    await rig.team.intentAction(run.goal, referee.id, 'abandon')
+    await rig.flows.flush()
+
+    assert.deepEqual(rig.executions.stored(run.id)!.rounds.map(round => round.role), ['writer', 'reviewer', 'referee'],
+      'ordinary Abandon card must not dispatch the saved reviewer round')
+    assert.equal(rig.flows.executionsFor(run.goal)[0]!.state, 'settled')
+  })
+}
+
 const LAND_END = `
 version: 2
 name: Successful landing

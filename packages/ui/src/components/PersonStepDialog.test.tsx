@@ -146,3 +146,46 @@ it('refuses a refreshed PR target that changed while keeping the same head', asy
   expect(r.decideFlowReview).not.toHaveBeenCalled()
   expect(document.body.textContent).toContain('attempt changed')
 })
+
+/** Render the dialog again with these candidates, so the first load already carries them. */
+const reopen = async (r: Awaited<ReturnType<typeof rig>>, candidates: ReviewCandidate[], reviewFlowAgain: (run: string, card: number) => Promise<unknown>) => {
+  Object.assign(r.store, { reviewFlowAgain })
+  vi.mocked(r.store.flowReviewCandidates).mockResolvedValue(candidates)
+  act(() => root.unmount())
+  root = createRoot(host)
+  const intent = shapeFixture('comparison').cards.find(one => one.id === 6)!
+  const execution = [...r.store.getSnapshot().flowExecutions.values()][0]!
+  await act(async () => root.render(<StoreProvider store={r.store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={r.onClose} /></StoreProvider>))
+}
+
+it('offers another review only for an attempt whose branch moved after its approval', async () => {
+  const r = await rig()
+  const approved = 'c'.repeat(40)
+  const reviewFlowAgain = vi.fn(async () => undefined)
+  await reopen(r, [
+    { id: 'candidate-1', card: 1, at: SHAPE_REV[0]!, branch: 'lane-1', evidence: [] },
+    { id: 'candidate-2', card: 2, at: SHAPE_REV[1]!, branch: 'lane-2', evidence: [], unreviewed: { approved } },
+  ], reviewFlowAgain)
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt A'))!.click())
+  expect(button('Review again')).toBeUndefined()
+  expect(document.body.textContent).not.toContain('has moved')
+  await r.choose()
+  const body = document.body.textContent ?? ''
+  expect(body).toContain(`The review approved ${approved.slice(0, 7)}, but lane-2 has moved to ${SHAPE_REV[1]!.slice(0, 7)} since.`)
+  expect(body).not.toContain(approved)
+  await act(async () => button('Review again').click())
+  expect(reviewFlowAgain).toHaveBeenCalledWith('run-comparison', 6)
+  expect(r.decideFlowReview).not.toHaveBeenCalled()
+  expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+it('keeps a refused review again beside the choice', async () => {
+  const r = await rig()
+  await reopen(r, [
+    { id: 'candidate-2', card: 2, at: SHAPE_REV[1]!, branch: 'lane-2', evidence: [], unreviewed: { approved: 'c'.repeat(40) } },
+  ], async () => { throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.') })
+  await r.choose()
+  await act(async () => button('Review again').click())
+  expect(document.body.textContent).toContain('has not moved')
+  expect(r.onClose).not.toHaveBeenCalled()
+})

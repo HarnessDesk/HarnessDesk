@@ -11,6 +11,7 @@ import { DEFAULT_FLOW_BUDGET, completesRound, isPersonReviewStep } from '@harnes
 import type {
   CeilingLevel,
   CompiledFlow,
+  EvidenceRecord,
   EvidenceView,
   FindingId,
   FindingOverride,
@@ -51,7 +52,7 @@ import { pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
@@ -116,7 +117,33 @@ export type StoredFlowExecution = FlowExecution & {
   replacing?: Readonly<Record<string, { readonly from: string; readonly card: number | null; readonly lane?: string | null }>>
   /** Each replacement Seat, to the Seat it replaced: work its predecessor was handed counts as handed to it. */
   replaced?: Readonly<Record<string, string>>
+  /** Each person review round a person sent back for another review, by round number: see `ReviewAgain`. */
+  reviewAgain?: Readonly<Record<string, ReviewAgain>>
 }
+
+/**
+ * What "Review again" on a `review: true` person card decided, journaled
+ * before the card is set aside: the review round to open again — the one the
+ * person round's own cause names — with the work it depends on and the
+ * evidence it was opened on. `#decision` reads it as that person round's rule
+ * only while `card` reads abandoned with `REVIEW_AGAIN_NOTE`, so a write
+ * that never reached the board cannot redirect a later ordinary abandonment.
+ */
+export interface ReviewAgain {
+  readonly card: number
+  readonly then: FlowThen
+  readonly dependsOn: readonly number[]
+  readonly evidence: readonly string[]
+}
+
+/**
+ * The rule id a review-again round fires under. Policy rule ids are trimmed
+ * when a file is read, so none can begin with a space: this one can never
+ * name, or be named by, a rule in a Flow file.
+ */
+export const REVIEW_AGAIN_RULE = ' review-again'
+/** The note a person card carries when it is set aside for another review. */
+export const REVIEW_AGAIN_NOTE = 'Sent back for another review'
 
 const cardFinishedAnswer = (card: number): string => `Card #${card} is already finished, so there is nothing to hand this answer to.`
 const missingAnswerSeat = (card: number, closed: boolean): string =>
@@ -291,6 +318,8 @@ export interface FlowExecutionPort {
   ): Promise<{ readonly at: string; readonly number: number; readonly reviewTarget?: ReviewTargetBinding } | { readonly why: string }>
   /** A review checkout can read the exact base commit, not only its head. */
   hasReviewCommit?(cwd: string, sha: string): Promise<boolean>
+  /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
+  branchHeadOf?(cwd: string, branch: string): Promise<string | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
   fetchBase?(root: string, base: FlowBase, run: string): Promise<FlowBasePin>
   /** Deletes only an aborted, unadopted run’s retained base ref. */
@@ -917,6 +946,8 @@ export interface PersonReviewBinding {
   readonly subjects: readonly FlowSubject[]
   readonly unsettled: readonly { readonly card: number; readonly why: string }[]
   readonly refusal?: string
+  /** A `review: true` step's opening review records: what the agent review it was opened on approved. */
+  readonly reviewed?: readonly EvidenceRecord[]
 }
 
 /** How many providers a subset of them names. */
@@ -1860,16 +1891,17 @@ export class FlowExecutions {
    * card's head read now, never trusted from when its Seat opened. Every
    * card the walk crossed is returned too — those are the cards whose facts
    * may speak for the subjects. Bounded, so a corrupt or cyclic `dependsOn`
-   * cannot loop.
+   * cannot loop. An explicit person review may read a completed writer's
+   * named branch while the shared checkout is on the merge destination.
    */
-  async #closure(run: StoredFlowExecution, start: readonly number[]): Promise<FlowClosure> {
+  async #closure(run: StoredFlowExecution, start: readonly number[], personReview = false): Promise<FlowClosure> {
     const board = this.#team.stateFor(run.goal)
     const crossed = new Set<number>()
     let frontier = [...new Set(start)]
     for (let hop = 0; hop < 50 && frontier.length > 0; hop += 1) {
       for (const card of frontier) crossed.add(card)
       const writers = frontier.filter((card) => this.#writer(run, card))
-      if (writers.length > 0) return { ...(await this.#heads(run, writers)), cards: [...crossed] }
+      if (writers.length > 0) return { ...(await this.#heads(run, writers, personReview)), cards: [...crossed] }
       const next = new Set<number>()
       for (const card of frontier) {
         for (const dep of board.intents.find((one) => one.id === card)?.dependsOn ?? []) if (!crossed.has(dep)) next.add(dep)
@@ -1938,7 +1970,7 @@ export class FlowExecutions {
     return { subjects: [{ card, round: round.n, checkout: seat.checkout, at: target.at, ...(binding ? { reviewTarget: binding } : {}) }], unsettled: [] }
   }
 
-  async #heads(run: StoredFlowExecution, cards: readonly number[]): Promise<Omit<FlowClosure, 'cards'>> {
+  async #heads(run: StoredFlowExecution, cards: readonly number[], personReview = false): Promise<Omit<FlowClosure, 'cards'>> {
     const subjects: FlowSubject[] = []
     const unsettled: FlowClosure['unsettled'][number][] = []
     for (const card of cards) {
@@ -1957,7 +1989,15 @@ export class FlowExecutions {
       const stopped = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)?.untilBranch
       if (!head.at) unsettled.push({ card, why: 'its checkout has no commit to judge', checkout: seat.checkout })
       else if (stopped !== undefined && head.branch !== undefined && head.branch !== stopped) {
-        unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
+        // A person must leave a shared writer checkout to select the merge
+        // destination. Keep offering that completed attempt's branch, read
+        // fresh so a later commit still carries the review-gap warning.
+        // Agent reviews and isolated comparison lanes retain the checkout fence.
+        const team = this.#team.stateFor(run.goal)
+        const at = personReview && stopped !== null && !head.dirty && sameCanonicalPath(seat.checkout.cwd, team.cwd ?? team.root)
+          ? await this.#port.branchHeadOf?.(seat.checkout.cwd, stopped) : null
+        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at })
+        else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
       else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout })
@@ -2403,11 +2443,28 @@ export class FlowExecutions {
     if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
-    const closure = await this.#closure(run, intent.dependsOn)
+    const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
     })
+    // Only a step that declares itself a review compares the head it offers with what its opening review approved.
+    let reviewed: readonly EvidenceRecord[] | undefined
+    if (role.kind === 'person' && role.review === true) {
+      const facts = this.#facts ? await this.#facts(run.goal) : []
+      // A check may sit between the approval and this step. Follow its opening
+      // evidence back to the nearest review, rather than losing that approval.
+      let opening: FlowRoundState | undefined = round
+      while (opening) {
+        const ids = new Set(opening.evidence)
+        reviewed = facts.filter((view) => ids.has(view.record.id) && view.record.fact.kind === 'review' && !view.record.restored)
+          .map((view) => view.record)
+        if (reviewed.length) break
+        const cause = /^after:(\d+):(.+)$/.exec(opening.cause)
+        const previous = cause ? Number(cause[1]) : 0
+        opening = previous < opening.n ? run.rounds.find((one) => one.n === previous) : undefined
+      }
+    }
     return {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
@@ -2416,7 +2473,60 @@ export class FlowExecutions {
       subjects,
       unsettled: closure.unsettled,
       ...(closure.refusal ? { refusal: closure.refusal } : {}),
+      ...(reviewed ? { reviewed } : {}),
     }
+  }
+
+  /**
+   * "Review again": a `review: true` person card whose branch moved after the
+   * agent review that approved it goes back for another review instead of
+   * being answered. The review round the person round's cause names opens
+   * again, on the same work, so it reads the moved head. It is a round like
+   * any other: it counts against the budget, and its approval opens a new
+   * person card through the Flow's own rule. Refused while nothing moved.
+   */
+  reviewAgain(id: string, card: number): Promise<FlowExecution> {
+    if (!this.#runs.has(id)) return Promise.reject(new Error(`There is no flow run ${id}.`))
+    return this.#queue.within(id, async () => {
+      const run = this.#get(id)
+      const binding = await this.#personReviewBindingNow(id, card)
+      const found = this.#cardOf(run.goal, card)
+      const role = found?.run.id === id ? policyOf(run).roles.find((one) => one.id === found.round.role) : undefined
+      if (!binding || !found || role?.kind !== 'person' || role.review !== true) {
+        throw new Error('This card is not an open review step of this run, so it cannot be sent back for another review.')
+      }
+      const facts = this.#facts ? await this.#facts(run.goal) : []
+      if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
+        throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
+      }
+      const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
+        binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
+      const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
+      const then = reviewed ? this.#thenOf(run, reviewed) : null
+      if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+      const board = this.#team.stateFor(run.goal)
+      const dependsOn = [...new Set(reviewed.cards.flatMap((one) => board.intents.find((intent) => intent.id === one)?.dependsOn ?? []))]
+      const now = this.#get(id)
+      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: reviewed.evidence } } })
+      await this.#team.intentAction(run.goal, card, 'abandon', REVIEW_AGAIN_NOTE)
+      const abandoned = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
+      if (abandoned?.state !== 'abandoned' || abandoned.note !== REVIEW_AGAIN_NOTE) {
+        throw new Error('The card could not be set aside, so no review was asked for. Try again.')
+      }
+      await this.#advance(id)
+      return this.#projectExecution(this.#get(id))
+    })
+  }
+
+  /** What opened a round: the seed, the rule its `after:` cause names, or an earlier "Review again". Null when none can be read. */
+  #thenOf(run: StoredFlowExecution, round: FlowRoundState): FlowThen | null {
+    const policy = policyOf(run)
+    if (round.cause === 'seed') return policy.seed
+    const cause = /^after:(\d+):(.+)$/.exec(round.cause)
+    if (!cause) return null
+    if (cause[2] === REVIEW_AGAIN_RULE) return run.reviewAgain?.[cause[1]!]?.then ?? null
+    const previous = run.rounds.find((one) => one.n === Number(cause[1]))
+    return policy.rules.find((rule) => rule.id === cause[2] && rule.on === previous?.role && rule.then.role === round.role)?.then ?? null
   }
 
   /**
@@ -4443,6 +4553,15 @@ export class FlowExecutions {
     const board = this.#team.stateFor(run.goal)
     const cards = round.cards.map((id) => board.intents.find((one) => one.id === id))
     if (round.cards.length === 0 || cards.some((card) => !done(card))) return null
+    // A person card set aside by "Review again" fires the review it saved, never a rule of the file; any other end
+    // of that card — an answer, or a write that never reached the board — is read as the Flow reads it.
+    const again = run.reviewAgain?.[String(round.n)]
+    if (again && cards.some((card) => card?.id === again.card && card.state === 'abandoned' && card.note === REVIEW_AGAIN_NOTE)) {
+      return {
+        decision: { kind: 'fire', rule: { id: REVIEW_AGAIN_RULE, on: round.role, then: again.then }, evidence: again.evidence },
+        completed: [...again.dependsOn],
+      }
+    }
     return {
       decision: await decide(policyOf(run), round.role, cards.map((card) => card?.outcome ?? null), (rule) => this.#guard(run, round, rule)),
       completed: cards.filter((card) => card?.state === 'done').map((card) => card!.id),

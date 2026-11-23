@@ -199,6 +199,8 @@
     },
     "changes-review": {
       "offLine": {
+        "button[button] \"a.ts +2 −1\" Δ1": 2,
+        "button[button] \"guide.md +1 −0\" Δ1": 2,
         "button[button] Δ2": 2,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
@@ -1548,6 +1550,8 @@
     },
     "changes-review": {
       "offLine": {
+        "button[button] \"a.ts +2 −1\" Δ1": 2,
+        "button[button] \"guide.md +1 −0\" Δ1": 2,
         "button[button] Δ2": 2,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,

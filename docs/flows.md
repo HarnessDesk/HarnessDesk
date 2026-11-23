@@ -985,6 +985,10 @@ check and person rounds too — and progress is what the desk observed that it
 had not seen before: a confirmed finding, a new diff, a changed check, CI or
 review result. Two repairs of one finding rejected in turn stop the run as a
 design problem. A run saved before budgets existed keeps running as it was.
+The budget counts rounds the way the engine runs them; the Team's Run facts
+and the Teams list count the way a person reads a review loop, one write and
+its review as one round, so the built-in Write and review's `rounds: 7` is
+**up to three rounds** there, as its summary says.
 
 **Findings are a ledger.** A reviewer raises each finding with
 `raise_finding` against a candidate it was offered; the writer claims a
@@ -1188,6 +1192,20 @@ A `kind: person` role can declare `review: true` to choose a predecessor
 revision even when it is the last step. The attempt dialog records that
 revision with the person's answer. Without this field, an outgoing review
 evidence guard still makes a person step a review step as before.
+
+A `review: true` step that follows a review also notices a branch that moved
+after the approval. When the attempt's head is not the commit the review
+approved, and no reviewer has read the new head since, its candidate carries
+`unreviewed: { approved }` and the person can send it back with
+`flow/review/again`. The host refuses that unless the head really moved; it
+abandons the person card ("Sent back for another review") and opens a new
+round of the role that reviewed, with the same title, brief and dependencies
+as the round that approved, on the moved head. An approve there opens a fresh
+person card. The sent-back round is saved on the run as `reviewAgain`, so a
+restart replays it, and it counts against the round budget. Write and review's
+person card reads `revision {{evidence.review.short}} on
+{{evidence.review.branch}}`: the approved revision's first seven characters and
+the branch it was read on (`a detached HEAD` when it had none).
 
 When an agent judge is selected and checks are enabled, the `to-judge` rule reads `any: [pass]`, not `every: [pass]`: the judge round
 opens once every competitor's check has finished and at least one passed,

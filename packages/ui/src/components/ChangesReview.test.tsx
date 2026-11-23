@@ -365,4 +365,111 @@ describe('which view a file is in (#180)', () => {
       expect(note.getAttribute('data-inset')).toBe('patch')
     } finally { request.mockImplementation(answer) }
   })
+
+  describe('moving between files', () => {
+    const scrolled: string[] = []
+    const restore = Element.prototype.scrollIntoView
+    beforeEach(() => {
+      scrolled.length = 0
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-review-file') ?? '?') }
+    })
+    afterEach(() => { Element.prototype.scrollIntoView = restore })
+
+    /** Lays the files out one screen apart and puts the viewport's top at the named one. */
+    const viewAt = (path: string): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      const at = sections.findIndex((section) => section.getAttribute('data-review-file') === path)
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: (index - at) * 800, bottom: (index - at) * 800 + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+    }
+    const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+      act(() => { target.dispatchEvent(event) })
+      return event
+    }
+
+    it('keeps the file list in a stuck column beside the diffs', async () => {
+      mount(() => true)
+      await flush()
+      const aside = container.querySelector('[data-slot="page-aside"]')
+      expect(aside).not.toBeNull()
+      expect(aside!.querySelector('[aria-label="Filter files"]')).not.toBeNull()
+      expect(aside!.querySelector('[data-slot="summary-list"]')).not.toBeNull()
+      expect(aside!.textContent).toContain('guide.md')
+      expect(aside!.querySelector('[data-review-file]')).toBeNull()
+      expect(container.querySelectorAll('[data-slot="page-columns"] > [data-review-file], [data-slot="page-columns"] [data-review-file]')).toHaveLength(2)
+    })
+
+    it('J goes to the next file and K to the previous one, and neither runs off the ends', async () => {
+      mount(() => true)
+      await flush()
+      // Files read in folder order: docs/guide.md, then src/a.ts.
+      viewAt('docs/guide.md')
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['src/a.ts'])
+      viewAt('src/a.ts')
+      press('j')
+      expect(scrolled).toEqual(['src/a.ts'])
+      press('k')
+      expect(scrolled).toEqual(['src/a.ts', 'docs/guide.md'])
+      viewAt('docs/guide.md')
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toHaveLength(2)
+    })
+
+    /** Puts each file's top at the given offset, and the scroll box (the test's container) at the bottom or not. */
+    const layout = (tops: readonly number[], atBottom = false): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: tops[index]!, bottom: tops[index]! + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+      container.style.overflowY = 'auto'
+      Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 })
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: atBottom ? 1400 : 0 })
+    }
+
+    it('J from above the first file goes to the first, and K there goes nowhere', async () => {
+      mount(() => true)
+      await flush()
+      layout([300, 1100])
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('at the bottom of a short last file, K goes to the file before it and J stays', async () => {
+      mount(() => true)
+      await flush()
+      // The last file is shorter than the box, so its top never reaches the box's top edge.
+      layout([-500, 300], true)
+      expect(press('j').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('k').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
+      mount(() => true)
+      await flush()
+      viewAt('docs/guide.md')
+      const filter = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+      press('j', {}, filter)
+      press('j', { metaKey: true })
+      press('j', { ctrlKey: true })
+      press('j', { altKey: true })
+      const prevented = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+      prevented.preventDefault()
+      act(() => { document.body.dispatchEvent(prevented) })
+      expect(scrolled).toEqual([])
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(() => true, false)
+      await flush()
+      press('j')
+      expect(scrolled).toEqual([])
+    })
+  })
 })

@@ -2,7 +2,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 // A separate fixture entry keeps the shared preview frame and its stores untouched.
-const open = async (page: Page, theme: 'light' | 'dark', query = '') => {
+const open = async (page: Page, theme: 'light' | 'dark', query = '', heading = 'Welcome to HarnessDesk') => {
   await page.route('**/preview.html?first-run*', async route => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('/src/preview/main.tsx', '/src/preview/first-run.tsx') })
@@ -10,9 +10,11 @@ const open = async (page: Page, theme: 'light' | 'dark', query = '') => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.emulateMedia({ colorScheme: theme })
   await page.goto(`/preview.html?first-run${query}`)
-  await expect(page.getByText('What should we build?', { exact: true })).toBeVisible()
+  await expect(page.getByText(heading, { exact: true })).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
 }
+
+const welcome = (page: Page) => page.locator('[data-first-run="welcome"]')
 
 for (const theme of ['light', 'dark'] as const) {
   test(`first-run preview frame in ${theme}`, async ({ page }) => {
@@ -25,30 +27,50 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 
-  test(`installed runtimes add in one click and reach the composer in ${theme}`, async ({ page }) => {
+  test(`installed runtimes are rows of the welcome, added in one click, in ${theme}`, async ({ page }) => {
     await open(page, theme)
-    const offer = page.getByRole('group', { name: 'Installed on this Mac' })
-    await expect(offer).toContainText('Beta')
-    await expect(offer).toContainText('Gamma')
-    await offer.getByRole('button', { name: 'Add Beta', exact: true }).click()
-    await expect(offer).not.toContainText('Beta')
-    await expect(page.getByText(/Sessions you start in/)).toHaveCount(0)
-    await offer.getByRole('button', { name: 'Add Gamma', exact: true }).click()
-    await expect(offer).toHaveCount(0)
+    const rows = welcome(page).locator('[aria-label="Runtimes"]')
+    await expect(rows).toContainText('Alpha')
+    await expect(rows).toContainText('Runs your tasks.')
+    await expect(page.getByRole('group', { name: 'Installed on this Mac' })).toHaveCount(0)
+    await welcome(page).getByRole('button', { name: 'Add Beta', exact: true }).click()
+    await expect(welcome(page).getByRole('button', { name: 'Add Beta', exact: true })).toHaveCount(0)
+    await expect(welcome(page).getByRole('button', { name: 'Use Beta', exact: true })).toBeVisible()
+    await welcome(page).getByRole('button', { name: 'Add Gamma', exact: true }).click()
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma)$/ })).toHaveCount(0)
     // The runtime chooser carries its question in its title; folded, the title also names the runtime.
     const chooser = page.getByRole('button').and(page.getByTitle(/Which runtime starts this conversation$/))
     await expect(chooser).toHaveAccessibleName(/^Alpha/)
-    await expect(chooser).toBeEnabled()
-    await chooser.click()
-    await expect(page.getByRole('menuitemradio', { name: /Beta/ })).toBeVisible()
-    await expect(page.getByRole('menuitemradio', { name: /Gamma/ })).toBeVisible()
-    await page.getByRole('menuitemradio', { name: /Beta/ }).click()
+    await welcome(page).getByRole('button', { name: 'Use Beta', exact: true }).click()
     await expect(chooser).toHaveAccessibleName(/^Beta/)
+    await expect(welcome(page)).toContainText('Runs your tasks.')
+    await chooser.click()
+    await expect(page.getByRole('menuitemradio', { name: /Gamma/ })).toBeVisible()
+  })
+
+  test(`an example fills the composer without sending, and the folder is one click in ${theme}`, async ({ page }) => {
+    await open(page, theme)
+    const text = page.locator('[data-slot="composer-text"]')
+    await welcome(page).getByRole('button', { name: 'Find and fix a failing test', exact: true }).click()
+    await expect(text).toHaveValue('Find and fix a failing test')
+    await expect(text).toBeFocused()
+    await expect(page.locator('html')).not.toHaveAttribute('data-sent-text', /./)
+    await welcome(page).getByRole('button', { name: 'Choose folder…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Choose a project folder' })
+    await picker.getByRole('button', { name: 'Open “storefront”', exact: true }).click()
+    await expect(welcome(page)).toContainText('Working in storefront')
+    await expect(text).toHaveValue('Find and fix a failing test')
+  })
+
+  test(`a desk that has worked opens drafts on the plain pane in ${theme}`, async ({ page }) => {
+    await open(page, theme, '&worked', 'What should we build?')
+    await expect(welcome(page)).toHaveCount(0)
+    await expect(page.getByRole('group', { name: 'Installed on this Mac' })).toContainText('Beta')
   })
 
   test(`nothing installed leaves no offer in ${theme}`, async ({ page }) => {
     await open(page, theme, '&none')
-    await expect(page.getByRole('group', { name: 'Installed on this Mac' })).toHaveCount(0)
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma)$/ })).toHaveCount(0)
   })
 }
 

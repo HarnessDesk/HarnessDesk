@@ -198,7 +198,7 @@ import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
 import { FlowPreviews } from './flow-preview.js'
-import { seatOptionsProblem } from './seat-options.js'
+import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
 import { AuthoringPlane } from './authoring/plane.js'
@@ -255,7 +255,7 @@ import { AttachmentsPlane, receiptFrom, type AttachmentSubject as PlaneAttachmen
 import { ATTACHMENT_TRUST_FILE, AttachmentTrust } from './attachments/trust.js'
 import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
-import { checkoutMarkOf, projectOf, revisionOf, upstreamTipOf } from './evidence/revision.js'
+import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { Terminals } from './terminals.js'
@@ -1914,6 +1914,7 @@ export class Host {
           return { ...resolved, reviewTarget: { repository: current.repository, number: resolved.number, head: current.head, baseRef: current.baseRef, baseTip: current.base } }
         } catch { return resolved }
       },
+      branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
       hasReviewCommit: async (cwd, sha) => {
         try { await this.#frontDoorContext.git(cwd, ['cat-file', '-e', `${sha}^{commit}`]); return true } catch { return false }
       },
@@ -2281,6 +2282,13 @@ export class Host {
         build: this.#runtimes.get(runtimeId(seat.runtime))?.info.version ?? '',
         ceiling,
       }),
+      seatDefaultLabel: async (seat, cwd) => {
+        if (seat.model) return null
+        const runtime = this.#runtimes.get(runtimeId(seat.runtime))
+        if (!runtime?.defaultSessionOptions) return null
+        await this.#context.runtimes.prepareIntent(runtime)
+        return seatDefaultLabel(runtime, seat, cwd, this.options.seatReadDeadlineMs)
+      },
       seatOptionsProblem: async (seat, cwd) => {
         // Independence can leave a later, untried candidate in the preview.
         // A bare Seat asks for no controls, so do not resolve its runtime just
@@ -7320,7 +7328,7 @@ export class Host {
         openRoots: () => this.#openRoots(),
         fileRoots: (mode) => this.#fileRoots(mode),
         confineGitRoot: (root) => this.#confineGitRoot(root),
-        confineProvenanceRoot: (root) => this.#confineProvenanceRoot(root),
+        confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
         confineRoom: (folder) => this.#confineRoom(folder),
@@ -7571,12 +7579,12 @@ export class Host {
   }
 
   /**
-   * Provenance is keyed by Git's canonical project rather than a particular
+   * Project preferences and provenance use Git's canonical project rather than a particular
    * checkout. A linked checkout is an open root, but its main checkout is not;
-   * admit precisely that canonical project for provenance controls without
+   * admit precisely that canonical project for these controls without
    * broadening ordinary Git RPC confinement.
    */
-  async #confineProvenanceRoot(root: string): Promise<string> {
+  async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
       const confined = await this.#confineGitRoot(root)

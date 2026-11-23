@@ -277,9 +277,11 @@ export interface AppSnapshot {
   readonly phoneLink: boolean
   /**
    * Carry-on incidents of Team and Flow seats, by the seat's session key. The
-   * Team's own `limit` notice carries the question; nothing else reads these.
+   * Team's Work page asks the question (`SeatCarryOnNotices`).
    */
   readonly seatCarryOn: ReadonlyMap<string, CarryOnIncidentView>
+  /** Seats' finished moves, by incident, until the person puts each notice away (`createSeatCarryOnState`). */
+  readonly seatMoves: ReadonlyMap<string, import('./seat-carry-on').SeatMove>
   readonly teamFrameRequests: Readonly<Record<string, TeamFrameRequest>>
   /** Per-project state of local, opt-in commit-to-Seat capture. */
   readonly captureHealth: ReadonlyMap<string, import('@harnessdesk/protocol').CaptureHealth>
@@ -417,6 +419,14 @@ export interface AppSnapshot {
   readonly historyIdentity: readonly SessionSummary[]
   readonly history: readonly SessionSummary[]
   readonly historyLoading: boolean
+  /** The desk's index has answered once: until then an empty `history` means "not read yet", not "nothing here". */
+  readonly historyLoaded: boolean
+  /**
+   * Whether any conversation on this desk, archived ones included, has
+   * finished a turn: null until asked. The sidebar index leaves archived rows
+   * out, so it alone cannot say a desk is new (#2346). Once true it stays true.
+   */
+  readonly deskWorked: boolean | null
   readonly historyCursor: string | null
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
@@ -924,6 +934,7 @@ const EMPTY: AppSnapshot = {
   leadAvailable: false,
   phoneLink: false,
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
   teamFrameRequests: {},
   captureHealth: new Map(),
   provenanceRevision: new Map(),
@@ -975,6 +986,8 @@ const EMPTY: AppSnapshot = {
   historyIdentity: [],
   history: [],
   historyLoading: false,
+  historyLoaded: false,
+  deskWorked: null,
   historyCursor: null,
   usage: [],
   scan: null,
@@ -1102,4 +1115,5 @@ export const emptySnapshot = (): AppSnapshot => ({
   findingRuns: new Map(),
   carryOnIncidents: new Map(),
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
 })

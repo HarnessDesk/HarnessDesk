@@ -15,6 +15,7 @@ import { useSnapshot, useSessionKey } from '../state/context'
 import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
+import { useFindReveal } from '../lib/transcript-find'
 import { describeTurnWork, liveActivity } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
@@ -106,7 +107,9 @@ export const TurnWork = ({
   const plan = turnPlan(turn)
   const planShownByAToolCall = work.some((item) => item.type === 'toolCall' && planOf(item.args) !== null)
   const inlinePlan = plan && plan.length > 0 && !planShownByAToolCall ? plan : null
-  const open = choice ?? (running || line.stands || inlinePlan !== null)
+  // A find in the conversation opens the fold that holds its match.
+  const revealed = useFindReveal(work)
+  const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
 
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in

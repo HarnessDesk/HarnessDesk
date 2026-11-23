@@ -89,6 +89,20 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     }
   }
 
+  const reviewAgain = async (): Promise<void> => {
+    if (saving.current || !selected?.unreviewed || isRecord(store.getSnapshot().goals.get(room))) return
+    saving.current = true
+    setReviewDialog({ ...reviewDialog, pending: true, error: null })
+    try {
+      await store.reviewFlowAgain(reviewDialog.run, intent.id)
+      onClose()
+    } catch (error) {
+      setReviewDialog({ ...reviewDialog, pending: false, error: error instanceof Error && error.message ? error.message : 'The host did not send this back for another review.' })
+    } finally {
+      saving.current = false
+    }
+  }
+
   if (gitDialog === 'merge' && root && refs && selected) return <MergeDialog
     root={root} refs={refs} fixedRef={selected.at} expectedBranch={refs.branch ?? undefined}
     performMerge={() => confirmReview(true)}
@@ -109,6 +123,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
               {reviewDialog.pending ? 'Saving…' : mergeAnswer ? selected ? `Merge ${attemptLabel(selected.card)} into ${refs?.branch ?? '…'}…` : 'Choose an attempt' : 'Record answer'}
             </Button>
             {mergeAnswer && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
+            {reviewDialog.mode === 'review' && selected?.unreviewed && (
+              <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
+            )}
             <Button variant="quiet" onClick={onClose}>Cancel</Button>
           </>
         )}
@@ -160,6 +177,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                 })}
               </Rows>
             ))}
+        {reviewDialog.mode === 'review' && selected?.unreviewed && (
+          <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
+        )}
         {selected?.reviewTarget && root && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Compare reviewed commits</Button>}
         {mergeAnswer && selected && !selected.reviewTarget && root && refs?.headSha && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Show diff</Button>}
         {(reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (

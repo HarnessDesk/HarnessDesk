@@ -42,6 +42,7 @@ import {
 } from '../design'
 import { LeadChatNotice } from './LeadChatNotice'
 import { CarryOnNotice } from './CarryOnNotice'
+import { MergeBackNotice } from './MergeBackNotice'
 import { ComposerNotices, NoticeStripOutlet } from './Notices'
 import { SubagentStrip } from './SubagentFlow'
 import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
@@ -1160,6 +1161,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         <ComposerNotices />
         {session && key && <LeadChatNotice runtime={session.runtime} sessionId={session.id} />}
         {session && key && <CarryOnNotice runtime={session.runtime} sessionId={session.id} />}
+        {session && key && <MergeBackNotice key={key} sessionKey={key} />}
         {session && key && <SubagentStrip />}
         {!key && <PromptLinkMarker text={text} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (

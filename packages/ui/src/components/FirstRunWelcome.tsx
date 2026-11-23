@@ -1,0 +1,173 @@
+import { useEffect, type ReactNode } from 'react'
+
+import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+
+import { handOverToComposer } from '../lib/compose'
+import { useInstalledAgents } from '../lib/first-run'
+import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
+import { useShell } from '../panels/views'
+import { useRuntime, useSnapshot, useStore } from '../state/context'
+import {
+  Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Row, Rows, Text,
+} from '../design'
+import { runtimeTint } from '../lib/accounts'
+import { RuntimeMark } from './BrandIcons'
+import { chooseProjectForDraft } from './ComposerControls'
+import { FolderIcon } from './Icons'
+import { RuntimeFace } from './RuntimeFace'
+
+/** The pitch: what the desk is for, in the words a newcomer has before any of ours. */
+export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, and follow its work here.'
+
+/** Three first tasks that work in any folder, so the first send needs no idea of its own. */
+export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
+
+/** An offer is not a runtime yet: its face is drawn from its key and name, as the Add a runtime page draws one. */
+const OfferFace = ({ id, name }: { id: string; name: string }) => (
+  <IconTile shape="face" tint={runtimeTint({ id: runtimeId(id), presentation: { name } })}>
+    <RuntimeMark runtime={{ id, presentation: { name } }} size={16} />
+  </IconTile>
+)
+
+const sentence = (parts: readonly string[]): string => {
+  const joined = parts.join(', or ')
+  return joined.charAt(0).toUpperCase() + joined.slice(1)
+}
+
+/**
+ * The first-run welcome (#2346, the owner's Option A): a new draft on a desk
+ * that has not finished a turn yet opens on this instead of the plain empty
+ * pane, and it stops by itself once one has.
+ *
+ * Everything a newcomer needs before a first send is one row or one button
+ * here: each runtime on the desk with its state and its one next move (sign
+ * in, use it), each runtime installed on this Mac one Add away, the folder
+ * the task will run in, and three tasks to start from. It decides nothing
+ * the rest of the app does not: readiness is `readinessOfRuntime`, the offers
+ * are `useInstalledAgents`, Add is the strip's Add (#2333), and an example
+ * only fills the composer — sending stays the person's.
+ */
+export const FirstRunWelcome = ({
+  height,
+  onSignIn,
+  onOpenRuntimes,
+}: {
+  height?: 'pane' | 'content'
+  onSignIn: (runtime?: RuntimeId) => void
+  onOpenRuntimes: () => void
+}) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const shell = useShell()
+  const draftRuntime = useRuntime()
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+
+  // Sign-in state per runtime comes from the same read the settings page
+  // uses; without it every account-bearing runtime would look unchecked.
+  useEffect(() => {
+    void store.loadAccounts()
+  }, [store])
+
+  const states = new Map<RuntimeId, Readiness>(
+    snapshot.runtimes.map(info => [info.id, readinessOfRuntime(info, snapshot)]),
+  )
+  // The draft can take a task unless its runtime is signed out, spent or
+  // broken: one still starting or not yet asked about its account answers on
+  // the first send, as it does from the plain pane. A desk with no runtime at
+  // all has only the fallback the draft reads, which can take nothing.
+  const draftState = states.get(draftRuntime.id)
+  const ready = draftState !== undefined && !isBlocking(draftState)
+  const outOfQuota = snapshot.runtimes.filter(info => states.get(info.id) === 'limit')
+
+  const descOf = (info: RuntimeInfo, state: Readiness): string | undefined => {
+    if (info.id === draftRuntime.id && !isBlocking(state)) {
+      return outOfQuota.length > 0
+        ? `Runs your tasks while ${outOfQuota.map(one => one.presentation.name).join(' and ')} ${outOfQuota.length > 1 ? 'are' : 'is'} out of quota.`
+        : 'Runs your tasks.'
+    }
+    if (state === 'broken') {
+      const health = snapshot.healthByRuntime[info.id]
+      return health?.state === 'unavailable' ? `${health.message}${health.remediation ? ` ${health.remediation}` : ''}` : undefined
+    }
+    return undefined
+  }
+
+  const controlOf = (info: RuntimeInfo, state: Readiness): ReactNode =>
+    state === 'signin'
+      ? <Button type="button" size="sm" variant="secondary" onClick={() => onSignIn(info.id)}>Sign in</Button>
+      // As the composer's runtime chooser would: one not yet asked about its account can still take the draft.
+      : !isBlocking(state) && info.id !== draftRuntime.id
+        ? <Button type="button" size="sm" variant="secondary" aria-label={`Use ${info.presentation.name}`}
+          onClick={() => void store.selectRuntime(info.id)}>Use</Button>
+        : null
+
+  // The composer's own folder choice, so a carried draft survives it.
+  const chooseFolder = () => chooseProjectForDraft(store, shell.chooseProject)
+  const folderPath = snapshot.workspace?.path ?? null
+  const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? folderPath : null
+
+  // With nothing ready yet, the one line under the list names the moves that would make it so.
+  const moves = [
+    ...snapshot.runtimes.filter(info => states.get(info.id) === 'signin').map(info => `sign in to ${info.presentation.name}`),
+    ...installed.offers.length > 0 ? [`add ${installed.offers.map(offer => offer.name).join(' or ')}`] : [],
+  ]
+
+  return (
+    <ConversationEmptyState height={height} data-first-run="welcome">
+      <ConversationEmptySection spacing="loose">
+        <ConversationEmptySection>
+          <Text as="h2" role="page">Welcome to HarnessDesk</Text>
+          <Text as="p" role="prose" align="center">{WELCOME_PITCH}</Text>
+        </ConversationEmptySection>
+        <ConversationEmptySection align="start">
+          <Rows aria-label="Runtimes">
+            {snapshot.runtimes.map(info => {
+              const state = states.get(info.id) ?? 'unknown'
+              return (
+                <Row key={info.id} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
+                  titleChip={<Chip state={state} size="sm" />} desc={descOf(info, state)} control={controlOf(info, state)} />
+              )
+            })}
+            {installed.offers.map(offer => (
+              <Row key={`offer:${offer.key}`} face={<OfferFace id={offer.key} name={offer.name} />} title={offer.name} desc="Installed on this Mac."
+                control={(
+                  <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
+                    disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
+                    {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
+                  </Button>
+                )} />
+            ))}
+          </Rows>
+        </ConversationEmptySection>
+        {ready ? (
+          <>
+            {folder ? (
+              <Text as="p" role="meta" align="center">
+                Working in <Text as="span" role="row">{folder}</Text>{' · '}
+                <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
+              </Text>
+            ) : (
+              <Button type="button" variant="outline" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
+            )}
+            <ConversationEmptySection>
+              <Text as="span" role="meta">Or start from an example</Text>
+              <InlineParts role="group" aria-label="Examples">
+                {WELCOME_EXAMPLES.map(text => (
+                  <Button key={text} type="button" size="sm" variant="secondary"
+                    onClick={() => void handOverToComposer({ text, replace: true })}>{text}</Button>
+                ))}
+              </InlineParts>
+            </ConversationEmptySection>
+          </>
+        ) : moves.length > 0 ? (
+          <Text as="p" role="meta" align="center">{sentence(moves)}, and the desk is ready.</Text>
+        ) : (
+          <Text as="p" role="meta" align="center">
+            Another runtime program on this Mac?{' '}
+            <Button type="button" variant="link" size="inline-link" onClick={onOpenRuntimes}>Add a runtime…</Button>
+          </Text>
+        )}
+      </ConversationEmptySection>
+    </ConversationEmptyState>
+  )
+}

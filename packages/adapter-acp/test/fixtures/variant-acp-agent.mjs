@@ -36,9 +36,10 @@
  *
  * VARIANT_PROJECT=<folder>: a session opened in that folder starts on
  * `fam-next`, the way a project's own agent configuration can name another
- * default model than the user's home one does.
+ * default model than the user's home one does. Existing folders are compared
+ * by filesystem identity, including a symlink or macOS's /var alias.
  */
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, realpathSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const VARIANTS = [
@@ -47,6 +48,12 @@ const VARIANTS = [
 ]
 const EFFORTS = ['low', 'medium', 'high', 'xhigh']
 const ANSWER = process.env.VARIANT_ANSWER ?? 'announce'
+
+const sameFolder = (left, right) => {
+  try { return realpathSync(left) === realpathSync(right) }
+  // Adapter-only tests also name synthetic folders that do not exist.
+  catch { return left === right }
+}
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const reply = (id, result) => send({ jsonrpc: '2.0', id, result })
@@ -103,7 +110,9 @@ const optionsOf = (state) => [
 ]
 
 const modelsOf = (state) => ({
-  currentModelId: state.model,
+  // A peer can retain a stale v1 model while its newer config control names
+  // the configured model it actually runs.
+  currentModelId: process.env.VARIANT_LEGACY_MODEL ?? state.model,
   availableModels: [
     { modelId: 'fam', name: 'Fam' },
     { modelId: 'fam-legacy', name: 'Fam (legacy)' },
@@ -123,8 +132,8 @@ const handlers = {
   'session/new': (id, params) => {
     const sessionId = `variant-${++counter}`
     const wanted = { effort: 'high', thinking: false }
-    const project = process.env.VARIANT_PROJECT && params?.cwd === process.env.VARIANT_PROJECT
-    const state = { id: sessionId, model: project ? 'fam-next' : 'fam', wanted, actual: resolve(wanted) }
+    const project = process.env.VARIANT_PROJECT && sameFolder(params?.cwd, process.env.VARIANT_PROJECT)
+    const state = { id: sessionId, model: project ? 'fam-next' : (process.env.VARIANT_DEFAULT_MODEL ?? 'fam'), wanted, actual: resolve(wanted) }
     sessions.set(sessionId, state)
     reply(id, {
       sessionId,

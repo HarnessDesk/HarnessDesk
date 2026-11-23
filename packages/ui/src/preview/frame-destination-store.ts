@@ -1,7 +1,7 @@
-import { DEFAULT_LANE_PREFERENCES } from '@harnessdesk/protocol'
+import { DEFAULT_LANE_PREFERENCES, parseClientMessage } from '@harnessdesk/protocol'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore, type AppSnapshot } from '../state/store'
-import type { HostMethodName, HostParams, RuntimeId, SessionId } from '@harnessdesk/protocol'
+import type { Worktree, HostMethodName, HostParams, RuntimeId, SessionId } from '@harnessdesk/protocol'
 import { runtimeId, sessionId, sessionKey, sessionIndexCompare, sessionIndexCursorOf } from '@harnessdesk/protocol'
 import { focusedPane } from '../state/layout'
 import { destinationOf } from '../state/destinations'
@@ -11,6 +11,12 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
   // The preview destination shares its fixture's explicit clock.
   store.hostTime = () => fixture.hostTime()
   const seed: AppSnapshot = fixture.getSnapshot()
+  const setupFixture = new URLSearchParams(location.search).has('frame-worktree-setup')
+  if (setupFixture && seed.workspace) {
+    if (new URLSearchParams(location.search).get('frame-worktree-setup') === 'default') Object.assign(seed, { draftPlace: null, workspace: { ...seed.workspace, git: { branch: 'development', sha: 'a'.repeat(40) }, repo: { root: seed.workspace.path, worktree: false }, realPath: seed.workspace.path, checkoutRoot: seed.workspace.path } })
+    else Object.assign(seed, { draftPlace: { kind: 'worktree', root: seed.workspace.path, name: 'setup-preview', base: 'development' } })
+  }
+  let setupCheckout: Worktree | null = null
   const view = focusedPane(seed.layout).view
   const current = destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
   Object.assign(store.getSnapshot(), seed, { workbench: { ...seed.workbench, navigation: { current, back: [], forward: [] } } })
@@ -18,7 +24,16 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
   // Capture after the scene applies its initial facts; keep the full index
   // when the store replaces its displayed first page with a smaller slice.
   let indexedHistory: AppSnapshot['history'] | null = null
+  let terminalSequence = 0
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
+    if (setupFixture && method === 'worktree/create') {
+      setupCheckout = { path: '/work/setup-preview', branch: 'harnessdesk/setup-preview', isMain: false, head: 'a'.repeat(40), managed: true }
+      return setupCheckout
+    }
+    if (setupFixture && method === 'workspace/open') {
+      const path = (params as { path: string }).path
+      if (path === setupCheckout?.path || path === seed.workspace?.path) return { path, name: path.split('/').at(-1) ?? path, lastOpenedAt: 1 }
+    }
     // Page terminals admit their named folder without navigating the fixture.
     if (method === 'workspace/open' && store.getSnapshot().workbench.navigation.current.kind !== 'work') {
       const { path } = params as HostParams<'workspace/open'>
@@ -199,11 +214,21 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     // Generic frame menus need a folder outside Git; review frames keep
     // their own fixture's status, even without workspace Git metadata.
     if (workspaceOutsideGit && method === 'git/status' && query.root === store.getSnapshot().workspace?.path && !store.getSnapshot().workspace?.git) return null
-    if (method === 'worktree/list') return store.getSnapshot().worktrees
+    if (method === 'worktree/list') return setupCheckout ? [...seed.worktrees, setupCheckout] : store.getSnapshot().worktrees
     if (method === 'git/branches') return fixture.listBranches(query.root)
     if (method === 'runtime/installs') return null
     if (method === 'runtime/warm') return {ready:true}
-    if (method === 'terminal/open') return {terminalId:'frame-pty',runtime:seed.activeRuntime}
+    if (method === 'terminal/stop') {
+      const { terminalId } = params as HostParams<'terminal/stop'>
+      ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode: 0 } })
+      return null
+    }
+    if (method === 'terminal/open') {
+      // Exercise the host wire's shell-text/argv contract in the preview too.
+      parseClientMessage({ id: 1, method, params })
+      const terminalId = ++terminalSequence === 1 ? 'frame-pty' : `frame-pty-${terminalSequence}`
+      return {terminalId,runtime:seed.activeRuntime}
+    }
     const reading = await fixtureRequest(method, params as never)
     if (reading !== null && reading !== undefined) return reading
     if (method === 'storage/usage') return {database:{bytes:148*1024**2,computing:false},snapshots:{count:3,bytes:420*1024**2,computing:false},cachedPreviews:{count:18,bytes:86*1024**2},worktrees:{count:24,bytes:8.6*1024**3,kept:0,computing:false}}

@@ -2028,6 +2028,8 @@ it('renames an inactive session without opening it or changing active session (#
   const input = container.querySelector<HTMLInputElement>('input')
   expect(input).toBeDefined()
   expect(input?.value).toBe('Inactive Conversation')
+  // Typing replaces the title rather than appending to it (#2352).
+  expect([input?.selectionStart, input?.selectionEnd]).toEqual([0, 'Inactive Conversation'.length])
   // It stands in for the row: the row's own box, at the height the row had.
   expect(input?.dataset.size).toBe('row')
   expect(input?.closest('[data-left-rename]')).not.toBeNull()

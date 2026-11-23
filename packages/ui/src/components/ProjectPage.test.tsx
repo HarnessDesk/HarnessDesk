@@ -246,7 +246,7 @@ it('a project’s checks follow its Agents, and a project with no checks file sh
   mount(<WorkspacesSection focus={STOREFRONT.path} />)
   await settle()
   const sections = [...container.querySelectorAll('section[aria-label]')].map((one) => one.getAttribute('aria-label'))
-  expect(sections).toEqual(['Agents', 'Checks', 'Provenance', 'Git record', 'Git writes', 'Memory'])
+  expect(sections).toEqual(['Agents', 'Commands', 'Checks', 'Provenance', 'Git record', 'Git writes', 'Memory'])
   expect(container.querySelector('section[aria-label="Checks"]')?.textContent).toContain('pnpm verify')
 
   act(() => root.unmount())

@@ -55,7 +55,7 @@ it.each([false, true])('a successful branch switch closes only its canonical men
   const checkoutBranch = vi.fn(async () => true)
   const closeWindow = vi.spyOn(window, 'close').mockImplementation(() => {})
   const store = {
-    subscribe: () => () => {}, getSnapshot: () => snapshot,
+    subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn(async () => ({ run: null, setup: null })) },
     listBranches: async () => [{ name: 'main', current: true, committedAt: 1 }, { name: 'feature/retry', current: false, committedAt: 2 }],
     checkoutBranch,
   } as unknown as AppStore
@@ -101,6 +101,7 @@ const rig = (over: Partial<AppSnapshot>): void => {
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    transport: { request: vi.fn(async () => ({ run: null })) },
     listBranches: vi.fn(async () => []),
     setDetailsTab: vi.fn(),
     openGitHistory: vi.fn(),
@@ -463,7 +464,7 @@ it('removes repository actions when a chat root arrives despite reported Git met
     history: [{ runtime: runtimeId('fake'), id: session.id, cwd, repo: { root: cwd, worktree: false } }],
     runtimes: [{ id: runtimeId('fake'), name: 'Demo runtime', presentation: { name: 'Demo runtime' }, capabilities: { ...NO_CAPABILITIES, review: true } }] } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
-  const store = { getSnapshot: () => snapshot, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+  const store = { transport: { request: vi.fn(async () => ({ run: null })) }, getSnapshot: () => snapshot, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     listBranches: vi.fn(async () => []), setDetailsTab: vi.fn(), openGitHistory: vi.fn(), seatRecord: vi.fn(async () => null), refreshTasks: vi.fn(async () => {}) } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={session} placeAction={<GitControl onRemoveWorktree={() => {}} onBringHome={() => {}} />} /></StoreProvider>))
   let rows = menu()

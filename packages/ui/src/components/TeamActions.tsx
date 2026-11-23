@@ -3,6 +3,7 @@ import type { FlowExecution } from '@harnessdesk/protocol'
 import { ActionError, Button, Dialog, Field, FormStack, Input, MenuItem } from '../design'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
 import { goalActions } from '../lib/goals'
+import { selectOnFocus } from '../lib/select-on-focus'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamSeats } from '../lib/team-seats'
 import { useSnapshot, useStore } from '../state/context'
@@ -67,7 +68,7 @@ export const useTeamActions = (room: string, options: {
     dialogs: <>
       {renaming && goal && <Dialog title="Rename Team" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim() || record} onClick={() => void renameSubject()}>Rename</Button><Button variant="quiet" onClick={() => setRenaming(false)}>Cancel</Button>
-      </>}><FormStack><Field label="Brief">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus
+      </>}><FormStack><Field label="Brief">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus onFocus={selectOnFocus}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>{renameError && <ActionError>{renameError}</ActionError>}</Dialog>}
       {wrapping && goal && <GoalWrap view={goal} onClose={() => setWrapping(false)} />}
       {stoppingRun && stoppingExecution?.goal === room && <StopRunDialog key={stoppingRun} seats={stopSeats}

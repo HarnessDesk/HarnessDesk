@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -14,6 +14,7 @@ import {
   deleteBranch,
   deleteTag,
   diffRange,
+  discardFiles,
   fetch,
   listRemotes,
   merge,
@@ -28,10 +29,13 @@ import {
   revertCommit,
   stashApply,
   stashDrop,
+  stageFiles,
   stashSave,
   setGitRunnerForTest,
+  unstageFiles,
 } from '../src/git-actions.js'
 import { status } from '../src/git.js'
+import { withGitMutation } from '../src/git-mutation.js'
 
 /**
  * The write verbs against real repositories, one small repository per
@@ -323,6 +327,125 @@ test('push sets upstream on the first push and counts commits after', async () =
   assert.match(second.summary, /Pushed 1 commit to origin\/feature/)
 })
 
+test('push refuses a checkout that has moved off the branch it was asked to push', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+
+  await assert.rejects(push(work, { branch: 'main' }), /on feature now, not main/)
+  // Nothing went out: the remote never heard of the branch that was checked out.
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+test('push waits for a checkout already underway, and then refuses the branch it left', async () => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  // Another host verb holds the checkout and switches it back to main.
+  let entered!: () => void
+  const inside = new Promise<void>((done) => { entered = done })
+  let release!: () => void
+  const gate = new Promise<void>((done) => { release = done })
+  const switching = withGitMutation(work, async () => {
+    entered()
+    await gate
+    await git(work, 'checkout', '-q', 'main')
+  })
+  await inside
+
+  const pushing = push(work, { branch: 'feature' })
+  await new Promise((done) => setTimeout(done, 200))
+  release()
+  await switching
+
+  await assert.rejects(pushing, /on main now, not feature/)
+  assert.equal((await git(origin, 'branch', '--list', 'feature')).trim(), '')
+})
+
+/** A `feature` branch that tracks `origin/main`, one commit ahead of it. */
+const featureTrackingMain = async (): Promise<{ origin: string; work: string }> => {
+  const { origin, work } = await seedRemote()
+  await git(work, 'checkout', '-qb', 'feature', '--track', 'origin/main')
+  await writeFile(join(work, 'f.txt'), 'feature\n')
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-qm', 'feature work')
+  return { origin, work }
+}
+
+test('push leaves the destination to push.default: current creates the branch under its own name', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'current')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  const pushed = await push(work, { branch: 'feature' })
+
+  assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim())
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'the upstream main was advanced')
+  assert.match(pushed.summary, /Pushed feature to origin\/feature/)
+})
+
+test('push under simple refuses an upstream of another name with git\'s own reason', async () => {
+  const { origin, work } = await featureTrackingMain()
+  await git(work, 'config', 'push.default', 'simple')
+  const originMain = (await git(origin, 'rev-parse', 'main')).trim()
+
+  await assert.rejects(push(work, { branch: 'feature' }), /Could not push: .*upstream branch of your current branch does not match/s)
+
+  assert.equal((await git(origin, 'rev-parse', 'main')).trim(), originMain, 'main was pushed anyway')
+  await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, 'feature was pushed anyway')
+})
+
+test('push goes to the remote git would push to, not the one the branch tracks', async () => {
+  for (const setting of ['branch.feature.pushRemote', 'remote.pushDefault'] as const) {
+    const { origin, work } = await seedRemote()
+    const fork = await tempDir()
+    await git(fork, 'init', '-q', '--bare', '-b', 'main')
+    await git(work, 'remote', 'add', 'fork', fork)
+    await git(work, 'checkout', '-qb', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature\n')
+    await git(work, 'add', '.')
+    await git(work, 'commit', '-qm', 'feature work')
+    await git(work, 'push', '-qu', 'origin', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature more\n')
+    await git(work, 'commit', '-qam', 'more feature work')
+    await git(work, 'config', setting, 'fork')
+    const originFeature = (await git(origin, 'rev-parse', 'feature')).trim()
+
+    const pushed = await push(work, { branch: 'feature' })
+
+    assert.equal((await git(fork, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim(), `${setting}: nothing reached the fork`)
+    assert.equal((await git(origin, 'rev-parse', 'feature')).trim(), originFeature, `${setting}: the tracked remote was pushed instead`)
+    assert.match(pushed.summary, /fork\/feature/)
+    assert.equal((await git(work, 'config', '--get', 'branch.feature.remote')).trim(), 'origin', `${setting}: the branch stopped tracking origin`)
+  }
+})
+
+test('a first push with only a push remote set goes there and starts tracking it', async () => {
+  for (const setting of ['branch.feature.pushRemote', 'remote.pushDefault'] as const) {
+    const { origin, work } = await seedRemote()
+    const fork = await tempDir()
+    await git(fork, 'init', '-q', '--bare', '-b', 'main')
+    await git(work, 'remote', 'add', 'fork', fork)
+    await git(work, 'checkout', '-qb', 'feature')
+    await writeFile(join(work, 'f.txt'), 'feature\n')
+    await git(work, 'add', '.')
+    await git(work, 'commit', '-qm', 'feature work')
+    await git(work, 'config', 'push.default', 'simple')
+    await git(work, 'config', setting, 'fork')
+
+    const pushed = await push(work, { branch: 'feature' })
+
+    assert.equal((await git(fork, 'rev-parse', 'feature')).trim(), (await git(work, 'rev-parse', 'feature')).trim(), `${setting}: nothing reached the fork`)
+    await assert.rejects(git(origin, 'rev-parse', '--verify', '-q', 'feature'), Error, `${setting}: origin got the branch`)
+    assert.match(pushed.summary, /Pushed feature to fork and set it to track fork\/feature/)
+    assert.equal((await git(work, 'rev-parse', '--abbrev-ref', 'feature@{u}')).trim(), 'fork/feature')
+  }
+})
+
 test('pull brings a clean fast-forward down, and fetch reads the remote', async () => {
   const { origin, work } = await seedRemote()
   // A second clone advances the shared history.
@@ -362,6 +485,8 @@ test('a conflicted pull stays in the tree with its files named', async () => {
   const outcome = await pull(work)
   assert.deepEqual(outcome.conflicts, ['a.txt'])
   assert.match(outcome.summary, /1 conflict/)
+  // The merge it stopped, as an abort of it names it.
+  assert.deepEqual(outcome.stopped, { branch: 'main', mergeHead: (await git(work, 'rev-parse', 'MERGE_HEAD')).trim() })
   const content = await readFile(join(work, 'a.txt'), 'utf8')
   assert.ok(content.includes('<<<<<<<'))
 })
@@ -474,6 +599,7 @@ test('merge concludes cleanly or stays with named conflicts', async () => {
 
   const conflicted = await merge(dir, 'clash')
   assert.deepEqual(conflicted.conflicts, ['a.txt'])
+  assert.deepEqual(conflicted.stopped, { branch: 'main', mergeHead: (await git(dir, 'rev-parse', 'clash')).trim() })
   // The merge is in progress, concluded by a commit — exactly what commitAll
   // without paths does.
   await writeFile(join(dir, 'a.txt'), 'settled\n')
@@ -994,4 +1120,220 @@ test('a stopped person merge is refused after Git preflight without moving HEAD'
     throw new Error('This person merge step is no longer waiting for an answer.')
   }), /no longer waiting/)
   assert.equal(await sha(dir, 'HEAD'), before)
+})
+
+// ------------------------------------------------------- stage and discard
+
+/** A trash that records what it was asked to move and takes it out of the tree. */
+const fakeTrash = (): { trashed: string[]; trash: (path: string) => Promise<void> } => {
+  const trashed: string[] = []
+  return {
+    trashed,
+    trash: async (path) => {
+      trashed.push(path)
+      await rm(path, { recursive: true })
+    },
+  }
+}
+
+const porcelain = async (dir: string): Promise<string> => (await git(dir, 'status', '--porcelain')).trimEnd()
+
+test('stageFiles stages exactly the named files, a new one and a deletion included', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree\n')
+  await writeFile(join(dir, 'new.txt'), 'fresh\n')
+  await writeFile(join(dir, 'left-out.txt'), 'later\n')
+  await stageFiles(dir, ['a.txt', 'new.txt'])
+  assert.equal(await porcelain(dir), 'M  a.txt\nA  new.txt\n?? left-out.txt')
+  await rm(join(dir, 'a.txt'))
+  await stageFiles(dir, ['a.txt'])
+  assert.equal(await porcelain(dir), 'D  a.txt\nA  new.txt\n?? left-out.txt')
+})
+
+test('unstageFiles takes a file out of the index and leaves the work in the tree', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nthree\n')
+  await writeFile(join(dir, 'new.txt'), 'fresh\n')
+  await git(dir, 'add', '.')
+  await unstageFiles(dir, ['new.txt'])
+  assert.equal(await porcelain(dir), 'M  a.txt\n?? new.txt')
+  assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'fresh\n')
+})
+
+test('unstageFiles carries a staged rename back whole, origin included', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'mv', 'a.txt', 'b.txt')
+  assert.match(await porcelain(dir), /^R {2}a\.txt -> b\.txt$/)
+  await unstageFiles(dir, ['b.txt'])
+  assert.equal(await porcelain(dir), ' D a.txt\n?? b.txt')
+})
+
+test('unstageFiles works before the first commit, where there is no HEAD to restore from', async () => {
+  const dir = await tempDir()
+  await git(dir, 'init', '-q', '-b', 'main')
+  await writeFile(join(dir, 'first.txt'), 'hello\n')
+  await git(dir, 'add', '.')
+  await unstageFiles(dir, ['first.txt'])
+  assert.equal(await porcelain(dir), '?? first.txt')
+})
+
+test('discardFiles puts a tracked file back to what is staged and keeps the staged work', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'staged\n')
+  await git(dir, 'add', 'a.txt')
+  await writeFile(join(dir, 'a.txt'), 'staged\nthen more\n')
+  await writeFile(join(dir, 'other.txt'), 'x\n')
+  await git(dir, 'add', 'other.txt')
+  await writeFile(join(dir, 'other.txt'), 'x\nedited\n')
+  const { trash } = fakeTrash()
+  const outcome = await discardFiles(dir, ['a.txt'], trash)
+  assert.deepEqual(outcome, { restored: ['a.txt'], trashed: [] })
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'staged\n')
+  assert.equal(await readFile(join(dir, 'other.txt'), 'utf8'), 'x\nedited\n')
+  assert.equal(await porcelain(dir), 'M  a.txt\nAM other.txt')
+})
+
+test('discardFiles brings a deleted file back', async () => {
+  const dir = await seedRepo()
+  await rm(join(dir, 'a.txt'))
+  await discardFiles(dir, ['a.txt'], fakeTrash().trash)
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+})
+
+test('discardFiles moves an untracked file to the Trash rather than deleting it', async () => {
+  const dir = await seedRepo()
+  await mkdir(join(dir, 'src'))
+  await writeFile(join(dir, 'src', 'scratch.txt'), 'mine\n')
+  const { trashed, trash } = fakeTrash()
+  const outcome = await discardFiles(dir, ['src/scratch.txt'], trash)
+  assert.deepEqual(outcome, { restored: [], trashed: ['src/scratch.txt'] })
+  assert.equal(trashed.length, 1)
+  assert.ok(trashed[0]!.endsWith(join('src', 'scratch.txt')))
+  assert.equal(await porcelain(dir), '')
+})
+
+test('discardFiles on an untracked file without a Trash refuses and keeps the file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'scratch.txt'), 'mine\n')
+  await assert.rejects(discardFiles(dir, ['scratch.txt'], undefined), /Trash/)
+  assert.equal(await readFile(join(dir, 'scratch.txt'), 'utf8'), 'mine\n')
+})
+
+test('discardFiles leaves every tracked edit when the Trash refuses a new file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a.txt'), 'edited\n')
+  await writeFile(join(dir, 'scratch.txt'), 'mine\n')
+  const refuse = async (): Promise<void> => { throw new Error('Trash is unavailable') }
+  await assert.rejects(discardFiles(dir, ['a.txt', 'scratch.txt'], refuse), /Trash is unavailable/)
+  assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'edited\n')
+  assert.equal(await readFile(join(dir, 'scratch.txt'), 'utf8'), 'mine\n')
+})
+
+test('a backslash is part of a file name where it is not a separator', { skip: process.platform === 'win32' }, async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'a\\b.txt'), 'odd\n')
+  await stageFiles(dir, ['a\\b.txt'])
+  assert.match(await porcelain(dir), /^A {2}"a\\\\b\.txt"$/)
+  await unstageFiles(dir, ['a\\b.txt'])
+  assert.match(await porcelain(dir), /^\?\? "a\\\\b\.txt"$/)
+})
+
+test('discardFiles on an intent-to-add file drops the entry and trashes the file', async () => {
+  const dir = await seedRepo()
+  await writeFile(join(dir, 'planned.txt'), 'mine\n')
+  await git(dir, 'add', '--intent-to-add', 'planned.txt')
+  const { trashed, trash } = fakeTrash()
+  await discardFiles(dir, ['planned.txt'], trash)
+  assert.equal(trashed.length, 1)
+  assert.equal(await porcelain(dir), '')
+})
+
+test('discardFiles leaves a file that has nothing to discard, and refuses a conflicted one', async () => {
+  const dir = await seedRepo()
+  assert.deepEqual(await discardFiles(dir, ['a.txt'], fakeTrash().trash), { restored: [], trashed: [] })
+  await git(dir, 'checkout', '-qb', 'other')
+  await writeFile(join(dir, 'a.txt'), 'other\n')
+  await git(dir, 'commit', '-qam', 'other')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main\n')
+  await git(dir, 'commit', '-qam', 'main')
+  assert.deepEqual((await merge(dir, 'other')).conflicts, ['a.txt'])
+  assert.match(await porcelain(dir), /^UU a\.txt$/)
+  await assert.rejects(discardFiles(dir, ['a.txt'], fakeTrash().trash), /conflict/i)
+})
+
+test('stage, unstage and discard refuse a path that leaves the checkout', async () => {
+  const dir = await seedRepo()
+  const outside = await tempDir()
+  await writeFile(join(outside, 'secret.txt'), 'not yours\n')
+  await symlink(outside, join(dir, 'link'))
+  const { trash } = fakeTrash()
+  for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'C:\\x', '', 'link/secret.txt']) {
+    await assert.rejects(stageFiles(dir, [bad]), /./, bad)
+    await assert.rejects(unstageFiles(dir, [bad]), /./, bad)
+    await assert.rejects(discardFiles(dir, [bad], trash), /./, bad)
+  }
+  assert.equal((await stat(join(outside, 'secret.txt'))).isFile(), true)
+  await assert.rejects(stageFiles(dir, []), /No files/)
+})
+
+test('discardFiles refuses a nested repository folder instead of trashing it', async () => {
+  const dir = await seedRepo()
+  const nested = join(dir, 'vendor')
+  await mkdir(nested)
+  await git(nested, 'init', '-q', '-b', 'main')
+  await writeFile(join(nested, 'f.txt'), 'x\n')
+  await git(nested, 'add', '.')
+  await git(nested, 'commit', '-qm', 'inner')
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['vendor/'], trash), /folder|repository/i)
+  assert.equal(trashed.length, 0)
+})
+
+test('discardFiles refuses a new folder named as one path, and leaves everything in it', async () => {
+  const dir = await seedRepo()
+  await mkdir(join(dir, 'fresh'))
+  await writeFile(join(dir, 'fresh', 'one.txt'), '1\n')
+  await writeFile(join(dir, 'fresh', 'two.txt'), '2\n')
+  // Status names each new file, so a folder is never a row of its own.
+  assert.deepEqual((await status(dir))!.files.map(file => file.path), ['fresh/one.txt', 'fresh/two.txt'])
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['fresh/'], trash), /folder/i)
+  // The same folder named without its slash is not a path git lists as changed, so nothing happens to it.
+  assert.deepEqual(await discardFiles(dir, ['fresh'], trash), { restored: [], trashed: [] })
+  assert.equal(trashed.length, 0)
+  assert.equal(await readFile(join(dir, 'fresh', 'one.txt'), 'utf8'), '1\n')
+})
+
+/** A repository with a gitlink at `sub` whose own tracked file has been edited. */
+const seedDirtySubmodule = async (): Promise<string> => {
+  const dir = await seedRepo()
+  const sub = join(dir, 'sub')
+  await mkdir(sub)
+  await git(sub, 'init', '-q', '-b', 'main')
+  await configureIdentity(sub)
+  await writeFile(join(sub, 'inner.txt'), 'inside\n')
+  await git(sub, 'add', '.')
+  await git(sub, 'commit', '-qm', 'inner')
+  await git(dir, 'update-index', '--add', '--cacheinfo', `160000,${await sha(sub, 'HEAD')},sub`)
+  await git(dir, 'commit', '-qm', 'add sub')
+  await writeFile(join(sub, 'inner.txt'), 'inside, edited\n')
+  return dir
+}
+
+test('status marks a submodule, and discardFiles refuses it instead of reporting it restored', async () => {
+  const dir = await seedDirtySubmodule()
+  assert.deepEqual((await status(dir))!.files, [{ path: 'sub', status: 'modified', staged: false, submodule: true }])
+  const { trashed, trash } = fakeTrash()
+  await assert.rejects(discardFiles(dir, ['sub'], trash), /own repository/i)
+  assert.equal(trashed.length, 0)
+  assert.equal(await readFile(join(dir, 'sub', 'inner.txt'), 'utf8'), 'inside, edited\n')
+})
+
+test('a file is not marked a submodule, and the dirty submodule does not stop discarding its neighbours', async () => {
+  const dir = await seedDirtySubmodule()
+  await writeFile(join(dir, 'a.txt'), 'changed\n')
+  const files = (await status(dir))!.files
+  assert.deepEqual(files.find((file) => file.path === 'a.txt'), { path: 'a.txt', status: 'modified', staged: false })
+  assert.deepEqual(await discardFiles(dir, ['a.txt'], fakeTrash().trash), { restored: ['a.txt'], trashed: [] })
 })

@@ -57,6 +57,12 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  * code, the socket is a loopback port that other local processes can reach.
  */
 
+const projectCommand: Validator<string | null> = (value, path = '') => {
+  const command = nullableString(value, path)
+  if (command !== null && (command.length > 16_384 || command.includes('\0'))) throw new ValidationError(path, 'a command of at most 16384 characters without NUL')
+  return command
+}
+
 const storageAge: Validator<30 | 60 | 90> = (value, path = '') => {
   if (value === 30 || value === 60 || value === 90) return value
   throw new ValidationError(path, 'expected 30, 60 or 90 days')
@@ -1448,6 +1454,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'acp/update': shape({ runtime: isString }),
 
   'workspace/recent': isObject,
+  'workspace/commands/read': shape({ root: isString }),
+  'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
   'workspace/open': shape({ path: isString }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
@@ -1500,11 +1508,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     cwd: isString,
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
-    command: optional(arrayOf(isString)),
+    command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
   }),
   'terminal/attach': shape({ terminalId: isString }),
   'terminal/write': shape({ terminalId: isString, data: isString }),
   'terminal/resize': shape({ terminalId: isString, size: shape({ rows: isNumber, cols: isNumber }) }),
+  'terminal/stop': shape({ terminalId: isString }),
   'terminal/close': shape({ terminalId: isString }),
 
   'worktree/list': shape({ root: isString }),
@@ -1512,6 +1521,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/changes': shape({ path: isString }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),
+  'worktree/mergeState': shape({ path: isString }),
+  'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
 
   'team/state': shape({ room: isString }),
   'team/add': shape({
@@ -1615,6 +1626,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/answer/continue': goalShape({ run: isFilled }),
   'flow/review/candidates': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/review/decide': goalShape({ run: isFilled, card: goalInteger(1), candidate: isFilled, verdict: isFilled, expectedBranch: optional(isFilled), merge: optional(isBoolean) }),
+  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/update/preview': goalShape({ root: isString, id: isFilled }),
   'flow/update/apply': goalShape({ root: isString, token: isFilled }),
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),
@@ -1747,10 +1759,14 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/commitDiff': shape({ root: isString, sha: isString, path: isString }),
   'git/createBranch': shape({ root: isString, name: isString, at: isString, checkout: optional(isBoolean) }),
   'git/commitAll': shape({ root: isString, message: isString, paths: optional(arrayOf(isString)) }),
+  'git/stage': shape({ root: isString, paths: arrayOf(isString) }),
+  'git/unstage': shape({ root: isString, paths: arrayOf(isString) }),
+  'git/discard': shape({ root: isString, paths: arrayOf(isString) }),
   'git/pull': shape({ root: isString }),
-  'git/push': shape({ root: isString }),
+  'git/push': shape({ root: isString, branch: optional(isString) }),
   'git/fetch': shape({ root: isString }),
   'git/merge': shape({ root: isString, ref: isString, expectedBranch: optional(isString) }),
+  'git/mergeAbort': shape({ root: isString, mergeHead: isString, branch: optional(isString) }),
   'git/rebase': shape({ root: isString, onto: isString }),
   'git/checkoutCommit': shape({ root: isString, sha: isString }),
   'git/renameBranch': shape({ root: isString, from: isString, to: isString }),
