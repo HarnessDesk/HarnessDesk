@@ -185,6 +185,19 @@ describe('BackgroundTasksView', () => {
     expect(container.querySelector('[data-slot="task-card"] [data-slot="code-block-body"]')?.textContent).toContain('ℹ pass 1')
   })
 
+  it('updates the running card with log snapshots while keeping Stop available', () => {
+    const task = running('live', 'Serve the app', { command: 'pnpm dev' })
+    mount([task])
+    expect(container.textContent).toContain('Nothing printed yet.')
+    mount([{ ...task, output: 'ready\n' }])
+    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('ready\n')
+    mount([{ ...task, output: 'ready\n<img src=x onerror=alert(1)>\n' }])
+    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toContain('<img src=x')
+    expect(container.querySelector('img')).toBeNull()
+    expect(button('Stop Serve the app')).toBeTruthy()
+    expect(cards()[0]?.dataset['state']).toBe('running')
+  })
+
   it('gives the plate the card’s row edge in a Details card, and nothing extra on its own', () => {
     // In a card the rows stand 12px in from the border, and a plate flush with
     // the border read as spilling out of it. Standing alone, the panel owns
