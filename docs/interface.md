@@ -2724,7 +2724,7 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 
 ### Saved project run command
 
-Project settings › Commands saves one run command on this Mac, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command.
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 
 
 ### Worktree setup

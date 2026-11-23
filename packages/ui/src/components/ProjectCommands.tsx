@@ -37,10 +37,10 @@ const ProjectCommandEditor = ({ root }: { root: string }) => {
     catch (thrown) { setError(thrown instanceof Error ? thrown.message : String(thrown)) }
     finally { setBusy(false) }
   }
-  return <Section title="Commands" description="Saved on this Mac for every worktree of this project. Runs in the terminal’s sandbox, under the same permission rules.">
+  return <Section title="Commands" description="Saved on this computer for every worktree of this project. Runs in the terminal’s sandbox, under the same permission rules.">
     <Rows><Row title={<Field label="Run command">{control => <Input {...control} aria-label="Run command" value={value} disabled={!current || busy} placeholder="pnpm dev" onInput={event => setDraft(event.currentTarget.value)} />}</Field>}
       control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save('run')}>{busy ? 'Saving…' : 'Save'}</Button>
-        <Button variant="outline" size="sm" disabled={!current?.run || busy} onClick={() => { if (current?.run) void store.openTerminal({ cwd: root, command: ['/bin/sh', '-c', current.run] }) }}>Run</Button></Toolbar>} />
+        <Button variant="outline" size="sm" disabled={!current?.run || busy} onClick={() => { if (current?.run) void store.openTerminal({ cwd: root, command: current.run }) }}>Run</Button></Toolbar>} />
       <Row title={<Field label="Setup command">{control => <Input {...control} aria-label="Setup command" value={setupValue} disabled={!current || busy} placeholder="pnpm install --frozen-lockfile" onInput={event => setSetupDraft(event.currentTarget.value)} />}</Field>}
         control={<Button variant="secondary" size="sm" disabled={!current || busy || setupValue === (current.setup ?? '')} onClick={() => void save('setup')}>Save setup</Button>} />
     </Rows>
@@ -56,6 +56,6 @@ export const ConversationRunCommand = ({ cwd }: { cwd: string }) => {
   return <ToolSection label="Run command"><SectionBody spacing="inline"><Rows><Row title={<CodeText>{sanitizeText(command)}</CodeText>}
     control={<Button variant="outline" size="sm" disabled={busy} onClick={() => {
       setBusy(true)
-      void store.openTerminal({ cwd, command: ['/bin/sh', '-c', command] }).finally(() => setBusy(false))
+      void store.openTerminal({ cwd, command }).finally(() => setBusy(false))
     }}>{busy ? 'Starting…' : 'Run'}</Button>} /></Rows></SectionBody></ToolSection>
 }

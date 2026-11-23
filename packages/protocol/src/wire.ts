@@ -1993,8 +1993,8 @@ export interface HostMethods {
       readonly size: TerminalSize
       /** Run under this conversation's permissions. */
       readonly sessionId?: SessionId
-      /** A one-off command instead of a shell; the terminal ends when it exits. */
-      readonly command?: readonly string[]
+      /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
+      readonly command?: string | readonly string[]
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */

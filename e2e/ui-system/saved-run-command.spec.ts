@@ -11,6 +11,8 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Stop command', exact: true }).click()
     await expect(page.getByText('Finished.', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Run again', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Run again', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Stop command', exact: true })).toBeVisible()
   })
   test(`a project saves its one run command in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=settings&frame-detail=project&frame-run-command=1&theme=${theme}`)

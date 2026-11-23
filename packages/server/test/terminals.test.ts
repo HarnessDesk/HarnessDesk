@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { runtimeId, type RuntimeProcess, type RuntimeProcesses } from '@harnessdesk/protocol'
 
-import { plainTerminalText, Terminals } from '../src/terminals.js'
+import { commandShell, plainTerminalText, Terminals } from '../src/terminals.js'
 
 /**
  * The "Last terminal output" chip's two halves: raw TTY bytes become
@@ -231,4 +231,28 @@ test('stopping a saved command kills only its provider handle and retains termin
   assert.equal(killed, 1)
   assert.equal(Buffer.from(terminals.attach(id).scrollback, 'base64').toString(), 'Ready on localhost\n')
   await terminals.dispose()
+})
+
+test('saved command shell selection follows the host platform and preserves shell text', () => {
+  const command = 'pnpm dev && echo "ready now"'
+  assert.deepEqual(commandShell(command, { platform: 'win32', env: { COMSPEC: 'C:\\Windows\\System32\\cmd.exe', SHELL: '/bin/zsh' } }), ['C:\\Windows\\System32\\cmd.exe', '/d', '/s', '/c', command])
+  assert.deepEqual(commandShell(command, { platform: 'win32', env: {} }), ['cmd.exe', '/d', '/s', '/c', command])
+  assert.deepEqual(commandShell(command, { platform: 'darwin', env: { SHELL: '/bin/zsh' } }), ['/bin/zsh', '-c', command])
+  assert.deepEqual(commandShell(command, { platform: 'linux', env: {} }), ['/bin/sh', '-c', command])
+})
+
+test('terminal provider receives a host-selected shell for command text and retains direct argv', async () => {
+  const { processes } = fakeProcesses()
+  const spawned: Parameters<RuntimeProcesses['spawn']>[0][] = []
+  const spawn = processes.spawn
+  processes.spawn = async params => { spawned.push(params); return spawn(params) }
+  const terminals = new Terminals(() => {})
+  try {
+    const options = { runtime: runtimeId('fixture'), processes, cwd: '/project', size: { cols: 80, rows: 24 } }
+    await terminals.open({ ...options, command: 'pnpm dev' })
+    assert.ok(Array.isArray(spawned[0]!.command), 'the provider receives shell argv, never raw text')
+    assert.equal(spawned[0]!.command.at(-1), 'pnpm dev')
+    await terminals.open({ ...options, command: ['node', 'server.js'] })
+    assert.deepEqual(spawned[1]!.command, ['node', 'server.js'])
+  } finally { await terminals.dispose() }
 })

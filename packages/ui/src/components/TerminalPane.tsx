@@ -209,7 +209,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
         <div className={styles.terminalHost} ref={host} onKeyDownCapture={onKeyDownCapture} />
       </ToolPaneBody>
       {view.command && exitCode === null && !error && <ToolPaneNotice placement="bottom">
-        <Text role="meta" truncate title={view.command.at(-1)}>{view.command.at(-1)}</Text>
+        <Text role="meta" truncate title={typeof view.command === 'string' ? view.command : view.command.at(-1)}>{typeof view.command === 'string' ? view.command : view.command.at(-1)}</Text>
         {stopError && <Text role="meta" tone="warning">{stopError}</Text>}
         <Button variant="destructive" size="sm" onClick={() => { setStopError(null); void store.transport.request('terminal/stop', { terminalId }).catch((thrown: unknown) => setStopError(thrown instanceof Error ? thrown.message : String(thrown))) }}>Stop command</Button>
       </ToolPaneNotice>}

@@ -17,11 +17,11 @@ it('reads the saved command without execution, then opens it in the existing ter
     expect(openTerminal).not.toHaveBeenCalled()
     expect(host.textContent).toContain('pnpm dev')
     await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Run')!.click())
-    expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project/feature', command: ['/bin/sh', '-c', 'pnpm dev'] })
+    expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project/feature', command: 'pnpm dev' })
   } finally { act(() => root.unmount()); host.remove() }
 })
 it('keeps unsaved edits separate from the command Run executes and saves under the project root', async () => {
-  const request = vi.fn(async () => ({ run: null })), openTerminal = vi.fn()
+  const request = vi.fn().mockResolvedValueOnce({ run: null }).mockResolvedValue({ run: 'pnpm dev' }), openTerminal = vi.fn()
   const snapshot = emptySnapshot()
   const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, transport: { request }, openTerminal } as unknown as AppStore
   const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
@@ -34,5 +34,7 @@ it('keeps unsaved edits separate from the command Run executes and saves under t
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'pnpm dev'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Save')!.click())
     expect(request).toHaveBeenCalledWith('workspace/commands/set', { root: '/project', run: 'pnpm dev', setup: null })
+    await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Run')!.click())
+    expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project', command: 'pnpm dev' })
   } finally { act(() => root.unmount()); host.remove() }
 })

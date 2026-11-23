@@ -65,7 +65,8 @@ export const terminalMethods = {
       cwd,
       size: params.size,
       ...(params.sessionId && provider === requested ? { sessionId: makeSessionId(params.sessionId) } : {}),
-      ...(params.command ? { command: params.command } : {}),
+      // Shell text stays text until the terminal host selects its platform's shell.
+      ...(params.command !== undefined ? { command: params.command } : {}),
     })
     return { terminalId, runtime: provider.info.id }
   },

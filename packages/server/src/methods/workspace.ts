@@ -100,14 +100,12 @@ export const workspaceMethods = {
   },
 
   'workspace/commands/read': async (ctx, params) => {
-    const cwd = await confine(params.root, ctx.workspaces.openRoots())
-    const project = await ctx.workspaces.realPath((await ctx.workspaces.repoOf(cwd))?.root ?? cwd)
+    const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     return readProjectCommands(ctx.state, project)
   },
 
   'workspace/commands/set': async (ctx, params) => {
-    const cwd = await confine(params.root, ctx.workspaces.openRoots())
-    const project = await ctx.workspaces.realPath((await ctx.workspaces.repoOf(cwd))?.root ?? cwd)
+    const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     return saveProjectCommands(ctx.state, project, { run: params.run, ...(params.setup !== undefined ? { setup: params.setup } : {}) })
   },
 
