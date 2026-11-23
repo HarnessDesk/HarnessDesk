@@ -453,7 +453,10 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    * tree is mid-merge until someone finishes it, and a notice that fades is
    * the wrong shape for a state that does not.
    */
-  const [conflicted, setConflicted] = useState<GitTrouble | null>(null)
+  // `merge` is whether the conflict is a merge's — a pull or a merge — the
+  // one operation Abort merge can take back; a revert, a cherry-pick or a
+  // stash apply stops on conflicts too, and is not.
+  const [conflicted, setConflicted] = useState<(GitTrouble & { readonly merge: boolean }) | null>(null)
   const [asking, setAsking] = useState<GitTrouble | null>(null)
 
   /** Every mutation ends here: the table, the refs and the sidebar re-read. */
@@ -496,7 +499,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    * the verb's own words and open the surface that shows the files.
    */
   const settled = useCallback(
-    (attempt: string, outcome: GitMergeOutcome): string | null => {
+    (attempt: string, outcome: GitMergeOutcome, merge = false): string | null => {
       if (outcome.conflicts.length > 0) {
         store.notice('warning', outcome.summary)
         // Open, never toggle: a Changes panel already showing must stay.
@@ -508,6 +511,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           posture: 'conflicted',
           conflicts: outcome.conflicts,
           branch: refsSummary?.branch ?? null,
+          merge,
         })
         return null
       }
@@ -522,11 +526,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const headSha = refsSummary?.headSha ?? null
 
   const doPull = (): void =>
-    verb('Pulling…', async () => settled('pull', await request('git/pull', { root: root! })))
+    verb('Pulling…', async () => settled('pull', await request('git/pull', { root: root! }), true))
   const doPush = (): void => verb('Pushing…', async () => (await request('git/push', { root: root! })).summary)
   const doFetch = (): void => verb('Fetching…', async () => (await request('git/fetch', { root: root! })).summary)
   const doMergeRef = (ref: string): void =>
-    verb('Merging…', async () => settled(`merge of ${ref}`, await request('git/merge', { root: root!, ref })))
+    verb('Merging…', async () => settled(`merge of ${ref}`, await request('git/merge', { root: root!, ref }), true))
   const doRebaseOnto = (onto: string, label: string): void =>
     setDialog({
       kind: 'confirm',
@@ -886,22 +890,24 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           <Button variant="secondary" size="sm" onClick={() => store.openDetailsTab('changes')}>
             Open Changes
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={working !== null}
-            title="Puts the checkout back as it was before the merge"
-            onClick={() => {
-              const at = conflicted.root
-              verb('Aborting…', async () => {
-                const summary = await store.abortMerge(at)
-                setConflicted(null)
-                return summary
-              })
-            }}
-          >
-            Abort merge
-          </Button>
+          {conflicted.merge && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={working !== null}
+              title="Puts the checkout back as it was before the merge"
+              onClick={() => {
+                const at = conflicted.root
+                verb('Aborting…', async () => {
+                  const summary = await store.abortMerge(at)
+                  setConflicted(null)
+                  return summary
+                })
+              }}
+            >
+              Abort merge
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost" size="icon-sm" className={styles.troubleClose}

@@ -558,6 +558,22 @@ it('a conflicted pull can be aborted from the bar that reports it', async () => 
   expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
 })
 
+it('a conflicted revert keeps its bar but offers no Abort merge, which only a merge can take', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip: the latest work')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/revert': { summary: 'The revert hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
+  })
+  const row = [...document.body.querySelectorAll('[role="row"][aria-selected]')].find((node) =>
+    node.textContent?.includes('tip: the latest work'),
+  )!
+  await rightClick(row)
+  await act(async () => button('Revert this commit').click())
+  expect(document.body.textContent).toContain('The revert hit 1 conflict; resolve and commit.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  expect(store.abortMerge).not.toHaveBeenCalled()
+})
+
 it('the commit dialog commits the checked files exactly, and all files plainly', async () => {
   const { request, notice } = await mount({
     log: [commit('aaaa1111111', 'tip')],
