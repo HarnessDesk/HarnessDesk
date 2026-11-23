@@ -241,9 +241,9 @@
       "title": "Room \u2014 the channel's own grouping"
     },
     {
-      "selector": "[data-frame-id=\"room-channel-carry-on\"] > div",
-      "id": "room-channel-carry-on",
-      "title": "Team \u2014 a seat's usage limit asks what to do"
+      "selector": "[data-frame-id=\"team-work-carry-on\"] > div",
+      "id": "team-work-carry-on",
+      "title": "Team \u2014 a stopped seat asks where its work goes"
     },
     {
       "selector": "[data-frame-id=\"tasks-session-plan\"] > div",

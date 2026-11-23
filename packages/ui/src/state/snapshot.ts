@@ -277,9 +277,11 @@ export interface AppSnapshot {
   readonly phoneLink: boolean
   /**
    * Carry-on incidents of Team and Flow seats, by the seat's session key. The
-   * Team's own `limit` notice carries the question; nothing else reads these.
+   * Team's Work page asks the question (`SeatCarryOnNotices`).
    */
   readonly seatCarryOn: ReadonlyMap<string, CarryOnIncidentView>
+  /** Seats' finished moves, by incident, until the person puts each notice away (`createSeatCarryOnState`). */
+  readonly seatMoves: ReadonlyMap<string, import('./seat-carry-on').SeatMove>
   readonly teamFrameRequests: Readonly<Record<string, TeamFrameRequest>>
   /** Per-project state of local, opt-in commit-to-Seat capture. */
   readonly captureHealth: ReadonlyMap<string, import('@harnessdesk/protocol').CaptureHealth>
@@ -932,6 +934,7 @@ const EMPTY: AppSnapshot = {
   leadAvailable: false,
   phoneLink: false,
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
   teamFrameRequests: {},
   captureHealth: new Map(),
   provenanceRevision: new Map(),
@@ -1112,4 +1115,5 @@ export const emptySnapshot = (): AppSnapshot => ({
   findingRuns: new Map(),
   carryOnIncidents: new Map(),
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
 })

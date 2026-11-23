@@ -620,10 +620,15 @@ to the channel with a status chip:
 - **`stopped`** (muted): turn interrupted or halted without output.
 - **`left the room`** (muted): conversation detached or disowned and pruned from roster.
 
-A seat's `usage limit` notice is also where its carry-on question goes: while
-the desk asks, the member's latest such notice offers Switch, Wait until reset
-and Stop, with an "Always do this" box that makes the answer the rule from then
-on. A switch seats a replacement for the same card rather than moving the
+A seat's `usage limit` notice is the record of the stop, never its question.
+While the desk asks, the Team's Work page opens with a card naming the seat
+("Builder stopped: …"): the best place to move it, Wait until reset, Stop, the
+other candidates behind **Other agent…**, and an "Always do this" box that
+makes the answer the rule from then on. On a running Team the card sits above
+the Flow. The seat's row in the Agents table reads Needs you with the same
+reason, and once the seat moved, a notice says where it went and opens the
+conversation it continued in, and the old row folds under done as Moved.
+A switch seats a replacement for the same card rather than moving the
 seat; the round keeps both seats, the stopped one closed with `limit`, and a
 replacement must pass the run's `independentOf` check. While the question is
 open the seat's card is not re-armed. See the decision in `decisions.md`.
