@@ -198,7 +198,7 @@ import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
 import { FlowPreviews } from './flow-preview.js'
-import { resolveSeatModel, seatOptionsProblem } from './seat-options.js'
+import { seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
 import { AuthoringPlane } from './authoring/plane.js'
@@ -10556,11 +10556,6 @@ export class Host {
     }
     const runtime = this.#runtime({ runtime: seat.runtime })
     await this.#ensureStarted(runtime)
-    // A runtime may open an unqualified session on a different model from the
-    // default it declared to the desk. Resolve before opening: the model also
-    // decides which effort and thinking controls initial picks can use.
-    const model = await resolveSeatModel(runtime, seat, this.options.seatReadDeadlineMs)
-    const picks = model ? { ...seat, model } : seat
     // The lane is found by its checkout, from the desk's own lane record; the
     // cwd is the confinement and every runtime takes it. The six values go to
     // a runtime that can take them per session, and are said in the standing
@@ -10586,7 +10581,7 @@ export class Host {
         ...(where.ceiling ? { requestedCeiling: where.ceiling } : {}),
         ...(where.runtimeServers !== undefined ? { runtimeServers: where.runtimeServers } : {}),
         ...(environment ? { environment } : {}),
-        ...(model ? { model } : {}),
+        ...(seat.model ? { model: seat.model } : {}),
         ...(where.attachments ? { attachments: where.attachments } : {}),
         ...(where.ephemeral ? { ephemeral: true } : {}),
         withheldTools: where.withheldTools ?? ['ask_agent'],
@@ -10633,7 +10628,7 @@ export class Host {
         await this.#names.set(runtime.info.id, live.id, where.title)
         this.#sessionIndex.setTitle(runtime.info.id, live.id, where.title)
       }
-      await this.#applySeatPicks(live, picks)
+      await this.#applySeatPicks(live, seat)
       const ran = live.options()
       return {
         checkout,
