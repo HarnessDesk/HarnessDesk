@@ -2,7 +2,7 @@ import type { GitStatus, HostMethodName, HostParams } from '@harnessdesk/protoco
 import type { AppStore } from '../state/store'
 import { previewStore } from './harness'
 import { frameDestinationStore } from './frame-destination-store'
-export type ReviewScene = 'tree' | 'empty' | 'not-repository' | 'large' | 'folded'
+export type ReviewScene = 'tree' | 'empty' | 'not-repository' | 'large' | 'folded' | 'long'
 const TREE_DIFF = [
   'diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2 +1,2 @@', '-old line', '+new line', ' kept',
   '@@ -10,1 +10,2 @@', ' context', '+another',
@@ -16,6 +16,10 @@ const FOLDED_DIFF = ['diff --git a/NOTE.txt b/NOTE.txt', '--- /dev/null', '+++ b
   '+Retry a temporary 502 with a bounded backoff.',
   'diff --git a/package-lock.json b/package-lock.json', '--- a/package-lock.json', '+++ b/package-lock.json', '@@ -0,0 +1,450 @@',
   ...Array.from({ length: 450 }, (_, i) => `+  "synthetic-package-${i}": "1.0.${i}",`)].join('\n')
+/** Six files, each taller than a screen: the file list has to stay in view for the last one to be reachable. */
+const LONG_PATHS = ['docs/guide.md', 'docs/setup.md', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']
+const LONG_DIFF = LONG_PATHS.flatMap(path => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, '@@ -1 +1,60 @@', '-old',
+  ...Array.from({ length: 60 }, (_, i) => `+synthetic line ${i} of ${path}`)]).join('\n')
 /** Synthetic review reads on the same real navigation store as the page fixtures. */
 export const reviewPageStore = (scene: ReviewScene): AppStore => {
   const store = frameDestinationStore(previewStore())
@@ -24,6 +28,7 @@ export const reviewPageStore = (scene: ReviewScene): AppStore => {
     ? [{ path: 'large.txt', status: 'modified', staged: false }]
     : scene === 'folded'
       ? [{ path: 'NOTE.txt', status: 'added', staged: false }, { path: 'package-lock.json', status: 'modified', staged: false }]
+    : scene === 'long' ? LONG_PATHS.map((path): GitStatus['files'][number] => ({ path, status: 'modified', staged: false }))
     : [{ path: 'src/a.ts', status: 'modified', staged: false }, { path: 'docs/guide.md', status: 'modified', staged: false }, { path: 'ready.txt', status: 'added', staged: true }]
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
     if (method === 'git/status') {
@@ -34,7 +39,7 @@ export const reviewPageStore = (scene: ReviewScene): AppStore => {
     }
     if (method === 'git/diff') {
       const staged = (params as { staged?: boolean }).staged === true
-      return { diff: scene === 'empty' || scene === 'not-repository' ? '' : staged ? STAGED_DIFF : scene === 'large' ? LARGE_DIFF : scene === 'folded' ? FOLDED_DIFF : TREE_DIFF }
+      return { diff: scene === 'empty' || scene === 'not-repository' ? '' : staged ? STAGED_DIFF : scene === 'large' ? LARGE_DIFF : scene === 'folded' ? FOLDED_DIFF : scene === 'long' ? LONG_DIFF : TREE_DIFF }
     }
     return delegate(method, params)
   }) as typeof store.transport.request

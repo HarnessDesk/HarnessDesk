@@ -13,7 +13,7 @@ test('E9 Changes review content uses the shared page gutter inside its canvas', 
   await openFrame(page, 'frame-wall=changes-review', 'light')
   const canvas = page.locator('[data-page-destination="changes-review"]:visible [data-slot="page"][data-width="canvas"]')
   const canvasBox = (await canvas.boundingBox())!
-  const firstBlock = (await canvas.locator('[data-slot="summary-list"]').boundingBox())!
+  const firstBlock = (await canvas.locator('[data-page-measure="wide"] > *').first().boundingBox())!
   expect(Math.round(firstBlock.x - canvasBox.x)).toBe(FRAME.page.gutter)
 })
 

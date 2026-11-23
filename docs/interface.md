@@ -97,6 +97,19 @@ numbered by where it was and marked *(before the change)*. A long selection is
 cut with an ellipsis rather than flooding the box. A diff that is only read —
 a turn's card, a history view — has no line buttons.
 
+The review page keeps its file list — the filter, the totals and the files by
+folder — in a column beside the diffs, and the column stays in view while the
+diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is
+too narrow for two columns the list comes first, above the diffs. **J** goes
+to the next file and **K** to the previous one, from whichever file is at the
+top of the page, so scrolling by hand and then pressing J carries on from
+there. Above the first file J goes to the first, and at the end of the scroll K
+steps back from the last file even when it is too short to reach the top;
+neither runs past the first or last file. They are plain keys of the
+page, answered only while it is the page in view and only when nothing that
+takes typing — the filter, a menu, a dialog — has the focus, so they are not in
+the window's ⌘ table on the Keyboard shortcuts page.
+
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front
