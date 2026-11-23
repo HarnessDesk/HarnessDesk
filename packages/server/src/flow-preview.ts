@@ -63,6 +63,8 @@ export interface FlowPreviewPort {
   pluginToolsProblem?(runtime: string, root: string, lane: boolean): Promise<string | null>
   /** The selected model's actual effort and thinking controls, using the runtime's session-opening refusal. */
   seatOptionsProblem?(seat: FlowSeat, cwd: string): Promise<SeatOptionsProblem | null>
+  /** Reports a bare Seat's model from fresh checkout defaults, never a model to impose at opening. */
+  seatDefaultLabel?(seat: FlowSeat, cwd: string): Promise<string | null>
   /** Whether this runtime asks per MCP tool and the host cannot answer for it. */
   perToolMcpApproval?(runtime: string): boolean
   /**
@@ -445,6 +447,13 @@ export class FlowPreviews {
           }
         }
         const selected = plan.winner === null ? null : plan.candidates[plan.winner]
+        if (!plan.blocked && selected && !selected.seat.model && this.#port.seatDefaultLabel) {
+          const label = await this.#port.seatDefaultLabel(selected.seat, cwd)
+          if (label) plan = {
+            ...plan,
+            candidates: plan.candidates.map(candidate => candidate === selected ? { ...candidate, label } : candidate),
+          }
+        }
         providersByRole.set(role.id, [
           ...(providersByRole.get(role.id) ?? []),
           selected ? await provider(selected.seat.runtime, providerRoot) : null,

@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
-import type { AgentRuntime } from '@harnessdesk/protocol'
+import { findOption, type AgentRuntime } from '@harnessdesk/protocol'
 
 import { Host, builtinFlowRoot } from '../src/host.js'
 import { StateStore } from '../src/state.js'
@@ -76,7 +76,7 @@ seed: { role: competitor, title: Compare the change }
 rules: []
 `
 
-const rig = async (t: TestContext, kind: 'codex' | 'acp' | 'variant' | 'controls', env: Record<string, string> = {}) => {
+const rig = async (t: TestContext, kind: 'codex' | 'acp' | 'variant' | 'controls', env: Record<string, string> | ((root: string) => Record<string, string>) = {}) => {
   const base = tempDir('hd-flow-options-')
   const root = join(base, 'project')
   const stateDir = join(base, 'state')
@@ -92,7 +92,7 @@ const rig = async (t: TestContext, kind: 'codex' | 'acp' | 'variant' | 'controls
   await writeFile(join(stateDir, 'agents', 'writer', 'AGENT.md'), '---\nname: Writer\nceiling: edit\nanswers: [done]\n---\nCompare the change.\n')
   const runtime: AgentRuntime = kind === 'codex'
     ? new CodexRuntime({ binaryPath: fileURLToPath(new URL('../../../adapter-codex/dist/test/fixtures/fake-codex.mjs', import.meta.url)), codexHome: join(base, 'codex-home'), clientName: 'harnessdesk-test' })
-    : new AcpRuntime({ id: 'claude-code', name: 'Claude', command: process.execPath, args: [fileURLToPath(new URL(kind === 'variant' ? '../../../adapter-acp/dist/test/fixtures/variant-acp-agent.mjs' : kind === 'controls' ? '../../../adapter-acp/dist/test/fixtures/option-controls-acp.mjs' : './fixtures/seat-options-acp.mjs', import.meta.url))], env,
+    : new AcpRuntime({ id: 'claude-code', name: 'Claude', command: process.execPath, args: [fileURLToPath(new URL(kind === 'variant' ? '../../../adapter-acp/dist/test/fixtures/variant-acp-agent.mjs' : kind === 'controls' ? '../../../adapter-acp/dist/test/fixtures/option-controls-acp.mjs' : './fixtures/seat-options-acp.mjs', import.meta.url))], env: typeof env === 'function' ? env(root) : env,
       // The scripted agent opens sessions with no key. A secret nobody stored is
       // signed out once it is the agent's only way in (#1763), so this one is
       // marked as having another way in: it is here for `reloadSecrets`, not
@@ -448,6 +448,46 @@ test('a bare effort honors the project model instead of overriding it with the c
   assert.match(preview.problems[0]?.text ?? '', /"high" is not one of the values Reasoning effort offers/)
   assert.deepEqual(await host.call('goal/list', { root }), [])
   assert.deepEqual(await host.call('lane/list', {}), [])
+})
+
+test('a bare Flow preview and Seat record report the checkout default without imposing a model (#2315)', async (t) => {
+  const { host, root, runtime } = await rig(t, 'variant', root => ({
+    VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: root, VARIANT_TRUTH: join(root, 'truth.jsonl'),
+  }))
+  assert.equal((await runtime.listModels()).find(model => model.isDefault)?.id, 'fam')
+  assert.equal(findOption(await runtime.defaultSessionOptions!(root, {}, { fresh: true }), 'model')?.currentValue, 'fam-next')
+  const create = t.mock.method(runtime, 'createSession', runtime.createSession.bind(runtime))
+  const acp = runtime as AcpRuntime
+  const defaults = t.mock.method(acp, 'defaultSessionOptions', acp.defaultSessionOptions.bind(acp))
+  const text = `
+version: 2
+name: Project default
+roles:
+  worker: { kind: agent, uses: writer, seats: [claude-code], grant: edit }
+seed: { role: worker, title: Work on this project }
+rules: []
+`
+  const preview = await host.call('flow/preview', { root, source: text })
+  assert.ok(preview.token, JSON.stringify(preview.problems))
+  assert.equal(preview.seats[0]?.plan.candidates[0]?.label, 'Claude · Fam (next)')
+  assert.deepEqual(preview.seats[0]?.plan.candidates[0]?.seat, { runtime: 'claude-code' })
+  assert.ok(defaults.mock.calls.some(call => call.arguments[0] === root &&
+    Object.keys(call.arguments[1] ?? {}).length === 0 && call.arguments[2]?.fresh === true))
+  assert.equal(create.mock.callCount(), 0, 'preview only reads a silent draft')
+  await host.call('flow/start-goal', { root, source: text, token: preview.token, sentence: 'Use the project model' })
+  assert.equal(create.mock.callCount(), 1)
+  const opened = await create.mock.calls[0]!.result
+  assert.ok(opened)
+  assert.equal(create.mock.calls[0]!.arguments[0].model, undefined)
+  assert.equal(create.mock.calls[0]!.arguments[0].options?.['model'], undefined)
+  assert.equal(findOption(opened.options(), 'model')?.currentValue, 'fam-next')
+  const record = await host.call('evidence/seat', { runtime: runtime.info.id, sessionId: opened.id })
+  assert.equal(record?.seatLabel, 'Claude · Fam (next) · High')
+  assert.deepEqual(record?.seat, { runtime: 'claude-code' })
+  for (let n = 0; n < 100 && !await readFile(join(root, 'truth.jsonl'), 'utf8').catch(() => ''); n++) await delay(20)
+  const truth = (await readFile(join(root, 'truth.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { model: string })
+  assert.ok(truth.length > 0)
+  assert.deepEqual([...new Set(truth.map(line => line.model))], ['fam-next'])
 })
 
 test('a runtime that never answers the option read leaves a bounded problem', async (t) => {

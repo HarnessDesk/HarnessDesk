@@ -198,7 +198,7 @@ import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
 import { FlowPreviews } from './flow-preview.js'
-import { seatOptionsProblem } from './seat-options.js'
+import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
 import { AuthoringPlane } from './authoring/plane.js'
@@ -2281,6 +2281,13 @@ export class Host {
         build: this.#runtimes.get(runtimeId(seat.runtime))?.info.version ?? '',
         ceiling,
       }),
+      seatDefaultLabel: async (seat, cwd) => {
+        if (seat.model) return null
+        const runtime = this.#runtimes.get(runtimeId(seat.runtime))
+        if (!runtime?.defaultSessionOptions) return null
+        await this.#context.runtimes.prepareIntent(runtime)
+        return seatDefaultLabel(runtime, seat, cwd, this.options.seatReadDeadlineMs)
+      },
       seatOptionsProblem: async (seat, cwd) => {
         // Independence can leave a later, untried candidate in the preview.
         // A bare Seat asks for no controls, so do not resolve its runtime just

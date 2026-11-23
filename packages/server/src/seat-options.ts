@@ -1,6 +1,6 @@
 import { findOption, refuseOptionValue, OptionRefusedError, type AgentRuntime, type FlowSeat, type OptionValue } from '@harnessdesk/protocol'
 
-import { openedOtherwise, runningOf } from './agent-seating.js'
+import { describeSeat, effortWord, openedOtherwise, runningOf } from './agent-seating.js'
 import { SEAT_READ_DEADLINE_MS, within } from './seat-reads.js'
 
 export interface SeatOptionsProblem {
@@ -14,6 +14,24 @@ const unsupported = (text: string): SeatOptionsProblem => ({ text })
 const readFailure = (label: string, error: unknown): SeatOptionsProblem => {
   const text = `${label}: ${error instanceof Error ? error.message : String(error)}`
   return error instanceof OptionRefusedError ? unsupported(text) : unavailable(text)
+}
+
+/** Report a bare Seat's checkout default, without turning it into a model pick. */
+export const seatDefaultLabel = async (runtime: AgentRuntime, seat: FlowSeat, cwd: string, deadline = SEAT_READ_DEADLINE_MS): Promise<string | null> => {
+  if (seat.model || !runtime.defaultSessionOptions) return null
+  const read = await within(() => runtime.defaultSessionOptions!(cwd, {}, { fresh: true }), deadline)
+  if (read.settled !== 'value') return null
+  const model = findOption(read.value, 'model')?.currentValue
+  if (typeof model !== 'string' || !model.trim()) return null
+  const label = (id: string, value: string): string | undefined => {
+    const option = findOption(read.value, id)
+    return option?.type === 'select' ? option.choices.find(choice => choice.value === value)?.label : undefined
+  }
+  return describeSeat({ ...seat, model }, {
+    runtime: () => runtime.info.presentation.name,
+    model: (_runtime, value) => label('model', value) ?? value,
+    effort: (_runtime, _model, value) => label('effort', value) ?? effortWord(value),
+  })
 }
 
 /**
@@ -31,7 +49,9 @@ export const seatOptionsProblem = async (runtime: AgentRuntime, seat: FlowSeat, 
   if (catalogue.settled !== 'value' || catalogue.value === null) {
     return unavailable(`${name}'s model catalogue could not be read, so this Seat's options cannot be checked. Read the preview again when the agent is ready.`)
   }
-  const model = seat.model ? catalogue.value.find((one) => one.id === seat.model) : catalogue.value.find((one) => one.isDefault)
+  // A catalogue default cannot name this checkout's default. Only the fresh
+  // session controls below can answer that for a model-less Seat.
+  const model = seat.model ? catalogue.value.find((one) => one.id === seat.model) : undefined
   let label = model ? `${name}'s ${model.displayName}` : name
   if (!runtime.defaultSessionOptions) {
     return unavailable(`${label}'s session options could not be read, so this Seat's options cannot be checked.`)

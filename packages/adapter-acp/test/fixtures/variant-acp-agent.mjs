@@ -103,7 +103,9 @@ const optionsOf = (state) => [
 ]
 
 const modelsOf = (state) => ({
-  currentModelId: state.model,
+  // A peer can retain a stale v1 model while its newer config control names
+  // the configured model it actually runs.
+  currentModelId: process.env.VARIANT_LEGACY_MODEL ?? state.model,
   availableModels: [
     { modelId: 'fam', name: 'Fam' },
     { modelId: 'fam-legacy', name: 'Fam (legacy)' },
@@ -124,7 +126,7 @@ const handlers = {
     const sessionId = `variant-${++counter}`
     const wanted = { effort: 'high', thinking: false }
     const project = process.env.VARIANT_PROJECT && params?.cwd === process.env.VARIANT_PROJECT
-    const state = { id: sessionId, model: project ? 'fam-next' : 'fam', wanted, actual: resolve(wanted) }
+    const state = { id: sessionId, model: project ? 'fam-next' : (process.env.VARIANT_DEFAULT_MODEL ?? 'fam'), wanted, actual: resolve(wanted) }
     sessions.set(sessionId, state)
     reply(id, {
       sessionId,
