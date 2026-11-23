@@ -880,6 +880,11 @@ test.describe('preview coverage', () => {
       expect(conversationDetailsCoverage.covered).toContain('panels/work-details.tsx#ConversationDetails')
       expect(conversationDetailsCoverage.covered).toContain('components/Conversation.tsx#GitControl')
       for (const component of conversationDetailsCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-servers=1')
+      await expect(page.getByRole('button', { name: 'Stop pnpm dev', exact: true }).first()).toBeVisible()
+      const serversCoverage = await collectCoverage(page)
+      expect(serversCoverage.covered).toContain('components/ConversationServers.tsx#ConversationServers')
+      for (const component of serversCoverage.covered) covered.add(component)
     })
 
     test(`coverage page 10`, async () => {
