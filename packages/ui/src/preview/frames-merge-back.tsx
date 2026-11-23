@@ -1,0 +1,97 @@
+import type { ReactNode } from 'react'
+
+import type { WorktreeMergeState } from '@harnessdesk/protocol'
+
+import { MergeBackCard } from '../components/MergeBackNotice'
+import { BranchIcon, DiffIcon } from '../components/Icons'
+import { Button, ChangeStats, Chip, CodeText, ComposerNoticeStack, ComposerShell, Text } from '../design'
+import { mergeBackView } from '../lib/merge-back'
+import { useTheme } from '../state/theme'
+
+/**
+ * Merging a worktree back from its conversation: the shipped card, in each
+ * state it can ask, over a conversation drawn from placeholder data. The
+ * card is the real `MergeBackCard` reading the real `mergeBackView`, so a
+ * frame here is what the composer shows.
+ *
+ * `?merge-back` shows every frame; `?merge-back=<frame id>` one of them;
+ * `&theme=dark` the dark theme.
+ */
+
+const NOOP = (): void => {}
+const BASE = 'main'
+const BRANCH = 'harnessdesk/checkout-retry'
+const STATE: WorktreeMergeState = { base: BASE, branch: BRANCH, ahead: 1, behind: 0, uncommitted: [], merging: false, conflicts: [] }
+
+/** The conversation's header as it is, with the worktree's branch. */
+const ConversationHead = () => (
+  <div className="flex h-12 shrink-0 items-center gap-3 border-b border-(--hd-border) px-4">
+    <Text role="subject" className="min-w-0 flex-1 truncate">Retry the checkout call</Text>
+    <span className="flex items-center gap-1.5">
+      <BranchIcon size={14} />
+      <Text role="meta">checkout-retry</Text>
+      <Chip tone="neutral">worktree</Chip>
+    </span>
+  </div>
+)
+
+/** A few lines of transcript, quiet, so the card reads in its place. */
+const Transcript = () => (
+  <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-8 py-6">
+    <div className="self-end rounded-(--hd-radius-lg) bg-(--hd-muted) px-3 py-2">
+      <Text role="prose">Retry the checkout call once when it times out, and cover it with a test.</Text>
+    </div>
+    <Text role="prose" className="max-w-[60ch]">
+      Done. The checkout request now retries once after a timeout, through a small helper in
+      <CodeText> retry.ts</CodeText>. The new test covers both the retry and the second failure.
+    </Text>
+    <div className="flex max-w-[60ch] items-center gap-2.5 rounded-(--hd-radius) border border-(--hd-border) bg-(--hd-card) px-3 py-2">
+      <DiffIcon size={15} />
+      <Text role="row" className="flex-1">3 files changed</Text>
+      <ChangeStats added={71} removed={5} />
+      <Button variant="ghost" size="sm">Review</Button>
+    </div>
+  </div>
+)
+
+const Conversation = ({ notice }: { notice: ReactNode }) => (
+  <div className="flex h-[600px] w-[920px] flex-col bg-(--hd-background)">
+    <ConversationHead />
+    <Transcript />
+    <div className="flex shrink-0 flex-col gap-2 px-8 pb-6">
+      <ComposerNoticeStack>{notice}</ComposerNoticeStack>
+      <ComposerShell className="relative min-h-20 px-4 py-3">
+        <Text role="muted">Ask for a change, or say what is next</Text>
+      </ComposerShell>
+    </div>
+  </div>
+)
+
+const Card = ({ state, merged }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1] }) => {
+  const view = mergeBackView(state, merged)
+  return <Conversation notice={view ? <MergeBackCard view={view} onChoose={NOOP} /> : null} />
+}
+
+export const MERGE_BACK_FRAMES = [
+  ['uncommitted', 'The turn ended with work not committed', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts', 'src/api/retry.ts', 'src/api/checkout.test.ts'] }} />],
+  ['ready', 'Committed, and main has moved', () => <Card state={{ ...STATE, behind: 1 }} />],
+  ['conflict', 'The merge stopped in the worktree', () => <Card state={{ ...STATE, merging: true, conflicts: ['src/api/checkout.ts'] }} />],
+  ['resolved', 'Conflicts resolved, not committed', () => <Card state={{ ...STATE, merging: true, uncommitted: ['src/api/checkout.ts'] }} />],
+  ['merged', 'Merged into main', () => <Card state={{ ...STATE, ahead: 0 }} merged={{ kind: 'merged', base: BASE, commit: 'd4e5f6a7b8', root: '/code/storefront', upToDate: false, summary: '' }} />],
+] as const
+
+export const MergeBackFrames = ({ selected }: { selected: string | null }) => {
+  useTheme()
+  return (
+    <div className="flex flex-col gap-10 bg-(--hd-background) p-8">
+      {MERGE_BACK_FRAMES.filter(([id]) => !selected || id === selected).map(([id, title, Scene]) => (
+        <section key={id} data-frame-id={`merge-back-${id}`} className="flex flex-col gap-2">
+          <Text role="meta" as="h2">{title}</Text>
+          <div data-merge-back-frame={id} className="w-fit overflow-hidden rounded-(--hd-radius-lg) border border-(--hd-border)">
+            <Scene />
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}

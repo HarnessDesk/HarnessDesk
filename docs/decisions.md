@@ -6669,3 +6669,15 @@ Rejected: a setup tour reopened from Help (a new surface, the issue names it as 
 - **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
 
 Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).
+
+## A worktree merges back from its conversation, and a conflict stays in the worktree — 2026-11-22
+
+*Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
+
+- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
+- **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
+- **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
+
+Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
+

@@ -4,6 +4,7 @@ import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeStat
 import { ActionError, DecisionNotice } from '../design'
 import { commitPrompt, mergeBackMark, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
 import { useSnapshot, useStore } from '../state/context'
+import { MergeIcon } from './Icons'
 import { RemoveWorktree } from './RemoveWorktree'
 
 type Merged = Extract<WorktreeMergeBack, { kind: 'merged' }>
@@ -163,6 +164,7 @@ export const MergeBackCard = ({
     message={view.message}
     {...(view.detail ? { detail: view.detail } : {})}
     tone={view.tone}
+    {...(view.tone === 'neutral' ? { mark: <MergeIcon size={14} /> } : {})}
     choices={view.choices}
     busy={busy}
     onChoose={(id) => onChoose(id as MergeBackChoiceId)}

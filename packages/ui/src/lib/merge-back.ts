@@ -17,7 +17,7 @@ export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring
 
 export interface MergeBackView {
   readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged'
-  readonly tone: 'info' | 'warning' | 'success'
+  readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
   readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean }[]
@@ -56,8 +56,11 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     return {
       kind: 'conflicts',
       tone: 'warning',
-      message: `The merge into ${base} stopped: ${plural(state.conflicts.length, 'file')} conflict.`,
-      detail: someFiles(state.conflicts),
+      // One file is named in the sentence; more are counted there and named after it.
+      message: state.conflicts.length === 1
+        ? `The merge into ${base} stopped: ${someFiles(state.conflicts)} conflicts.`
+        : `The merge into ${base} stopped: ${state.conflicts.length} files conflict.`,
+      ...(state.conflicts.length > 1 ? { detail: someFiles(state.conflicts) } : {}),
       choices: [
         { id: 'agent', label: 'Let the agent resolve it', primary: true },
         { id: 'self', label: 'Resolve myself' },
@@ -70,9 +73,11 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     // question — commit, then merge — with a way back out of the merge.
     return {
       kind: 'uncommitted',
-      tone: 'info',
+      tone: 'neutral',
       message: `This work is not in ${base} yet.`,
-      detail: state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} not committed` : 'The merge is resolved, not committed',
+      detail: state.merging
+        ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
+        : `${plural(state.uncommitted.length, 'file')} not committed`,
       choices: [
         { id: 'commit', label: `Commit and merge into ${base}`, primary: true },
         { id: 'review', label: 'Review first' },
@@ -83,7 +88,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
   if (state.ahead === 0) return null
   return {
     kind: 'ready',
-    tone: 'info',
+    tone: 'neutral',
     message: `Merge ${plural(state.ahead, 'commit')} into ${base}?`,
     ...(state.behind > 0 ? { detail: `${base} has ${plural(state.behind, 'new commit')} since this branch started` } : {}),
     choices: [

@@ -23,7 +23,8 @@ describe('mergeBackView', () => {
   it('asks for a commit before a merge, and for an abort while one is underway', () => {
     expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed' })
     const resolved = mergeBackView({ ...STATE, merging: true })
-    expect(resolved?.detail).toBe('The merge is resolved, not committed')
+    expect(resolved?.detail).toBe('Conflicts resolved, not committed')
+    expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed')
     expect(resolved?.choices.map((choice) => choice.id)).toEqual(['commit', 'review', 'abort'])
   })
 
@@ -31,7 +32,7 @@ describe('mergeBackView', () => {
     expect(mergeBackView({ ...STATE, uncommitted: ['x.ts'], merging: true, conflicts: ['x.ts'] })).toMatchObject({
       kind: 'conflicts',
       tone: 'warning',
-      message: 'The merge into main stopped: 1 file conflict.',
+      message: 'The merge into main stopped: x.ts conflicts.',
     })
   })
 
