@@ -127,6 +127,18 @@ it('asks to merge committed work, merges it, then offers the push', async () => 
   expect(store.resultNotice).toHaveBeenCalledWith('info', 'Pushed main.')
 })
 
+it('lets a merge it reported go once a later turn leaves new work', async () => {
+  const { settle } = await rig()
+  await act(async () => button('Merge into main')!.click())
+  expect(text()).toContain('Merged into main.')
+
+  // Before Push or Done, the agent's next turn commits more.
+  await settle({ ahead: 1 }, true)
+  await settle({}, false)
+  expect(text()).not.toContain('Merged into main.')
+  expect(text()).toContain('Merge 1 commit into main?')
+})
+
 it('hands uncommitted work to the agent and merges when its turn ends', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
   expect(text()).toContain('This work is not in main yet.')

@@ -72,6 +72,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
       (next) => {
         if (!current || read !== reads.current) return
         setState(next)
+        // A merge reported earlier accounts for no work found since: the
+        // notice is about that work now, not the merge before it.
+        if (next.ahead > 0 || next.uncommitted.length > 0 || next.merging) setMerged(null)
         setDismissed(store.mergeBackDismissed(key, mergeBackMark(next)))
         // The answer given before the turn: merge once the agent is done —
         // into the branch it was given for, never one the main checkout
