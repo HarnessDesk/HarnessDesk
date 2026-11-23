@@ -33,6 +33,7 @@ import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
 import { SESSION_DELETE, SESSION_DELETE_CAPABILITY, TASKS_CAPABILITY, TASKS_CLEAR, TASKS_LIST, TASKS_NOTIFICATION, TASKS_STOP } from './tasks-wire.js'
 import { DelegationRegistry } from './delegation.js'
+import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { TaskRegistry } from './tasks.js'
 import {
@@ -1023,6 +1024,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
+      // A closed session's process is gone, so its running logs stop growing;
+      // a poller left behind would read them every second for good.
+      const poller = this.#outputPollers.get(params.sessionId)
+      if (poller) clearTimeout(poller)
+      this.#outputPollers.delete(params.sessionId)
     }
   }
 
@@ -1337,30 +1343,46 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   #pollTaskOutput(sessionId: string): void {
     if (this.#deletedSessions.has(sessionId) || this.#outputPollers.has(sessionId)) return
     const retries = (process.env['CLAUDE_ACP_TASK_OUTPUT_RETRIES_MS'] ?? '250,500,1000,2000,4000,8000').split(',').map(Number).filter((value) => Number.isFinite(value) && value >= 0)
-    const poll = (attempt: number): void => {
-      if (this.#deletedSessions.has(sessionId)) {
-        this.#outputPollers.delete(sessionId)
-        return
-      }
+    // Retry clocks belong to finished tasks, never to a session's running
+    // time: a server may be quiet for hours before its first line appears.
+    const waiting = new Map<string, { attempt: number; at: number }>()
+    const poll = (): void => {
+      this.#outputPollers.delete(sessionId)
+      if (this.#deletedSessions.has(sessionId)) return
       const registry = this.#tasks.get(sessionId)
       if (!registry) return
+      const running = new Set(registry.list().filter(task => task.state === 'running').map(task => task.id))
       let changed = false
       for (const entry of registry.awaitingOutput()) {
-        try { changed = registry.attachOutput(entry.id, readFileSync(entry.outputFile, 'utf8')) || changed } catch {}
+        const retry = waiting.get(entry.id)
+        if (!running.has(entry.id) && retry && retry.at > Date.now()) continue
+        const output = readTaskOutput(entry.outputFile)
+        // A log created before its first byte is not "no output" yet: while
+        // the task runs, an empty snapshot leaves the running placeholder.
+        if (output && (output.text.length > 0 || output.truncated || !running.has(entry.id))) {
+          changed = registry.attachOutput(entry.id, output.text, output.truncated) || changed
+          waiting.delete(entry.id)
+        } else if (!running.has(entry.id)) {
+          const attempt = retry?.attempt ?? 0
+          if (attempt >= retries.length) {
+            changed = registry.markOutputMissing(entry.id) || changed
+            waiting.delete(entry.id)
+          } else {
+            waiting.set(entry.id, { attempt: attempt + 1, at: Date.now() + retries[attempt]! })
+          }
+        }
       }
       if (changed) void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: registry.list() })
       const pending = registry.awaitingOutput()
-      if (pending.length === 0) { this.#outputPollers.delete(sessionId); return }
-      if (attempt >= retries.length) {
-        for (const entry of pending) registry.markOutputMissing(entry.id)
-        void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: registry.list() })
-        this.#outputPollers.delete(sessionId)
-        return
-      }
-      this.#outputPollers.set(sessionId, setTimeout(() => poll(attempt + 1), retries[attempt] ?? 0))
+      if (pending.length === 0) return
+      // Wake at least once a second so a newly announced running task never
+      // inherits another task's long completion backoff.
+      const delay = Math.min(1000, ...pending.map(entry => running.has(entry.id) ? 1000 : Math.max(0, (waiting.get(entry.id)?.at ?? Date.now()) - Date.now())))
+      this.#outputPollers.set(sessionId, setTimeout(poll, delay).unref())
     }
-    poll(0)
+    poll()
   }
+
   /**
    * A turn that ended because the CLI process was killed or crashed says so
    * in one line, and what happens next, instead of the underlying agent's

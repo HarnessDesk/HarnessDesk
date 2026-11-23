@@ -258,7 +258,7 @@ export async function previewStart(port: FrontDoorPort, input: FrontDoorPreviewI
     requireHeld: true,
     target: { context, facts: factsKey(facts), resolved: startTarget(facts) },
     goal,
-  })
+  }, input.independent ? { independent: input.independent } : {})
   const blocked = problems.some((one) => one.level === 'error')
   /* Decision 6: independence from the author is known only when the author
      is a Seat of this run — a project start whose shape keeps a reviewer

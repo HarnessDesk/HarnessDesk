@@ -6,7 +6,7 @@ import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
 import { delegatedIn } from '../lib/turn-summary'
-import { promptOf, turnErrorAction } from '../lib/turn-error'
+import { promptOf, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isRecordConversation } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
@@ -123,6 +123,7 @@ export const TurnTail = ({
     }
   }, [failure, stopped, turn, session, snapshot, store])
 
+  const resetLine = failure && !stopped ? turnErrorResetLine(failure) : null
   const actions = answer.trim().length > 0 && turn.status === 'completed'
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
@@ -157,6 +158,7 @@ export const TurnTail = ({
       {failure && !stopped && (
         <ActionError className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
           {failure.message}
+          {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying ? ' Retrying…' : ''}
         </ActionError>
       )}

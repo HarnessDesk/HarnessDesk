@@ -128,7 +128,7 @@ import {
 import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAuthRefusal } from './errors.js'
+import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -5673,7 +5673,10 @@ class AcpSession implements AgentSession {
       })
       .catch((error: unknown) => {
         this.#host.refusedForSignIn(error)
-        this.#failTurn(turn, describeAcp(error), classifyAcpError(error))
+        const code = classifyAcpError(error)
+        // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
+        this.#failTurn(turn, message, code, statedLimitReset(error, code))
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
@@ -6807,7 +6810,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code']): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number): void {
     if (this.#currentTurn?.id !== turn.id) return
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
@@ -6818,7 +6821,7 @@ class AcpSession implements AgentSession {
       status: 'failed',
       // The code goes on the turn as well as the event: the turn is what the
       // transcript keeps, and what it reads to offer the one fix that helps.
-      error: { message, code },
+      error: { message, code, ...(resetsAt !== undefined ? { resetsAt } : {}) },
       startedAt: turn.startedAt,
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,

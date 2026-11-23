@@ -67,6 +67,16 @@ test('a seat asking about its limit is not handed its card again until the perso
   assert.equal((await incidents(d)).length, 0, 'nothing is left to answer')
 })
 
+test('while a seat asks about its limit the Team reads as needing the person, and stops once it is answered (#2317)', { timeout: 120_000 }, async (t) => {
+  const { d, run, incident } = await stuckSeat(t)
+  const goal = (await execution(d, run)).goal
+  const activity = async () => ((await d.host.call('goal/read', { goal })) as { activity: string | null }).activity
+  await whenChanged(d, async () => await activity() === 'needs-you' ? true : null, 'the Team waiting on the limit card')
+
+  await d.host.call('carryOn/decide', { incidentId: incident.incidentId, choice: 'stop', always: false })
+  await whenChanged(d, async () => await activity() !== 'needs-you' ? true : null, 'the Team no longer waiting once answered')
+})
+
 test('a switch seats a replacement for the same card, hands it the work so far, and the run lists both seats', { timeout: 120_000 }, async (t) => {
   const { d, run, sent, seat, incident } = await stuckSeat(t)
   const target = incident.choices.target

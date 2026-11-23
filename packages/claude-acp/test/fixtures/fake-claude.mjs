@@ -235,7 +235,7 @@ const announce = () =>
   })
 
 /** Where a finished task's output is written, the way the real CLI keeps one per task. */
-const OUTPUT_DIR = `${tmpdir()}/fake-claude-${process.pid}`
+const OUTPUT_DIR = process.env.FAKE_CLAUDE_TASK_OUTPUT_DIR ?? `${tmpdir()}/fake-claude-${process.pid}`
 
 /* Best effort: this stand-in is stopped by a signal, and an exit handler is
    the only hook a signal leaves room for. A SIGKILL still skips it, so the

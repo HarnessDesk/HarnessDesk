@@ -46,7 +46,8 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
@@ -394,6 +395,7 @@ export const AccountFooter = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const now = useStatedLimitClock(snapshot)
   // Outside every pane, so this is the default agent — the one ⌘N starts —
   // and not the focused conversation's.
   const runtime = useRuntime()
@@ -410,6 +412,7 @@ export const AccountFooter = ({
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
     const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
+    const stated = statedLimitUntil(snapshot.sessions, info.id, usage, now)
     const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking
@@ -419,9 +422,11 @@ export const AccountFooter = ({
       accounts: info.capabilities.account,
       usage,
       completedTurn,
+      statedLimitUntil: stated,
     })
     const selected = workingAccount(usage)
-    const state = selected ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
+    // An empty report's age cannot qualify a limit taken from the latest turn.
+    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === snapshot.activeRuntime
     const answered = status !== null

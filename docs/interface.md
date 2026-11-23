@@ -895,7 +895,9 @@ header wears a chip beside the status ("1 running in the background"), and a
 quiet count once everything has ended. Pressing it opens the Background tasks
 panel: one card per task with the sentence the runtime named it with, the kind and
 state in words, a clock, a stop control while it runs, and then the command under
-a prompt mark and what it printed, scrollable. While something is running, every
+a prompt mark and what it printed, scrollable. A known output file is read
+while the task runs as well as when it ends, so the same card shows new log
+lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
@@ -1609,8 +1611,17 @@ a chip; one signed out or with no room is left out), and **Always do this** to k
 the rule, for the desk or for that agent as the card says. Without the box the
 next limit asks again. An unanswered card spends nothing new: at a known reset it
 waits and retries once on the same account, and with no reset known the
-conversation stays stopped. Wait until reset is not offered when no reset time
-is known. A same-agent switch keeps the thread where the accounts share their
+conversation stays stopped. The reset is the meter's, or, when the meter knows
+none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
+a provider's retry time), read for that time and never shown raw. The failed
+turn itself says the limit in the desk's words ("… reached its usage limit. It
+resets at 4:19 PM."), never the agent's refusal text. An agent that reports no
+usage of its own reads **Limit reached** in Settings › Runtimes, the account
+menu, Sign in and Setup from such a stated time until that time passes, then
+clears; a refusal that states no time changes no reading. A Seat's card that
+waits for its answer makes its Team read **Needs you**, and the Seat's row
+too, like any card that needs the person. Wait until
+reset is not offered when no reset time is known. A same-agent switch keeps the thread where the accounts share their
 history; otherwise the work continues in a new conversation that takes the
 place of the old one in the list. Every switch, wait and stop is marked in the
 conversation, with a link between the two conversations of a handoff, and a
@@ -2008,6 +2019,8 @@ pages included, are saved under its own folder: one started in a worktree moves
 the window to that worktree on its first message, so switching to another
 conversation and back finds its pages where they were.
 
+An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
@@ -2151,6 +2164,15 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 **Approve publishing the reviewed change** hands the reviewed revision and
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
+
+When the reviewer's provider, or the writer's, cannot be read, **This will not
+run yet** asks once whether to treat the reviewer as independent of the
+writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
+seats again and lets the Team start; the Run keeps the answer, so it is not
+asked again on a restart. A failed start refreshes its token and keeps these
+confirmations for a retry; changing the source or Seat choices asks again.
+**Run again** asks the same way. A writer and reviewer
+known to share a provider are still refused.
 
 The form shows placeholder rows while it reads the chosen shape and checks
 its seats. When **Start Team** is disabled, one line by the action explains what is
@@ -2747,3 +2769,8 @@ Settings › Lead › Memory says the Lead reads Core at the start of each conve
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 
 Queued phone replies are acknowledged as waiting. If Stop or a failed turn pauses the queue, further phone replies refuse before enqueueing and keep their drafts, with an instruction to continue on the desk. Stop reports any replies still waiting. Model and profile selectors resolve before dependent saved choices and recommendations.
+
+
+### Conversation servers
+
+Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.

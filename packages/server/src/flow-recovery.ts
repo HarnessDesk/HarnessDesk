@@ -128,6 +128,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   if (!finite(raw['startedAt']) || !finite(raw['updatedAt'])) bad('has unreadable times')
   if (raw['revision'] !== undefined && raw['revision'] !== null && (!text(raw['revision']) || !/^[0-9a-f]{12}$/.test(raw['revision']))) bad('has an unreadable Flow revision')
   if (raw['continues'] !== undefined && raw['continues'] !== null && (!text(raw['continues']) || !raw['continues'])) bad('has unreadable Run lineage')
+  if (raw['independent'] !== undefined && (!Array.isArray(raw['independent']) || !raw['independent'].every(role => text(role) && role !== ''))) bad('has an unreadable independence confirmation')
   if (raw['brief'] !== undefined && raw['brief'] !== null && !text(raw['brief'])) bad('has an unreadable brief')
   if (raw['endedAt'] !== undefined && raw['endedAt'] !== null && !finite(raw['endedAt'])) bad('has an unreadable end time')
   if (raw['currentEndedAt'] !== undefined && raw['currentEndedAt'] !== null && !finite(raw['currentEndedAt'])) bad('has an unreadable current end time')

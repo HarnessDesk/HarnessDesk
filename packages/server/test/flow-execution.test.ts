@@ -648,6 +648,86 @@ test('an unreadable predecessor with no provider reader at all points at indepen
   )
 })
 
+// #2316: the person's answer at start is recorded on the run, so the step seats
+// the reviewer, and a restart neither asks again nor forgets it.
+test('a reviewer the person confirmed as independent at start is seated past an unreadable writer, and a restart keeps the answer', async (t) => {
+  const rig = await goalRig(t)
+  rig.readableProviders.add('alpha')
+  rig.providers.set('beta', 'second')
+  const source = unreadableWriterFlow('alpha')
+  const run = await rig.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source, sourcePath: null,
+    compiled: rig.compile(source, [agent('writer', ['done']), agent('reviewer', ['approve'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
+    independent: ['reviewer'],
+  })
+  assert.deepEqual(run.independent, ['reviewer'])
+  const { flows } = await rig.restart()
+  assert.deepEqual(flows.executionsFor(run.goal)[0]?.independent, ['reviewer'], 'the answer survives a restart')
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+
+  const execution = rig.flows.executionsFor(run.goal)[0]!
+  assert.equal(execution.state, 'running', execution.reason ?? '')
+  assert.deepEqual(opens(rig.events), ['open:seat-1', 'open:seat-2'], 'the confirmed reviewer is opened')
+})
+
+test('a confirmation at start never seats a reviewer on a provider the writer is known to share', async (t) => {
+  const rig = await goalRig(t)
+  rig.providers.set('alpha', 'first').set('beta', 'first')
+  const source = unreadableWriterFlow('alpha')
+  const run = await rig.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source, sourcePath: null,
+    compiled: rig.compile(source, [agent('writer', ['done']), agent('reviewer', ['approve'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
+    independent: ['reviewer'],
+  })
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+
+  const execution = rig.flows.executionsFor(run.goal)[0]!
+  assert.equal(execution.state, 'stalled')
+  assert.deepEqual(opens(rig.events), ['open:seat-1'])
+})
+
+test('a confirmed reviewer refused for known collisions does not blame an unreadable predecessor', async (t) => {
+  for (const known of ['alpha', 'alpha-two']) await t.test(`known predecessor: ${known}`, async (t) => {
+    const rig = await goalRig(t)
+    rig.providers.set(known, 'openai').set('beta', 'openai').set('beta-two', 'openai')
+    const reviewer = agent('reviewer', ['approve'], 'beta')
+    const agents = [agent('writer', ['done']), { ...reviewer, definition: { ...reviewer.definition!, prefer: [{ runtime: 'beta' }, { runtime: 'beta-two' }] } }]
+    const source = `
+version: 2
+name: Review two predecessors
+roles:
+  author: { kind: agent, uses: writer, seats: [alpha, alpha-two], independentOf: [] }
+  reviewer: { kind: agent, uses: reviewer, independentOf: [author] }
+seed: { role: author, title: Write }
+rules:
+  - { id: review, on: author, when: { every: [done] }, then: { role: reviewer, title: Review } }
+`
+    const run = await rig.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source, sourcePath: null,
+      compiled: rig.compile(source, agents),
+      authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
+      independent: ['reviewer'],
+    })
+    await rig.flows.flush()
+    assert.deepEqual([...rig.seats.values()].map(seat => seat.session.runtime), ['alpha', 'alpha-two'])
+    await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+    await rig.team.complete(2, { outcome: 'done' }, rig.sessionOf('seat-2'))
+    await rig.flows.flush()
+
+    const execution = rig.flows.executionsFor(run.goal)[0]!
+    assert.equal(execution.state, 'stalled')
+    assert.equal(execution.reason, INDEPENDENT)
+    assert.deepEqual(opens(rig.events), ['open:seat-1', 'open:seat-2'], 'neither colliding reviewer candidate is opened')
+    assert.deepEqual(orders(rig.events), ['order:seat-1', 'order:seat-2'])
+  })
+})
+
 test('a brief changed since the run was compiled is refused before and after opening', async (t) => {
   const rig = await goalRig(t)
   rig.digests.set('writer', 'edited-digest')

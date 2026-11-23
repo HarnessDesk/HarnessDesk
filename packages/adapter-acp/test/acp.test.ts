@@ -1588,6 +1588,49 @@ test('an agent dying mid-turn fails the turn cleanly — never hangs', async () 
   }
 })
 
+test('a spent window fails the turn as a limit and carries the reset its refusal states (#2331)', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    const before = Date.now()
+    await session.send([{ type: 'text', text: 'spend the window' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(turn.status, 'failed')
+    assert.equal(turn.error?.code, 'credits')
+    const resetsAt = turn.error?.resetsAt ?? 0
+    assert.ok(resetsAt >= before + 6_840_000 && resetsAt <= Date.now() + 6_840_000, `the stated reset, ${resetsAt}`)
+    // The refusal is a provider's JSON under "Internal error": the turn says it in the host's words instead (#2317).
+    assert.match(turn.error?.message ?? '', /reached its usage limit\.$/)
+    assert.doesNotMatch(turn.error?.message ?? '', /Internal error|GoUsageLimitError|[{}]/)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+for (const field of ['message', 'details']) for (const reset of ['relative', 'absolute']) {
+  test(`a top-level ${field} preserves a sibling ${reset} reset through the transport`, async () => {
+    const runtime = make()
+    await runtime.start()
+    const tape = record(runtime)
+    try {
+      const session = await runtime.createSession({ cwd: '/tmp/w' })
+      const before = Date.now()
+      await session.send([{ type: 'text', text: `spend the window top-level ${field} ${reset} reset` }])
+      const completed = await tape.until(event => event.type === 'turn/completed')
+      const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+      assert.equal(turn.error?.code, 'credits')
+      assert.ok((turn.error?.resetsAt ?? 0) >= before + 6_840_000)
+      assert.ok((turn.error?.resetsAt ?? Infinity) <= Date.now() + 6_840_000)
+      assert.match(turn.error?.message ?? '', /reached its usage limit\.$/)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+}
+
 test('the client declines fs and terminal, and the agent can tell', async () => {
   // The fake refuses any client that offers fs or terminal capabilities, so
   // this passing start IS the proof of the refusals, from both sides of the wire.

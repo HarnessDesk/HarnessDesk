@@ -1,3 +1,4 @@
+import { ConversationServers } from './ConversationServers'
 import { browserProfileKey } from '../lib/browser-tiles'
 import {
   useCallback,
@@ -10,7 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 
-import { browserProfileSession, currentTurn, sessionBrowserProfile, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
+import { browserProfileSession, currentTurn, sessionBrowserProfile, sessionKey as makeSessionKey, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
 
 import {
   ANNOTATE_ALIVE,
@@ -299,7 +300,9 @@ const BrowserTabPage = ({
   register,
   agentPages = false,
   emptyAction,
+  serverSession,
 }: {
+  serverSession?: SessionKey | null
   agentPages?: boolean
   /** What a blank page offers instead of empty space: the one next thing to do. */
   emptyAction?: { readonly label: string; readonly run: () => void }
@@ -598,6 +601,7 @@ const BrowserTabPage = ({
             ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the marked tab happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
+          <ConversationServers sessionKey={serverSession ?? null} compact />
           {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
         </ToolPaneEmptyState>
       )}
@@ -1984,6 +1988,7 @@ const BrowserPaneContent = () => {
             tab={entry}
             agentPages={mount.embedded}
             emptyAction={blankAction}
+            serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}
             partition={partition}
             onReady={onReady}

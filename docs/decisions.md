@@ -7,6 +7,14 @@ the rule is the last line of its section.
 
 ---
 
+## A running background task reads the log it will keep — 2026-11-22
+
+A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.
+
+A running snapshot never counts as the final read. Completion reads again, with the existing bounded retries if the file is absent. A running task never exhausts those retries or says its output was never found: it can still print later. With no running or pending output left, the timer ends; deleting the conversation cancels it. Rejected: a second log surface, a renderer file watcher and taking ownership of the agent's process. Output remains plain text in the existing code plate.
+
+**Rule:** a running task's log is the same read-only output as a finished task's, refreshed by the bridge that already reads it; a partial snapshot must never prevent the final read.
+
 ## A quota observation and a retry have separate clocks — 2026-11-14
 
 A ten-day-old Claude Code cache said 0% used, and the compact menu presented 100% left. Re-reading that file
@@ -6669,3 +6677,30 @@ Rejected: a setup tour reopened from Help (a new surface, the issue names it as 
 - **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
 
 Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).
+## A start asks once when a reviewer's independence cannot be read — 2026-11-22
+
+*Issue #2316. Owner decision: 2026-11-22.* A Write and review start with a writer whose provider could not be read either refused at the dry run or, warned, let the writer work for ten minutes and then stalled at the review, which could never start. The only way through was to copy the Flow and drop `independentOf`, which gives up the guarantee for every later run.
+
+The rule stays: an unknown provider is never independent on its own. What changes is who may vouch for it. A person's dry run (New Team, Run again) now turns the unreadable case into one question per role, an error that stops the start, with **Treat {role} as independent** beside it. Confirming re-runs the dry run with the role confirmed; the preview token carries the answer to `flow/start-goal`, and the run records it in `FlowExecution.independent`, so the step seats the reviewer, a restart does not ask again, and the record says who decided. A provider the writer is known to share is still refused, answered or not. The answer travels with the token, never with the start request, so it can only be for the exact plan the person saw.
+
+Asking is the caller's to opt into: the dialogs send `independent` on every dry run, and a call without it (a Lead's plan, a trigger, the command line) keeps the warning and the step's own check, unchanged, so no client that cannot show the question is left with a start it cannot answer.
+
+Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
+
+
+## Transcript loopback links open the conversation's Browser pane — 2026-11-22
+
+A local server URL in an answer went to the system browser, leaving the person and agent looking at different pages (#2325). An ordinary click on an HTTP or HTTPS link to localhost, IPv4 loopback or IPv6 loopback now opens the existing Browser pane under the answer's conversation profile. Modified clicks keep their normal navigation. The URL is parsed before its host is matched, so a host prefix cannot redirect this choice. Other hosts keep their existing destination; the pane's Open in default browser remains the explicit way out. The browser tool description names the shared visible pane, local dev servers and console inspection, while respecting the person's Pages open setting. Rejected: intercepting shell commands, guessing which network hosts are development servers, or creating a second browser surface.
+
+
+## A conversation lists only the servers its agent owns — 2026-11-22
+
+The Servers section projects running command tasks from the conversation’s runtime registry (#2326). Known serve commands appear before a ready message; HTTP(S) loopback URLs come only from printed task output, and open under that conversation’s Browser profile. Stop uses the runtime’s existing task handle and stoppability flag. The empty Browser pane offers the same list. There is no port or process scan, no folder-wide ownership inference, and no host kill path. Runtimes without the background-task capability offer no server list. Running output is consumed through the existing task contract, including live snapshots when the adapter supplies them; this change does not depend on the unmerged live-output or transcript-link PRs.
+## A limit a refusal stated is read until its reset, and its card is a person's card — 2026-11-22
+
+*Issue #2317.* OpenCode's window ran out under a Team's reviewer Seat. Settings › Runtimes still read Ready, because readiness took `limit` only from an agent's own usage report and OpenCode reports none; and the run read Running while the Seat's limit card waited for an answer, because the Goal plane's `waits` hook for its members always said no.
+
+- **A stated reset counts, for an agent with no usage reading.** `statedLimitUntil` finds the latest ended turn on the runtime, in any conversation; when it failed for a usage limit (`credits` or `rateLimit`) and stated its reset (`TurnError.resetsAt`, parsed from the refusal, never shown raw), the runtime reads `limit` until that time and clears after it. A later finished turn ends it. A runtime that reports its usage is read from that report instead.
+- **Without a stated time the old rule stands.** A limit is not inferred from a failed request alone: a 429 from a proxy is not a plan window that is over, and a refusal with no reset gives no end to the reading.
+- **A Seat's limit card is a card that needs the person.** While the incident is `asked`, the Goal plane's `waits` says yes for that Seat, so the Team's activity is Needs you and the card it holds sits under Needs you, through the same path any person wait takes; the room's header and the Seat's row read it from the card too. A card waiting for its reset waits on the clock, not the person, and does not count.
+- **Rejected:** a new run state for "waiting on a limit card" (the person's answer is what it waits for, and Needs you already says that), and reading `limit` from any failed turn (the rule above).

@@ -140,8 +140,24 @@ const storeFor = (destination: Destination): AppStore => {
         ? sidebarStorefrontRecencyFixture(previewStore().getSnapshot()) : undefined)
       return showing(fixture, { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY)
     }
-    case 'conversation': return popupContent(showing(previewStore(new URLSearchParams(window.location.search).has('sidebar-geometry')
-      ? sidebarGeometryFixture(previewStore().getSnapshot()) : undefined), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
+    case 'conversation': {
+      const store = popupContent(showing(previewStore(new URLSearchParams(window.location.search).has('sidebar-geometry')
+        ? sidebarGeometryFixture(previewStore().getSnapshot()) : undefined), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
+      if (new URLSearchParams(location.search).has('frame-local-server')) {
+        const snapshot = store.getSnapshot(), session = snapshot.sessions.get(PREVIEW_SESSION_KEY)!
+        Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...session, turns: [{
+          id: turnId('local-server'), status: 'completed', items: [{ id: itemId('local-server-url'), type: 'assistantMessage', text: 'The app is ready at [Open local app](http://localhost:5733/).' }],
+        }] }) })
+      }
+      if (new URLSearchParams(location.search).has('frame-servers')) {
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
+          runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
+        store.refreshTasks = async () => 'loaded'
+        store.stopTask = async () => { Object.assign(store.getSnapshot(), { tasks: new Map() }); store.notice('info', 'Server stopped.') }
+      }
+      return store
+    }
     case 'draft': return popupContent(showing(previewStore(), { kind: 'conversation', session: null }, null))
     case 'team-run-recorded': return showing(frameRunStore('running'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-not-reached': return showing(frameRunStore('empty'), { kind: 'room', room: 'overview-team' }, null)

@@ -123,7 +123,7 @@ export const browserPlugin: HarnessPlugin = {
         name: 'browser_open',
         title: 'Open a page',
         description:
-          'Open a URL in the browser and return a screenshot. A screenshot\'s pixels are the coordinates a click takes.',
+          'Open a URL in HarnessDesk’s visible Browser pane, shared by the person and agent, and return a screenshot. Use this for a local dev server so you can inspect its page and console together. The person’s Pages open setting may choose a separate window or default browser. A screenshot\'s pixels are the coordinates a click takes.',
         inputSchema: {
           type: 'object',
           properties: {

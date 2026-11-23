@@ -169,6 +169,18 @@ const row = (): HTMLButtonElement => {
   return found
 }
 
+it('clears an open account menu’s stated limit at reset without a snapshot update', async () => {
+  vi.useFakeTimers()
+  const now = Date.now()
+  const sessions = new Map([['codex:s1', { runtime: CODEX, turns: [{ id: 't1', status: 'failed', completedAt: now,
+    error: { code: 'credits', message: 'Usage limit reached.', resetsAt: now + 1000 }, items: [] }] }]]) as unknown as AppSnapshot['sessions']
+  mount({ runtimes: [codex], activeRuntime: CODEX, activeSessionKey: null, usage: [], sessions })
+  click(row())
+  expect(document.body.textContent).toContain('Limit reached')
+  await act(async () => { vi.advanceTimersByTime(1000) })
+  expect(document.body.textContent).not.toContain('Limit reached')
+})
+
 const quotaWarning = () => usageReport(CLAUDE, [lane({
   id: 'weekly', usedPercent: 40, usageKnown: true,
   resetsAt: Date.now() + 6.5 * 24 * 3_600_000,

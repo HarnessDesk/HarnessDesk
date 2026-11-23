@@ -229,6 +229,11 @@ const noColonRuntime: Validator<string> = (value, path = '') => {
   return text
 }
 const planRuntime = atMost(200, noColonRuntime)
+/** Role ids a person confirmed as independent at start: a handful of short names. */
+const confirmedRoles: Validator<readonly string[]> = (value, path = '') => {
+  if (Array.isArray(value) && value.length > 64) throw new ValidationError(path, `must name at most 64 roles, got ${value.length}`)
+  return arrayOf(atMost(200, isFilled))(value, path)
+}
 const planAccount = atMost(256, isFilled)
 
 /**
@@ -962,7 +967,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal) }),
+  'authoring/start/preview': goalShape({ context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
@@ -1586,6 +1591,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     source: atMost(256 * 1024),
     vars: optional(recordOf(isString)),
     retry: optional(shape({ run: isFilled, card: goalInteger(1) })),
+    independent: optional(confirmedRoles),
   }),
   'flow/start-goal': goalShape({
     seats: optional(flowSeatOverrides),

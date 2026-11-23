@@ -15,6 +15,7 @@ import { AgentsView, TrajectoryCard } from '../components/Details'
 import { SeatRecordBlock } from '../components/SeatRecordBlock'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
 import { useStore } from '../state/context'
+import { ConversationServers } from '../components/ConversationServers'
 import { BackgroundTasksView } from '../components/BackgroundTasks'
 import { Slot } from '../slots/registry'
 export const ConversationDetails = ({ session, placeAction }: { session: Session | null; placeAction?: ReactNode }) => {
@@ -63,6 +64,6 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
     </ToolSection>}
     {session && <SeatRecordBlock besideConversation />}
     {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
-    {session && <><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
+    {session && <><ConversationServers /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

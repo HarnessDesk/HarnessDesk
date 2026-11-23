@@ -27,7 +27,7 @@ it('reads the saved inputs, obtains fresh consent and starts a new Run with line
   try {
     await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry checkout" onStarted={onStarted} onClose={onClose} /></StoreProvider>))
     expect(store.flowExecutionSource).toHaveBeenCalledWith(execution.id)
-    expect(store.previewFlow).toHaveBeenCalledWith('/repo', 'saved-source', vars, { seats: undefined, attended: true, continues: execution.id })
+    expect(store.previewFlow).toHaveBeenCalledWith('/repo', 'saved-source', vars, { seats: undefined, attended: true, continues: execution.id, independent: [] })
     expect(store.startFlowGoal).not.toHaveBeenCalled()
     expect(document.querySelector('textarea')!.value).toBe(vars.brief)
     const start = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Start')!
@@ -79,5 +79,37 @@ it('reports progress from the saved inputs to the fresh seating check', async ()
     expect(document.querySelector('button[aria-describedby="run-start-reason"]')?.textContent).toBe('Start')
     await act(async () => saved({ source: 'saved', vars: {} }))
     expect(document.querySelector('[role="status"]')?.textContent).toContain('Checking the earlier Run’s seats and inputs')
+  } finally { act(() => root.unmount()); container.remove() }
+})
+
+
+it('keeps independence confirmation while refreshing a redeemed token after a failed start', async () => {
+  const execution = runFixture('stopped').execution
+  const dry: FlowPreview = { token: null, compiled: { document: execution.document, bindings: [], problems: [] }, seats: [], commands: [], guards: [], messaging: 'board-only', problems: [] }
+  const snapshot = emptySnapshot()
+  let tokens = 0
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowGeneration: () => 0,
+    flowExecutionSource: vi.fn().mockResolvedValue({ source: 'saved-source', vars: {} }),
+    flowCatalog: vi.fn().mockResolvedValue([]), agentsIn: vi.fn().mockResolvedValue([]),
+    previewFlow: vi.fn(async (_root: string, _source: string, _vars: unknown, options?: { independent?: readonly string[] }) => options?.independent?.includes('reviewer')
+      ? { ...dry, token: `token-${++tokens}` }
+      : { ...dry, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } }] }),
+    startFlowGoal: vi.fn().mockRejectedValueOnce(new Error('Try this start again.')).mockResolvedValue({ ...execution, id: 'new-run' }),
+  } as unknown as AppStore
+  const onStarted = vi.fn()
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry checkout" onStarted={onStarted} onClose={() => {}} /></StoreProvider>))
+    const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent?.startsWith('Treat '))!
+    await act(async () => answer.click())
+    const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Start')!
+    await act(async () => start.click())
+    expect(store.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved-source', {}, expect.objectContaining({ independent: ['reviewer'] }))
+    expect(document.body.textContent).not.toContain('Treat reviewer as independent?')
+    expect(start.disabled).toBe(false)
+    await act(async () => start.click())
+    expect(store.startFlowGoal).toHaveBeenLastCalledWith(expect.objectContaining({ token: 'token-2' }))
+    expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-run' }))
   } finally { act(() => root.unmount()); container.remove() }
 })

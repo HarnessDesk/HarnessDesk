@@ -177,3 +177,11 @@ test('the path in the sentence is a literal to a shell, whatever the page called
   assert.ok(quoted, parts[0]!.text ?? 'browser tool returned no text')
   assert.equal(spawnSync('/bin/sh', ['-c', `printf %s ${quoted}`], { encoding: 'utf8' }).stdout, `/tmp/hd-pdf-x/${title}.pdf`)
 })
+
+
+test('browser_open tells the agent where the person sees a local dev server', () => {
+  const description = withBrowser({}).get('browser_open')!.description!
+  assert.match(description, /HarnessDesk.*Browser pane/)
+  assert.match(description, /local dev server/)
+  assert.match(description, /console/)
+})

@@ -154,7 +154,7 @@ export const REVIEWER_REASONS_PREVIEW: FlowPreview = {
   problems: [
     {
       level: 'warning', at: 'roles.reviewer',
-      text: 'Can’t confirm that Beta uses a different provider from fixer, so independence is checked when this step is reached.',
+      text: 'You chose to treat reviewer as independent of fixer, although a provider here can’t be read.',
     },
     {
       level: 'warning', at: 'roles.reviewer.seat',

@@ -131,6 +131,39 @@ it('shows three quick Flows, then replaces the catalogue with the selected polic
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Flow e')
 })
 
+// #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
+// the answer goes with every later dry run of this door, and another shape asks again.
+it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
+  const question = 'Can’t read which provider fixer uses here, so reviewer can’t be shown to be independent of it. Treat reviewer as independent of fixer?'
+  const store = new AppStore('ws://localhost:0/')
+  const asked: (readonly string[] | undefined)[] = []
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review'), ENTRY('other', 'Other')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => {
+      const independent = (params as { independent?: readonly string[] }).independent
+      asked.push(independent)
+      return independent?.includes('reviewer')
+        ? previewOf(emptyFlow('token'))
+        : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] })
+    },
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect(document.body.textContent).toContain(question)
+  await act(async () => button('Treat reviewer as independent').click())
+  await settle()
+  expect(asked.at(-1)).toEqual(['reviewer'])
+  expect(document.body.textContent).not.toContain(question)
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
+  await act(async () => button('Change').click())
+  await act(async () => rowFor('Other').click())
+  await settle()
+  expect(asked.at(-1)).toEqual([])
+  expect(document.body.textContent).toContain(question)
+})
+
 it('reports a selected Flow as reading until delayed source resolves to its actual graph', async () => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
   const policy = TEAM_START_POLICIES.investigation
@@ -1616,4 +1649,45 @@ it('allows a long task when a plain Team has a valid explicit Done when', async 
   expect(button('Start Team').disabled).toBe(false)
   expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
   expect(document.querySelector('[data-slot="issue-mark"]')).toBeNull()
+})
+
+
+it('confirms every unreadable role separately and keeps those answers on a start retry', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const roles = ['reviewer', 'auditor']
+  const asked: string[][] = []
+  let tokens = 0, starts = 0
+  const requests = requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => {
+      const independent = [...((params as { independent?: readonly string[] }).independent ?? [])]
+      asked.push(independent)
+      const pending = roles.filter(role => !independent.includes(role))
+      return previewOf({ ...emptyFlow(pending.length ? null : `token-${++tokens}`), problems: pending.map(role => ({
+        level: 'error', at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent', role },
+      })) })
+    },
+    'flow/start-goal': () => { if (++starts === 1) throw new Error('Try this start again.'); return EXECUTION },
+  })
+  const { onStarted } = render(store, { kind: 'project', root: '/repo' }, undefined, 'Review the change')
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.startsWith('Treat '))
+  expect(answers()).toHaveLength(2)
+  await act(async () => answers().find(one => one.textContent?.includes('reviewer'))!.click())
+  await settle()
+  expect(asked.at(-1)).toEqual(['reviewer'])
+  expect(button('Start Team').disabled).toBe(true)
+  await act(async () => answers()[0]!.click())
+  await settle()
+  await act(async () => button('Start Team').click())
+  await settle()
+  expect(asked.at(-1)).toEqual(['reviewer', 'auditor'])
+  expect(answers()).toHaveLength(0)
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token-2')
+  await act(async () => button('Start Team').click())
+  await settle()
+  expect(requests).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ token: 'token-2' }))
+  expect(onStarted).toHaveBeenCalledWith(EXECUTION)
 })
