@@ -985,6 +985,10 @@ check and person rounds too — and progress is what the desk observed that it
 had not seen before: a confirmed finding, a new diff, a changed check, CI or
 review result. Two repairs of one finding rejected in turn stop the run as a
 design problem. A run saved before budgets existed keeps running as it was.
+The budget counts rounds the way the engine runs them; the Team's Run facts
+and the Teams list count the way a person reads a review loop, one write and
+its review as one round, so the built-in Write and review's `rounds: 7` is
+**up to three rounds** there, as its summary says.
 
 **Findings are a ledger.** A reviewer raises each finding with
 `raise_finding` against a candidate it was offered; the writer claims a

@@ -6704,3 +6704,12 @@ The Servers section projects running command tasks from the conversation’s run
 - **Without a stated time the old rule stands.** A limit is not inferred from a failed request alone: a 429 from a proxy is not a plan window that is over, and a refusal with no reset gives no end to the reading.
 - **A Seat's limit card is a card that needs the person.** While the incident is `asked`, the Goal plane's `waits` says yes for that Seat, so the Team's activity is Needs you and the card it holds sits under Needs you, through the same path any person wait takes; the room's header and the Seat's row read it from the card too. A card waiting for its reset waits on the clock, not the person, and does not count.
 - **Rejected:** a new run state for "waiting on a limit card" (the person's answer is what it waits for, and Needs you already says that), and reading `limit` from any failed turn (the rule above).
+## A Team counts a write and its review as one round — 2026-11-22
+
+*Issue #2322. Owner decision: 2026-11-22.* The Team's Run facts read "Round 2 of 7" while the first review was still running and "Round 3 of 7" on the person's card, while the same Flow's summary says "up to three rounds" and its start dialog offers **Review rounds, at most** 1 to 3. The facts counted engine rounds against the engine budget, which spends a round on every write, review, check and person card.
+
+A Flow with a review loop (a rule that leads back to the step the seed opens) is now counted the way a person reads it: one write and its review are one round, and the person's card after a review belongs to that round. The limit is the engine budget divided by the loop's length, reserving one last round only when a rule leaves the loop for a final repair or handoff. Thus `rounds: 7` with a write, a review and a handoff is three, and a plain write/review loop with `rounds: 6` is also three; a loop with a check between them takes three engine rounds a round. The Run facts and the Teams list say the same number. A Flow with no loop keeps counting its own rounds, and the budget itself, its stop and the timeline's recorded rounds are unchanged.
+
+The graph library's attribution mark stays visible, as decided 2026-10-05 (see the builder entry above).
+
+Rejected: renaming the engine count ("Step 3 of 7"), which keeps a number nobody chose, and counting reviews only, which shows nothing while the first write runs.

@@ -2437,7 +2437,12 @@ pull-request link.
 
 The Team's Details rail keeps folded **Run** and **Seats** sections; **Toggle rail**
 puts them away and brings them back. Run shows state, Flow, progress and elapsed
-time, with less frequent facts in **Record details**. Unavailable costs remain
+time, with less frequent facts in **Record details**. Progress counts a Flow
+with a review loop the way its summary and the start dialog's **Review rounds,
+at most** do: one write and its review are one round, and the person's card
+after a review belongs to that round, so a Write and review Run reads **Round 1
+of 3** until its second write starts. The Teams list names the same round. A
+Flow with no loop back to the step that writes counts its own rounds. Unavailable costs remain
 explicit. Selecting a timeline row opens its recorded detail and actions in a
 Details inspector. Graph selection and the full record keep the corresponding
 node and round selected, including steps the Run has not reached. There is no
