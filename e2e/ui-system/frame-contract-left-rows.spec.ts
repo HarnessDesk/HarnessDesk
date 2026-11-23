@@ -85,6 +85,11 @@ for (const theme of WALL_THEMES) {
     await page.getByRole('menuitem', { name: /^Rename/ }).click()
     const rename = column.locator('[data-left-rename]')
     expect((await rename.boundingBox())!.height).toBe(FRAME.rail.rowPitch)
+    // The field opens with the whole title selected, so typing replaces it (#2352).
+    const selected = await rename.locator('input').evaluate((input: HTMLInputElement) => ({
+      start: input.selectionStart, end: input.selectionEnd, length: input.value.length,
+    }))
+    expect(selected).toEqual({ start: 0, end: 'Release notes'.length, length: 'Release notes'.length })
     await rename.locator('input').press('Escape')
     expect((await session.boundingBox())!.height).toBe(FRAME.rail.rowHeight)
   })

@@ -155,7 +155,7 @@ it('filters by type and presents session titles before their secondary agent and
   await mount()
   const panel = palette()
   expect([...panel.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
-    'All', 'Sessions', 'Teams', 'Agents', 'Commands',
+    'All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Commands',
   ])
   type('flaky')
   const sessionTab = [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'Sessions')

@@ -543,6 +543,29 @@ const ChordRow = ({ shortcut }: { shortcut: Shortcut }) => (
 )
 
 /**
+ * Rows that come in a run of consecutive keys — the four focus tiles, the nine
+ * conversation jumps — print as one row, "Focus tile 1 – 4", with the
+ * modifiers and the range read from the table rather than written here.
+ */
+const RUNS: readonly { readonly pattern: RegExp; readonly title: string }[] = [
+  { pattern: /^tile-\d+$/, title: 'Focus tile' },
+  { pattern: /^conversation-\d+$/, title: 'Go to conversation' },
+]
+
+const shortcutRun = (group: Shortcut['group'], run: (typeof RUNS)[number]) => {
+  const members = SHORTCUTS.filter(shortcut => shortcut.group === group && run.pattern.test(shortcut.action))
+  const first = members[0]
+  const last = members.at(-1)
+  if (!first || !last || members.length < 2) return null
+  const modifiers = chordParts(first).slice(0, -1)
+  // Different modifiers or nonconsecutive keys remain individual chords.
+  const consecutive = members.every((member, index) =>
+    chordParts(member).slice(0, -1).join('') === modifiers.join('') && Number(member.key) === Number(first.key) + index)
+  if (!consecutive) return null
+  return { title: run.title, members, modifiers, range: `${chordParts(first).at(-1)} – ${chordParts(last).at(-1)}` }
+}
+
+/**
  * Every key the window answers to, read from the same table the handler
  * dispatches from — so a chord printed here is a chord that works.
  */
@@ -550,28 +573,22 @@ export const ShortcutsSection = () => (
   <>
     <PageExplanation>What the window answers to. Keys inside a pane belong to whatever has focus.</PageExplanation>
     {GROUPS.map((group) => {
-      const tiles = SHORTCUTS.filter(shortcut => shortcut.group === group && /^tile-\d+$/.test(shortcut.action))
-      const first = tiles[0]
-      const last = tiles.at(-1)
-      const firstParts = first ? chordParts(first) : []
-      const modifiers = firstParts.slice(0, -1).join('')
-      // Different modifiers or nonconsecutive keys remain individual chords.
-      const groupTiles = tiles.length > 1 && tiles.every((tile, index) =>
-        chordParts(tile).slice(0, -1).join('') === modifiers && Number(tile.key) === Number(first!.key) + index)
-      const range = `${firstParts.at(-1)} – ${last ? chordParts(last).at(-1) : ''}`
-      const rows = SHORTCUTS.filter(shortcut => shortcut.group === group && (!groupTiles || !tiles.includes(shortcut) || shortcut === first))
+      const runs = RUNS.map((run) => shortcutRun(group, run))
+      const rows = SHORTCUTS.filter(shortcut => shortcut.group === group
+        && !runs.some(run => run && run.members.includes(shortcut) && shortcut !== run.members[0]))
       if (rows.length === 0) return null
       return (
         <div key={group}>
           <SectionHead level="label" name={group} />
           <Rows>
-            {rows.map((shortcut) => (
-              groupTiles && shortcut === first ? (
-                <Row key={shortcut.action} title={`Focus tile ${range}`} control={
-                  <ShortcutKeys keys={[...firstParts.slice(0,-1),range]}/>
+            {rows.map((shortcut) => {
+              const run = runs.find(one => one?.members[0] === shortcut)
+              return run ? (
+                <Row key={shortcut.action} title={`${run.title} ${run.range}`} control={
+                  <ShortcutKeys keys={[...run.modifiers, run.range]}/>
                 } />
               ) : <ChordRow key={shortcut.action} shortcut={shortcut} />
-            ))}
+            })}
           </Rows>
         </div>
       )
