@@ -125,6 +125,17 @@ test('a spent cap on spend past the plan blocks nothing while every plan window 
   assert.ok((standing.left ?? 0) > 0)
 })
 
+test('a cap on spend past the plan with room covers a spent plan window', () => {
+  const lanes = [
+    lane({ usedPercent: 100, resetsAt: NOW + 2 * HOUR }),
+    lane({ id: 'weekly', label: 'Weekly', usedPercent: 40, windowMinutes: 10_080, resetsAt: NOW + 24 * HOUR }),
+    lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 30, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true }),
+  ]
+  assert.equal(bindingLane(lanes)?.id, 'monthly-credits')
+  assert.equal(isBlocked({ lanes, reached: null }), false)
+  assert.notEqual(usageStandingOf(report({ lanes }), NOW).status, 'out')
+})
+
 test('a cap on spend past the plan still binds when it is the only lane there is', () => {
   const lanes = [lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true })]
   assert.equal(isBlocked({ lanes, reached: null }), true)

@@ -42,6 +42,9 @@ describe('describeLimits', () => {
     expect(fromLanes?.usage?.detail).toMatch(/^Weekly/)
     const spent = describeLimits({ lanes: [{ ...plan, id: 'weekly', usedPercent: 100 }, { ...cap, id: 'monthly-credits' }] }, NOON)
     expect(spent?.blocked).not.toBeNull()
+    const covered = describeLimits({ lanes: [{ ...plan, id: 'weekly', usedPercent: 100 }, { ...cap, id: 'monthly-credits', usedPercent: 30 }] }, NOON)
+    expect(covered?.blocked).toBeNull()
+    expect(describeLimits({ windows: [{ ...plan, usedPercent: 100 }, { ...cap, usedPercent: 30 }] }, NOON)?.usage?.label).toBe('70% left')
   })
 
   it('does not call a plan user with no prepaid credits blocked', () => {

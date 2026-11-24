@@ -115,6 +115,10 @@ export const clockFormat = (kind: keyof typeof CLOCK_PARTS, date: Date): string 
   return format.format(date)
 }
 
+/** A spent plan window that a `beyondPlan` cap with room pays past is not what bites (#2564). */
+const capCovers = (window: UsageWindow, windows: readonly UsageWindow[]): boolean =>
+  window.beyondPlan !== true && window.usedPercent >= 100 && windows.some((other) => other.beyondPlan === true && other.usedPercent < 100)
+
 const toneFor = (remaining: number): Tone => (remaining <= 0 ? 'bad' : remaining < 20 ? 'warn' : 'good')
 
 export const describeLimits = (limits: RateLimits | null | undefined, now = Date.now()): LimitsView | null => {
@@ -145,7 +149,7 @@ export const describeLimits = (limits: RateLimits | null | undefined, now = Date
   const tightest = lanes?.length
     ? binding && remainingOf(binding) !== null ? windowOf(binding) : null
     : // A spent cap on spend past the plan is not what bites while the plan has room (#2564).
-      windows.filter((window) => !idleCap(window, windows)).reduce<UsageWindow | null>(
+      windows.filter((window) => !idleCap(window, windows) && !capCovers(window, windows)).reduce<UsageWindow | null>(
         (best, window) => (best === null || window.usedPercent > best.usedPercent ? window : best),
         null,
       )

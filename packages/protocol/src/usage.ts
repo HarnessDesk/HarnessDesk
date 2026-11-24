@@ -517,14 +517,18 @@ export const idleCap = (lane: CapReading, lanes: readonly CapReading[]): boolean
  * is: the next turn is billed to the overage. Cursor's request quota with an
  * on-demand budget is the case — 503 of 500 requests is the included part spent
  * while turns still run on the budget beside it (#2319). An overage lane whose
- * usage is unknown carries nothing, because unknown is not room.
+ * usage is unknown carries nothing, because unknown is not room. A Codex
+ * workspace's credit cap (`beyondPlan`) with room covers a spent 5-hour or
+ * weekly window the same way: credits pay for use past the plan (#2564).
  */
-export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null =>
-  lane.layer !== 'plan'
-    ? null
-    : (lanes.find((other) =>
-        other !== lane && other.layer === 'overage' && other.placeholder !== true &&
-        (other.scope ?? null) === (lane.scope ?? null) && (remainingOf(other) ?? 0) > 0) ?? null)
+export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null => {
+  // A `beyondPlan` cap with room pays for use past an account-wide plan window the same way (#2564).
+  const coveredBy = (other: UsageLane): boolean =>
+    lane.layer === 'plan' && other.layer === 'overage' && (other.scope ?? null) === (lane.scope ?? null) ||
+    lane.beyondPlan !== true && lane.layer !== 'overage' && !lane.scope && other.beyondPlan === true && !other.scope
+  return lanes.find((other) =>
+    other !== lane && other.placeholder !== true && coveredBy(other) && (remainingOf(other) ?? 0) > 0) ?? null
+}
 
 /**
  * The binding lane: spent account-wide limits lead; otherwise an account pin
