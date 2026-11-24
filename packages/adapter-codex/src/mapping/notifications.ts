@@ -54,7 +54,10 @@ const mapWindow = (window: CodexProtocol.v2.RateLimitWindow | null): UsageWindow
  * and it was dropped here: with the cap spent and the 5-hour window spent too,
  * every surface said the agent was back when the 5-hour window refilled —
  * hours away — while turns kept failing until the month turned. It has no
- * window length to report, only the reset.
+ * window length to report, only the reset. It is a cap on spend past the
+ * plan, not a window of its own: with the plan's windows still open, a spent
+ * cap stops nothing, and the account was read as out of quota while its turns
+ * ran (#2564). `beyondPlan` says so, and `idleCap` reads it.
  */
 const MONTHLY_CREDITS = 'Monthly credits'
 
@@ -67,6 +70,9 @@ const mapIndividualLimit = (
         usedPercent: Math.max(0, Math.min(100, 100 - limit.remainingPercent)),
         windowMinutes: null,
         resetsAt: Number.isFinite(limit.resetsAt) && limit.resetsAt > 0 ? resetMillis(limit.resetsAt) : null,
+        // Credits pay for use past the plan's windows. Spent while a window
+        // still has room, turns run on the plan (measured, #2564).
+        beyondPlan: true,
       }
     : null
 

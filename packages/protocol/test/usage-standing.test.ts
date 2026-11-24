@@ -103,9 +103,32 @@ test('with two account-wide windows spent, it is back when the last of them rese
 })
 
 test('with a monthly cap and a 5-hour window both spent, the cap that refills last binds', () => {
-  const monthly = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR })
+  const monthly = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true })
   const lanes = [lane({ usedPercent: 100, resetsAt: NOW + 4 * HOUR }), lane({ id: 'weekly', label: 'Weekly', usedPercent: 82, windowMinutes: 10_080 }), monthly]
   assert.equal(bindingLane(lanes)?.id, 'monthly-credits')
+  const standing = usageStandingOf(report({ lanes }), NOW)
+  assert.equal(standing.status, 'out')
+  assert.equal(standing.backAt, NOW + 200 * HOUR)
+})
+
+// #2564: a spent cap on credits past the plan did not stop turns while the plan's windows had room.
+test('a spent cap on spend past the plan blocks nothing while every plan window has room', () => {
+  const lanes = [
+    lane({ usedPercent: 8, resetsAt: NOW + 4 * HOUR }),
+    lane({ id: 'weekly', label: 'Weekly', usedPercent: 46, windowMinutes: 10_080, resetsAt: NOW + 24 * HOUR }),
+    lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true }),
+  ]
+  assert.notEqual(bindingLane(lanes)?.id, 'monthly-credits')
+  assert.equal(isBlocked({ lanes, reached: null }), false)
+  const standing = usageStandingOf(report({ lanes }), NOW)
+  assert.equal(standing.status, 'ready')
+  assert.ok((standing.left ?? 0) > 0)
+})
+
+test('a cap on spend past the plan still binds when it is the only lane there is', () => {
+  const lanes = [lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true })]
+  assert.equal(isBlocked({ lanes, reached: null }), true)
+  assert.equal(usageStandingOf(report({ lanes }), NOW).status, 'out')
 })
 
 test('spent windows with no reset still bind by their length', () => {

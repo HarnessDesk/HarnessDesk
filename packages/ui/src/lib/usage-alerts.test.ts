@@ -167,6 +167,15 @@ describe('crossings for an agent with more than one account (#179)', () => {
 })
 
 describe('conditionFor', () => {
+  it('raises no out-of-quota banner for a spent credit cap while the plan has room (#2564)', () => {
+    const cap = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOON + 7 * DAY, beyondPlan: true })
+    const room = conditionFor(id('codex'), [report('codex', [lane({ usedPercent: 46 }), cap])], nameFor, NOON)
+    expect(room?.kind).not.toBe('usage:spent')
+    const spent = conditionFor(id('codex'), [report('codex', [lane({ usedPercent: 100 }), cap])], nameFor, NOON)
+    expect(spent?.kind).toBe('usage:spent')
+    expect(spent?.detail).toMatch(/^Monthly credits resets in/)
+  })
+
   it('names the way out when this agent is spent and another has room', () => {
     const condition = conditionFor(
       id('claude'),

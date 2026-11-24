@@ -1,4 +1,4 @@
-import { bindingLane, isBlocked, remainingOf, usageIsFresh, type RateLimits, type UsageWindow } from '@harnessdesk/protocol'
+import { bindingLane, idleCap, isBlocked, remainingOf, usageIsFresh, type RateLimits, type UsageWindow } from '@harnessdesk/protocol'
 
 /**
  * What a metered runtime's limits mean for the person using it.
@@ -123,6 +123,7 @@ export const describeLimits = (limits: RateLimits | null | undefined, now = Date
   const windowOf = (lane: NonNullable<RateLimits['lanes']>[number]): UsageWindow => ({
     label: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
     usedPercent: Math.max(0, Math.min(100, lane.usedPercent)), resetsAt: lane.resetsAt, windowMinutes: lane.windowMinutes,
+    ...(lane.beyondPlan ? { beyondPlan: true } : {}),
   })
   const windows = limits.windows ?? lanes?.map(windowOf) ?? []
   // Older adapters have no observation clock. An adapter that supplies one must
@@ -143,7 +144,8 @@ export const describeLimits = (limits: RateLimits | null | undefined, now = Date
   const binding = lanes?.length ? bindingLane(lanes) : null
   const tightest = lanes?.length
     ? binding && remainingOf(binding) !== null ? windowOf(binding) : null
-    : windows.reduce<UsageWindow | null>(
+    : // A spent cap on spend past the plan is not what bites while the plan has room (#2564).
+      windows.filter((window) => !idleCap(window, windows)).reduce<UsageWindow | null>(
         (best, window) => (best === null || window.usedPercent > best.usedPercent ? window : best),
         null,
       )
