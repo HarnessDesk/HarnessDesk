@@ -100,7 +100,7 @@ const RUNTIME_SOURCE = { kind: 'runtime', label: 'from its own API' } as const
 const LEDGER_SOURCE = { kind: 'ledger', label: 'from its transcripts' } as const
 
 const laneFromWindow = (
-  window: { label: string; usedPercent: number; windowMinutes: number | null; resetsAt: number | null },
+  window: { label: string; usedPercent: number; windowMinutes: number | null; resetsAt: number | null; beyondPlan?: boolean },
   index: number,
 ): UsageLane => ({
   id: window.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') || `lane-${index}`,
@@ -108,6 +108,7 @@ const laneFromWindow = (
   usedPercent: window.usedPercent,
   windowMinutes: window.windowMinutes,
   resetsAt: window.resetsAt,
+  ...(window.beyondPlan ? { beyondPlan: true } : {}),
 })
 
 /** The narrow legacy view, widened without inventing anything. */
@@ -208,6 +209,7 @@ export class UsageService {
         usedPercent: lane.usedPercent,
         windowMinutes: lane.windowMinutes,
         resetsAt: lane.resetsAt,
+        ...(lane.beyondPlan ? { beyondPlan: true } : {}),
       })),
       reached: report.reached,
       ...(report.credits

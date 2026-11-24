@@ -376,6 +376,8 @@ export interface UsageWindow {
   readonly windowMinutes: number | null
   /** Epoch milliseconds when the window refills, when the backend says. */
   readonly resetsAt: number | null
+  /** A cap on spend past the plan's windows, not a window of its own: `UsageLane.beyondPlan`. */
+  readonly beyondPlan?: boolean
 }
 
 /**

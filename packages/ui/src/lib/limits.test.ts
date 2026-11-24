@@ -31,6 +31,22 @@ describe('describeLimits', () => {
     expect(describeLimits({ lanes: [{ ...weekly, usedPercent: 100 }], fetchedAt: NOON }, NOON)?.blocked?.title).toBe('Limit reached')
   })
 
+  it('does not let a spent cap on spend past the plan stand for the allowance while the plan has room (#2564)', () => {
+    const cap = { label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOON + 9 * 86_400_000, beyondPlan: true }
+    const plan = { label: 'Weekly', usedPercent: 46, windowMinutes: 10080, resetsAt: NOON + 86_400_000 }
+    const fromWindows = describeLimits({ windows: [plan, cap] }, NOON)
+    expect(fromWindows?.blocked).toBeNull()
+    expect(fromWindows?.usage?.label).toBe('54% left')
+    const fromLanes = describeLimits({ lanes: [{ ...plan, id: 'weekly' }, { ...cap, id: 'monthly-credits' }] }, NOON)
+    expect(fromLanes?.blocked).toBeNull()
+    expect(fromLanes?.usage?.detail).toMatch(/^Weekly/)
+    const spent = describeLimits({ lanes: [{ ...plan, id: 'weekly', usedPercent: 100 }, { ...cap, id: 'monthly-credits' }] }, NOON)
+    expect(spent?.blocked).not.toBeNull()
+    const covered = describeLimits({ lanes: [{ ...plan, id: 'weekly', usedPercent: 100 }, { ...cap, id: 'monthly-credits', usedPercent: 30 }] }, NOON)
+    expect(covered?.blocked).toBeNull()
+    expect(describeLimits({ windows: [{ ...plan, usedPercent: 100 }, { ...cap, usedPercent: 30 }] }, NOON)?.usage?.label).toBe('70% left')
+  })
+
   it('does not call a plan user with no prepaid credits blocked', () => {
     const view = describeLimits(
       {

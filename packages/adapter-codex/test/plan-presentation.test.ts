@@ -27,7 +27,7 @@ test('a workspace monthly credit cap is a lane beside the plan windows, with its
     individualLimit: { limit: '100', used: '100', remainingPercent: 0, resetsAt: 1_796_083_200 },
   } as unknown as CodexProtocol.v2.RateLimitSnapshot)
   assert.deepEqual(limits.windows?.map((window) => window.label), ['5-hour', 'Weekly', 'Monthly credits'])
-  assert.deepEqual(limits.windows?.[2], { label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: 1_796_083_200_000 })
+  assert.deepEqual(limits.windows?.[2], { label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: 1_796_083_200_000, beyondPlan: true }, 'the cap is marked as spend past the plan, not a window of its own (#2564)')
 })
 
 test('no monthly credit cap, no extra lane', () => {

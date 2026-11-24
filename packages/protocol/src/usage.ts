@@ -69,6 +69,14 @@ export interface UsageLane {
    * summed into one bar.
    */
   readonly layer?: 'plan' | 'overage'
+  /**
+   * A cap on what may be spent once the plan's own windows are used up — a
+   * workspace's monthly credit cap on one member. It is not a window the plan
+   * runs on: spent on its own it stops nothing, because the plan's windows
+   * still carry turns (#2564). It binds only when one of those windows is
+   * spent too, or when the account reports no plan window at all (`idleCap`).
+   */
+  readonly beyondPlan?: boolean
 }
 
 /**
@@ -484,6 +492,23 @@ export const isLaneKnown = (lane: UsageLane): boolean => lane.usageKnown !== fal
 export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
 
+type CapReading = Pick<UsageLane, 'usedPercent'> & Partial<Pick<UsageLane, 'scope' | 'placeholder' | 'beyondPlan' | 'usageKnown'>>
+
+/**
+ * Whether this lane is a `beyondPlan` cap that cannot stop anything yet: the
+ * account has a plan window beside it, and none of them is spent. Such a cap
+ * is not the binding lane, not a block and not a reason to call the account
+ * low, however much of it is used — the plan's windows carry the next turn.
+ * Once a plan window is spent the cap counts again, and a spent one holds the
+ * account until it resets. With no plan window at all, the cap is the whole
+ * allowance and always counts.
+ */
+export const idleCap = (lane: CapReading, lanes: readonly CapReading[]): boolean => {
+  if (lane.beyondPlan !== true) return false
+  const plan = lanes.filter((each) => each.placeholder !== true && !each.scope && each.beyondPlan !== true)
+  return plan.length > 0 && !plan.some((each) => each.usageKnown !== false && clamp(each.usedPercent, 0, 100) >= 100)
+}
+
 /**
  * The metered overage that carries the work once this allowance lane is spent:
  * a `layer: 'overage'` lane of the same scope with room left, or null.
@@ -492,14 +517,18 @@ export const remainingOf = (lane: UsageLane): number | null =>
  * is: the next turn is billed to the overage. Cursor's request quota with an
  * on-demand budget is the case — 503 of 500 requests is the included part spent
  * while turns still run on the budget beside it (#2319). An overage lane whose
- * usage is unknown carries nothing, because unknown is not room.
+ * usage is unknown carries nothing, because unknown is not room. A Codex
+ * workspace's credit cap (`beyondPlan`) with room covers a spent 5-hour or
+ * weekly window the same way: credits pay for use past the plan (#2564).
  */
-export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null =>
-  lane.layer !== 'plan'
-    ? null
-    : (lanes.find((other) =>
-        other !== lane && other.layer === 'overage' && other.placeholder !== true &&
-        (other.scope ?? null) === (lane.scope ?? null) && (remainingOf(other) ?? 0) > 0) ?? null)
+export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null => {
+  // A `beyondPlan` cap with room pays for use past an account-wide plan window the same way (#2564).
+  const coveredBy = (other: UsageLane): boolean =>
+    lane.layer === 'plan' && other.layer === 'overage' && (other.scope ?? null) === (lane.scope ?? null) ||
+    lane.beyondPlan !== true && lane.layer !== 'overage' && !lane.scope && other.beyondPlan === true && !other.scope
+  return lanes.find((other) =>
+    other !== lane && other.placeholder !== true && coveredBy(other) && (remainingOf(other) ?? 0) > 0) ?? null
+}
 
 /**
  * The binding lane: spent account-wide limits lead; otherwise an account pin
@@ -535,7 +564,8 @@ export const bindingLane = (
   lanes: readonly UsageLane[],
   preference: UsagePreference = {},
 ): UsageLane | null => {
-  const real = lanes.filter((lane) => lane.placeholder !== true)
+  // A cap on spend past the plan, while the plan still has room, binds nothing (#2564).
+  const real = lanes.filter((lane) => lane.placeholder !== true && !idleCap(lane, lanes))
   if (real.length === 0) return null
   const isSpent = (lane: UsageLane): boolean => {
     const remaining = remainingOf(lane)
@@ -792,7 +822,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // Every account-wide limit counts, not only the headline: a healthy session
   // hiding a weekly that is low, or that runs out before its reset, is not
   // Ready. A scoped one counts only as the headline.
-  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null)
+  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null && !idleCap(each, report.lanes))
 
   // Short is the lane that runs dry first — whichever window would stop the account soonest. A kept reading has no
   // current rate: its figures were read before the refresh failed, so nothing is forecast from them.
