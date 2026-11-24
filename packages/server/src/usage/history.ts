@@ -26,11 +26,14 @@ const normalize = (raw: HistoricalUsage, now: number): HistoricalUsage | null =>
     if (lane.usageKnown !== undefined && typeof lane.usageKnown !== 'boolean' || lane.placeholder !== undefined && typeof lane.placeholder !== 'boolean') return null
     if (lane.used !== undefined && !maybeNumber(lane.used) || lane.limit !== undefined && !maybeNumber(lane.limit)) return null
     if (lane.layer !== undefined && lane.layer !== 'plan' && lane.layer !== 'overage') return null
+    if (lane.beyondPlan !== undefined && typeof lane.beyondPlan !== 'boolean') return null
     const knownUnit = unit(lane.unit)
     lanes.push({ id: `saved-${index + 1}`, label: `Window ${index + 1}`, usedPercent: lane.usedPercent, windowMinutes: lane.windowMinutes, resetsAt: lane.resetsAt,
       ...(lane.usageKnown !== undefined ? { usageKnown: lane.usageKnown } : {}), ...(lane.placeholder !== undefined ? { placeholder: lane.placeholder } : {}),
       ...(knownUnit ? { unit: knownUnit } : {}), ...(lane.used !== undefined ? { used: lane.used } : {}),
-      ...(lane.limit !== undefined ? { limit: lane.limit } : {}), ...(lane.layer !== undefined ? { layer: lane.layer } : {}) })
+      ...(lane.limit !== undefined ? { limit: lane.limit } : {}), ...(lane.layer !== undefined ? { layer: lane.layer } : {}),
+      // A kept cap past the plan must not come back from disk as a hard block (#2564).
+      ...(lane.beyondPlan === true ? { beyondPlan: true } : {}) })
   }
   let credits: UsageCredits | null = null
   if (raw.credits !== null) {

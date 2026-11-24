@@ -72,6 +72,15 @@ test('disk uses generic lane names and never stores provider-authored strings', 
   assert.equal(saved?.credits?.unit, 'units')
 })
 
+test('a cap on spend past the plan keeps its mark on disk (#2564)', async () => {
+  const store = new UsageHistory(join(tempDir('hd-history-cap-'), 'history'), () => 2000)
+  const reading = { lanes: [observation.lanes[0]!, { id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: 3000, beyondPlan: true }], credits: null, fetchedAt: 1000 }
+  await store.write(one, await store.begin(one), reading)
+  const saved = await store.read(one)
+  assert.equal(saved?.lanes[0]?.beyondPlan, undefined)
+  assert.equal(saved?.lanes[1]?.beyondPlan, true)
+})
+
 test('an interrupted owner leaves history unavailable rather than replaying an uncertain forget', async () => {
   const { writeFile } = await import('node:fs/promises')
   const path = join(tempDir('hd-history-lock-'), 'history')
