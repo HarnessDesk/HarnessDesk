@@ -1,4 +1,4 @@
-import { bindingLane, isBlocked, isLaneKnown, reachedLaneOf, remainingOf, type UsageLane, type UsageReport } from './usage.js'
+import { bindingLane, idleCap, isBlocked, isLaneKnown, reachedLaneOf, remainingOf, type UsageLane, type UsageReport } from './usage.js'
 
 /**
  * Account pacing: which of an agent's accounts to use first so that nothing is
@@ -33,9 +33,12 @@ export interface UseFirstNote {
   readonly resetsAt: number
 }
 
-/** The windows that limit the whole account: known, real, and not narrowed to one model. */
+/**
+ * The windows that limit the whole account: known, real, and not narrowed to one model. A cap on spend past the
+ * plan is left out while the plan still has room, since it limits nothing then (#2564).
+ */
 const wideLanes = (report: UsageReport): UsageLane[] =>
-  report.lanes.filter(lane => lane.placeholder !== true && !lane.scope && isLaneKnown(lane))
+  report.lanes.filter(lane => lane.placeholder !== true && !lane.scope && isLaneKnown(lane) && !idleCap(lane, report.lanes))
 
 /**
  * Whether an account has an account-wide window that is about to reset with more than half still unused: the
