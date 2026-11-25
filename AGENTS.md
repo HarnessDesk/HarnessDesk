@@ -193,6 +193,14 @@ The website's embedded demos (`packages/ui/site-demo/`, copied into the
 - **Scrolling never traps.** A demo must pass the wheel through to the page
   (no `overscroll-behavior: contain` on the scene; `site.js` forwards the rest).
 
+## Promotion material
+
+Promotion is not kept in this repository. A film with its source and renders, a
+promo image (a banner, a social or OG card, a thumbnail, store art) and the copy
+posted with it go to the maintainers' private promo archive, whose location is in
+their own notes. What this repository itself ships stays here: the README's images
+and the website demos in `packages/ui/site-demo/`. Rule 13 holds for both.
+
 ## Before you commit
 
 Before you push, run `pnpm check:push`. It uses CI's planners for the committed,
