@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
+
 - Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).

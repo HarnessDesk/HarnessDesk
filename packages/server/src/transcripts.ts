@@ -201,6 +201,7 @@ const restorableUsage = (
  */
 const keyOf = (runtime: RuntimeId, id: SessionId): string => `${runtime}\0${id}`
 export type DurableTranscriptBase = { readonly kind: 'missing' } | { readonly kind: 'body'; readonly identity: string }
+type TranscriptAuthority = { generation: string; base: DurableTranscriptBase; partialPrefix?: Stored }
 type PendingWrite = { timer: ReturnType<typeof setTimeout>; session: Session; insight: readonly TurnInsightContext[]; generation?: string; revision?: number; authorityEpoch?: number }
 
 const sameStoredSessionFacts = (stored: Stored, session: Session): boolean =>
@@ -224,7 +225,7 @@ export class TranscriptStore {
   readonly #protectedNotified = new Set<string>()
   readonly #unboundWrites = new Set<string>()
   readonly #retryHeld = new Map<string, PendingWrite>()
-  readonly #authorities = new Map<string, { generation: string; base: DurableTranscriptBase }>()
+  readonly #authorities = new Map<string, TranscriptAuthority>()
   readonly #verifiedRows = new Map<string, string>()
   readonly #readBases = new WeakMap<Session, DurableTranscriptBase>()
   readonly #insight = new Map<string, readonly TurnInsightContext[]>()
@@ -490,7 +491,9 @@ export class TranscriptStore {
 
   bindBase(session: Session, generation: string, base: DurableTranscriptBase): void {
     const key = keyOf(session.runtime, session.id)
-    this.#authorities.set(key, { generation, base })
+    const previous = this.#authorities.get(key)
+    this.#authorities.set(key, { generation, base,
+      ...(previous?.generation === generation && isDeepStrictEqual(previous.base, base) ? { partialPrefix: previous.partialPrefix } : {}) })
     const pending = this.#pending.get(key)
     if (!pending || pending.generation === generation) this.#unboundWrites.delete(key)
     if (pending?.generation === generation && !this.#protectedWrites.has(key)) {
@@ -805,21 +808,27 @@ export class TranscriptStore {
     await this.#writes.get(key)?.catch(() => {})
   }
 
-  /** A partial replay may only append to an exact existing durable body. */
-  #partialAppend(session: Session, base: DurableTranscriptBase, insight: readonly TurnInsightContext[]): Stored | undefined {
+  /** Preserve the pre-reopen prefix; turns started here may still be streaming. */
+  #partialAppend(session: Session, authority: TranscriptAuthority, insight: readonly TurnInsightContext[]): Stored | undefined {
+    const { base } = authority
     if (!session.partialHistory || base.kind !== 'body') return undefined
     try {
       const observed = this.#database.observe(session.runtime, session.id), stored = observed.stored
-      if (observed.removed || !stored || observed.identity !== base.identity || stored.turns.length > session.turns.length ||
-          !stored.turns.every((turn, index) => isDeepStrictEqual(turn, session.turns[index])) ||
-          !(['cwd', 'usage'] as const).every(field => isDeepStrictEqual(stored[field] ?? null, session[field] ?? null))) return undefined
+      if (observed.removed || !stored || observed.identity !== base.identity) return undefined
+      const prefix = authority.partialPrefix ?? stored
+      if (prefix.turns.length > session.turns.length ||
+          !prefix.turns.every((turn, index) => isDeepStrictEqual(turn, session.turns[index])) ||
+          !isDeepStrictEqual(stored.cwd ?? null, session.cwd ?? null) ||
+          (prefix.turns.length === session.turns.length && !isDeepStrictEqual(stored.usage ?? null, session.usage ?? null))) return undefined
+      const earlier = new Set(prefix.turns.map(turn => String(turn.id)))
       const contexts = new Map((stored.insight ?? []).map(value => [value.turn, value]))
       for (const value of insight) {
         const held = contexts.get(value.turn)
-        if (held && !isDeepStrictEqual(held, value)) return undefined
+        if (held && earlier.has(value.turn) && !isDeepStrictEqual(held, value)) return undefined
         contexts.set(value.turn, value)
       }
-      return { ...stored, title: session.title, preview: session.preview, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
+      authority.partialPrefix ??= prefix
+      return { ...stored, title: session.title, preview: session.preview, usage: session.usage, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
         ...(contexts.size ? { insight: [...contexts.values()] } : {}) }
     } catch { return undefined }
   }
@@ -827,7 +836,7 @@ export class TranscriptStore {
   async #settleGeneration(key: string, pending: PendingWrite): Promise<void> {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
-    const partial = this.#partialAppend(session, authority.base, pending.insight)
+    const partial = this.#partialAppend(session, authority, pending.insight)
     const allowPartial = !!partial
     if (authority.generation !== generation || !this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial) || this.#retryHeld.has(key)) {
       this.#notifyProtected(session); return
@@ -847,7 +856,8 @@ export class TranscriptStore {
     const followed = !!committed && committed === prepared && this.#authorities.get(key) === authority &&
       this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
       !!next && next.generation === generation && next.authorityEpoch === pending.authorityEpoch &&
-      this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch, false)
+      this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch,
+        !!this.#partialAppend(next.session, { ...authority, base: { kind: 'body', identity: committed! } }, next.insight))
     if (saved && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
         (current() || followed) && prepared && this.#matchesStoredRow(session, prepared)) {
       const base: DurableTranscriptBase = { kind: 'body', identity: prepared }
@@ -859,7 +869,8 @@ export class TranscriptStore {
       if (this.#authorities.get(key) !== authority || this.#retryHeld.get(key) !== pending ||
           this.#protectedNotified.has(key) || this.#generationConflicts.has(key) || (next && !queued) ||
           (queued && (queued.generation !== generation || queued.authorityEpoch !== pending.authorityEpoch ||
-            !this.generationCurrent(session.runtime, session.id, generation, queued.session, queued.revision, queued.authorityEpoch, false))) ||
+            !this.generationCurrent(session.runtime, session.id, generation, queued.session, queued.revision, queued.authorityEpoch,
+              !!this.#partialAppend(queued.session, authority, queued.insight)))) ||
           (!queued && !current())) {
         this.#notifyProtected(session)
         return

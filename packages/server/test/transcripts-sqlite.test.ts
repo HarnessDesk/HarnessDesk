@@ -905,6 +905,27 @@ test('a partial append accepts the agent renamed title and preview while preserv
   } finally { db.close() }
 })
 
+for (const changed of [false, true]) test(`a partial session ${changed ? 'protects earlier history after saving a new turn' : 'can finish a new turn already saved while it was running'}`, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-running-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const running: Session = { ...old, partialHistory: true,
+    turns: [...old.turns, { ...turn('new', [message('b', 'working')]), status: 'inProgress' }] }
+  store.record(running, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+  const completed: Session = { ...running, turns: [...old.turns, turn('new', [message('b', 'finished')])] }
+  const next = changed ? { ...completed, turns: [turn('old', [message('a', 'replacement')]), completed.turns[1]!] } : completed
+  store.record(next, { generation: 'g', authorityEpoch: 1 })
+  if (changed) await assert.rejects(store.flush(), /protected/i)
+  else await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, changed ? running.turns : completed.turns) } finally { db.close() }
+})
+
 for (const changed of ['old turn', 'durable base'] as const) {
   test(`partial append refuses a changed ${changed} without replacing the durable body`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-partial-append-'))
@@ -1253,11 +1274,11 @@ test('a conversation whose latest turn was stopped still reads stopped from a ne
   assert.equal(store.lastTurnStopped(stopped.runtime, stopped.id), false, 'a turn after the stop clears it')
 })
 
-for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'epoch', 'protect', 'base-change'] as const) {
-  test(`a post-commit generation settle ${mode === 'title' || mode === 'delta' || mode === 'base-next' ? `keeps current ${mode}` : `protects ${mode}`}`, async t => {
+for (const mode of ['title', 'delta', 'partial', 'base-next', 'external', 'generation', 'epoch', 'protect', 'base-change'] as const) {
+  test(`a post-commit generation settle ${mode === 'title' || mode === 'delta' || mode === 'partial' || mode === 'base-next' ? `keeps current ${mode}` : `protects ${mode}`}`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-commit-linearization-'))
-    const first = session([turn('one', [message('answer', 'first')])])
-    const later = mode === 'title' ? { ...first, title: 'new title' } : session([turn('one', [message('answer', 'first and later')])])
+    const first = { ...session([turn('one', [message('answer', 'first')])]), ...(mode === 'partial' ? { partialHistory: true } : {}) }
+    const later = mode === 'title' ? { ...first, title: 'new title' } : mode === 'partial' ? { ...first, turns: [...first.turns, turn('two', [message('second', 'later')])] } : session([turn('one', [message('answer', 'first and later')])])
     const latest = session([turn('one', [message('answer', 'first and later and newest')])])
     let current = first, generation = 'g', epoch = 1, inject = false, settled = 0, protectedAfterCallback: boolean | undefined
     const store = new TranscriptStore(join(home, 'transcripts'), undefined, () => {
@@ -1274,7 +1295,7 @@ for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'ep
         store.record(later, { generation, authorityEpoch: epoch })
         if (mode === 'protect') store.protectPending(first.runtime, first.id, generation, epoch)
       })
-    }, (_runtime, _id, g, value, _revision, e) => g === generation && e === epoch && isDeepSession(value, current),
+    }, (_runtime, _id, g, value, _revision, e, allowPartial) => g === generation && e === epoch && (!value.partialHistory || !!allowPartial) && isDeepSession(value, current),
     (_runtime, _id, _g, advanced) => {
       if (mode === 'base-next' && current === later) {
         current = latest
@@ -1293,7 +1314,7 @@ for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'ep
     store.bindBase(first, 'g', base)
     store.record(first, { generation: 'g', authorityEpoch: 1 })
     inject = true
-    if (mode === 'title' || mode === 'delta' || mode === 'base-next') {
+    if (mode === 'title' || mode === 'delta' || mode === 'partial' || mode === 'base-next') {
       await store.flush()
       const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
       const expected = mode === 'base-next' ? latest : later
