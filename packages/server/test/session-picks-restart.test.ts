@@ -8,6 +8,7 @@ import { runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { SessionPicks } from '../src/session-picks.js'
+import { TranscriptDatabase } from '../src/transcript-database.js'
 import { FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client } from './fixtures/harness.js'
 
@@ -265,5 +266,75 @@ test('a write that failed is tried again by the same answer, and a shutdown wait
     void picks.set(runtimeId('fake'), sessionId('b'), one)
     await picks.settled()
     assert.equal(JSON.parse(await readFile(path, 'utf8')).entries.length, 2, 'settled waited for the queued write')
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('locally removed conversations keep their last picks through startup pruning and Undo', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-removed-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    const remove = await launch(stateDir)
+    try { await remove.client.call('session/remove', { runtime: 'fake', sessionId: id, removed: true }) } finally { await remove.quit() }
+    // Complete an entire launch while hidden, including background pruning.
+    const hidden = await launch(stateDir)
+    await hidden.quit()
+    const again = await launch(stateDir)
+    try {
+      await again.client.call('session/remove', { runtime: 'fake', sessionId: id, removed: false })
+      const resumed = await again.client.call('session/resume', { runtime: 'fake', sessionId: id }) as Session
+      assert.equal(modelOf(resumed), 'fake-2')
+    } finally { await again.quit() }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+for (const control of ['renamed', 'removed'] as const) test(`a remembered model whose control is ${control} is reported once and rewritten`, async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-control-'))
+  try {
+    const first = await launch(stateDir)
+    let id = ''
+    try {
+      calledEngine(first.runtime)
+      const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as Session
+      id = opened.id
+      const params = { runtime: 'fake', sessionId: id }
+      await first.client.call('session/options/set', { ...params, optionId: 'engine', value: 'fake-2' })
+      await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+      const record = first.host.registry.get(runtimeId('fake'), sessionId(id))!
+      await until(() => record.session.turns.length > 0)
+      ;(record.live as FakeSession).finish('Done')
+      await until(() => record.running.size === 0)
+    } finally { await first.quit() }
+    for (let reopen = 0; reopen < 2; reopen++) {
+      const launched = await launch(stateDir)
+      try {
+        if (control === 'removed') {
+          const resume = launched.runtime.resumeSession.bind(launched.runtime)
+          launched.runtime.resumeSession = async (...args) => {
+            const live = await resume(...args) as FakeSession
+            const options = live.options.bind(live)
+            live.options = () => options().filter(option => option.id !== 'model')
+            return live
+          }
+        }
+        await launched.client.call('session/resume', { runtime: 'fake', sessionId: id })
+        await until(() => noticesAbout(launched.host, id) === 1)
+      } finally { await launched.quit() }
+      const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+      assert.equal(saved.entries[0]?.picks['engine'], undefined, 'the stale control is forgotten')
+      if (control === 'renamed') assert.equal(saved.entries[0]?.picks['model'], 'fake-1', 'the replacement records the current model')
+    }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('startup still prunes picks for a confirmed agent deletion', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-deleted-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    const db = new TranscriptDatabase(join(stateDir, 'sessions.sqlite'))
+    try { db.forget(runtimeId('fake'), sessionId(id), { deleteIndex: true }) } finally { db.close() }
+    const launched = await launch(stateDir)
+    await launched.quit()
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: unknown[] }
+    assert.deepEqual(saved.entries, [])
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })

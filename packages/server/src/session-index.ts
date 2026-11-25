@@ -483,7 +483,12 @@ export class SessionIndex {
   }
 
   isRemoved(runtime: RuntimeId, id: SessionId): boolean {
-    return this.#row(runtime, id)?.removed_at != null || !!this.#db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
+    return this.#row(runtime, id)?.removed_at != null || this.isDeleted(runtime, id)
+  }
+
+  /** Confirmed agent deletion, independent of reversible local removal. */
+  isDeleted(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.#db.prepare('SELECT 1 FROM meta WHERE key=?').get(`deleted:${JSON.stringify([runtime, id])}`)
   }
 
   /** A successful explicit open admits a removed row even after Undo expires. */

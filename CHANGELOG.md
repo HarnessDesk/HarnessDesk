@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Removed conversations retain their last model for reopening, and an unavailable model control is reported once (#2489).
+
 - Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
 
 - Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
