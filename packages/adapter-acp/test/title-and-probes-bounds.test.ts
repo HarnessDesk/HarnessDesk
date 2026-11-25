@@ -307,3 +307,52 @@ test('a probe whose deletion failed is retried before another probe is opened (#
   await until(async () => Object.keys(JSON.parse(await read(store))).length === 0, 'retried deletion succeeded')
   assert.equal((await read(join(dir, 'probes.jsonl'))).trim(), '')
 })
+
+for (const attempt of ['initial lookup', 'retry'] as const) {
+  test(`a process exit during the title ${attempt} allows naming after restart (#2568)`, async (t) => {
+    const dir = await scratch(t)
+    const gate = join(dir, 'listing.gate')
+    const store = join(dir, 'store.json')
+    if (attempt === 'initial lookup') await writeFile(gate, '')
+    const runtime = new AcpRuntime({
+      id: 'restart-title', name: 'Restart title', command: process.execPath, args: [FAKE], titleRetryMs: 1_000,
+      env: {
+        FAKE_ACP_STORE: store, FAKE_ACP_TITLE_LIST_GATE: gate,
+        ...(attempt === 'retry' ? { FAKE_ACP_PLACEHOLDER_TITLE: '1' } : {}),
+      },
+    })
+    t.after(() => runtime.dispose())
+    const lookups: Promise<void>[] = []
+    const refreshTitle = runtime.refreshTitle.bind(runtime)
+    t.mock.method(runtime, 'refreshTitle', (...args: Parameters<AcpRuntime['refreshTitle']>) => {
+      const pending = refreshTitle(...args)
+      lookups.push(pending)
+      return pending
+    })
+    await runtime.start()
+    const titles: (string | null)[] = []
+    runtime.subscribe(event => { if (event.type === 'session/title') titles.push(event.title) })
+    const session = await runtime.createSession({ cwd: dir })
+    await session.send([{ type: 'text', text: 'hello' }])
+    if (attempt === 'retry') {
+      await until(() => lookups.length === 1, 'initial title lookup started')
+      await lookups[0]
+      await writeFile(gate, '')
+    }
+    await until(async () => await read(`${gate}.entered`) !== '', 'title listing is in flight')
+    runtime.connection.kill()
+    await until(() => runtime.health().state === 'unavailable', 'the process exited')
+    await lookups.at(-1)
+    assert.deepEqual(titles, [], 'the failed lookup never announces a stale name')
+    const saved = JSON.parse(await read(store))
+    saved[String(session.id)].title = 'Named after restart'
+    await writeFile(store, JSON.stringify(saved))
+    await rm(gate)
+    assert.deepEqual(await runtime.refreshCatalog(), { refreshed: true })
+    const reopened = await runtime.resumeSession(session.id, { cwd: dir })
+    await reopened.send([{ type: 'text', text: 'again' }])
+    await until(() => titles.length > 0, 'a later turn announces the stored title')
+    assert.deepEqual(titles, ['Named after restart'])
+    assert.equal(runtime.titleOf(session.id), 'Named after restart')
+  })
+}

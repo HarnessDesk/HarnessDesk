@@ -2708,13 +2708,17 @@ export class AcpRuntime implements AgentRuntime {
       }
     } catch (error) {
       this.#config.logger?.debug?.('a title could not be read after the turn', { session: String(id), error: describeAcp(error) })
-      // A listing that failed may succeed on the one retry: without it the
-      // asked mark would keep every later turn from looking again.
-      if (!retry) return
+      // A listing that failed may succeed on the one retry. Even a failed
+      // retry must reach the readiness check below to release its asked mark
+      // if the process exited, so a reopened conversation can ask again.
     }
     // The listing took time: the conversation may have been closed or the
     // runtime stopped, and neither is given a name.
-    if (this.#disposed || this.#health.state !== 'ready' || this.#sessions.get(id) !== session) return
+    if (this.#health.state !== 'ready') {
+      this.#titleAsked.delete(id)
+      return
+    }
+    if (this.#disposed || this.#sessions.get(id) !== session) return
     if (found && !this.#titleEmitted.has(id)) {
       this.noteTitle(id, found)
       this.emit({ type: 'session/title', sessionId: id, title: found })

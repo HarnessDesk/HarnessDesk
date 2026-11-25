@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A conversation can receive the name its agent chose after a restart when the process exited during the earlier title lookup (#2568).
+
 - Sub-agents stop spinning when their owning agent process dies, while completed work and recorded usage remain intact (#2486).
 
 - Multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
