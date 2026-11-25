@@ -318,3 +318,35 @@ it('names an archived worktree of a same-origin clone after the project the side
   expect(document.body.textContent).toContain('shop · last active')
   expect(document.body.textContent).not.toContain('shop-team-plan')
 })
+
+
+it('keeps archived clones visible without letting their older dates elect the project home (#2519)', async () => {
+  const origin = 'github.com/acme/shop'
+  const live = { ...summary('live', 'fake', '/repo/shop-current'), archived: false, createdAt: 20,
+    repo: { root: '/repo/shop-current', worktree: false, origin } } as SessionSummary
+  const archived = { ...summary('old', 'fake', '/repo/shop-old'), createdAt: 1,
+    repo: { root: '/repo/shop-old', worktree: false, origin } } as SessionSummary
+  await mount([runtime('fake', 'Demo Agent')], { fake: [archived] },
+    { history: [live], historyIdentity: [live] })
+
+  expect(document.body.textContent).toContain('Conversation old')
+  expect(document.body.querySelector('[title="Folder: /repo/shop-old"]')?.textContent).toBe('shop-current')
+  type('shop-current')
+  expect(document.body.textContent).toContain('Conversation old')
+})
+
+it('names archived conversations after the surviving clone when the former home is gone (#2519)', async () => {
+  const origin = 'github.com/acme/shop'
+  const rows = [
+    { ...summary('gone', 'fake', '/repo/shop-old'), archived: false, createdAt: 1,
+      repo: { root: '/repo/shop-old', worktree: false, origin } },
+    { ...summary('live', 'fake', '/repo/shop-current'), archived: false, createdAt: 20,
+      repo: { root: '/repo/shop-current', worktree: false, origin } },
+  ] as SessionSummary[]
+  const archived = { ...summary('archived', 'fake', '/state/worktrees/shop/task'), createdAt: 30,
+    repo: { root: '/repo/shop-current', worktree: true, origin } } as SessionSummary
+  await mount([runtime('fake', 'Demo Agent')], { fake: [archived] },
+    { history: rows, historyIdentity: rows, foldersGone: new Map([['/repo/shop-old', 'Folder removed']]) })
+
+  expect(document.body.querySelector('[title="Folder: /state/worktrees/shop/task"]')?.textContent).toBe('shop-current')
+})

@@ -91,8 +91,8 @@ export const ArchiveSection = () => {
 
   // The name the sidebar shows for the project, not the checkout git named.
   const projectOf = useMemo(
-    () => projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { identityHistory: [...snapshot.historyIdentity, ...sessions], seatProjects: seatProjectsOf(snapshot.goals) }),
-    [sessions, snapshot.goals, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces],
+    () => projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity, goneFolders: new Set(snapshot.foldersGone.keys()), seatProjects: seatProjectsOf(snapshot.goals) }),
+    [sessions, snapshot.foldersGone, snapshot.goals, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces],
   )
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => {
