@@ -73,3 +73,27 @@ test.each(['dev@example.com', 'work@acme.dev', null])('keeps proof through an un
   expect(accountHasCompletedTurn(current, runtime)).toBe(account === 'dev@example.com')
   stop()
 })
+
+test('a session summary without loaded turns never breaks the provider render (#2569)', () => {
+  const partial = { ...snapshot('dev@example.com', []), sessions: new Map([['agent:s', { runtime }]]) } as unknown as AppSnapshot
+  const store = { getSnapshot: () => partial, subscribe: () => () => {} } as unknown as AppStore
+  expect(() => followAccountTurnProof(store)()).not.toThrow()
+  expect(accountHasCompletedTurn(partial, runtime)).toBe(false)
+})
+
+test('the first confirmed account read binds a turn proven while the account was unknown (#2569)', () => {
+  const unknown = (turns: { id: string; status: string }[]): AppSnapshot =>
+    ({ ...snapshot(null, turns), accountsByRuntime: { [runtime]: { accounts: [], signInMethods: [], unchecked: true } } }) as unknown as AppSnapshot
+  let current = unknown([])
+  let notify = () => {}
+  const store = { getSnapshot: () => current, subscribe: (listener: () => void) => { notify = listener; return () => {} } } as unknown as AppStore
+  const stop = followAccountTurnProof(store)
+  current = unknown([{ id: 'live', status: 'inProgress' }]); notify()
+  current = unknown([{ id: 'live', status: 'completed' }]); notify()
+  current = snapshot('dev@example.com', [{ id: 'live', status: 'completed' }]); notify()
+  expect(accountHasCompletedTurn(current, runtime)).toBe(true)
+  // A later confirmed replacement still retires it.
+  current = snapshot('work@acme.dev', [{ id: 'live', status: 'completed' }]); notify()
+  expect(accountHasCompletedTurn(current, runtime)).toBe(false)
+  stop()
+})
