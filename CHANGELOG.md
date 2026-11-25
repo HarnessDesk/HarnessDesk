@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- The Write and review handoff includes findings carried from an earlier Goal in its open count (#2497).
+
 - Merge subjects preserve an explicitly empty destination name from the branch’s merge options (#2491).
 
 - Removed conversations retain their last model for reopening, and an unavailable model control is reported once (#2489).

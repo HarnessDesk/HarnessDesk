@@ -1173,11 +1173,11 @@ export class FindingsPlane {
     const openByRound: Record<number, number> = {}
     let open = 0
     for (const view of owned) {
-      if (view.origin.run !== run || (isResolved(view) && view.problem === null) || inactive.has(view.id)) continue
-      const declined = view.category !== 'ordinary' && view.problem === null && reviewed(view.origin.round) && !admitted.has(view.id) && !pendingIds.has(view.id)
+      if ((isResolved(view) && view.problem === null) || inactive.has(view.id)) continue
+      const declined = view.origin.run === run && view.category !== 'ordinary' && view.problem === null && reviewed(view.origin.round) && !admitted.has(view.id) && !pendingIds.has(view.id)
       if (declined) continue
       open += 1
-      openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
+      if (view.origin.run === run) openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
     }
     return {
       blockers: active.length, byCheckout, open, openByRound,
