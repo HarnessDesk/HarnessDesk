@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type {
+  AgentEvent,
   RuntimeId,
   Session,
   SessionId,
@@ -13,7 +14,7 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, openingOfContent, preserveDeskContext, preserveNoticeItems, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, openingOfContent, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
 
 import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
@@ -201,7 +202,8 @@ const restorableUsage = (
  */
 const keyOf = (runtime: RuntimeId, id: SessionId): string => `${runtime}\0${id}`
 export type DurableTranscriptBase = { readonly kind: 'missing' } | { readonly kind: 'body'; readonly identity: string }
-type TranscriptAuthority = { generation: string; base: DurableTranscriptBase; partialPrefix?: Stored }
+type HostTranscriptNotice = { readonly turn: Turn['id']; readonly event: Extract<AgentEvent, { type: 'notice' }> }
+type TranscriptAuthority = { generation: string; base: DurableTranscriptBase; partialPrefix?: Stored; hostNotices?: readonly HostTranscriptNotice[] }
 type PendingWrite = { timer: ReturnType<typeof setTimeout>; session: Session; insight: readonly TurnInsightContext[]; generation?: string; revision?: number; authorityEpoch?: number }
 
 const sameStoredSessionFacts = (stored: Stored, session: Session): boolean =>
@@ -454,7 +456,7 @@ export class TranscriptStore {
    * Notes the session's current transcript for writing. `now` skips the
    * settle delay — the end of a turn is worth a write of its own.
    */
-  record(session: Session, options: { readonly now?: boolean; readonly insight?: readonly TurnInsightContext[]; readonly generation?: string; readonly revision?: number; readonly authorityEpoch?: number } = {}): void {
+  record(session: Session, options: { readonly now?: boolean; readonly insight?: readonly TurnInsightContext[]; readonly generation?: string; readonly revision?: number; readonly authorityEpoch?: number; readonly hostNotice?: Extract<AgentEvent, { type: 'notice' }> } = {}): void {
     if (!session.itemsLoaded || this.#database.isRemoved(session.runtime, session.id)) return
     if (!session.turns.some((turn) => turn.items.length > 0) && !(options.insight?.length)) return
     const key = keyOf(session.runtime, session.id)
@@ -472,6 +474,14 @@ export class TranscriptStore {
     if (conflict) {
       if (!conflict.capture.retainLocal(session, conflict.owner)) throw new Error('Cannot protect conversation activity')
       return
+    }
+    // Only the host's own event path may authorize a notice added to a
+    // completed turn. Replaying a runtime notice grants no such permission.
+    const authority = this.#authorities.get(key), target = session.turns.at(-1)
+    if (options.hostNotice && options.generation && authority?.generation === options.generation && target && session.partialHistory &&
+        options.hostNotice.sessionId === session.id &&
+        this.generationCurrent(session.runtime, session.id, options.generation, session, options.revision, options.authorityEpoch, true)) {
+      authority.hostNotices = [...(authority.hostNotices ?? []), { turn: target.id, event: structuredClone(options.hostNotice) }]
     }
     if (options.generation && this.#authorities.get(key)?.generation !== options.generation) this.#unboundWrites.add(key)
     if (options.insight?.length) {
@@ -493,7 +503,7 @@ export class TranscriptStore {
     const key = keyOf(session.runtime, session.id)
     const previous = this.#authorities.get(key)
     this.#authorities.set(key, { generation, base,
-      ...(previous?.generation === generation && isDeepStrictEqual(previous.base, base) ? { partialPrefix: previous.partialPrefix } : {}) })
+      ...(previous?.generation === generation && isDeepStrictEqual(previous.base, base) ? { partialPrefix: previous.partialPrefix, hostNotices: previous.hostNotices } : {}) })
     const pending = this.#pending.get(key)
     if (!pending || pending.generation === generation) this.#unboundWrites.delete(key)
     if (pending?.generation === generation && !this.#protectedWrites.has(key)) {
@@ -816,8 +826,10 @@ export class TranscriptStore {
       const observed = this.#database.observe(session.runtime, session.id), stored = observed.stored
       if (observed.removed || !stored || observed.identity !== base.identity) return undefined
       const prefix = authority.partialPrefix ?? stored
+      const expected = stored.turns.map(turn => (authority.hostNotices ?? []).reduce((held, notice) =>
+        notice.turn === held.id ? reduceSession({ ...session, turns: [held] }, notice.event).turns[0]! : held, turn))
       if (prefix.turns.length > session.turns.length ||
-          !stored.turns.every((turn, index) =>
+          !expected.every((turn, index) =>
             (index >= prefix.turns.length && turn.status === 'inProgress') || isDeepStrictEqual(turn, session.turns[index])) ||
           !isDeepStrictEqual(stored.cwd ?? null, session.cwd ?? null) ||
           (prefix.turns.length === session.turns.length && !isDeepStrictEqual(stored.usage ?? null, session.usage ?? null))) return undefined
@@ -837,6 +849,7 @@ export class TranscriptStore {
   async #settleGeneration(key: string, pending: PendingWrite): Promise<void> {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
+    const hostNotices = authority.hostNotices
     const partial = this.#partialAppend(session, authority, pending.insight)
     const allowPartial = !!partial
     if (authority.generation !== generation || !this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial) || this.#retryHeld.has(key)) {
@@ -850,6 +863,7 @@ export class TranscriptStore {
         if (current() && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) &&
             !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) {
           committed = identity
+          if (hostNotices) authority.hostNotices = authority.hostNotices?.filter(notice => !hostNotices.includes(notice))
           if (partial) {
             // Promote finished turns at the verified commit, before a queued
             // update can be checked against this new durable body.

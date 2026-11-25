@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Model availability warnings no longer prevent reopened conversations from saving later replies (#2489).
+
 - Completed replies saved after a conversation is reopened are protected from later incomplete agent updates (#2555).
 
 - The Write and review handoff includes findings carried from an earlier Goal in its open count (#2497).

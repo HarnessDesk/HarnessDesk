@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { PendingTranscript, canonicalTranscriptBody, runtimeId, sessionId, turnId, itemId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, reduceSession, runtimeId, sessionId, turnId, itemId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 import { SessionIndex } from '../src/session-index.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
@@ -982,6 +982,34 @@ test('a partial session can stream and complete consecutive post-reopen turns', 
   }
   const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
   try { assert.deepEqual(db.read(body.runtime, body.id)?.turns, body.turns) } finally { db.close() }
+})
+
+for (const origin of ['host', 'runtime', 'tampered'] as const) test(`a partial session ${origin === 'host' ? 'saves a host notice without losing later turns' : `refuses a ${origin} notice mutation of saved history`}`, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-host-notice-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const notice = { type: 'notice', class: 'conversation', level: 'warning', kind: 'conversation:model-unavailable',
+    sessionId: old.id, id: 'model-warning', at: 10, message: 'The remembered model is unavailable.' } as const
+  const before = origin === 'tampered' ? { ...old, turns: [turn('old', [message('a', 'replacement')])] } : old
+  const next = reduceSession({ ...before, partialHistory: true }, notice)
+  const options = { generation: 'g', authorityEpoch: 1, ...(origin === 'runtime' ? {} : { hostNotice: notice }) }
+  store.record(next, options)
+  if (origin !== 'host') {
+    await assert.rejects(store.flush(), /protected/i)
+    const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+    try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, old.turns) } finally { db.close() }
+    return
+  }
+  await store.flush()
+  const later = { ...next, turns: [...next.turns, turn('new', [message('b', 'reply after the notice')])] }
+  store.record(later, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, later.turns) } finally { db.close() }
 })
 
 for (const changed of ['old turn', 'durable base'] as const) {
