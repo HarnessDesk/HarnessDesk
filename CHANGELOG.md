@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
+
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
 
 - **A new desk opens on a welcome.** Until a first task has finished, a new conversation shows **Welcome to HarnessDesk**: every runtime with its state and the one button that gets it ready (Sign in, Use, or Add for one installed on this Mac), the folder the task will run in, and three example tasks that fill the message box. It goes away by itself once a task has finished.

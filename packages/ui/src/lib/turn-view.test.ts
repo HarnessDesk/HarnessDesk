@@ -95,6 +95,13 @@ describe('splitTurn', () => {
 })
 
 describe('totalsByFile', () => {
+  test.each([null, 'diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\n--- a/old.ts\n+++ b/new.ts\n@@ -1 +1 @@\n-a\n+c\n'])('merges edits after a rename into one net row (#2485), diff %s', (diff) => {
+    expect(totalsByFile([
+      { path: '/p/old.ts', kind: { type: 'update', movePath: '/p/new.ts' }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+      { path: '/p/new.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-b\n+c\n' },
+    ], diff, '/p')).toEqual([{ path: '/p/old.ts', kind: 'update', added: 1, removed: 1 }])
+  })
+
   test('adds up per path, counting whole files for adds and deletes', () => {
     const totals = totalsByFile([
       { path: '/p/index.html', kind: { type: 'add' }, diff: 'a\nb\nc\n' },
@@ -681,6 +688,18 @@ describe('shellWrittenPaths', () => {
     id: 't', status: 'completed', items: [item('command', 'c', { command })],
   }) as never
   const dirty = ['src/a.js', 'out.txt', 'notes.md', 'old.ts']
+  test.each([
+    'cat old.ts && echo x > out.txt',
+    'cat old.ts > out.txt',
+    'cat old.ts | tee out.txt',
+    'cp old.ts out.txt',
+    'sed -i "" s/old.ts/x/ out.txt',
+    'touch out.txt && cat old.ts',
+    'git apply old.ts',
+    'echo "touch old.ts" > out.txt',
+  ])('counts write operands without charging read operands (#2485): %s', (command) => {
+    expect(shellWrittenPaths(turnWith(command), dirty)).toEqual(command === 'git apply old.ts' ? [] : ['out.txt'])
+  })
   test('counts only dirty paths a writing command names, not the rest of the tree', () => {
     expect(shellWrittenPaths(turnWith("cat > src/a.js <<'EOF'\nx\nEOF"), dirty)).toEqual(['src/a.js'])
     expect(shellWrittenPaths(turnWith('pnpm test > out.txt'), dirty)).toEqual(['out.txt'])
