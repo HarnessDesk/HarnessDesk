@@ -3,6 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import type { EvidenceRecord } from '@harnessdesk/protocol'
+
 import { findingsRig, type FindingsRig } from './fixtures/findings-rig.js'
 
 /*
@@ -157,4 +159,55 @@ test('a repair round half opened before a restart is recovered as the repair, no
   assert.notEqual(recovered.state, 'opening')
   assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
   assert.equal(f.cards('referee').length, 0, 'the person is not handed the run in place of the repair')
+})
+
+/** A ledger carry keeps its original run and round while changing active owner. */
+const carryAdvisory = async (f: FindingsRig, category: 'ordinary' | 'security' = 'ordinary'): Promise<string> => {
+  const id = 'finding-00000000-0000-4000-8000-000000000001'
+  const at = '1'.repeat(40)
+  const origin = { goal: 'earlier-goal', run: 'earlier-run', round: 2, card: 2, seat: 'earlier-reviewer', at }
+  const raised: EvidenceRecord = {
+    id: 'earlier-raise', fact: { kind: 'finding', id, state: 'open', at },
+    card: { board: origin.goal, id: origin.card }, checkout: { cwd: '/repo', branch: 'fix' },
+    seat: origin.seat, round: origin.round, observedAt: 1, posted: null,
+    finding: { version: 1, sequence: 1, operation: 'earlier-raise', origin,
+      event: { kind: 'raise', title: 'Carried advisory', body: 'Still open.', category, blocking: false, related: null, anchor: null } },
+  }
+  const carried: EvidenceRecord = {
+    ...raised, id: 'carry-to-current', card: null, seat: null, round: null, observedAt: 2,
+    finding: { version: 1, sequence: 2, operation: 'carry-to-current', origin,
+      event: { kind: 'carry', from: origin.goal, receipt: 'earlier-receipt', to: f.goal } },
+  }
+  await f.store.append('/repo', 'evidence', [{ type: 'evidence', record: raised }, { type: 'evidence', record: carried }])
+  const view = await f.view(id)
+  assert.equal(view.ownerGoal, f.goal)
+  assert.equal(view.origin.run, 'earlier-run')
+  assert.equal(view.problem, null)
+  return id
+}
+
+for (const category of ['ordinary', 'security'] as const) test(`the handoff counts a carried ${category} advisory without spending the current run's repair round`, async t => {
+  const f = await rig(t)
+  await carryAdvisory(f, category)
+  const gate = await f.plane.gate(f.run)
+  assert.equal(gate?.open, 1)
+  assert.deepEqual(gate?.openByRound, {}, 'the earlier run does not own a round in this run')
+  await f.finishFixer()
+  await review(f, [])
+  assert.equal(f.cards('fixer').length, 1, 'carried findings alone do not request the one repair round')
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 1'])
+})
+
+test('the handoff counts both carried and current-run advisories after the one repair round', async t => {
+  const f = await rig(t)
+  await carryAdvisory(f)
+  await f.finishFixer()
+  await review(f, [{ request: 'current nit', category: 'ordinary', blocking: false }])
+  assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
+  const gate = await f.plane.gate(f.run)
+  assert.equal(gate?.open, 2)
+  assert.equal(gate?.openByRound?.[2], 1, 'only the finding raised by this review counts toward its repair')
+  await f.finishFixer()
+  await review(f, [])
+  assert.deepEqual(titles(f, 'referee'), ['Hand over, open 2'])
 })

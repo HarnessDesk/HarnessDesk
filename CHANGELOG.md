@@ -14,6 +14,19 @@ move is real work and is not news to a person weighing an upgrade.
 - Multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
 
 - Conversation names arrive despite concurrent history reads, reopened conversations can retry naming, and failed draft cleanup is retried (#2483).
+- Model availability warnings no longer prevent reopened conversations from saving later replies (#2489).
+
+- Completed replies saved after a conversation is reopened are protected from later incomplete agent updates (#2555).
+
+- The Write and review handoff includes findings carried from an earlier Goal in its open count (#2497).
+
+- Merge subjects preserve an explicitly empty destination name from the branch’s merge options (#2491).
+
+- Removed conversations retain their last model for reopening, and an unavailable model control is reported once (#2489).
+
+- Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
+
+- Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
 

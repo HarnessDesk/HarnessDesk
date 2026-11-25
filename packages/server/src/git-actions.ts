@@ -585,7 +585,7 @@ const mergeMessage = async (root: string, ref: string, revision: string, branch:
     await writeFile(sources, `${revision}\t\t${kind} '${name}' of .\n`)
     const into = branch ? await intoName(root, branch) : null
     const subject = (
-      await personGit(root, ['fmt-merge-msg', '--no-log', ...(into ? ['--into-name', into] : []), '-F', sources])
+      await personGit(root, ['fmt-merge-msg', '--no-log', ...(into !== null ? ['--into-name', into] : []), '-F', sources])
     ).split('\n')[0]!.trim()
     return subject.length > 0 ? subject : null
   } catch {
@@ -641,7 +641,7 @@ const intoName = async (root: string, branch: string): Promise<string | null> =>
   let into: string | null = null
   words.forEach((word, at) => {
     if (word.startsWith('--into-name=')) into = word.slice('--into-name='.length)
-    else if (word === '--into-name' && words[at + 1]) into = words[at + 1]!
+    else if (word === '--into-name' && words[at + 1] !== undefined) into = words[at + 1]!
     else if (word === '--no-into-name') into = null
   })
   return into
