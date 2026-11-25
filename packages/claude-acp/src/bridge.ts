@@ -1229,7 +1229,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     try {
       response = await super.prompt(params)
     } catch (error) {
-      throw this.#explainProcessDeath(params.sessionId, error)
+      throw await this.#explainProcessDeath(params.sessionId, error)
     }
     if (stored && stored.values[OUTPUT_STYLE_OPTION_ID] !== stored.spawned[OUTPUT_STYLE_OPTION_ID] && stored.prompted) {
       await this.#serializeOptions(params.sessionId, async () => {
@@ -1389,13 +1389,19 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * "Internal error ... start a new session". The turn's background work died
    * with its process, so the list that still read "running" is cleared.
    */
-  #explainProcessDeath(sessionId: string, error: unknown): unknown {
+  async #explainProcessDeath(sessionId: string, error: unknown): Promise<unknown> {
     const text = `${error instanceof Error ? error.message : String(error)} ${JSON.stringify((error as { data?: unknown } | null)?.data ?? '')}`
     if (!/process (?:exited|died)|session (?:has )?ended|not found/i.test(text) || !this.#controls.has(sessionId)) return error
     const live = this.sessions[sessionId]
     if (live && !live.queryClosed) return error
+    const delegations = this.#delegations.get(sessionId)
+    if (delegations?.stopRunning()) {
+      await this.client.extNotification?.(DELEGATION_NOTIFICATION, {
+        sessionId, delegations: delegations.list(), delegated: delegations.totals(),
+      })
+    }
     this.#tasks.set(sessionId, new TaskRegistry())
-    void this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
+    await this.client.extNotification?.(TASKS_NOTIFICATION, { sessionId, tasks: [] })
     return new RequestError(-32603, 'Claude Code stopped unexpectedly, so this turn did not finish. Send a message to continue in this conversation.')
   }
 

@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Sub-agents stop spinning when their owning agent process dies, while completed work and recorded usage remain intact (#2486).
+
 - Agent setup questions can be answered on a question card, multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
 
 - Conversation names arrive despite concurrent history reads, reopened conversations can retry naming, and failed draft cleanup is retried (#2483).
