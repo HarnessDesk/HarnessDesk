@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Signing in as another account clears completed-turn proof from the previous sign-in in Settings › Runtimes (#2496).
+
 - Changes reloads its diff immediately when a workspace is closed and reopened (#2488).
 
 - A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).

@@ -1,0 +1,53 @@
+import { isNoticeTurn, type RuntimeId } from '@harnessdesk/protocol'
+
+import type { AppSnapshot, AppStore } from '../state/store'
+import { accountsOnRuntime, hasCompletedTurn } from './readiness'
+
+type Proof = { identity: string; proven: boolean; running: Set<string>; retired: Set<string> }
+const stores = new WeakMap<AppStore, Map<RuntimeId, Proof>>()
+const snapshots = new WeakMap<AppSnapshot, ReadonlyMap<RuntimeId, boolean>>()
+
+/** Observe at the provider, including while Settings is closed. A retained
+ * conversation carries no account identity, so a changed sign-in retires its
+ * proof. Only a new turn observed running under that sign-in can prove it. */
+export const rememberAccountTurnProof = (store: AppStore): void => {
+  const snapshot = store.getSnapshot()
+  if (snapshots.has(snapshot)) return
+  let proofs = stores.get(store)
+  if (!proofs) { proofs = new Map(); stores.set(store, proofs) }
+  const result = new Map<RuntimeId, boolean>()
+  const runtimes = new Set([...proofs.keys(), ...snapshot.runtimes.map(runtime => runtime.id)])
+  for (const runtime of runtimes) {
+    const status = snapshot.accountsByRuntime[runtime]
+    const identity = status && !status.unchecked
+      ? JSON.stringify(status.accounts.map(account => [account.kind, account.label]).sort())
+      : '?'
+    const turns = [...snapshot.sessions.entries()].flatMap(([sessionKey, session]) => session.runtime === runtime
+      ? session.turns.filter(turn => !isNoticeTurn(turn)).map(turn => ({ turn, key: JSON.stringify([sessionKey, turn.id]) })) : [])
+    let proof = proofs.get(runtime)
+    if (!proof) {
+      proof = { identity, proven: hasCompletedTurn(snapshot.sessions, runtime, accountsOnRuntime(status, snapshot.usage, runtime)), running: new Set(), retired: new Set() }
+      proofs.set(runtime, proof)
+    } else if (identity !== proof.identity) {
+      proof = { identity, proven: false, running: new Set(), retired: new Set(turns.map(({ key }) => key)) }
+      proofs.set(runtime, proof)
+    }
+    for (const { turn, key } of turns) {
+      if (proof.retired.has(key)) continue
+      if (turn.status === 'inProgress') proof.running.add(key)
+      if (turn.status === 'completed' && proof.running.has(key)) proof.proven = true
+    }
+    result.set(runtime, proof.proven && accountsOnRuntime(status, snapshot.usage, runtime) <= 1)
+  }
+  snapshots.set(snapshot, result)
+}
+
+export const followAccountTurnProof = (store: AppStore): (() => void) => {
+  rememberAccountTurnProof(store)
+  return store.subscribe(() => rememberAccountTurnProof(store))
+}
+
+/** Pure helpers may be called without a provider; real screens use its
+ * observed generation rather than borrowing a previous sign-in's turns. */
+export const accountHasCompletedTurn = (snapshot: Pick<AppSnapshot, 'accountsByRuntime' | 'usage'> & Partial<Pick<AppSnapshot, 'sessions'>>, runtime: RuntimeId): boolean =>
+  snapshots.get(snapshot as AppSnapshot)?.get(runtime) ?? hasCompletedTurn(snapshot.sessions, runtime, accountsOnRuntime(snapshot.accountsByRuntime[runtime], snapshot.usage, runtime))
