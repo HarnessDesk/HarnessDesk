@@ -35,11 +35,17 @@ export const rememberAccountTurnProof = (store: AppStore): void => {
     const identity = status && !status.unchecked
       ? JSON.stringify(status.accounts.map(account => [account.kind, account.label]).sort())
       : proof?.identity ?? '?'
-    const turns = [...snapshot.sessions.entries()].flatMap(([sessionKey, session]) => session.runtime === runtime
+    // This runs while the provider renders: a summary without its turns
+    // loaded must be skipped, never allowed to take the render down.
+    const turns = [...snapshot.sessions.entries()].flatMap(([sessionKey, session]) => session.runtime === runtime && Array.isArray(session.turns)
       ? session.turns.filter(turn => !isNoticeTurn(turn)).map(turn => ({ turn, key: JSON.stringify([sessionKey, turn.id]) })) : [])
     if (!proof) {
-      proof = { identity, proven: hasCompletedTurn(snapshot.sessions, runtime, accountsOnRuntime(status, snapshot.usage, runtime)), running: new Set(), retired: new Set() }
+      proof = { identity, proven: turns.some(({ turn }) => turn.status === 'completed') && accountsOnRuntime(status, snapshot.usage, runtime) <= 1, running: new Set(), retired: new Set() }
       proofs.set(runtime, proof)
+    } else if (proof.identity === '?') {
+      // The first confirmed read discovers the account the turns already ran
+      // under; it binds what was observed rather than replacing anybody.
+      proof.identity = identity
     } else if (identity !== proof.identity) {
       proof = { identity, proven: false, running: new Set(), retired: new Set(turns.map(({ key }) => key)) }
       proofs.set(runtime, proof)
