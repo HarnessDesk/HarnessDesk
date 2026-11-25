@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A draft’s Browser pane moves into its new worktree without reappearing beside unrelated conversations in the source folder (#2518).
+
 - Browser panes you use through Back, Forward, Reload or device sizing stay open when the agent closes its browser (#2487).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).

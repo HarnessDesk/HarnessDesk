@@ -9645,11 +9645,24 @@ export class AppStore {
         this.#restoreLayout(workspace.path, { workspace, conversation })
       }
       else {
-        this.#patch({ workspace })
-        // The source's panes follow a conversation only into a folder with no
-        // layout of its own; one that has saved panes gets them back, with the
-        // draft kept in main, rather than being overwritten by the copy.
+        // A promoted draft adopts its panes only when the destination has no
+        // layout. Move its resources out of the source's saved layout then;
+        // tools belonging to other conversations still belong to that folder.
         const saved = preserveLayout && Boolean(this.#layouts?.[workspace.path])
+        const source = this.#snapshot.workspace?.path
+        const subject = fixedSubject(this.#snapshot.workbench.main)
+        if (preserveLayout && !saved && source && source !== workspace.path && subject?.startsWith('draft:')) {
+          let retained = this.#layouts?.[source] ?? this.#snapshot.workbench
+          const moved = new Set(Object.entries(this.#snapshot.workbench.toolOwners)
+            .filter(([, owner]) => owner === subject).map(([id]) => id))
+          for (const id of moved) retained = removeAtIn(retained, id)
+          retained = forgetFrameSubject(retained, subject)
+          retained = { ...retained, toolOwners: Object.fromEntries(Object.entries(retained.toolOwners).filter(([id]) => !moved.has(id))) }
+          this.#layouts = { ...this.#layouts, [source]: retained }
+          this.#persistLayouts()
+        }
+        this.#patch({ workspace })
+        // A destination with saved panes gets them back, with the draft in main.
         if ((!preserveLayout || saved) && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft)
       }
       const selected = this.#navigationEpoch
