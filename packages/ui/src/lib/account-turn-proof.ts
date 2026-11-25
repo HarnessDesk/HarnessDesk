@@ -29,12 +29,14 @@ export const rememberAccountTurnProof = (store: AppStore): void => {
   const runtimes = new Set([...proofs.keys(), ...snapshot.runtimes.map(runtime => runtime.id)])
   for (const runtime of runtimes) {
     const status = snapshot.accountsByRuntime[runtime]
+    let proof = proofs.get(runtime)
+    // An unavailable runtime may temporarily forget its account. Only a
+    // confirmed account read can replace the last known sign-in identity.
     const identity = status && !status.unchecked
       ? JSON.stringify(status.accounts.map(account => [account.kind, account.label]).sort())
-      : '?'
+      : proof?.identity ?? '?'
     const turns = [...snapshot.sessions.entries()].flatMap(([sessionKey, session]) => session.runtime === runtime
       ? session.turns.filter(turn => !isNoticeTurn(turn)).map(turn => ({ turn, key: JSON.stringify([sessionKey, turn.id]) })) : [])
-    let proof = proofs.get(runtime)
     if (!proof) {
       proof = { identity, proven: hasCompletedTurn(snapshot.sessions, runtime, accountsOnRuntime(status, snapshot.usage, runtime)), running: new Set(), retired: new Set() }
       proofs.set(runtime, proof)

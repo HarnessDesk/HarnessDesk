@@ -53,3 +53,23 @@ test('a turn begun before the sign-in changes cannot prove the replacement (#249
   expect(accountHasCompletedTurn(current, runtime)).toBe(false)
   stop()
 })
+
+test.each(['dev@example.com', 'work@acme.dev', null])('keeps proof through an unchecked restart, then judges the confirmed account %s (#2569)', (account) => {
+  const turns = [{ id: 'answered', status: 'completed' }]
+  let current = snapshot('dev@example.com', turns)
+  let notify = () => {}
+  const store = { getSnapshot: () => current, subscribe: (listener: () => void) => { notify = listener; return () => {} } } as unknown as AppStore
+  const stop = followAccountTurnProof(store)
+  expect(accountHasCompletedTurn(current, runtime)).toBe(true)
+
+  // forgetUnknown temporarily replaces the known account during an outage.
+  const unavailable = snapshot(null, turns)
+  current = { ...unavailable, accountsByRuntime: { [runtime]: { accounts: [], signInMethods: [], unchecked: true } } }
+  notify()
+  expect(accountHasCompletedTurn(current, runtime)).toBe(true)
+
+  current = snapshot(account, turns)
+  notify()
+  expect(accountHasCompletedTurn(current, runtime)).toBe(account === 'dev@example.com')
+  stop()
+})

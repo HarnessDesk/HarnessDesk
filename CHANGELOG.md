@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Restarting a runtime keeps its unchanged account verified after a temporary unavailable state (#2569).
+
 - Removing the Worktrees dialog’s own folder continues through an already-open checkout when available, including when adding another worktree (#2492).
 
 - Signing in as another account clears completed-turn proof from the previous sign-in in Settings › Runtimes (#2496).
