@@ -5,7 +5,21 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
-## Unreleased
+## 0.7.2 — 2026-11-24
+
+A new desk opens on a welcome that gets each runtime ready, a Team seat that runs out of usage asks on Work, and a worktree merges back from its own conversation. Changes can stage, unstage and discard a file, a diff line quotes into the message box, and usage limits say when they reset. Underneath, reopened conversations keep their names, models and replies, and quitting saves what was recovered.
+
+- **A spent credit cap no longer reads as Limit reached while the plan has room.** A workspace's monthly credit cap pays only for use past the plan's 5-hour and weekly windows. While every plan window still has room, the sidebar and seat choice no longer treat a spent cap as a block; once a plan window is spent, the cap counts again (#2565).
+- **Quitting saves every recovered conversation.** A conversation recovered on open and not touched again is saved when the desk quits, instead of the quit reporting "Conversation activity remains unsaved". Anything that still cannot be saved is named, with a count (#2287).
+- **Failure notices name the agent and what it was doing.** A notice about an agent's failure says which agent and which action failed, and an error that arrives as JSON is read for its message instead of printed raw (#2285).
+- **A refused command is described as what it was.** A refused credential command no longer reads "Git write refused", and a forge change that ran and then failed reads as a failure, not a refusal (#2286).
+- **A tidier Conversation card.** It no longer adds "… not reported for this conversation." rows when an agent does not report a fact, and the folded Trajectory card shows its elapsed time whole instead of cutting it mid-word (#2284).
+- **An agent not checked yet offers Sign in.** Where the agent has a way to sign in, its row offers it before the first check instead of waiting for one (#2263).
+- **Settings › Runtimes says when each account resets.** The reset time sits beside each runtime's reading, and when a refresh after a restart fails, the earlier reading stays visible with its date and marked unverified (#2253, #2252).
+- **Spend charts leave days without records unknown.** A day with no recorded rows is no longer drawn as zero, and agent trends skip a current period that is not complete yet (#2272).
+- **Phones and the desktop agree on what is unread.** Opening a conversation on one marks it read on the other (#2277).
+- **Claude Code keeps a conversation's model when you change its other controls** (#2279).
+- **The command line's help works without a running desk** (#2256).
 
 - A conversation can receive the name its agent chose after a restart when the process exited during the earlier title lookup (#2568).
 
