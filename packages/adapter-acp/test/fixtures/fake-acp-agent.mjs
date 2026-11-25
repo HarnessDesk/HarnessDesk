@@ -1320,15 +1320,7 @@ const handlers = {
      however long the sign-in takes — the real ones open a browser inside
      this call. FAKE_ACP_AUTH_MS delays the reply so a test can watch the
      pending state and cancel it; FAKE_ACP_AUTH_FAILS=1 refuses it. */
-  authenticate: async (id, params) => {
-    if (process.env.FAKE_ACP_AUTH_FORM) {
-      const response = await request('elicitation/create', {
-        mode: 'form', requestId: id, message: 'Which workspace should this sign-in use?',
-        requestedSchema: { type: 'object', properties: { workspace: { type: 'string', enum: ['personal', 'team'] } }, required: ['workspace'] },
-      })
-      if (process.env.FAKE_ACP_AUTH_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_AUTH_FORM_RESULT, JSON.stringify(response))
-      if (response.action !== 'accept') return fail(id, 'workspace selection cancelled')
-    }
+  authenticate: (id, params) => {
     const known = (process.env.FAKE_ACP_AUTH_METHODS
       ? JSON.parse(process.env.FAKE_ACP_AUTH_METHODS)
       : [{ id: 'device' }]
