@@ -350,3 +350,27 @@ it('names archived conversations after the surviving clone when the former home 
 
   expect(document.body.querySelector('[title="Folder: /state/worktrees/shop/task"]')?.textContent).toBe('shop-current')
 })
+
+
+it.each([
+  { newestFirst: true, otherLive: false },
+  { newestFirst: false, otherLive: false },
+  { newestFirst: true, otherLive: true },
+  { newestFirst: false, otherLive: true },
+])('elects the oldest checkout for an archive-only project regardless of response order ($newestFirst, $otherLive) (#2566)', async ({ newestFirst, otherLive }) => {
+  const origin = 'github.com/acme/archived-shop'
+  const oldest = { ...summary('oldest', 'fake', '/repo/shop-home'), createdAt: 1,
+    repo: { root: '/repo/shop-home', worktree: false, origin } } as SessionSummary
+  const newest = { ...summary('newest', 'fake', '/repo/shop-clone'), createdAt: 20,
+    repo: { root: '/repo/shop-clone', worktree: false, origin } } as SessionSummary
+  const live = otherLive ? [{ ...summary('other-live', 'fake', '/repo/other'), archived: false,
+    repo: { root: '/repo/other', worktree: false, origin: 'github.com/acme/other' } } as SessionSummary] : []
+  await mount([runtime('fake', 'Demo Agent')], { fake: newestFirst ? [newest, oldest] : [oldest, newest] },
+    { history: live, historyIdentity: live })
+
+  expect(document.body.querySelector('[title="Folder: /repo/shop-home"]')?.textContent).toBe('shop-home')
+  expect(document.body.querySelector('[title="Folder: /repo/shop-clone"]')?.textContent).toBe('shop-home')
+  type('shop-home')
+  expect(document.body.textContent).toContain('Conversation oldest')
+  expect(document.body.textContent).toContain('Conversation newest')
+})

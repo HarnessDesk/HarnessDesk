@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Projects found only in Archive keep the same name regardless of which conversation is returned first, while projects with live history keep the sidebar’s name (#2566).
+
 - Starting a draft in a new worktree leaves other conversations’ Browser panes and terminals exclusively in the source folder (#2566).
 
 - Migration and uninstall guidance explains saved agent paths, downloaded-agent reinstallation, custom conversation folders and the app’s Keychain item (#2493).
