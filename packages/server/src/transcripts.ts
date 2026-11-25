@@ -808,7 +808,7 @@ export class TranscriptStore {
     await this.#writes.get(key)?.catch(() => {})
   }
 
-  /** Preserve the pre-reopen prefix; turns started here may still be streaming. */
+  /** Preserve committed history; only post-reopen turns still running may change. */
   #partialAppend(session: Session, authority: TranscriptAuthority, insight: readonly TurnInsightContext[]): Stored | undefined {
     const { base } = authority
     if (!session.partialHistory || base.kind !== 'body') return undefined
@@ -817,7 +817,8 @@ export class TranscriptStore {
       if (observed.removed || !stored || observed.identity !== base.identity) return undefined
       const prefix = authority.partialPrefix ?? stored
       if (prefix.turns.length > session.turns.length ||
-          !prefix.turns.every((turn, index) => isDeepStrictEqual(turn, session.turns[index])) ||
+          !stored.turns.every((turn, index) =>
+            (index >= prefix.turns.length && turn.status === 'inProgress') || isDeepStrictEqual(turn, session.turns[index])) ||
           !isDeepStrictEqual(stored.cwd ?? null, session.cwd ?? null) ||
           (prefix.turns.length === session.turns.length && !isDeepStrictEqual(stored.usage ?? null, session.usage ?? null))) return undefined
       const earlier = new Set(prefix.turns.map(turn => String(turn.id)))
@@ -847,7 +848,16 @@ export class TranscriptStore {
     const saved = await this.#write(session, pending.insight, { expectedBase: authority.base, current, ...(partial ? { preserveStored: partial } : {}),
       prepared: identity => { prepared = identity }, committed: identity => {
         if (current() && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) &&
-            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) committed = identity
+            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) {
+          committed = identity
+          if (partial) {
+            // Promote finished turns at the verified commit, before a queued
+            // update can be checked against this new durable body.
+            const running = session.turns.findIndex(turn => turn.status === 'inProgress')
+            const length = Math.max(authority.partialPrefix?.turns.length ?? 0, running < 0 ? session.turns.length : running)
+            authority.partialPrefix = { ...partial, turns: partial.turns.slice(0, length) }
+          }
+        }
       } })
     const next = this.#pending.get(key)
     // The old snapshot was current at the verified commit. A later event may
