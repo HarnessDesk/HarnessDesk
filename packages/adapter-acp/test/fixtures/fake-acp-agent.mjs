@@ -479,6 +479,18 @@ const runPrompt = async (id, params) => {
     })
   }
 
+  if (text.includes('ask an idle unshowable form')) {
+    setTimeout(() => {
+      void request('elicitation/create', {
+        mode: 'form', sessionId: state.id, message: 'How many?',
+        requestedSchema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] },
+      }).then(response => {
+        if (process.env.FAKE_ACP_IDLE_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_IDLE_FORM_RESULT, JSON.stringify(response))
+      })
+    }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask outside a session')) {
     // A request-scoped form, as an agent sends one while signing in or being
     // set up: it names the client request it belongs to, not a session.
@@ -1667,7 +1679,7 @@ const handlers = {
     reply(id, {})
   },
   'session/prompt': (id, params) => void runPrompt(id, params),
-  'session/list': (id, params) => {
+  'session/list': async (id, params) => {
     if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {
       return send({
@@ -1690,6 +1702,13 @@ const handlers = {
         preview: entry.preview,
         updatedAt: entry.updatedAt,
       }))
+    // Hold a post-turn lookup after its snapshot, while other reads/deletion proceed.
+    const gate = process.env.FAKE_ACP_TITLE_LIST_GATE
+    if (gate && params?.cwd && existsSync(gate)) {
+      writeFileSync(`${gate}.entered`, 'entered')
+      while (existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
+      writeFileSync(`${gate}.released`, 'released')
+    }
     if (!(LIST_PAGE > 0)) return reply(id, { sessions: rows })
     const from = Number(params?.cursor ?? 0)
     const rest = from + LIST_PAGE < rows.length
@@ -1879,6 +1898,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
   }
   if (DELETES && typeof message.id === 'number' && message.method === '_harnessdesk/session/delete') {
+    if (process.env.FAKE_ACP_DELETE_FAIL_WHILE && existsSync(process.env.FAKE_ACP_DELETE_FAIL_WHILE)) {
+      writeFileSync(`${process.env.FAKE_ACP_DELETE_FAIL_WHILE}.attempted`, 'attempted')
+      return fail(message.id, 'history is temporarily locked')
+    }
     const store = readStore()
     const had = Boolean(store[message.params?.sessionId])
     delete store[message.params?.sessionId]

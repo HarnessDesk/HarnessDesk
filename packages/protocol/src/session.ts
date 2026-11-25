@@ -464,6 +464,8 @@ export interface Turn {
   readonly items: readonly AgentItem[]
   readonly status: TurnStatus
   readonly error?: TurnError | null
+  /** Steps still pending when replay was cut off, whose failed status is synthesized. */
+  readonly interruptedItems?: readonly string[]
   readonly startedAt?: number | null
   readonly completedAt?: number | null
   readonly durationMs?: number | null

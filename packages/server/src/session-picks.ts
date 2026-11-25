@@ -31,6 +31,8 @@ export interface SessionPicksEntry {
   readonly picks: Readonly<Record<string, string>>
   /** The words the person saw for each value, for saying one is gone. */
   readonly labels: Readonly<Record<string, string>>
+  /** Semantic identity survives an agent renaming or removing the control. */
+  readonly categories?: Readonly<Record<string, 'model' | 'thought_level'>>
 }
 
 interface Entry extends SessionPicksEntry {
@@ -74,7 +76,8 @@ export class SessionPicks {
         for (const entry of raw.entries) {
           if (typeof entry?.runtime !== 'string' || typeof entry.sessionId !== 'string') continue
           if (!isStrings(entry.picks) || !isStrings(entry.labels)) continue
-          this.#entries.set(keyOf(entry.runtime, entry.sessionId), { picks: entry.picks, labels: entry.labels })
+          this.#entries.set(keyOf(entry.runtime, entry.sessionId), { picks: entry.picks, labels: entry.labels,
+            ...(isStrings(entry.categories) ? { categories: Object.fromEntries(Object.entries(entry.categories).filter((pair): pair is [string, 'model' | 'thought_level'] => pair[1] === 'model' || pair[1] === 'thought_level')) } : {}) })
         }
       } catch {
         // No file yet, or one written by something else: nothing is remembered.
@@ -102,7 +105,7 @@ export class SessionPicks {
 
   async #set(runtime: RuntimeId, id: SessionId, entry: SessionPicksEntry): Promise<void> {
     await this.load()
-    if (Object.keys(entry.picks).length === 0) return
+    if (Object.keys(entry.picks).length === 0) { await this.forget(runtime, id); return }
     const key = keyOf(String(runtime), String(id))
     const before = this.#entries.get(key)
     // An unchanged answer writes nothing, unless the file is behind memory.

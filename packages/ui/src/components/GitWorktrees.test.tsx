@@ -54,7 +54,7 @@ const button = (text: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === text)
 
 /** A host whose `git/worktrees` fails from inside the removed folder, and from the main checkout when `refuseMain`. */
-const mount = async (refuseMain: boolean, opened: string = SESSION) => {
+const mount = async (refuseMain: boolean, opened: string = SESSION, admitted: readonly string[] = refuseMain ? [] : [MAIN]) => {
   let removed = false
   const calls: { method: string; root: unknown }[] = []
   const request = vi.fn(async (method: string, params: { root?: unknown }) => {
@@ -80,16 +80,17 @@ const mount = async (refuseMain: boolean, opened: string = SESSION) => {
   const notice = vi.fn()
   const store = {
     subscribe: () => () => {},
-    getSnapshot: () => ({ ...emptySnapshot(), status: 'open' }) as unknown as AppSnapshot,
+    getSnapshot: () => ({ ...emptySnapshot(), status: 'open', workspaces: admitted.map(path => ({ path })) }) as unknown as AppSnapshot,
     transport: { request },
     notice,
   } as unknown as AppStore
   const onDone = vi.fn()
+  const onAdd = vi.fn()
 
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        <WorktreeDialog root={opened} onAdd={() => {}} onDone={onDone} />
+        <WorktreeDialog root={opened} onAdd={onAdd} onDone={onDone} />
       </StoreProvider>,
     )
   })
@@ -99,7 +100,7 @@ const mount = async (refuseMain: boolean, opened: string = SESSION) => {
   // The session row is last; its Remove… is the last one.
   await act(async () => buttons('Remove…').at(-1)!.click())
   await act(async () => button('Remove')!.click())
-  return { calls, notice, onDone }
+  return { calls, notice, onDone, onAdd }
 }
 
 const buttons = (text: string): HTMLButtonElement[] =>
@@ -136,6 +137,7 @@ it('keeps the list for Open and Reveal when the host will not read through anoth
   expect(text).toContain('The folder this list was read from is gone')
   // Nothing is sent through the folder that is gone.
   expect(calls.filter((call) => call.root === SESSION && call.method === 'git/worktrees')).toHaveLength(1)
+  expect(calls.filter((call) => call.root === MAIN && call.method === 'git/worktrees')).toHaveLength(0)
   // Open and Reveal stay; nothing that would ask git through a refused folder.
   expect(buttons('Open')).toHaveLength(2)
   expect(buttons('Remove…')).toHaveLength(0)
@@ -144,6 +146,20 @@ it('keeps the list for Open and Reveal when the host will not read through anoth
 
   await act(async () => button('Done')!.click())
   expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('hands the admitted surviving root to Add worktree (#2492)', async () => {
+  const { onAdd } = await mount(false)
+  await act(async () => button('Add worktree…')!.click())
+  expect(onAdd).toHaveBeenCalledWith(MAIN)
+})
+
+it('continues through an open linked checkout when the main checkout is unopened (#2492)', async () => {
+  const { calls, onAdd } = await mount(true, SESSION, [OTHER])
+  expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: OTHER })
+  expect(calls.some(call => call.root === MAIN)).toBe(false)
+  await act(async () => button('Add worktree…')!.click())
+  expect(onAdd).toHaveBeenCalledWith(OTHER)
 })
 
 it('notices the removal took its folder when it was opened on a folder inside that checkout', async () => {

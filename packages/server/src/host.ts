@@ -3471,7 +3471,7 @@ export class Host {
       if (this.#disposed) return
       if (pinMigrationFailed) throw pinMigrationError
       this.#sessionIndex.migratePins(pendingPins)
-      await this.#lastPicks.prune((runtime, id) => this.#sessionIndex.isRemoved(runtime, id)).catch(() => {})
+      await this.#lastPicks.prune((runtime, id) => this.#sessionIndex.isDeleted(runtime, id)).catch(() => {})
       const currentListPrefs = this.#state.state.preferences['listPrefs'] as Record<string, unknown> | undefined
       if (currentListPrefs && Object.hasOwn(currentListPrefs, 'pinnedSessions')) {
         const { pinnedSessions: _legacy, ...remaining } = currentListPrefs
@@ -4038,15 +4038,17 @@ export class Host {
   #rememberPicks(record: SessionRecord): void {
     const picks: Record<string, string> = {}
     const labels: Record<string, string> = {}
+    const categories: Record<string, 'model' | 'thought_level'> = {}
     // The live handle is what the agent just ran on; the snapshot is only what
     // the renderer was last told, and can trail it.
     for (const option of record.live?.options() ?? record.session.options ?? []) {
       if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
       picks[option.id] = option.currentValue
+      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : 'thought_level'
       const label = option.choices.find(choice => choice.value === option.currentValue)?.label
       if (label) labels[option.id] = label
     }
-    void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels }).catch(error =>
+    void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
       this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
   }
 
@@ -9533,7 +9535,7 @@ export class Host {
     const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
     const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
     if (!stored) return
-    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' }
+    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' }
     // What this reopen named itself (its options, its route, a seat's or
     // role's configured model) was asked for just now, and wins over what a
     // turn once ran on. A model named for the reopen (`model` stands for it,
@@ -9547,22 +9549,31 @@ export class Host {
       for (const [optionId, value] of ordered) {
         check()
         const option = live.options().find(one => one.id === optionId)
-        if (!option || option.currentValue === value) continue
-        const refusal = refuseOptionValue(option, value as OptionValue)
+        if (option?.currentValue === value) continue
+        const refusal = option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.'
         if (refusal) {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: refusal,
           })
           // A model the agent no longer offers is the one pick the person
           // would otherwise find out about from a different reply.
-          if (remembered && isModel(optionId) && option.type === 'select') {
+          if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
             const was = remembered.labels[optionId] ?? String(value)
-            const now = option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue)
+            const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
+            const now = current?.type === 'select'
+              ? current.choices.find(choice => choice.value === current.currentValue)?.label ?? String(current.currentValue) : null
             this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
-              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. It is on ${now} now. Choose a model to change it.` })
-            // Said once: the entry now names what it is on, so the next
-            // reopen has nothing left to report.
-            void this.#lastPicks.set(runtime.info.id, id, { picks: { ...remembered.picks, [optionId]: String(option.currentValue) }, labels: { ...remembered.labels, [optionId]: now } })
+              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
+            // Said once: forget the stale control and remember its replacement,
+            // or clear the entry when the agent no longer exposes a model.
+            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories: { ...remembered.categories } }
+            delete next.picks[optionId]; delete next.labels[optionId]; delete next.categories[optionId]
+            if (current?.type === 'select') {
+              next.picks[current.id] = String(current.currentValue)
+              next.labels[current.id] = now!
+              next.categories[current.id] = 'model'
+            }
+            void this.#lastPicks.set(runtime.info.id, id, next)
               .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
           }
           continue
@@ -12198,7 +12209,8 @@ export class Host {
     // What the host just folded in is what a read tomorrow will be missing.
     if (record && event.type !== 'approval/requested' && event.type !== 'approval/resolved') {
       if (event.type === 'turn/completed') this.#turnInsight.complete(runtime, record.session.id, String(event.turn.id), Date.now(), record.session.usage ?? null)
-      if (!replayOnlyBody && !record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) this.#transcripts.record(record.session, { now: event.type === 'turn/completed', insight: this.#turnInsight.forSession(runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
+      if (!replayOnlyBody && !record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) this.#transcripts.record(record.session, { now: event.type === 'turn/completed', insight: this.#turnInsight.forSession(runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch,
+        ...(!source && event.type === 'notice' && classifyNotice(event) === 'conversation' ? { hostNotice: event } : {}) })
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))

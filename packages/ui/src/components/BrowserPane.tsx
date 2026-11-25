@@ -899,6 +899,12 @@ const BrowserPaneContent = () => {
     [view],
   )
 
+  /** Browser chrome is an explicit person action, unlike page events. */
+  const actForPerson = useCallback((action: (element: WebviewElement) => void) => {
+    if (paneId) store.claimBrowser(paneId)
+    act(action)
+  }, [act, paneId, store])
+
   // Only the tab on screen can be searched or right-clicked, so neither
   // reporter needs to say which tab it speaks for.
   const onFound = useCallback((result: { active: number; total: number }) => {
@@ -1364,7 +1370,7 @@ const BrowserPaneContent = () => {
           // keys, and the two Codex lists as commands. Taken here so the
           // app's reload never reaches the window while a page has focus.
           take()
-          act((element) => (event.shiftKey ? element.reloadIgnoringCache() : element.reload()))
+          actForPerson((element) => (event.shiftKey ? element.reloadIgnoringCache() : element.reload()))
           return
         case 'f':
           if (event.shiftKey) return
@@ -1386,18 +1392,18 @@ const BrowserPaneContent = () => {
           return
         case '[':
           take()
-          act((element) => element.goBack())
+          actForPerson((element) => element.goBack())
           return
         case ']':
           take()
-          act((element) => element.goForward())
+          actForPerson((element) => element.goForward())
           return
         default:
       }
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [focused, paneId, view, store, act, focusAddress, openFind, changeZoom])
+  }, [focused, paneId, view, store, actForPerson, focusAddress, openFind, changeZoom])
 
   // A search belongs to the page it was typed against. Moving to another tab
   // ends it — and clears the highlight the guest left behind.
@@ -1632,7 +1638,7 @@ const BrowserPaneContent = () => {
       <ToolPaneBar as="form" variant={mount.embedded ? "address-slim" : "address"} onSubmit={go}>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => element.goBack())}
+          onClick={() => actForPerson((element) => element.goBack())}
           disabled={!arrows.back}
           title="Back"
           aria-label="Back"
@@ -1641,7 +1647,7 @@ const BrowserPaneContent = () => {
         </Button>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => element.goForward())}
+          onClick={() => actForPerson((element) => element.goForward())}
           disabled={!arrows.forward}
           title="Forward"
           aria-label="Forward"
@@ -1650,7 +1656,7 @@ const BrowserPaneContent = () => {
         </Button>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => (busy ? element.stop() : element.reload()))}
+          onClick={() => actForPerson((element) => (busy ? element.stop() : element.reload()))}
           title={busy ? 'Stop loading' : 'Reload'}
           aria-label={busy ? 'Stop' : 'Reload'}
         >
@@ -1869,15 +1875,15 @@ const BrowserPaneContent = () => {
               icon={<ArrowLeftIcon size={14} />}
               label="Back"
               disabled={arrows.back ? false : 'Nothing to go back to.'}
-              onSelect={() => act((element) => element.goBack())}
+              onSelect={() => actForPerson((element) => element.goBack())}
             />
             <MenuItem
               icon={<ArrowRightIcon size={14} />}
               label="Forward"
               disabled={arrows.forward ? false : 'Nothing to go forward to.'}
-              onSelect={() => act((element) => element.goForward())}
+              onSelect={() => actForPerson((element) => element.goForward())}
             />
-            <MenuItem icon={<RetryIcon size={14} />} label="Reload" onSelect={() => act((element) => element.reload())} />
+            <MenuItem icon={<RetryIcon size={14} />} label="Reload" onSelect={() => actForPerson((element) => element.reload())} />
             <MenuSeparator />
             <MenuItem
               icon={<ExternalIcon size={14} />}

@@ -358,11 +358,12 @@ export const totalsByFile = (
 ): FileTotal[] => {
   const byPath = new Map<string, { first: FileChange['kind']['type']; kind: FileChange['kind']['type']; moved: string | null; net: NetCount }>()
   for (const change of changes) {
-    const held = byPath.get(change.path) ?? { first: change.kind.type, kind: change.kind.type, moved: null, net: new NetCount() }
+    const path = [...byPath].find(([, held]) => held.moved === change.path)?.[0] ?? change.path
+    const held = byPath.get(path) ?? { first: change.kind.type, kind: change.kind.type, moved: null, net: new NetCount() }
     held.kind = change.kind.type
     if (change.kind.type === 'update' && change.kind.movePath) held.moved = change.kind.movePath
     held.net.take(change)
-    byPath.set(change.path, held)
+    byPath.set(path, held)
   }
   type Row = FileTotal & { readonly moved: string | null }
   const rows: Row[] = []
@@ -405,20 +406,51 @@ const BINARY = /^(?:Binary files .* differ|GIT binary patch)$/m
 const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
   BINARY.test(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
 
-/**
- * A command that can write files: a redirect that is not to a descriptor,
- * `/dev/null` or a temporary directory (`>`, `>>`, `&>`), `tee`, `sed -i`, a
- * move, copy, remove or touch, or a checkout, restore, apply, reset, stash or
- * clean of the tree. This only says a command is *able* to; which files it
- * changed is decided by what the command names (`shellWrittenPaths`).
- */
-const WRITING_COMMAND = new RegExp([
-  String.raw`(?:^|[^<>&|-])(?:&|\d+)?>>?(?!&)\s*(?!/dev/null|/tmp/|/var/|/private/)[^\s&|>]`,
-  String.raw`\btee\s+(?:-a\s+)?(?!/dev/null|/tmp/)[^\s|]`,
-  String.raw`\bsed\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i`,
-  String.raw`\b(?:mv|cp|rm|touch)\s`,
-  String.raw`\bgit\s+(?:checkout|restore|apply|reset|stash|clean)\b`,
-].join('|'))
+/** Explicit write operands only; scripts and implicit tree-wide writes cannot
+ * prove which already-dirty files belong to this turn. Quotes stay together so
+ * a command mentioned in an echo or a sed expression is never run here. */
+const writeOperands = (command: string): string[] => {
+  const tokens = command.match(/(?:[^\s'"\\;&|<>()]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+|\d*(?:>>?|<<?)&?|&>>?|&&|\|\||[;&|()\n]/g) ?? []
+  const word = (token: string): string => token.replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/g, (_match, double: string | undefined, single: string | undefined, escaped: string | undefined) => double ?? single ?? escaped ?? '')
+  const writes: string[] = []
+  let words: string[] = []
+  const take = (): void => {
+    const [verb, ...args] = words
+    const operands = args.filter((arg) => !arg.startsWith('-'))
+    if (verb === 'cp') writes.push(...operands.slice(-1))
+    else if (verb === 'mv' || verb === 'rm' || verb === 'touch' || verb === 'tee') writes.push(...operands)
+    else if (verb === 'sed') {
+      let script = false
+      let inPlace = false
+      const files: string[] = []
+      for (let at = 0; at < args.length; at += 1) {
+        const arg = args[at]!
+        if (arg === '-e' || arg === '-f') { script = true; at += 1 }
+        else if (arg === '-i') { inPlace = true; if (args[at + 1] === '') at += 1 }
+        else if (/^-\w*i/.test(arg)) inPlace = true
+        else if (arg.startsWith('-')) continue
+        else if (!script) script = true
+        else files.push(arg)
+      }
+      if (inPlace) writes.push(...files)
+    } else if (verb === 'git' && ['checkout', 'restore', 'reset', 'clean'].includes(args[0] ?? '')) {
+      const separator = args.indexOf('--')
+      if (separator >= 0) writes.push(...args.slice(separator + 1))
+      else if (args[0] === 'restore' || args[0] === 'clean') writes.push(...operands.slice(1))
+    }
+    words = []
+  }
+  for (let at = 0; at < tokens.length; at += 1) {
+    const token = tokens[at]!
+    if (/^(?:&&|\|\||[;&|()\n])$/.test(token)) take()
+    else if (/^(?:\d*|&)(?:>>?|<<?)&?$/.test(token)) {
+      const target = tokens[++at]
+      if (target && /^(?:\d*|&)>>?$/.test(token)) writes.push(word(target))
+    } else words.push(word(token))
+  }
+  take()
+  return writes.filter((path) => !/^(?:\/dev\/null$|\/tmp\/|\/var\/|\/private\/)/.test(path))
+}
 
 /**
  * Which of the working tree's changed paths this turn's own shell commands
@@ -430,34 +462,24 @@ const WRITING_COMMAND = new RegExp([
  */
 export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: string | null = null): string[] => {
   const base = root ? root.replace(/\/$/, '') : null
-  const strip = (text: string): string => text.replace(/(^|[\s'"=:>])\.\//g, '$1')
   const commands = turn.items
     .flatMap((item) => (item.type === 'command' ? [{ text: unwrapGitCommand(item.command), cwd: item.cwd }] : []))
-    .filter(({ text }) => WRITING_COMMAND.test(text))
     .map(({ text, cwd }) => {
       // The command's directory below the repository root, which its relative
       // paths are written from; null when it ran outside the repository.
       const below = base && cwd === base ? '' : base && cwd.startsWith(`${base}/`) ? cwd.slice(base.length + 1).replace(/\/$/, '') : null
-      return { text: strip(text), below }
+      return { paths: writeOperands(text).map((path) => path.replace(/^\.\//, '')), below }
     })
   if (commands.length === 0) return []
-  const named = (text: string, path: string): boolean => {
-    for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) {
-      const before = text[at - 1]
-      const after = text[at + path.length]
-      if ((before === undefined || /[\s'"=:>]/.test(before)) && (after === undefined || /[\s'";|&)]/.test(after))) return true
-    }
-    return false
-  }
-  return dirty.filter((path) => commands.some(({ text, below }) => {
-    if (base && named(text, `${base}/${path}`)) return true
-    if (below === null) return base === null ? named(text, path) : false
-    if (below === '') return named(text, path)
+  return dirty.filter((path) => commands.some(({ paths, below }) => {
+    if (base && paths.includes(`${base}/${path}`)) return true
+    if (below === null) return base === null ? paths.includes(path) : false
+    if (below === '') return paths.includes(path)
     // From a subdirectory a path is named relative to it (`generated.ts`),
     // or climbs back out of it (`../other.ts`).
-    if (path.startsWith(`${below}/`)) return named(text, path.slice(below.length + 1))
+    if (path.startsWith(`${below}/`)) return paths.includes(path.slice(below.length + 1))
     const depth = below.split('/').length
-    return named(text, `${'../'.repeat(depth)}${path}`)
+    return paths.includes(`${'../'.repeat(depth)}${path}`)
   }))
 }
 
@@ -733,8 +755,9 @@ export const describeTurnWork = (
         ? `Worked for ${took}`
         : 'Worked'
 
-  const hurt = cutOff ? { failed: 0, declined: 0 } : troubles(work)
-  const trouble = !running && !cutOff && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || turn.status === 'failed')
+  const interrupted = new Set(cutOff ? turn.interruptedItems : [])
+  const hurt = troubles(work.filter((item) => !interrupted.has(item.id)))
+  const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || (!cutOff && turn.status === 'failed'))
   const said = work.map(describedTitle).filter((title): title is string => title !== null)
   const informative = said.length > 0
 

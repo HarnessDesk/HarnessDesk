@@ -3,6 +3,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -21,6 +22,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { shownAccountLabel } from '../lib/accounts'
+import { followAccountTurnProof, rememberAccountTurnProof } from '../lib/account-turn-proof'
 import type { PaneId, PaneView } from './layout'
 import { focusedMount } from './workbench'
 import type { AppSnapshot, AppStore } from './store'
@@ -41,7 +43,11 @@ export const StoreProvider = ({
 }: {
   store: AppStore
   children: ReactNode
-}) => <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+}) => {
+  rememberAccountTurnProof(store)
+  useEffect(() => followAccountTurnProof(store), [store])
+  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+}
 
 /** Standalone editor specimens can render with defaults outside the application. */
 export const useOptionalStore = (): AppStore | null => useContext(StoreContext)

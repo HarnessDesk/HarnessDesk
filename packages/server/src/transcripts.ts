@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type {
+  AgentEvent,
   RuntimeId,
   Session,
   SessionId,
@@ -13,7 +14,7 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, openingOfContent, preserveDeskContext, preserveNoticeItems, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, openingOfContent, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
 
 import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
@@ -201,6 +202,8 @@ const restorableUsage = (
  */
 const keyOf = (runtime: RuntimeId, id: SessionId): string => `${runtime}\0${id}`
 export type DurableTranscriptBase = { readonly kind: 'missing' } | { readonly kind: 'body'; readonly identity: string }
+type HostTranscriptNotice = { readonly turn: Turn['id']; readonly event: Extract<AgentEvent, { type: 'notice' }> }
+type TranscriptAuthority = { generation: string; base: DurableTranscriptBase; partialPrefix?: Stored; hostNotices?: readonly HostTranscriptNotice[] }
 type PendingWrite = { timer: ReturnType<typeof setTimeout>; session: Session; insight: readonly TurnInsightContext[]; generation?: string; revision?: number; authorityEpoch?: number }
 
 const sameStoredSessionFacts = (stored: Stored, session: Session): boolean =>
@@ -224,7 +227,7 @@ export class TranscriptStore {
   readonly #protectedNotified = new Set<string>()
   readonly #unboundWrites = new Set<string>()
   readonly #retryHeld = new Map<string, PendingWrite>()
-  readonly #authorities = new Map<string, { generation: string; base: DurableTranscriptBase }>()
+  readonly #authorities = new Map<string, TranscriptAuthority>()
   readonly #verifiedRows = new Map<string, string>()
   readonly #readBases = new WeakMap<Session, DurableTranscriptBase>()
   readonly #insight = new Map<string, readonly TurnInsightContext[]>()
@@ -453,7 +456,7 @@ export class TranscriptStore {
    * Notes the session's current transcript for writing. `now` skips the
    * settle delay — the end of a turn is worth a write of its own.
    */
-  record(session: Session, options: { readonly now?: boolean; readonly insight?: readonly TurnInsightContext[]; readonly generation?: string; readonly revision?: number; readonly authorityEpoch?: number } = {}): void {
+  record(session: Session, options: { readonly now?: boolean; readonly insight?: readonly TurnInsightContext[]; readonly generation?: string; readonly revision?: number; readonly authorityEpoch?: number; readonly hostNotice?: Extract<AgentEvent, { type: 'notice' }> } = {}): void {
     if (!session.itemsLoaded || this.#database.isRemoved(session.runtime, session.id)) return
     if (!session.turns.some((turn) => turn.items.length > 0) && !(options.insight?.length)) return
     const key = keyOf(session.runtime, session.id)
@@ -471,6 +474,14 @@ export class TranscriptStore {
     if (conflict) {
       if (!conflict.capture.retainLocal(session, conflict.owner)) throw new Error('Cannot protect conversation activity')
       return
+    }
+    // Only the host's own event path may authorize a notice added to a
+    // completed turn. Replaying a runtime notice grants no such permission.
+    const authority = this.#authorities.get(key), target = session.turns.at(-1)
+    if (options.hostNotice && options.generation && authority?.generation === options.generation && target && session.partialHistory &&
+        options.hostNotice.sessionId === session.id &&
+        this.generationCurrent(session.runtime, session.id, options.generation, session, options.revision, options.authorityEpoch, true)) {
+      authority.hostNotices = [...(authority.hostNotices ?? []), { turn: target.id, event: structuredClone(options.hostNotice) }]
     }
     if (options.generation && this.#authorities.get(key)?.generation !== options.generation) this.#unboundWrites.add(key)
     if (options.insight?.length) {
@@ -490,7 +501,9 @@ export class TranscriptStore {
 
   bindBase(session: Session, generation: string, base: DurableTranscriptBase): void {
     const key = keyOf(session.runtime, session.id)
-    this.#authorities.set(key, { generation, base })
+    const previous = this.#authorities.get(key)
+    this.#authorities.set(key, { generation, base,
+      ...(previous?.generation === generation && isDeepStrictEqual(previous.base, base) ? { partialPrefix: previous.partialPrefix, hostNotices: previous.hostNotices } : {}) })
     const pending = this.#pending.get(key)
     if (!pending || pending.generation === generation) this.#unboundWrites.delete(key)
     if (pending?.generation === generation && !this.#protectedWrites.has(key)) {
@@ -805,21 +818,30 @@ export class TranscriptStore {
     await this.#writes.get(key)?.catch(() => {})
   }
 
-  /** A partial replay may only append to an exact existing durable body. */
-  #partialAppend(session: Session, base: DurableTranscriptBase, insight: readonly TurnInsightContext[]): Stored | undefined {
+  /** Preserve committed history; only post-reopen turns still running may change. */
+  #partialAppend(session: Session, authority: TranscriptAuthority, insight: readonly TurnInsightContext[]): Stored | undefined {
+    const { base } = authority
     if (!session.partialHistory || base.kind !== 'body') return undefined
     try {
       const observed = this.#database.observe(session.runtime, session.id), stored = observed.stored
-      if (observed.removed || !stored || observed.identity !== base.identity || stored.turns.length > session.turns.length ||
-          !stored.turns.every((turn, index) => isDeepStrictEqual(turn, session.turns[index])) ||
-          !(['title', 'preview', 'cwd', 'usage'] as const).every(field => isDeepStrictEqual(stored[field] ?? null, session[field] ?? null))) return undefined
+      if (observed.removed || !stored || observed.identity !== base.identity) return undefined
+      const prefix = authority.partialPrefix ?? stored
+      const expected = stored.turns.map(turn => (authority.hostNotices ?? []).reduce((held, notice) =>
+        notice.turn === held.id ? reduceSession({ ...session, turns: [held] }, notice.event).turns[0]! : held, turn))
+      if (prefix.turns.length > session.turns.length ||
+          !expected.every((turn, index) =>
+            (index >= prefix.turns.length && turn.status === 'inProgress') || isDeepStrictEqual(turn, session.turns[index])) ||
+          !isDeepStrictEqual(stored.cwd ?? null, session.cwd ?? null) ||
+          (prefix.turns.length === session.turns.length && !isDeepStrictEqual(stored.usage ?? null, session.usage ?? null))) return undefined
+      const earlier = new Set(prefix.turns.map(turn => String(turn.id)))
       const contexts = new Map((stored.insight ?? []).map(value => [value.turn, value]))
       for (const value of insight) {
         const held = contexts.get(value.turn)
-        if (held && !isDeepStrictEqual(held, value)) return undefined
+        if (held && earlier.has(value.turn) && !isDeepStrictEqual(held, value)) return undefined
         contexts.set(value.turn, value)
       }
-      return { ...stored, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
+      authority.partialPrefix ??= prefix
+      return { ...stored, title: session.title, preview: session.preview, usage: session.usage, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
         ...(contexts.size ? { insight: [...contexts.values()] } : {}) }
     } catch { return undefined }
   }
@@ -827,7 +849,8 @@ export class TranscriptStore {
   async #settleGeneration(key: string, pending: PendingWrite): Promise<void> {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
-    const partial = this.#partialAppend(session, authority.base, pending.insight)
+    const hostNotices = authority.hostNotices
+    const partial = this.#partialAppend(session, authority, pending.insight)
     const allowPartial = !!partial
     if (authority.generation !== generation || !this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial) || this.#retryHeld.has(key)) {
       this.#notifyProtected(session); return
@@ -838,7 +861,17 @@ export class TranscriptStore {
     const saved = await this.#write(session, pending.insight, { expectedBase: authority.base, current, ...(partial ? { preserveStored: partial } : {}),
       prepared: identity => { prepared = identity }, committed: identity => {
         if (current() && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) &&
-            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) committed = identity
+            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) {
+          committed = identity
+          if (hostNotices) authority.hostNotices = authority.hostNotices?.filter(notice => !hostNotices.includes(notice))
+          if (partial) {
+            // Promote finished turns at the verified commit, before a queued
+            // update can be checked against this new durable body.
+            const running = session.turns.findIndex(turn => turn.status === 'inProgress')
+            const length = Math.max(authority.partialPrefix?.turns.length ?? 0, running < 0 ? session.turns.length : running)
+            authority.partialPrefix = { ...partial, turns: partial.turns.slice(0, length) }
+          }
+        }
       } })
     const next = this.#pending.get(key)
     // The old snapshot was current at the verified commit. A later event may
@@ -847,7 +880,8 @@ export class TranscriptStore {
     const followed = !!committed && committed === prepared && this.#authorities.get(key) === authority &&
       this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
       !!next && next.generation === generation && next.authorityEpoch === pending.authorityEpoch &&
-      this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch, false)
+      this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch,
+        !!this.#partialAppend(next.session, { ...authority, base: { kind: 'body', identity: committed! } }, next.insight))
     if (saved && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
         (current() || followed) && prepared && this.#matchesStoredRow(session, prepared)) {
       const base: DurableTranscriptBase = { kind: 'body', identity: prepared }
@@ -859,7 +893,8 @@ export class TranscriptStore {
       if (this.#authorities.get(key) !== authority || this.#retryHeld.get(key) !== pending ||
           this.#protectedNotified.has(key) || this.#generationConflicts.has(key) || (next && !queued) ||
           (queued && (queued.generation !== generation || queued.authorityEpoch !== pending.authorityEpoch ||
-            !this.generationCurrent(session.runtime, session.id, generation, queued.session, queued.revision, queued.authorityEpoch, false))) ||
+            !this.generationCurrent(session.runtime, session.id, generation, queued.session, queued.revision, queued.authorityEpoch,
+              !!this.#partialAppend(queued.session, authority, queued.insight)))) ||
           (!queued && !current())) {
         this.#notifyProtected(session)
         return

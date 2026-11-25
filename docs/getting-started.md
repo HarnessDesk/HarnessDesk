@@ -270,7 +270,7 @@ which no test and no dev launch can see.
 
 ## Your data: where it lives, moving it, removing it
 
-HarnessDesk keeps everything on this Mac, in two folders:
+HarnessDesk keeps its main local data in two folders:
 
 - `~/.harnessdesk` — the host's own state: the conversation index and its daily
   snapshots, transcripts, work evidence, Teams, worktrees, downloaded agents,
@@ -299,8 +299,14 @@ Mac's keychain, and the new Mac cannot open it.
 
 An agent HarnessDesk downloaded for you comes back listed but cannot start,
 because the backup holds its entry and not the program, which lives in
-`acp-agents/` under your HarnessDesk home. Remove it and add it again on the
-new Mac. Agents you installed yourself only need to be installed there too.
+`acp-agents/` under your HarnessDesk home. Remove its restored entry and add
+it again on the new Mac so HarnessDesk downloads a fresh copy; restoring the
+entry alone does not reinstall it.
+
+Install agents you installed yourself on the new Mac too. Their saved command,
+arguments and environment values come back unchanged, including absolute paths
+beneath the old home directory. Preserve those paths, or remove the restored
+entry and add it again with the command and paths for the new Mac.
 
 The backup does not carry files on disk: the worktrees in `worktrees/` under
 your HarnessDesk home (`~/.harnessdesk` unless `HARNESSDESK_HOME` names
@@ -313,9 +319,10 @@ if that place differs (another user name, say), choose the conversation
 folder again under Settings › General, and expect conversations restored from
 the backup to point at the old folders.
 
-**Uninstalling.** Quit HarnessDesk and move it from Applications to the Trash.
-That removes the app and nothing else. To remove everything it kept, also move
-these to the Trash:
+**Uninstalling.** Before quitting, note the location under Settings › General ›
+Conversation folders and any locations you previously used. Quit HarnessDesk
+and move it from Applications to the Trash. That removes the app and nothing
+else. To remove everything it kept, also move these to the Trash:
 
 - `~/.harnessdesk` (or your `HARNESSDESK_HOME`)
 - `~/Library/Application Support/HarnessDesk`
@@ -327,13 +334,16 @@ these to the Trash:
 - `~/.local/bin/harnessdesk` or `~/bin/harnessdesk` (whichever your shell's
   `PATH` had), if you chose Install command-line tool…
 
-Last, in Keychain Access, delete the **HarnessDesk Safe Storage** item from
-the login keychain: it holds the key HarnessDesk sealed its stored credentials
-with, and macOS does not remove it with the app.
+In Keychain Access, search the login keychain for **HarnessDesk Safe Storage**
+and delete that item: it holds the key HarnessDesk sealed its stored credentials
+with, and macOS does not remove it when you move the app to the Trash.
 
-If you chose your own folder under Settings › General › Conversation folders,
-the conversation folders HarnessDesk made there stay too; look inside before
-you remove them, since they are working folders.
+Inspect the configured Conversation folders location and any previous custom
+locations too, even if they are outside your HarnessDesk home. Changing or
+resetting that setting leaves the existing dated conversation folders in place.
+Save any work you need before moving HarnessDesk-created child folders to the
+Trash. Remove only those working folders you have inspected; a custom parent
+can contain unrelated files and projects, so do not delete the whole parent.
 
 Export a backup first if you might come back. Worktrees under `worktrees/` in
 your HarnessDesk home can hold work that was never committed: look before you

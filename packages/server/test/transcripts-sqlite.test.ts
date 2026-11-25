@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { PendingTranscript, canonicalTranscriptBody, runtimeId, sessionId, turnId, itemId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, reduceSession, runtimeId, sessionId, turnId, itemId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 import { SessionIndex } from '../src/session-index.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
@@ -883,6 +883,135 @@ for (const mode of ['append', 'replace', 'external'] as const) {
   })
 }
 
+test('a partial append accepts the agent renamed title and preview while preserving earlier turns', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-rename-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const next = { ...old, partialHistory: true, title: 'Renamed while closed', preview: 'Updated opening',
+    turns: [...old.turns, turn('new', [message('b', 'new')])] }
+  store.record(next, { generation: 'g', authorityEpoch: 1 })
+  await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try {
+    const saved = db.read(old.runtime, old.id); assert.ok(saved)
+    assert.deepEqual(saved.turns, next.turns)
+    assert.equal(saved.title, next.title)
+    assert.equal(saved.preview, next.preview)
+  } finally { db.close() }
+})
+
+for (const changed of [false, true]) test(`a partial session ${changed ? 'protects earlier history after saving a new turn' : 'can finish a new turn already saved while it was running'}`, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-running-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const running: Session = { ...old, partialHistory: true,
+    turns: [...old.turns, { ...turn('new', [message('b', 'working')]), status: 'inProgress' }] }
+  store.record(running, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+  const completed: Session = { ...running, turns: [...old.turns, turn('new', [message('b', 'finished')])] }
+  const next = changed ? { ...completed, turns: [turn('old', [message('a', 'replacement')]), completed.turns[1]!] } : completed
+  store.record(next, { generation: 'g', authorityEpoch: 1 })
+  if (changed) await assert.rejects(store.flush(), /protected/i)
+  else await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, changed ? running.turns : completed.turns) } finally { db.close() }
+})
+
+for (const queued of [false, true]) for (const loss of ['changed', 'dropped'] as const) {
+  test(`a partial session protects a completed post-reopen turn from being ${loss}${queued ? ' by an update queued after commit' : ''}`, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'hd-partial-completed-'))
+    const old = session([turn('old', [message('a', 'saved')])])
+    const running: Session = { ...old, partialHistory: true,
+      turns: [...old.turns, { ...turn('new', [message('b', 'working')]), status: 'inProgress' }] }
+    const completed: Session = { ...running, turns: [...old.turns, turn('new', [message('b', 'finished')])] }
+    const lossy: Session = { ...completed, turns: loss === 'dropped' ? old.turns : [...old.turns, turn('new', [message('b', 'stale')])] }
+    let current = old, inject = false
+    const store = new TranscriptStore(join(home, 'transcripts'), undefined, () => {
+      if (!inject) return
+      inject = false
+      queueMicrotask(() => {
+        current = lossy
+        store.record(lossy, { generation: 'g', authorityEpoch: 1 })
+      })
+    }, (_runtime, _id, generation, value, _revision, epoch, allowPartial) =>
+      generation === 'g' && epoch === 1 && (!value.partialHistory || !!allowPartial) && isDeepSession(value, current))
+    t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+    store.record(old); await store.flush()
+    const base = store.observeBase(old, false); assert.ok(base)
+    store.bindBase(old, 'g', base)
+    current = running
+    store.record(running, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+    current = completed
+    inject = queued
+    store.record(completed, { generation: 'g', authorityEpoch: 1 })
+    if (!queued) {
+      await store.flush()
+      current = lossy
+      store.record(lossy, { generation: 'g', authorityEpoch: 1 })
+    }
+    await assert.rejects(store.flush(), /protected/i)
+    const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+    try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, completed.turns, 'the completed reply remains durable') } finally { db.close() }
+  })
+}
+
+test('a partial session can stream and complete consecutive post-reopen turns', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-consecutive-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close(); await rm(home, { recursive: true, force: true }) })
+  let body = session([turn('old', [message('a', 'saved')])])
+  store.record(body); await store.flush()
+  const base = store.observeBase(body, false); assert.ok(base)
+  store.bindBase(body, 'g', base)
+  for (const id of ['second', 'third']) {
+    const earlier = body.turns
+    for (const status of ['inProgress', 'completed'] as const) {
+      body = { ...body, partialHistory: true, turns: [...earlier, { ...turn(id, [message(id, status)]), status }] }
+      store.record(body, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+    }
+  }
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(body.runtime, body.id)?.turns, body.turns) } finally { db.close() }
+})
+
+for (const origin of ['host', 'runtime', 'tampered'] as const) test(`a partial session ${origin === 'host' ? 'saves a host notice without losing later turns' : `refuses a ${origin} notice mutation of saved history`}`, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-host-notice-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const notice = { type: 'notice', class: 'conversation', level: 'warning', kind: 'conversation:model-unavailable',
+    sessionId: old.id, id: 'model-warning', at: 10, message: 'The remembered model is unavailable.' } as const
+  const before = origin === 'tampered' ? { ...old, turns: [turn('old', [message('a', 'replacement')])] } : old
+  const next = reduceSession({ ...before, partialHistory: true }, notice)
+  const options = { generation: 'g', authorityEpoch: 1, ...(origin === 'runtime' ? {} : { hostNotice: notice }) }
+  store.record(next, options)
+  if (origin !== 'host') {
+    await assert.rejects(store.flush(), /protected/i)
+    const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+    try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, old.turns) } finally { db.close() }
+    return
+  }
+  await store.flush()
+  const later = { ...next, turns: [...next.turns, turn('new', [message('b', 'reply after the notice')])] }
+  store.record(later, { generation: 'g', authorityEpoch: 1 }); await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(old.runtime, old.id)?.turns, later.turns) } finally { db.close() }
+})
+
 for (const changed of ['old turn', 'durable base'] as const) {
   test(`partial append refuses a changed ${changed} without replacing the durable body`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-partial-append-'))
@@ -1231,11 +1360,11 @@ test('a conversation whose latest turn was stopped still reads stopped from a ne
   assert.equal(store.lastTurnStopped(stopped.runtime, stopped.id), false, 'a turn after the stop clears it')
 })
 
-for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'epoch', 'protect', 'base-change'] as const) {
-  test(`a post-commit generation settle ${mode === 'title' || mode === 'delta' || mode === 'base-next' ? `keeps current ${mode}` : `protects ${mode}`}`, async t => {
+for (const mode of ['title', 'delta', 'partial', 'base-next', 'external', 'generation', 'epoch', 'protect', 'base-change'] as const) {
+  test(`a post-commit generation settle ${mode === 'title' || mode === 'delta' || mode === 'partial' || mode === 'base-next' ? `keeps current ${mode}` : `protects ${mode}`}`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-commit-linearization-'))
-    const first = session([turn('one', [message('answer', 'first')])])
-    const later = mode === 'title' ? { ...first, title: 'new title' } : session([turn('one', [message('answer', 'first and later')])])
+    const first = { ...session([turn('one', [message('answer', 'first')])]), ...(mode === 'partial' ? { partialHistory: true } : {}) }
+    const later = mode === 'title' ? { ...first, title: 'new title' } : mode === 'partial' ? { ...first, turns: [...first.turns, turn('two', [message('second', 'later')])] } : session([turn('one', [message('answer', 'first and later')])])
     const latest = session([turn('one', [message('answer', 'first and later and newest')])])
     let current = first, generation = 'g', epoch = 1, inject = false, settled = 0, protectedAfterCallback: boolean | undefined
     const store = new TranscriptStore(join(home, 'transcripts'), undefined, () => {
@@ -1252,7 +1381,7 @@ for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'ep
         store.record(later, { generation, authorityEpoch: epoch })
         if (mode === 'protect') store.protectPending(first.runtime, first.id, generation, epoch)
       })
-    }, (_runtime, _id, g, value, _revision, e) => g === generation && e === epoch && isDeepSession(value, current),
+    }, (_runtime, _id, g, value, _revision, e, allowPartial) => g === generation && e === epoch && (!value.partialHistory || !!allowPartial) && isDeepSession(value, current),
     (_runtime, _id, _g, advanced) => {
       if (mode === 'base-next' && current === later) {
         current = latest
@@ -1271,7 +1400,7 @@ for (const mode of ['title', 'delta', 'base-next', 'external', 'generation', 'ep
     store.bindBase(first, 'g', base)
     store.record(first, { generation: 'g', authorityEpoch: 1 })
     inject = true
-    if (mode === 'title' || mode === 'delta' || mode === 'base-next') {
+    if (mode === 'title' || mode === 'delta' || mode === 'partial' || mode === 'base-next') {
       await store.flush()
       const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
       const expected = mode === 'base-next' ? latest : later

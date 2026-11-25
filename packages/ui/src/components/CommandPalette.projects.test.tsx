@@ -118,3 +118,21 @@ for (const kind of ['folder', 'repository']) it(`reopens the recorded alias for 
   act(() => option!.click())
   expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('/links/notes')
 })
+
+
+it('names search conversations after the surviving clone when the former home is gone (#2519)', async () => {
+  const origin = 'github.com/acme/shop'
+  const rows = [
+    { ...summary('old', '/repo/shop-old', 10), createdAt: 1,
+      repo: { root: '/repo/shop-old', worktree: false, origin } },
+    { ...summary('live', '/repo/shop-current', 20), title: 'Surviving thread', createdAt: 20,
+      repo: { root: '/repo/shop-current', worktree: false, origin } },
+  ] as SessionSummary[]
+  await mount(undefined, { history: rows, historyIdentity: rows, foldersGone: new Map([['/repo/shop-old', 'Folder removed']]) })
+  type('Surviving thread')
+  const row = [...document.body.querySelectorAll('[aria-label="Command palette"] [role="option"]')]
+    .find(one => one.textContent?.includes('Surviving thread'))
+  expect(row).toBeDefined()
+  expect(row?.textContent).toContain('shop-current')
+  expect(row?.textContent).not.toContain('shop-old')
+})

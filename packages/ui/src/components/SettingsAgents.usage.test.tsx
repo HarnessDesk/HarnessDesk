@@ -228,6 +228,40 @@ describe('an account row in Settings', () => {
       expect(row?.textContent).toContain('Unverified')
     })
 
+    it('keeps the detail of an unrelated account unchecked after a runtime turn (#2490)', async () => {
+      const reading = report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 10 })])
+      await mount([reading], null, ranATurn(), true, null)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('work@acme.dev'))
+      await act(async () => row?.click())
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+    })
+
+    it('does not prove an account when usage exposes a second simultaneous identity (#2490)', async () => {
+      const readings = [report('dev@example.com', []), report('work@acme.dev', [])]
+      await mount(readings, null, soleAccount('work@acme.dev'), true, null)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('work@acme.dev'))
+      expect(row?.textContent).toContain('Unverified')
+      expect(row?.textContent).not.toContain('Usage not current')
+    })
+
+    it('drops completed-turn proof when one account is replaced by another (#2496)', async () => {
+      const first = 'dev@example.com'
+      const next = 'work@acme.dev'
+      const store = await mount([report(first, [])], null, soleAccount(first), true, null)
+      const before = store.getSnapshot()
+      const render = async (snapshot: AppSnapshot) => {
+        vi.spyOn(store, 'getSnapshot').mockReturnValue(snapshot)
+        await act(async () => root.render(<StoreProvider store={store}><RuntimesSection onSignIn={() => {}} /></StoreProvider>))
+      }
+      await render({ ...before, accountsByRuntime: { [CLAUDE]: { ...status, accounts: [] } } })
+      await render({ ...before, usage: [report(next, [])], accountsByRuntime: { [CLAUDE]: { ...status, accounts: [{ kind: 'oauth', label: next }] } } } as AppSnapshot)
+      const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes(next))
+      expect(row?.textContent).toContain('Unverified')
+      expect(row?.textContent).not.toContain('Usage not current')
+      await act(async () => row?.click())
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+    })
+
     it('still withholds a limit it cannot currently confirm', async () => {
       const hostNow = Date.now()
       const reading = { ...report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 100, resetsAt: hostNow + 60_000 })], 'weekly'), fetchedAt: hostNow - 60_000 }

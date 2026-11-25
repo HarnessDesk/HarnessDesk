@@ -97,7 +97,7 @@ export const useWorkingTree = (
 
   useEffect(() => {
     if (!enabled) { if (last.current) last.current = { ...last.current, force: '' }; return }
-    if (!root) { setGit(null); setDiff({ staged, text: '' }); return }
+    if (!root) { last.current = null; setGit(null); setDiff({ staged, text: '' }); return }
     let cancelled = false
     const fresh = last.current?.root !== root
     const run = async (): Promise<void> => {

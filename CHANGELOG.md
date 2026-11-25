@@ -7,6 +7,49 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A conversation can receive the name its agent chose after a restart when the process exited during the earlier title lookup (#2568).
+
+- Sub-agents stop spinning when their owning agent process dies, while completed work and recorded usage remain intact (#2486).
+
+- Multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
+
+- Conversation names arrive despite concurrent history reads, reopened conversations can retry naming, and failed draft cleanup is retried (#2483).
+- Model availability warnings no longer prevent reopened conversations from saving later replies (#2489).
+
+- Completed replies saved after a conversation is reopened are protected from later incomplete agent updates (#2555).
+
+- The Write and review handoff includes findings carried from an earlier Goal in its open count (#2497).
+
+- Merge subjects preserve an explicitly empty destination name from the branch’s merge options (#2491).
+
+- Removed conversations retain their last model for reopening, and an unavailable model control is reported once (#2489).
+
+- Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
+
+- Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
+- Restarting a runtime keeps its unchanged account verified after a temporary unavailable state (#2569).
+
+- Removing the Worktrees dialog’s own folder continues through an already-open checkout when available, including when adding another worktree (#2492).
+
+- Signing in as another account clears completed-turn proof from the previous sign-in in Settings › Runtimes (#2496).
+
+- Changes reloads its diff immediately when a workspace is closed and reopened (#2488).
+
+- A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).
+
+- A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
+- Projects found only in Archive keep the same name regardless of which conversation is returned first, while projects with live history keep the sidebar’s name (#2566).
+
+- Starting a draft in a new worktree leaves other conversations’ Browser panes and terminals exclusively in the source folder (#2566).
+
+- Migration and uninstall guidance explains saved agent paths, downloaded-agent reinstallation, custom conversation folders and the app’s Keychain item (#2493).
+
+- Search, Archive and the sidebar use the same project name when old clones are archived or a former project folder is gone (#2519).
+
+- A draft’s Browser pane moves into its new worktree without reappearing beside unrelated conversations in the source folder (#2518).
+
+- Browser panes you use through Back, Forward, Reload or device sizing stay open when the agent closes its browser (#2487).
+
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
 
 - **A new desk opens on a welcome.** Until a first task has finished, a new conversation shows **Welcome to HarnessDesk**: every runtime with its state and the one button that gets it ready (Sign in, Use, or Add for one installed on this Mac), the folder the task will run in, and three example tasks that fill the message box. It goes away by itself once a task has finished.

@@ -101,9 +101,10 @@ interface Script {
 const mount = async (script: Script) => {
   const repo = script.root ?? '/repo/app'
   let logRead = 0
-  const request = vi.fn(async (method: string) => {
+  const request = vi.fn(async (method: string, params?: unknown) => {
     if (script.on && method in script.on) {
       const answer = script.on[method]
+      if (typeof answer === 'function') return answer(params)
       // A scripted `Error` is a scripted refusal — thrown here rather than
       // handed over as a rejected promise the script had to build eagerly.
       if (answer instanceof Error) throw answer
@@ -937,6 +938,44 @@ it('the new-worktree form sends the checkout it was given, and greys a branch al
     path: 'feature-two',
     checkout: { kind: 'new', branch: 'feature/two' },
   })
+})
+
+it('adds through the surviving admitted checkout after removing the manager root (#2492)', async () => {
+  const main = '/repo/app'
+  const removedRoot = '/repo/app-feature'
+  let removed = false
+  const { request, updateSnapshot } = await mount({
+    root: removedRoot,
+    on: {
+      'git/worktrees': ({ root }: { root: string }) => {
+        if (removed && root === removedRoot) throw new Error('The checkout is gone')
+        return [worktree({ path: main, branch: 'main', isMain: true }), ...(removed ? [] : [worktree({ path: removedRoot, branch: 'feature/old', isCurrent: true })])]
+      },
+      'git/worktreeInventory': { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'clean' },
+      'git/worktreeRemove': () => { removed = true; return { branch: 'feature/old' } },
+      'git/worktreeAdd': ({ root }: { root: string }) => {
+        if (root !== main) throw new Error('The checkout is gone')
+        return { path: '/repo/app-new', branch: 'feature/new' }
+      },
+    },
+  })
+  await act(async () => updateSnapshot({ workspaces: [{ path: main, name: 'Demo', lastOpenedAt: 1 }] }))
+  await act(async () => button('Worktrees').click())
+  const own = document.querySelector(`[role="dialog"] [title="${removedRoot}"]`)!.parentElement!
+  const remove = [...own.querySelectorAll('button')].find(node => node.textContent?.includes('Remove…'))!
+  await act(async () => remove.click())
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Remove')!
+  await act(async () => confirm.click())
+  await act(async () => button('Add worktree…').click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/worktrees').at(-1)?.[1]).toEqual({ root: main })
+  const name = document.querySelector('input[aria-label="New branch name"]') as HTMLInputElement
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'feature/new')
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Create worktree').click())
+  expect(request).toHaveBeenCalledWith('git/worktreeAdd', { root: main, path: 'feature-new', checkout: { kind: 'new', branch: 'feature/new' } })
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('The checkout is gone')
 })
 
 it('a branch another checkout holds is offered greyed, not withdrawn', async () => {
