@@ -812,14 +812,14 @@ export class TranscriptStore {
       const observed = this.#database.observe(session.runtime, session.id), stored = observed.stored
       if (observed.removed || !stored || observed.identity !== base.identity || stored.turns.length > session.turns.length ||
           !stored.turns.every((turn, index) => isDeepStrictEqual(turn, session.turns[index])) ||
-          !(['title', 'preview', 'cwd', 'usage'] as const).every(field => isDeepStrictEqual(stored[field] ?? null, session[field] ?? null))) return undefined
+          !(['cwd', 'usage'] as const).every(field => isDeepStrictEqual(stored[field] ?? null, session[field] ?? null))) return undefined
       const contexts = new Map((stored.insight ?? []).map(value => [value.turn, value]))
       for (const value of insight) {
         const held = contexts.get(value.turn)
         if (held && !isDeepStrictEqual(held, value)) return undefined
         contexts.set(value.turn, value)
       }
-      return { ...stored, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
+      return { ...stored, title: session.title, preview: session.preview, turns: session.turns, updatedAt: Math.max(stored.updatedAt ?? 0, session.updatedAt),
         ...(contexts.size ? { insight: [...contexts.values()] } : {}) }
     } catch { return undefined }
   }

@@ -1,7 +1,7 @@
 import { readStored } from './fixtures/stored-transcripts.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -26,9 +26,10 @@ import { tempDir } from './scratch.js'
 
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
-for (const [how, resumeOnly] of [
+for (const [how, resumeOnly, renamed] of [
   ['an agent that resumes without replaying', true],
   ['an agent that replays on load', false],
+  ['an agent that renamed the conversation while closed and resumes without replaying', true, true],
 ] as const) {
   test(`after a restart, reopening and replying keeps every earlier turn — ${how}`, async (t) => {
     const store = join(tempDir('hd-resume-history-store-'), 'sessions.json')
@@ -62,6 +63,12 @@ for (const [how, resumeOnly] of [
     client.close()
     await halt(first)
 
+    if (renamed) {
+      const saved = JSON.parse(await readFile(store, 'utf8'))
+      saved[sessionId].title = 'Renamed while closed'
+      await writeFile(store, JSON.stringify(saved))
+    }
+
     const again = await start({}, first.stateDir, peer() as unknown as FakeRuntime)
     t.after(() => stop(again))
     const reopened = await Client.connect(again.server)
@@ -85,5 +92,9 @@ for (const [how, resumeOnly] of [
     }
     assert.equal(stored?.turns.length, 2, 'the transcript kept the earlier turn')
     assert.match(said(stored!)[0] ?? '', /first words/)
+    if (renamed) {
+      assert.equal(read.title, 'Renamed while closed')
+      assert.equal((stored as unknown as Session).title, 'Renamed while closed')
+    }
   })
 }

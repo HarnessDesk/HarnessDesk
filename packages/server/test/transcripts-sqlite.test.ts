@@ -883,6 +883,28 @@ for (const mode of ['append', 'replace', 'external'] as const) {
   })
 }
 
+test('a partial append accepts the agent renamed title and preview while preserving earlier turns', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-partial-rename-'))
+  const store = new TranscriptStore(join(home, 'transcripts'), undefined, undefined,
+    (_runtime, _id, _generation, current, _revision, _epoch, allowPartial) => !current.partialHistory || !!allowPartial)
+  t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
+  const old = session([turn('old', [message('a', 'saved')])])
+  store.record(old); await store.flush()
+  const base = store.observeBase(old, false); assert.ok(base)
+  store.bindBase(old, 'g', base)
+  const next = { ...old, partialHistory: true, title: 'Renamed while closed', preview: 'Updated opening',
+    turns: [...old.turns, turn('new', [message('b', 'new')])] }
+  store.record(next, { generation: 'g', authorityEpoch: 1 })
+  await store.flush()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try {
+    const saved = db.read(old.runtime, old.id); assert.ok(saved)
+    assert.deepEqual(saved.turns, next.turns)
+    assert.equal(saved.title, next.title)
+    assert.equal(saved.preview, next.preview)
+  } finally { db.close() }
+})
+
 for (const changed of ['old turn', 'durable base'] as const) {
   test(`partial append refuses a changed ${changed} without replacing the durable body`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-partial-append-'))
