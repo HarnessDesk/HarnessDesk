@@ -6,13 +6,23 @@ import { accountsOnRuntime, hasCompletedTurn } from './readiness'
 type Proof = { identity: string; proven: boolean; running: Set<string>; retired: Set<string> }
 const stores = new WeakMap<AppStore, Map<RuntimeId, Proof>>()
 const snapshots = new WeakMap<AppSnapshot, ReadonlyMap<RuntimeId, boolean>>()
+const previous = new WeakMap<AppStore, AppSnapshot>()
 
 /** Observe at the provider, including while Settings is closed. A retained
  * conversation carries no account identity, so a changed sign-in retires its
  * proof. Only a new turn observed running under that sign-in can prove it. */
 export const rememberAccountTurnProof = (store: AppStore): void => {
+  // StoreProvider also wraps isolated controls with only their required ports.
+  if (typeof store.getSnapshot !== 'function') return
   const snapshot = store.getSnapshot()
+  if (!snapshot?.runtimes || !snapshot.sessions || !snapshot.accountsByRuntime || !snapshot.usage) return
   if (snapshots.has(snapshot)) return
+  const before = previous.get(store)
+  previous.set(store, snapshot)
+  if (before && before.runtimes === snapshot.runtimes && before.sessions === snapshot.sessions && before.accountsByRuntime === snapshot.accountsByRuntime && before.usage === snapshot.usage) {
+    snapshots.set(snapshot, snapshots.get(before)!)
+    return
+  }
   let proofs = stores.get(store)
   if (!proofs) { proofs = new Map(); stores.set(store, proofs) }
   const result = new Map<RuntimeId, boolean>()
@@ -44,7 +54,7 @@ export const rememberAccountTurnProof = (store: AppStore): void => {
 
 export const followAccountTurnProof = (store: AppStore): (() => void) => {
   rememberAccountTurnProof(store)
-  return store.subscribe(() => rememberAccountTurnProof(store))
+  return typeof store.subscribe === 'function' ? store.subscribe(() => rememberAccountTurnProof(store)) : () => {}
 }
 
 /** Pure helpers may be called without a provider; real screens use its

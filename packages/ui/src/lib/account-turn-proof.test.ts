@@ -4,6 +4,11 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { accountHasCompletedTurn, followAccountTurnProof } from './account-turn-proof'
 
 const runtime = runtimeId('agent')
+test('leaves isolated controls with partial provider stores alone', () => {
+  expect(() => followAccountTurnProof({} as AppStore)()).not.toThrow()
+  expect(() => followAccountTurnProof({ getSnapshot: () => ({}) } as AppStore)()).not.toThrow()
+})
+
 const snapshot = (account: string | null, turns: { id: string; status: string }[]): AppSnapshot => ({
   runtimes: [{ id: runtime }],
   accountsByRuntime: { [runtime]: { accounts: account ? [{ kind: 'oauth', label: account }] : [] } },
