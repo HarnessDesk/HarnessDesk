@@ -479,6 +479,18 @@ const runPrompt = async (id, params) => {
     })
   }
 
+  if (text.includes('ask an idle unshowable form')) {
+    setTimeout(() => {
+      void request('elicitation/create', {
+        mode: 'form', sessionId: state.id, message: 'How many?',
+        requestedSchema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] },
+      }).then(response => {
+        if (process.env.FAKE_ACP_IDLE_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_IDLE_FORM_RESULT, JSON.stringify(response))
+      })
+    }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask outside a session')) {
     // A request-scoped form, as an agent sends one while signing in or being
     // set up: it names the client request it belongs to, not a session.
@@ -1308,7 +1320,15 @@ const handlers = {
      however long the sign-in takes — the real ones open a browser inside
      this call. FAKE_ACP_AUTH_MS delays the reply so a test can watch the
      pending state and cancel it; FAKE_ACP_AUTH_FAILS=1 refuses it. */
-  authenticate: (id, params) => {
+  authenticate: async (id, params) => {
+    if (process.env.FAKE_ACP_AUTH_FORM) {
+      const response = await request('elicitation/create', {
+        mode: 'form', requestId: id, message: 'Which workspace should this sign-in use?',
+        requestedSchema: { type: 'object', properties: { workspace: { type: 'string', enum: ['personal', 'team'] } }, required: ['workspace'] },
+      })
+      if (process.env.FAKE_ACP_AUTH_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_AUTH_FORM_RESULT, JSON.stringify(response))
+      if (response.action !== 'accept') return fail(id, 'workspace selection cancelled')
+    }
     const known = (process.env.FAKE_ACP_AUTH_METHODS
       ? JSON.parse(process.env.FAKE_ACP_AUTH_METHODS)
       : [{ id: 'device' }]

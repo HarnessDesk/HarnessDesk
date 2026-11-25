@@ -1734,6 +1734,7 @@ export class AcpRuntime implements AgentRuntime {
     // them gets to continue.
     this.#disposed = true
     for (const id of [...this.#titleRetries.keys()]) this.#dropTitleRetry(id)
+    for (const session of this.#sessions.values()) if (session.requestScoped) await session.close()
     await this.#stopConnections()
     this.#forgetResumeOwners()
     this.#sessions.clear()
@@ -3003,6 +3004,16 @@ export class AcpRuntime implements AgentRuntime {
     const pending = this.#closing.get(session.id)
     if (pending) return pending
     const closing = Promise.resolve().then(async () => {
+      if (session.requestScoped) {
+        // This card owner has no corresponding agent session to close.
+        this.#sessions.delete(session.id)
+        this.#sessionConnections.delete(session.id)
+        this.#titles.delete(session.id)
+        this.#titleEmitted.delete(session.id)
+        session.released()
+        this.emit({ type: 'session/closed', sessionId: session.id })
+        return
+      }
       this.#cancelReadRest(session.id)
       if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
       this.#dropTitleRetry(session.id)
@@ -4616,20 +4627,25 @@ export class AcpRuntime implements AgentRuntime {
       return session.requestPermission(request)
     }
     if (method === 'elicitation/create') {
+      if (this.#disposed) return { action: 'cancel' }
       // A question is a read: a Read only ceiling has nothing to refuse here.
       const request = (params ?? {}) as AcpElicitationRequest
       if (typeof request.sessionId !== 'string' && (typeof request.requestId === 'string' || typeof request.requestId === 'number')) {
-        /* A request-scoped form: asked while the agent was signing in or
-           being set up, outside any conversation. A question is answered on
-           its conversation's card, and there is none to put this one on, so
-           it is declined (the person was not asked, and the agent is told
-           no answer was given rather than left waiting) and the Inbox says
-           so, so the person knows why whatever asked went on without them. */
-        this.emit({
-          type: 'notice', class: 'info', kind: 'runtime:question', level: 'warning',
-          message: `${this.agentName} asked a question outside any conversation, while it was starting or being set up. Questions can only be answered in a conversation, so it was told there was no answer.`,
-        })
-        return { action: 'decline' }
+        // Prefer the one visible owner on this connection. Authentication
+        // may have no session yet; its question gets a local setup owner so
+        // the existing card and approval response path can still serve it.
+        const candidates = [...this.#sessions.values()].filter(session =>
+          !session.requestScoped && !this.#isProbe(session.id) && !this.#transientReads.has(session.id) &&
+          !this.#closing.has(session.id) && this.connectionFor(session.id) === connection)
+        if (candidates.length === 1) return candidates[0]!.requestElicitation(request)
+        const owner = new AcpSession(this, { sessionId: `acp-request-${randomUUID()}` }, this.#config.cwd ?? homedir(), true)
+        this.#sessions.set(owner.id, owner)
+        this.#sessionConnections.set(owner.id, connection)
+        this.noteTitle(owner.id, `${this.agentName} setup`)
+        this.emit({ type: 'session/started', session: owner.snapshot() })
+        try { return await owner.requestElicitation(request) } finally {
+          await owner.close()
+        }
       }
       const session = typeof request.sessionId === 'string' ? this.#sessions.get(makeSessionId(request.sessionId)) : undefined
       return session ? session.requestElicitation(request) : { action: 'cancel' }
@@ -5299,7 +5315,7 @@ class AcpSession implements AgentSession {
    */
   #reopenPhase: 'closing' | 'opening' | null = null
 
-  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string) {
+  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, readonly requestScoped = false) {
     this.#host = host
     this.id = makeSessionId(opened.sessionId)
     this.runtime = host.info.id
@@ -5641,6 +5657,7 @@ class AcpSession implements AgentSession {
     if (this.#reopening) await this.#reopening
     // Nothing is awaited from here to the prompt going out: a send withdrawn before it starts sends nothing.
     if (opts?.signal?.aborted) throw opts.signal.reason
+    if (this.requestScoped) throw new Error('This setup question only accepts an answer on its question card.')
     if (this.#openingProblem) throw new Error(this.#openingProblem)
     if (this.busy) {
       throw new Error(
@@ -5820,7 +5837,7 @@ class AcpSession implements AgentSession {
   /** The cancel, and nothing after it. */
   cancelOnly(): void {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
-    this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
+    if (!this.requestScoped) this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
   }
 
@@ -6673,9 +6690,14 @@ class AcpSession implements AgentSession {
     if (this.#reopenPhase) return Promise.resolve({ action: 'cancel' })
     const questions = elicitedQuestions(request)
     if (!questions) {
+      const message = `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.`
+      if (!this.#currentTurn) {
+        this.#host.emit({ type: 'notice', sessionId: this.id, class: 'info', kind: 'runtime:question', level: 'warning', message })
+        return Promise.resolve({ action: 'cancel' })
+      }
       this.applyUpdate({
         sessionUpdate: 'user_message_chunk',
-        content: { type: 'text', text: `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.` },
+        content: { type: 'text', text: message },
         _meta: { harnessdesk: { notice: true } },
       })
       return Promise.resolve({ action: 'cancel' })

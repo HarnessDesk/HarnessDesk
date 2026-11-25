@@ -122,8 +122,8 @@ const isOtherOf = (choices: readonly { readonly label: string; readonly value: V
 const boundsFit = <T>(field: Record<string, unknown>, choices: readonly T[] | null): T[] | null => {
   if (!choices) return null
   const min = field['minItems'], max = field['maxItems']
-  if (min !== undefined && (typeof min !== 'number' || min > 1)) return null
-  if (max !== undefined && (typeof max !== 'number' || max < choices.length)) return null
+  if (min !== undefined && min !== null && (typeof min !== 'number' || min > 1)) return null
+  if (max !== undefined && max !== null && (typeof max !== 'number' || max < choices.length)) return null
   return [...choices]
 }
 

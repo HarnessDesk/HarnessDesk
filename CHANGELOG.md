@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Agent setup questions can be answered on a question card, multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
+
 - Conversation names arrive despite concurrent history reads, reopened conversations can retry naming, and failed draft cleanup is retried (#2483).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).

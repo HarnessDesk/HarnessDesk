@@ -6564,11 +6564,11 @@ a stopped turn's question does, so a late answer to an unattended Seat is
 still heard in a turn of its own.
 
 A request-scoped form, one an agent sends while signing in or being set up
-with a `requestId` in place of a session, has no conversation to put its card
-on, and no other surface here asks the person a question. It is declined
-rather than cancelled, so the agent is told plainly that no answer was given
-instead of waiting or retrying, and the Inbox gets a warning naming the agent,
-so the person knows why whatever asked went on without them.
+with a `requestId` in place of a session, uses the one visible conversation on
+its connection when there is one. Otherwise a temporary setup conversation
+owns the question card and its answer. This owner sends no session commands
+to the agent and closes when the question settles; authentication need not
+open an agent session before it can ask the person.
 
 Rejected: drawing the schema as a generic form (the `elicitation` approval).
 It shows the schema rather than the question, and both agents send one

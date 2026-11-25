@@ -258,3 +258,16 @@ test('a form with more typed answers than one decision carries is withdrawn, nev
     assert.equal(form(TYPED_ANSWERS_MAX + 1, required), null, 'one more: the form is withdrawn')
   }
 })
+
+
+test('null multi-select bounds are unconstrained for required and optional fields (#2484)', () => {
+  for (const required of [[], ['checks']]) {
+    for (const bounds of [{ minItems: null }, { maxItems: null }, { minItems: null, maxItems: null }]) {
+      const questions = elicitedQuestions({ requestedSchema: {
+        type: 'object', properties: { checks: { type: 'array', items: { enum: ['unit', 'browser'] }, ...bounds } }, required,
+      } })
+      assert.equal(questions?.[0]?.key, 'checks', JSON.stringify({ required, bounds }))
+      assert.deepEqual(elicitationResponse(questions!, { checks: ['0', '1'] }), { action: 'accept', content: { checks: ['unit', 'browser'] } })
+    }
+  }
+})
