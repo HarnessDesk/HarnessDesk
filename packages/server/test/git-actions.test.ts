@@ -661,6 +661,11 @@ test("a merge's destination follows the person's merge.suppressDest exactly as g
     await subjectAfterMerging('topic', [['branch.topic.mergeOptions', '--into-name=first --into-name custom']]),
     "Merge branch 'side' into custom",
   )
+  // An explicitly empty override still names the destination: native Git
+  // writes a subject ending in 'into', even on the normally suppressed main.
+  for (const options of ['--into-name=', '--into-name ""', '--into-name=earlier --into-name ""']) {
+    assert.equal(await subjectAfterMerging('main', [['branch.main.mergeOptions', options]]), "Merge branch 'side' into")
+  }
   // Quoted as git quotes a config value of options; each subject is what git itself writes.
   for (const [options, subject] of [
     ["--into-name='my topic'", "Merge branch 'side' into my topic"],
