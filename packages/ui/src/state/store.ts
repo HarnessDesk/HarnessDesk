@@ -5892,7 +5892,7 @@ export class AppStore {
     )
   }
 
-  /** The person used this browser without changing a page (a reload from the address bar): it is theirs. */
+  /** The person used this browser through its chrome: it is theirs. */
   claimBrowser(paneId: PaneId): void {
     this.#patchBrowser(paneId, (view) => claimBrowser(view))
   }
@@ -6007,7 +6007,7 @@ export class AppStore {
   }
 
   setBrowserDevice(paneId: PaneId, tabId: string, device: BrowserDevice): void {
-    this.#patchBrowser(paneId, (view) => patchBrowserTab(view, tabId, { device }))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device })))
   }
 
   /**
