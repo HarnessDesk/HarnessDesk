@@ -5377,6 +5377,7 @@ class AcpSession implements AgentSession {
             items,
             status: 'failed',
             error: { message: CUT_OFF_MESSAGE, code: 'interrupted' },
+            interruptedItems: [...pending],
             startedAt: open.startedAt,
           }
         : {

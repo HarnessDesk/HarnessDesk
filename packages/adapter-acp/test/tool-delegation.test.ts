@@ -250,4 +250,5 @@ test('a replay that ends on a running subagent is a cut-off turn, where the agen
   assert.equal(turn?.error?.code, 'interrupted')
   const call = turn?.items.find(item => item.type === 'subagent')
   assert.equal(call?.status, 'failed', 'the cut-off subagent is not left running or called completed')
+  assert.deepEqual(turn?.interruptedItems, [call?.id], 'replay identifies the pending step without erasing earlier failures')
 })

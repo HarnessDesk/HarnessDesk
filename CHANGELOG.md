@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).
+
 - A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).

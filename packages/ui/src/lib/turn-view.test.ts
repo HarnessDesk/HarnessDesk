@@ -242,7 +242,7 @@ describe('describeTurnWork', () => {
 
   test('a turn cut off by a quit reads as stopped, and its pending step is not counted as a failure', () => {
     const work = [item('command', 'c1', { status: 'failed', actions: [{ type: 'unknown', command: 'sleep 60' }] })]
-    const cut = done(work, { status: 'failed', error: { message: 'Stopped before it finished.', code: 'interrupted' } })
+    const cut = done(work, { status: 'failed', interruptedItems: ['c1'], error: { message: 'Stopped before it finished.', code: 'interrupted' } })
     const described = describeTurnWork(cut, work, started)
     expect(described.head).toBe('Stopped after 25s')
     expect(described.failed).toBe(0)
@@ -250,6 +250,23 @@ describe('describeTurnWork', () => {
     // An ordinary failed turn is unchanged.
     const failed = done(work, { status: 'failed', error: { message: 'boom', code: 'unknown' } })
     expect(describeTurnWork(failed, work, started).failed).toBe(1)
+  })
+
+  test('a cut-off retry preserves earlier failures and declines (#2486)', () => {
+    const work = [
+      item('command', 'failed', { status: 'failed', exitCode: 1 }),
+      item('command', 'declined', { status: 'declined' }),
+      item('toolCall', 'error', { status: 'failed', error: 'Request failed' }),
+      item('command', 'retry', { status: 'failed' }),
+    ]
+    const cut = done(work, { status: 'failed', interruptedItems: ['retry'], error: { message: 'Stopped before it finished.', code: 'interrupted' } })
+    expect(describeTurnWork(cut, work, started)).toMatchObject({ failed: 2, declined: 1, trouble: true, head: 'Stopped after 25s' })
+  })
+
+  test('a cut-off tool retry preserves an earlier failure without a result (#2486)', () => {
+    const work = [item('toolCall', 'failed', { status: 'failed' }), item('toolCall', 'retry', { status: 'failed' })]
+    const cut = done(work, { status: 'failed', interruptedItems: ['retry'], error: { message: 'Stopped before it finished.', code: 'interrupted' } })
+    expect(describeTurnWork(cut, work, started)).toMatchObject({ failed: 1, trouble: true })
   })
 
   test('rewriting the task list is the plan changing, said once, never a tool call', () => {

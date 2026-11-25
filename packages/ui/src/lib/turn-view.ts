@@ -755,8 +755,9 @@ export const describeTurnWork = (
         ? `Worked for ${took}`
         : 'Worked'
 
-  const hurt = cutOff ? { failed: 0, declined: 0 } : troubles(work)
-  const trouble = !running && !cutOff && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || turn.status === 'failed')
+  const interrupted = new Set(cutOff ? turn.interruptedItems : [])
+  const hurt = troubles(work.filter((item) => !interrupted.has(item.id)))
+  const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || (!cutOff && turn.status === 'failed'))
   const said = work.map(describedTitle).filter((title): title is string => title !== null)
   const informative = said.length > 0
 
