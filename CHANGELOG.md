@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Migration and uninstall guidance explains saved agent paths, downloaded-agent reinstallation, custom conversation folders and the app’s Keychain item (#2493).
+
 - Search, Archive and the sidebar use the same project name when old clones are archived or a former project folder is gone (#2519).
 
 - A draft’s Browser pane moves into its new worktree without reappearing beside unrelated conversations in the source folder (#2518).
