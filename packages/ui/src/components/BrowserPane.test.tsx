@@ -73,6 +73,7 @@ const storeOf = (persistSession = true, focused = false) => {
     browserPrefs: { persistSession, linksInPane: true },
   }
   const calls = {
+    claimBrowser: vi.fn(),
     selectBrowserTab: vi.fn(),
     closeBrowserTab: vi.fn(),
     newBrowserTab: vi.fn(),
@@ -753,6 +754,21 @@ describe('BrowserPane', () => {
       second.dispatchEvent(Object.assign(new Event('page-title-updated'), { title: 'Alpha' }))
     })
     expect(harness.calls.noteBrowserTitle).toHaveBeenCalledWith('p1', id, 'Alpha')
+  })
+
+  it.each(['Back', 'Forward', 'Reload'])('claims the browser before the person uses %s', (label) => {
+    const harness = mount(browserView('https://a.test/'))
+    const guest = webviews()[0]!
+    const action = vi.fn()
+    Object.assign(guest, {
+      canGoBack: () => true, canGoForward: () => true, getWebContentsId: () => 7,
+      goBack: action, goForward: action, reload: action,
+    })
+    act(() => guest.dispatchEvent(new Event('dom-ready')))
+    click(container.querySelector(`[aria-label="${label}"]`))
+    expect(action).toHaveBeenCalledOnce()
+    expect(harness.calls.claimBrowser).toHaveBeenCalledWith('p1')
+    expect(harness.calls.claimBrowser.mock.invocationCallOrder[0]).toBeLessThan(action.mock.invocationCallOrder[0]!)
   })
 
   it('enables back and forward from what the guest reports', () => {

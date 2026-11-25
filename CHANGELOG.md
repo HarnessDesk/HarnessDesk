@@ -38,6 +38,17 @@ move is real work and is not news to a person weighing an upgrade.
 - A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).
 
 - A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
+- Projects found only in Archive keep the same name regardless of which conversation is returned first, while projects with live history keep the sidebar’s name (#2566).
+
+- Starting a draft in a new worktree leaves other conversations’ Browser panes and terminals exclusively in the source folder (#2566).
+
+- Migration and uninstall guidance explains saved agent paths, downloaded-agent reinstallation, custom conversation folders and the app’s Keychain item (#2493).
+
+- Search, Archive and the sidebar use the same project name when old clones are archived or a former project folder is gone (#2519).
+
+- A draft’s Browser pane moves into its new worktree without reappearing beside unrelated conversations in the source folder (#2518).
+
+- Browser panes you use through Back, Forward, Reload or device sizing stay open when the agent closes its browser (#2487).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
 

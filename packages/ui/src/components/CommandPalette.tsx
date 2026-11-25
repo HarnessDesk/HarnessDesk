@@ -617,7 +617,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       const indexed = summary.repo ? undefined : indexedBy.get(`${summary.runtime}-${summary.id}`)
       return indexed?.repo ? { ...summary, repo: indexed.repo } : summary
     })
-    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity, seatProjects: seatProjectsOf(snapshot.goals) })
+    const projectOf = projectNamer(enriched, snapshot.workspaces, snapshot.workspace, { identityHistory: snapshot.historyIdentity, goneFolders: new Set(snapshot.foldersGone.keys()), seatProjects: seatProjectsOf(snapshot.goals) })
 
     const sessionEntryFrom = (summary: SessionSummary): Entry => {
       const agent = snapshot.runtimes.find((entry) => entry.id === summary.runtime)?.presentation.name ?? summary.runtime

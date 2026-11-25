@@ -240,6 +240,27 @@ describe('the browser pane', () => {
       expect(browserIsOpen()).toBe(false)
     })
 
+    it('keeps an agent pane after the person selects an inactive page-opened tab', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      const { id, view } = browser()
+      store.newBrowserTab(id, 'https://a.test/popup', { fromPage: true })
+      store.focusDrivenBrowserTab()
+      const selected = browser().view.tabs.find(tab => tab.id !== view.active)!
+      store.selectBrowserTab(id, selected.id)
+      expect(browser().view).toMatchObject({ active: selected.id, person: true })
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('keeps an agent pane after the person changes device emulation', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      const { id, view } = browser()
+      store.setBrowserDevice(id, view.active, 'mobile')
+      expect(browser().view).toMatchObject({ person: true })
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
     it('marks a pane the person’s when they submit its unchanged address', () => {
       store.openBrowser('https://a.test/', { driven: true })
       expect(browser().view.person).toBeUndefined()
