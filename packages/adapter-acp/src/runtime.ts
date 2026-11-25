@@ -2685,7 +2685,7 @@ export class AcpRuntime implements AgentRuntime {
   async refreshTitle(session: AcpSession, retry = true): Promise<void> {
     const id = session.id
     if (this.#isProbe(id) || this.#transientReads.has(id) || this.#sessions.get(id) !== session) return
-    if (this.#titles.has(id) || this.#health.state !== 'ready') return
+    if (this.#titleEmitted.has(id) || this.#health.state !== 'ready') return
     if (!this.#initialized?.agentCapabilities?.sessionCapabilities?.list) return
     // At most once a conversation, plus its one retry: an agent that never
     // names it, or names it with a placeholder, is not asked again every turn.
@@ -2714,8 +2714,8 @@ export class AcpRuntime implements AgentRuntime {
     }
     // The listing took time: the conversation may have been closed or the
     // runtime stopped, and neither is given a name.
-    if (this.#disposed || this.#sessions.get(id) !== session) return
-    if (found && !this.#titles.has(id)) {
+    if (this.#disposed || this.#health.state !== 'ready' || this.#sessions.get(id) !== session) return
+    if (found && !this.#titleEmitted.has(id)) {
       this.noteTitle(id, found)
       this.emit({ type: 'session/title', sessionId: id, title: found })
       return
@@ -2732,6 +2732,8 @@ export class AcpRuntime implements AgentRuntime {
 
   /** Conversations already asked for their name, and the retries waiting. */
   readonly #titleAsked = new Set<SessionId>()
+  /** History reads cache names without announcing them to the live host. */
+  readonly #titleEmitted = new Set<SessionId>()
   readonly #titleRetries = new Map<SessionId, ReturnType<typeof setTimeout>>()
 
   #dropTitleRetry(id: SessionId): void {
@@ -2750,6 +2752,7 @@ export class AcpRuntime implements AgentRuntime {
    * current between listings so a `summary()` taken right after reflects it.
    */
   noteTitle(id: SessionId, title: string): void {
+    this.#titleEmitted.add(id)
     this.#titles.set(id, title)
     this.#invalidateSearchListing()
   }
@@ -3001,6 +3004,7 @@ export class AcpRuntime implements AgentRuntime {
     if (pending) return pending
     const closing = Promise.resolve().then(async () => {
       this.#cancelReadRest(session.id)
+      if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
       this.#dropTitleRetry(session.id)
       const connection = this.connectionFor(session.id)
       try {
@@ -3080,6 +3084,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#tasks?.forget(id)
     this.#dropTitleRetry(id)
     this.#titleAsked.delete(id)
+    this.#titleEmitted.delete(id)
     this.#titles.delete(id)
     this.#previews.delete(id)
     this.#openedIn.delete(id)
@@ -3296,7 +3301,12 @@ export class AcpRuntime implements AgentRuntime {
     // home folder is the same however it was, and holds the agent's own
     // settings, which are what a conversation has before a folder is chosen.
     const where = cwd ?? homedir()
-    // Nothing is awaited unless there is a spare: an extra turn of the event
+    // Retry closed probes left by a transient deletion failure, including ids
+    // restored from disk. Deletion is idempotent; live handles are excluded.
+    if (this.#canDelete) {
+      for (const id of this.#storedProbeIds) await this.#eraseProbe(id)
+    }
+    // Without deletion or a spare, nothing is awaited: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
     // A reopened spare says what its stored session runs, not what this
     // process's configuration would choose for a new one. Until this process

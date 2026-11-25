@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -196,4 +196,114 @@ test('a rested probe is only reopened under the folder it was opened in', async 
   await until(async () => (await read(closes)).trim() !== '', 'the probe rests')
   await runtime.defaultSessionOptions(join(dir, 'elsewhere'), { mode: 'terse' })
   assert.deepEqual(await methodsOf(opens), ['session/new', 'session/new'])
+})
+
+
+for (const readHistory of ['list', 'search'] as const) {
+  test(`a concurrent ${readHistory} caches the title without suppressing its live announcement (#2483)`, async (t) => {
+    const dir = await scratch(t)
+    const gate = join(dir, 'listing.gate')
+    await writeFile(gate, '')
+    const runtime = new AcpRuntime({
+      id: 'title-race', name: 'Title race', command: process.execPath, args: [FAKE],
+      env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_TITLE_LIST_GATE: gate },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const titles: (string | null)[] = []
+    let history: Promise<unknown> | undefined
+    runtime.subscribe((event) => {
+      if (event.type === 'session/title') titles.push(event.title)
+      if (event.type === 'turn/completed') history = readHistory === 'list' ? runtime.listSessions() : runtime.searchSessions('hello')
+    })
+    const session = await runtime.createSession({ cwd: dir })
+    await session.send([{ type: 'text', text: 'hello' }])
+    await until(async () => await read(`${gate}.entered`) !== '', 'post-turn listing started')
+    await history
+    assert.equal(runtime.titleOf(session.id), 'A chat about hello')
+    await rm(gate)
+    await until(async () => await read(`${gate}.released`) !== '', 'post-turn listing released')
+    await pause(50)
+    assert.deepEqual(titles, ['A chat about hello'])
+  })
+}
+
+test('a deleted conversation ignores a title snapshot still in flight (#2483)', async (t) => {
+  const dir = await scratch(t)
+  const gate = join(dir, 'listing.gate')
+  await writeFile(gate, '')
+  const runtime = new AcpRuntime({
+    id: 'deleted-title', name: 'Deleted title', command: process.execPath, args: [FAKE],
+    env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_DELETE: '1', FAKE_ACP_TITLE_LIST_GATE: gate },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const titles: (string | null)[] = []
+  runtime.subscribe((event) => { if (event.type === 'session/title') titles.push(event.title) })
+  const session = await runtime.createSession({ cwd: dir })
+  await session.send([{ type: 'text', text: 'hello' }])
+  await until(async () => await read(`${gate}.entered`) !== '', 'post-turn listing started')
+  await runtime.deleteSession(session.id)
+  await rm(gate)
+  await until(async () => await read(`${gate}.released`) !== '', 'stale listing released')
+  await pause(50)
+  assert.equal(runtime.titleOf(session.id), null)
+  assert.deepEqual(titles, [])
+})
+
+test('a reopened conversation gets another title lookup when closing cancelled its retry (#2483)', async (t) => {
+  const dir = await scratch(t)
+  const log = join(dir, 'listing.log')
+  const store = join(dir, 'store.json')
+  const runtime = new AcpRuntime({
+    id: 'reopened-title', name: 'Reopened title', command: process.execPath, args: [FAKE], titleRetryMs: 5_000,
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_PLACEHOLDER_TITLE: '1', FAKE_ACP_LIST_LOG: log },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const titles: (string | null)[] = []
+  runtime.subscribe((event) => { if (event.type === 'session/title') titles.push(event.title) })
+  const session = await runtime.createSession({ cwd: dir })
+  await session.send([{ type: 'text', text: 'hello' }])
+  await until(async () => await listCalls(log) === 1, 'initial lookup')
+  await pause(50)
+  await session.close()
+  const saved = JSON.parse(await read(store))
+  saved[String(session.id)].title = 'Named while closed'
+  await writeFile(store, JSON.stringify(saved))
+  const reopened = await runtime.resumeSession(session.id, { cwd: dir })
+  await reopened.send([{ type: 'text', text: 'again' }])
+  await pause(100)
+  assert.deepEqual(titles, ['Named while closed'])
+})
+
+test('a probe whose deletion failed is retried before another probe is opened (#2483)', async (t) => {
+  const dir = await scratch(t)
+  const gate = join(dir, 'delete.gate')
+  const store = join(dir, 'store.json')
+  const opens = join(dir, 'opens.ndjson')
+  await writeFile(gate, '')
+  const runtime = new AcpRuntime({
+    id: 'retry-delete', name: 'Retry delete', command: process.execPath, args: [FAKE], probeSessionsFile: join(dir, 'probes.jsonl'),
+    env: { FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_DELETE: '1', FAKE_ACP_DELETE_FAIL_WHILE: gate, FAKE_ACP_OPENS: opens },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await runtime.defaultSessionOptions(dir)
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => await read(`${gate}.attempted`) !== '', 'first deletion failed')
+  const oldIds = Object.keys(JSON.parse(await read(store)))
+  await rm(gate)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await runtime.defaultSessionOptions(dir, { mode: 'terse' })
+  assert.deepEqual(await methodsOf(opens), ['session/new', 'session/new'])
+  const newIds = Object.keys(JSON.parse(await read(store)))
+  assert.equal(newIds.length, 1, 'the failed probe was deleted before its replacement')
+  assert.ok(!oldIds.includes(newIds[0]!))
+  t.mock.timers.tick(5_000)
+  t.mock.timers.reset()
+  await until(async () => Object.keys(JSON.parse(await read(store))).length === 0, 'retried deletion succeeded')
+  assert.equal((await read(join(dir, 'probes.jsonl'))).trim(), '')
 })
