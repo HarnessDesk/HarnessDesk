@@ -210,7 +210,16 @@ export const attachAppUpdates = ({
     const failed = (error) => {
       if (generation === checkGeneration && reportedGeneration !== generation) checkFailed(error)
     }
-    try { updater.checkForUpdates()?.catch?.(failed) }
+    /* With autoDownload on, the check's result carries the download as
+       `downloadPromise`. electron-updater dispatches a failed download as an
+       `error` event, which the handler below answers, and then rethrows it
+       from that promise. Held by nothing, the rethrow was an unhandled
+       rejection, and the shell relaunched as if it had crashed: any failed
+       download did it, including the native updater refusing an app run from
+       its read-only disk image. The event is the report; the rethrow is
+       absorbed here. */
+    const absorbDownload = (result) => { result?.downloadPromise?.catch?.(() => {}) }
+    try { updater.checkForUpdates()?.then?.(absorbDownload, failed) }
     catch (error) { failed(error) }
   }
 
