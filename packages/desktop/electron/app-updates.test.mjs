@@ -526,3 +526,35 @@ test('an old rejection cannot undo a later retry after an error event', async ()
   rejectFirst(new Error('late')); await new Promise(resolve=>setImmediate(resolve))
   assert.equal(calls,2); assert.equal(flow.menu().action,'install'); assert.equal(statuses.at(-1),'ready'); flow.dispose()
 })
+
+test('a failed automatic download is reported once and never left as an unhandled rejection', async () => {
+  // electron-updater 6.8.9 hands the automatic download back as the check
+  // result's `downloadPromise`: a failure is dispatched as an `error` event
+  // and then rethrown from that promise. Nothing held it, so a download that
+  // failed (here, the native updater refusing an app run from a read-only
+  // disk image) became an unhandled rejection, and the shell relaunched as if
+  // it had crashed.
+  const { updater, menus, flow } = rig()
+  const failure = new Error('Cannot update while running on a read-only volume.')
+  updater.checkForUpdates = () => {
+    updater.calls.checks += 1
+    const downloadPromise = Promise.reject(failure)
+    queueMicrotask(() => updater.emit('error', failure))
+    return Promise.resolve({ isUpdateAvailable: true, downloadPromise })
+  }
+  const unhandled = []
+  const record = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', record)
+  try {
+    flow.check(false)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  } finally {
+    process.off('unhandledRejection', record)
+  }
+  assert.deepEqual(unhandled, [])
+  assert.equal(updater.calls.checks, 1)
+  // The failure still reached the menu: the check is over and can be asked again.
+  assert.equal(menus.at(-1).label, 'Check for Updates…')
+  assert.equal(flow.menu().enabled, true)
+  flow.dispose()
+})
