@@ -47,7 +47,8 @@ import {
 } from '../lib/acp-registry'
 import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
-import { accountsOnRuntime, hasCompletedTurn, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
+import { accountHasCompletedTurn } from '../lib/account-turn-proof'
+import { isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
@@ -166,7 +167,7 @@ const signedInReadiness = (
       const status = view.accountsByRuntime[entry.id] ?? null
       if ((status?.accounts.length ?? 0) === 0) return null
       const usage = view.usage.filter((report) => report.runtime === entry.id)
-      const completedTurn = hasCompletedTurn(view.sessions, entry.id, accountsOnRuntime(status, usage, entry.id))
+      const completedTurn = accountHasCompletedTurn(view, entry.id)
       const readiness = readinessOf({ registered: true, health, account: status, usage, completedTurn })
       const selected = workingAccount(usage)
       return interval !== undefined && selected
@@ -186,7 +187,7 @@ const signedInReadiness = (
   if (relevant.length === 0) return 'ready'
   // A reply that came back says what an unanswered account read cannot.
   if (!relevant.every((entry) => view.accountsByRuntime[entry.id] !== undefined)) {
-    return relevant.some((entry) => hasCompletedTurn(view.sessions, entry.id, accountsOnRuntime(view.accountsByRuntime[entry.id], view.usage, entry.id))) ? 'ready' : 'unknown'
+    return relevant.some((entry) => accountHasCompletedTurn(view, entry.id)) ? 'ready' : 'unknown'
   }
   // An agent nobody has asked yet has not said it is signed out, and only a
   // session can ask it — so it reads as `readinessOf` reads it (#1759).
@@ -493,7 +494,7 @@ const accountStanding = (entry: RuntimeInfo, account: Account, snapshot: AppSnap
   // What it says about the account is another matter: one that has completed
   // a turn here signed a request and was answered, so it is not "Unverified".
   const stale = view?.stale === true
-  const unverified = stale && !hasCompletedTurn(snapshot.sessions, entry.id, accountsOnRuntime(snapshot.accountsByRuntime[entry.id], snapshot.usage, entry.id))
+  const unverified = stale && !accountHasCompletedTurn(snapshot, entry.id)
   const lane = binding ? view?.all.find(item => item.id === binding.id) : null
   return {
     key,
@@ -1005,7 +1006,7 @@ const AgentAccounts = ({
              a true sentence about the wrong subject. The page's own "Why it
              will not start" says why, above; here it is only named. */
           <EmptyState variant="row" title={READINESS_LABEL.broken} description="Its accounts show once it starts." />
-        ) : rows.length === 0 && gateways.length === 0 && (status === undefined || status.unchecked) && hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, snapshot.usage, info.id)) ? (
+        ) : rows.length === 0 && gateways.length === 0 && (status === undefined || status.unchecked) && accountHasCompletedTurn(snapshot, info.id) ? (
           /* It has answered a turn, which is what asking would have told us:
              the credential works. Which plan it is on is not known yet. */
           <EmptyState variant="row" title={READINESS_LABEL.ready} description="It has completed a turn. Its plan shows once it answers." />
@@ -1605,7 +1606,7 @@ const AccountDetail = ({
   // runtime the same single report (BLOCKING 3). The Plan card below never
   // reads `report.billing` at all; it reads its own stored entry.
   const report = snapshot.usage.find((entry) => entry.runtime === info.id && usageAccount(entry) === account.label.trim())
-  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(snapshot.accountsByRuntime[info.id], snapshot.usage, info.id)))
+  const state: Readiness = staleReading(report && isBlocked(report) ? 'limit' : 'ready', !!report && describeHostReport(report, store.hostTime?.() ?? null).stale, accountHasCompletedTurn(snapshot, info.id))
   const accountWide = report?.lanes.some((lane) => lane.placeholder !== true && !lane.scope) ?? false
   const usageOptions = [
     { value: '', label: 'Automatic' },

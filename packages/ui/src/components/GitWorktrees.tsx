@@ -96,12 +96,14 @@ type RowAsk =
 
 // -------------------------------------------------------------- the manager
 
-/** Where to read the repository from once `gone` is removed: the main checkout, or any folder still standing. */
-const survivor = (worktrees: readonly GitWorktree[], gone: string): string | undefined =>
-  (
-    worktrees.find((entry) => entry.isMain && !entry.bare && entry.path !== gone) ??
-    worktrees.find((entry) => !entry.bare && entry.prunable === null && entry.path !== gone)
-  )?.path
+/** Git's list is not authority to read through an unopened checkout. Continue
+ * only through a surviving folder already represented by an open workspace or
+ * conversation; the host still applies its real-path and repository checks. */
+const survivor = (worktrees: readonly GitWorktree[], gone: string, opened: readonly string[]): string | undefined => {
+  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && opened.some((path) =>
+    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`)))
+  return (admitted.find((entry) => entry.isMain) ?? admitted[0])?.path
+}
 
 export const WorktreeDialog = ({
   root,
@@ -113,7 +115,7 @@ export const WorktreeDialog = ({
   /** A row to open a question on straight away, when a menu sent us here. */
   focus?: { readonly path: string; readonly intent: 'remove' | 'move' }
   /** Hands over to the add dialog; this one closes rather than stacking. */
-  onAdd: () => void
+  onAdd: (root: string) => void
   onDone: (changed: boolean) => void
 }) => {
   const store = useStore()
@@ -216,7 +218,12 @@ export const WorktreeDialog = ({
             setWorktrees(here)
             return
           }
-          const next = survivor(worktrees ?? [], gone)
+          const snapshot = store.getSnapshot()
+          const opened = [
+            ...snapshot.workspaces.flatMap((entry) => [entry.path, ...(entry.realPath ? [entry.realPath] : []), ...(entry.checkoutRoot ? [entry.checkoutRoot] : [])]),
+            ...[...snapshot.sessions.values()].flatMap((session) => session.cwd ? [session.cwd] : []),
+          ]
+          const next = survivor(worktrees ?? [], gone, opened)
           const listed = next
             ? await store.transport.request('git/worktrees', { root: next }).catch(() => null)
             : null
@@ -250,7 +257,7 @@ export const WorktreeDialog = ({
       onClose={() => onDone(changed)}
       footer={
         <>
-          <Button variant="default" disabled={busy !== null || stranded} onClick={onAdd}>
+          <Button variant="default" disabled={busy !== null || stranded} onClick={() => onAdd(base)}>
             Add worktree…
           </Button>
           <Button variant="secondary" onClick={() => onDone(changed)}>Done</Button>

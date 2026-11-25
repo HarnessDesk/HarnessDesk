@@ -27,6 +27,17 @@ move is real work and is not news to a person weighing an upgrade.
 - Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
 
 - Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
+- Restarting a runtime keeps its unchanged account verified after a temporary unavailable state (#2569).
+
+- Removing the Worktrees dialog’s own folder continues through an already-open checkout when available, including when adding another worktree (#2492).
+
+- Signing in as another account clears completed-turn proof from the previous sign-in in Settings › Runtimes (#2496).
+
+- Changes reloads its diff immediately when a workspace is closed and reopened (#2488).
+
+- A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).
+
+- A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
 
 - Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
 

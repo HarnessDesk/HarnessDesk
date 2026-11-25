@@ -169,8 +169,8 @@ type RailTarget =
 /** Which question is open over the pane, with what it needs to ask it. */
 type DialogState =
   | { readonly kind: 'commit' }
-  | { readonly kind: 'worktrees'; readonly focus?: { readonly path: string; readonly intent: 'remove' | 'move' } }
-  | { readonly kind: 'worktreeAdd' }
+  | { readonly kind: 'worktrees'; readonly root?: string; readonly focus?: { readonly path: string; readonly intent: 'remove' | 'move' } }
+  | { readonly kind: 'worktreeAdd'; readonly root?: string }
   | { readonly kind: 'merge'; readonly preselect?: string }
   | { readonly kind: 'rename'; readonly from: string }
   | { readonly kind: 'deleteBranch'; readonly name: string }
@@ -1463,21 +1463,21 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       {dialog?.kind === 'commit' && <CommitDialog root={root} onDone={closeDialog} />}
       {dialog?.kind === 'worktrees' && (
         <WorktreeDialog
-          root={root}
+          root={dialog.root ?? root}
           {...(dialog.focus ? { focus: dialog.focus } : {})}
-          onAdd={() => setDialog({ kind: 'worktreeAdd' })}
+          onAdd={(base) => setDialog({ kind: 'worktreeAdd', root: base })}
           onDone={closeDialog}
         />
       )}
       {dialog?.kind === 'worktreeAdd' && (
         <AddWorktreeDialog
-          root={root}
+          root={dialog.root ?? root}
           refs={refsSummary}
           onDone={(made) => {
             // Back to the list it came from — unless the new one was opened,
             // which switched workspace and took this pane's root with it.
             if (made) refresh()
-            setDialog({ kind: 'worktrees' })
+            setDialog({ kind: 'worktrees', root: dialog.root ?? root })
           }}
         />
       )}

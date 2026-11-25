@@ -2,7 +2,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, useTreeRefresh, type TreeRefresh } from './tree-refresh'
+import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, useTreeRefresh, useWorkingTree, type TreeRefresh } from './tree-refresh'
+import { StoreProvider } from '../state/context'
+import type { AppStore } from '../state/store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -35,6 +37,22 @@ describe('keepIfSame', () => {
     const next = { files: [] }
     expect(keepIfSame(before, next)).toBe(next)
   })
+})
+
+it('refetches the diff immediately when the same root returns after null (#2488)', async () => {
+  const request = vi.fn(async (method: string) => method === 'git/status' ? { root: '/repo', files: [] } : { diff: 'kept patch' })
+  const store = { transport: { request } } as unknown as AppStore
+  const Tree = ({ folder }: { folder: string | null }) => <>{useWorkingTree(folder, false, true, 0, false).treeDiff}</>
+  const render = async (folder: string | null) => {
+    await act(async () => root.render(<StoreProvider store={store}><Tree folder={folder} /></StoreProvider>))
+  }
+  await render('/repo')
+  expect(container.textContent).toBe('kept patch')
+  await render(null)
+  expect(container.textContent).toBe('')
+  await render('/repo')
+  expect(request.mock.calls.filter(([method]) => method === 'git/diff')).toHaveLength(2)
+  expect(container.textContent).toBe('kept patch')
 })
 
 describe('useTreeRefresh', () => {
