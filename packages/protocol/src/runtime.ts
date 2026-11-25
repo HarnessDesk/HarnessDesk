@@ -892,6 +892,13 @@ export interface RuntimeProcesses {
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    /**
+     * Variables set on top of the environment the runtime would give the
+     * process anyway. A terminal names the emulator that draws it here
+     * (`TERM`), because the runtime's own environment comes from a desktop
+     * app with no terminal of its own and carries none.
+     */
+    readonly env?: Readonly<Record<string, string>>
   }): Promise<RuntimeProcess>
 }
 
@@ -1049,6 +1056,23 @@ export interface SessionSource {
   readonly path: string
   readonly mtimeMs: number
   readonly size: number
+}
+
+/** Local-only provenance for a close event emitted directly by this handle. */
+const localCloseOrigins = new WeakMap<object, AgentSession>()
+export const localSessionClose = <T extends AgentEvent>(event: T, handle: AgentSession): T => {
+  localCloseOrigins.set(event, handle)
+  return event
+}
+export const localSessionCloseOrigin = (event: AgentEvent): AgentSession | undefined => localCloseOrigins.get(event)
+
+/** Internal ownership of one resume attempt; never sent over the renderer wire. */
+export interface RuntimeResumeAttempt {
+  readonly result: Promise<AgentSession>
+  /** True only when this exact attempt newly owns this delivery and may close it. */
+  readonly ownsHandle?: (handle: AgentSession) => boolean
+  /** Resolve only once this exact attempt cannot affect a future open; preserve a published/shared handle. */
+  readonly retire: (state: { readonly published: boolean }) => Promise<void>
 }
 
 export interface AgentRuntime {
@@ -1240,6 +1264,10 @@ export interface AgentRuntime {
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
+  /** Internal, ephemeral account identity. Never starts an idle runtime. */
+  accountIdentitySnapshot?(): Promise<{ readonly key: string; readonly generation: number } | null>
+  /** Changes whenever an identity snapshot can no longer be trusted. */
+  accountIdentityGeneration?(): number
   /**
    * Starts one of the methods `getAccount` declared. The outcome arrives as an
    * `account/loginCompleted` event, never as the return value: a browser flow
@@ -1303,6 +1331,12 @@ export interface AgentRuntime {
   createSession(options: SessionOptions): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
+  /** Exact per-session owner generation for an attempt. Must not be reused after the owning generation dies. */
+  resumeOwner?(id: SessionId): object
+  /** Start an attempt under that same owner only after the host has installed its coordinator. */
+  beginResumeAttempt?(id: SessionId, options: Partial<SessionOptions>, owner: object): RuntimeResumeAttempt
+  /** Report only confirmed owner death, never a mere timeout or host-side detach. */
+  onResumeOwnerDied?(listener: (owner: object) => void): Unsubscribe
   forkSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
 
   /**

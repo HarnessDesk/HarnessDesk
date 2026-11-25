@@ -17,7 +17,8 @@ import {
   registryRunSentence,
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
-import { readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { SignInMode } from './SignInMode'
@@ -108,7 +109,7 @@ import own from './SignIn.module.css'
  * where the missing ones are offered.
  */
 
-type Status = 'in' | 'key' | 'out' | 'manual' | 'none' | 'asking' | 'unchecked'
+type Status = 'in' | 'key' | 'out' | 'manual' | 'none' | 'asking' | 'unchecked' | 'proven'
 
 interface Row {
   readonly info: RuntimeInfo
@@ -127,15 +128,18 @@ const STATUS_LABEL: Record<Status, string> = {
   none: 'No account',
   asking: 'Starting…',
   unchecked: 'Not checked yet',
+  // No account answer, but a turn has been answered: the credential works.
+  proven: 'Ready',
 }
 
 /** What a runtime's account and methods add up to, with no vendor in sight. */
-const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
+const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
   const status = snapshot.accountsByRuntime[info.id]
   const account = status?.accounts[0]
   const methods = status?.signInMethods ?? []
   const driveable = methods.filter((method) => method.flow !== 'external')
   const pending = snapshot.logins[info.id]?.outcome.type === 'pending'
+  const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, snapshot.usage, info.id))
   const state = readinessOf({
     // Every runtime's health, not just the active one's. A second account is
     // never the active runtime, so the rail drew one that had failed to start
@@ -146,6 +150,8 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
     account: status,
     accounts: info.capabilities.account,
     usage: snapshot.usage.filter((report) => report.runtime === info.id),
+    completedTurn,
+    statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now),
   })
   if (state === 'broken') {
     return { info, status: 'out', state, detail: 'Did not start', methods, pending }
@@ -164,6 +170,11 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot): Row => {
   }
   // Nobody listed because nobody has asked yet: not signed out, and not an
   // agent that needs no account either — its first session says which (#1759).
+  // One that has completed a turn has said: its credential works, whatever
+  // the account read has or has not answered (#2336).
+  if ((status?.unchecked || status === undefined) && state === 'ready' && completedTurn) {
+    return { info, status: 'proven', state, detail: STATUS_LABEL.proven, methods, pending }
+  }
   if (status?.unchecked) {
     return { info, status: 'unchecked', state, detail: STATUS_LABEL.unchecked, methods, pending }
   }
@@ -206,11 +217,12 @@ export const SignIn = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const now = useStatedLimitClock(snapshot)
   const embedded = useContext(SignInMode) === 'embedded'
 
   const rows = useMemo(
-    () => snapshot.runtimes.map((info) => rowFor(info, snapshot)),
-    [snapshot],
+    () => snapshot.runtimes.map((info) => rowFor(info, snapshot, now)),
+    [snapshot, now],
   )
   // Opens on the agent the caller pointed at, else the first one that wants
   // attention, else the active one: the page should land where the work is.
@@ -746,7 +758,7 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
           stay below in case it is not signed in (#1759). */}
       {status?.unchecked && !account && !pending ? (
         <Note className={own.noteFlush}>
-          {info.slot?.forgetUnknown ? 'Not checked yet.' : `Not checked yet. ${info.presentation.name} says whether it is signed in when its first conversation opens.`}
+          {info.slot?.forgetUnknown ? 'Not checked yet.' : 'Not checked yet. Its account status is not known yet.'}
         </Note>
       ) : null}
 

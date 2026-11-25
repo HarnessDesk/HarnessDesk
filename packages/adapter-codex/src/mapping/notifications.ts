@@ -48,6 +48,56 @@ const mapWindow = (window: CodexProtocol.v2.RateLimitWindow | null): UsageWindow
     : null
 
 /**
+ * A workspace's monthly credit cap on this member, beside the plan's windows.
+ *
+ * Codex reports it as `individualLimit`, apart from `primary` and `secondary`,
+ * and it was dropped here: with the cap spent and the 5-hour window spent too,
+ * every surface said the agent was back when the 5-hour window refilled —
+ * hours away — while turns kept failing until the month turned. It has no
+ * window length to report, only the reset. It is a cap on spend past the
+ * plan, not a window of its own: with the plan's windows still open, a spent
+ * cap stops nothing, and the account was read as out of quota while its turns
+ * ran (#2564). `beyondPlan` says so, and `idleCap` reads it.
+ */
+const MONTHLY_CREDITS = 'Monthly credits'
+
+const mapIndividualLimit = (
+  limit: CodexProtocol.v2.SpendControlLimitSnapshot | null | undefined,
+): UsageWindow | null =>
+  limit && Number.isFinite(limit.remainingPercent)
+    ? {
+        label: MONTHLY_CREDITS,
+        usedPercent: Math.max(0, Math.min(100, 100 - limit.remainingPercent)),
+        windowMinutes: null,
+        resetsAt: Number.isFinite(limit.resetsAt) && limit.resetsAt > 0 ? resetMillis(limit.resetsAt) : null,
+        // Credits pay for use past the plan's windows. Spent while a window
+        // still has room, turns run on the plan (measured, #2564).
+        beyondPlan: true,
+      }
+    : null
+
+/**
+ * A rolling `account/rateLimits/updated` is sparse: Codex's contract says a
+ * nullable value it leaves out does not clear one already seen. The monthly
+ * credit cap is one of those, so an update without it keeps the cap the last
+ * reading carried, until that cap's own reset has passed. A full
+ * `account/rateLimits/read` replaces the reading outright, so a cap that
+ * really went away is gone at the next one. Without this, the first rolling
+ * update after a full read dropped a spent cap and the member read as
+ * available while every turn was still refused.
+ */
+export const keepObservedCap = (
+  previous: RateLimits | null,
+  next: RateLimits,
+  now: number = Date.now(),
+): RateLimits => {
+  if (next.windows?.some((window) => window.label === MONTHLY_CREDITS)) return next
+  const cap = previous?.windows?.find((window) => window.label === MONTHLY_CREDITS)
+  if (!cap || (cap.resetsAt !== null && cap.resetsAt <= now)) return next
+  return { ...next, windows: [...(next.windows ?? []), cap] }
+}
+
+/**
  * A balance that is there, as a number. Codex sends it as a string, and read
  * by truthiness only its being a string let `"0"` through: a numeric `0` from
  * a changed payload or a fixture was dropped before `describeLimits` saw it,
@@ -68,7 +118,7 @@ export const mapRateLimits = (
   balance: balanceOf(snapshot.credits?.balance),
   planType: snapshot.planType,
   planLabel: mapPlanLabel(snapshot.planType),
-  windows: [mapWindow(snapshot.primary), mapWindow(snapshot.secondary)].filter(
+  windows: [mapWindow(snapshot.primary), mapWindow(snapshot.secondary), mapIndividualLimit(snapshot.individualLimit)].filter(
     (window): window is UsageWindow => window !== null,
   ),
   reached: snapshot.rateLimitReachedType,

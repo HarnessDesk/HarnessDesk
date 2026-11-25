@@ -1,5 +1,9 @@
+import { LeadLifetime } from './lead/lifetime.js'
+import { DeskFeatures } from './features.js'
+import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
+import { localSessionCloseOrigin } from '@harnessdesk/protocol'
 import { firstAsk, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -181,7 +185,7 @@ import { Agents } from './agents.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
-import { leadStopReachesRun } from './lead/stop.js'
+import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, LEAD_PRICES, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
 import { isManagedChatFolder } from './chats.js'
@@ -194,7 +198,7 @@ import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
 import { FlowPreviews } from './flow-preview.js'
-import { seatOptionsProblem } from './seat-options.js'
+import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
 import { AuthoringPlane } from './authoring/plane.js'
@@ -251,7 +255,7 @@ import { AttachmentsPlane, receiptFrom, type AttachmentSubject as PlaneAttachmen
 import { ATTACHMENT_TRUST_FILE, AttachmentTrust } from './attachments/trust.js'
 import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
-import { checkoutMarkOf, projectOf, revisionOf, upstreamTipOf } from './evidence/revision.js'
+import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { Terminals } from './terminals.js'
@@ -269,12 +273,14 @@ import {
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   isBlocked as usageBlocked,
+  overageCovering as usageOverageCovering,
   paceRankOf,
   reachedLaneOf,
   whenOutForChoice,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
+import { SessionPicks } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { waitFor } from './flow.js'
 import { Flows, runCheck } from './flows.js'
@@ -298,6 +304,7 @@ import { acquireDeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
 import { Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
+import { conflictsWithRunningPrompt, reconcileProseReplay } from './reconcile-prose.js'
 import { HistoryImport } from './history-import.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
@@ -313,6 +320,9 @@ import { LocalFiles, assertAbsolute, confine, describeWorkspace } from './worksp
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { seatAgent } from './methods/agents.js'
+import { managedResumeAttempt } from './managed-resume-attempt.js'
+import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
+import { ownedResumePreparation } from './session-resume.js'
 
 /**
  * The host.
@@ -551,8 +561,10 @@ export interface HostOptions {
   readonly transcriptDescriptorBudgetBytes?: number
   /** Inject the same gateway for isolated local-remote rigs. */
   readonly gitGateway?: GitGateway
-  /** Explicit startup capability; the host never reads an environment flag. */
+  /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
+  readonly mobileEnabled?: boolean
+  readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
   /** The runtimes the Lead's child may run on, in order; the first to pass the capability probe is used.
@@ -581,6 +593,8 @@ export interface HostOptions {
   readonly accountOpenExternal?: (url: string) => Promise<void>
   /** HTTPS cloud origin; defaults to HARNESSDESK_CLOUD_URL or the production app. */
   readonly accountCloudUrl?: string
+  /** Desktop system ComputerName; headless hosts use the hostname. */
+  readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
   readonly state?: StateStore
@@ -757,6 +771,10 @@ export interface AccountFactory {
    * treated as a match.
    */
   identityOf?(info: RuntimeInfo): string | null
+  /** Stable registration order for same-agent account slots, oldest first. */
+  identityOrder?(info: RuntimeInfo): number | null
+  /** Whether this exact runtime still owns its persisted account slot. */
+  ownsSlot?(runtime: AgentRuntime): boolean
   /**
    * Points a gateway account at the loopback address its traffic must use,
    * before it starts and again on every restart — the port is not stable
@@ -892,6 +910,9 @@ export class Host {
   readonly #conversationQuietSince = new Map<string, { since: number; changedAt: number }>()
   readonly #seatQuietSince = new Map<string, { since: number; changedAt: number }>()
   readonly #restingSessions = new Map<string, Promise<void>>()
+  readonly #restingHandles = new Map<string, AgentSession>()
+  readonly #admissionRests = new Map<string, { promise: Promise<void>; handle: AgentSession; authority: OpenAuthority }>()
+  readonly #admissionStarts = new Map<string, { promise: Promise<void>; admission: object }>()
   readonly #seatHeldCards: SeatHeldCards
   #idleReaper: ReturnType<typeof setInterval> | null = null
   /** The asks still to come after a program that would not answer: see `#scheduleRetries`. */
@@ -902,6 +923,7 @@ export class Host {
   readonly #creatingTranscripts = new Map<RuntimeId, number>()
   /** Accounts a fold is in flight for; see `#foldDuplicateAccount`. */
   readonly #folding = new Set<string>()
+  readonly #sessionFolding = new Map<string, Promise<void>>()
   /**
    * Conversations, by runtime and id, with a turn started since the host last
    * handled an idle status as a turn ending: the next idle is that turn's,
@@ -918,6 +940,15 @@ export class Host {
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
   readonly #harnessDeskAccount: HarnessDeskAccount
+  readonly #features: DeskFeatures
+  #leadEnabled = false
+  #leadClosing = false
+  #leadLifetime: LeadLifetime | null = null
+  readonly #leadStores: { idle(): Promise<void> }[] = []
+  readonly #leadDisposers: (() => Promise<void> | void)[] = []
+  #leadRestoring: Promise<void> = Promise.resolve()
+  #mobileService: RunningPhoneLink | null = null
+  #phoneUnsubscribe: (() => void) | null = null
   #leadService: LeadService | null = null
   #leadHasWorkerRules: (() => boolean) | null = null
   #leadAutoApproval: ((runtime: string, sessionId: string, approvalId: string) => Promise<boolean>) | null = null
@@ -942,6 +973,7 @@ export class Host {
   /** The Lead's memory and the conversation search reads, opened on first use and kept for the host's life. */
   #leadMemoryOpen: Promise<LeadMemoryStore> | null = null
   #leadMemoryReady: LeadMemoryStore | null = null
+  #leadMemoryConnect: ((store: LeadMemoryStore) => void) | null = null
   #leadCorpusOpen: Promise<LeadConversationCorpus> | null = null
   /** Set while the journal refuses the store's Core, so the memory view says the Lead is reading an older copy. */
   #leadMemoryFault: 'journal' | null = null
@@ -986,7 +1018,9 @@ export class Host {
   readonly #pendingTranscriptOverlays = new Map<string, PendingSessionOverlay>()
   readonly #conflictingTranscripts = new Map<string, { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript }>()
   readonly #pendingTranscriptBases = new Map<string, Session>()
-  readonly #recoveredTranscriptBases = new Map<string, { base: import('./transcripts.js').DurableTranscriptBase; saving: Promise<void> | null }>()
+  /** Conversations whose transcript the store confirmed gone; only that lets a recovered entry go (#2288). */
+  readonly #forgottenTranscripts = new Set<string>()
+  readonly #recoveredTranscriptBases = new Map<string, { base: import('./transcripts.js').DurableTranscriptBase; saving: Promise<void> | null; runtime: RuntimeId; id: SessionId }>()
   readonly #protectedReadBases = new WeakMap<Session, import('./transcripts.js').DurableTranscriptBase>()
   /** A client may have received a pending projection without changing writable facts. */
   readonly #servedHistoryPending = new WeakSet<SessionRecord>()
@@ -1002,6 +1036,8 @@ export class Host {
   /** The archive for runtimes with none of their own. See `SessionArchive`. */
   readonly #archive: SessionArchive
   readonly #names: SessionNames
+  /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
+  readonly #lastPicks: SessionPicks
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
    * the reason the editor plane is — it is the host that owns every session,
@@ -1080,6 +1116,7 @@ export class Host {
   readonly #findings: FindingsPlane
   /** Host enforcement outlives the child; a missing journal refuses recovered dispatch. */
   readonly #leadBudgets = new LeadBudgets({
+    available: () => !this.#features.read().problem && this.#features.read().lead && this.#leadReady && !this.#disposed,
     now: () => Date.now(),
     deadlinePassed: async id => await this.#leadAutonomy?.deadlineElapsed(id) ?? false,
     usage: (project, from, to, sessions) => this.#usageOf(project, from, to, sessions),
@@ -1093,7 +1130,7 @@ export class Host {
     },
     canRerunChecks: (run, journal) => this.#leadJournal === journal ? this.#leadCanRerunChecks?.(run.id) ?? Promise.resolve(false) : Promise.resolve(false),
     interruptChecks: goal => this.#flows.interruptChecks(goal),
-    stop: (run, reason) => this.#flows.stopRun(run, reason, 'desk'),
+    stop: (run, reason, by) => this.#flows.stopRun(run, reason, by ?? 'desk'),
   })
   /** The closed-round publisher: one operation at a time, journaled in each run's own file. */
   readonly #publications: Publications
@@ -1195,6 +1232,7 @@ export class Host {
   /** Conversations whose turn may have ended on a limit, while carry-on decides whether it takes them (§9.3). */
   readonly #carryOnDeciding = new Set<string>()
   /** What the wire methods may reach; see `HostContext`. Built once the fields above exist. */
+  readonly #clockEpoch = randomUUID()
   readonly #context: HostContext
 
   /** Tells every client this runtime's sign-in state moved. */
@@ -1231,11 +1269,23 @@ export class Host {
   constructor(private readonly options: HostOptions) {
     this.#recoveryDescriptors = new DescriptorCache(options.transcriptDescriptorBudgetBytes ?? 8 * 1024 * 1024)
     this.registry.onBodyChanged(record => { if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record) })
-    this.registry.onDeleted(record => this.#transcripts.unbindBase(record.session, record.bodyGeneration))
+    this.registry.onDeleted(record => {
+      this.#transcripts.unbindBase(record.session, record.bodyGeneration)
+      this.#forgetRecoveredBody(record.runtime, record.session.id, true)
+    })
     this.registry.onReconciled((record, previous) => this.#recordRegistryMutation(record, previous))
     this.registry.onDetached((record, previous) => this.#recordRegistryMutation(record, previous))
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
+    this.#features = new DeskFeatures(join(this.#state.directory, 'features.json'),
+      { lead: options.leadEnabled === true, mobile: options.mobileEnabled === true },
+      (feature, enabled) => this.#setFeature(feature, enabled),
+      state => {
+        if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
+        this.#push({ method: 'app/features/changed', params: state })
+        void this.#intake.followingChanged().catch(() => {})
+      })
+    this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
     })
@@ -1276,9 +1326,12 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl,
+      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
-      changed: (status) => this.#push({ method: 'account/changed', params: { status } }),
+      changed: (status) => {
+        this.#push({ method: 'account/changed', params: { status } })
+        if (this.#phoneLink) this.#push({ method: 'phone/changed', params: this.#phoneLink.state() })
+      },
     })
     this.#credentials = new CredentialBroker(
       join(this.#state.directory, 'credentials.json'),
@@ -1335,6 +1388,10 @@ export class Host {
         if (record) this.#clearSettledHistoryPending(record)
       },
     )
+    this.#transcripts.onForgotten((runtime, id) => {
+      this.#forgottenTranscripts.add(`${runtime}\u0000${String(id)}`)
+      this.#forgetRecoveredBody(runtime, id)
+    })
     this.#sessionIndex = new SessionIndex(join(this.#state.directory, 'sessions.sqlite'), (change) => {
       const firstPage = this.#listSessionIndex({})
       if (change.resolveRepos !== false) for (const row of firstPage.data) this.#sessionIndexRepos.read(row.cwd)
@@ -1368,6 +1425,7 @@ export class Host {
 
     this.#seatHeldCards = new SeatHeldCards(join(this.#state.directory, 'seat-held-cards.json'))
     this.#names = new SessionNames(join(this.#state.directory, 'names.json'))
+    this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
     // a HARNESSDESK_HOME that moves the state directory moves these with it.
     this.#agents = new Agents({
@@ -1570,15 +1628,18 @@ export class Host {
       preferences: () => this.#state.state.preferences,
       projectOf: async cwd => await this.#boardRootOf(cwd) ?? cwd,
       scope: (runtime, sessionId) => this.#gitSteerScope(runtime, sessionId),
+      available: scope => !!scope.owner && this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.live === scope.owner && !this.#unfinalizedFor(scope.runtime, scope.sessionId),
       ask: (scope, question, signal) => this.#askHeld(scope.runtime, scope.sessionId, question, this.options.heldWaitMs ?? 10 * 60_000, signal),
       admit: async (scope, tool) => {
         const result = await this.#ceilingGate.admit({ tool, needs: tool === 'pr_merge' ? 'merge' : 'publish', publishes: true,
           scope: { runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), ...(scope.turn ? { turnId: scope.turn as TurnId } : {}) } })
         if (!result.admitted) throw new Error(result.refusal)
         const allowed = await this.#forge.publicationAllowed({ runtime: scope.runtime, sessionId: scope.sessionId })
+        if (this.#unfinalizedFor(scope.runtime, scope.sessionId)) throw new OpenUnavailableError()
         if (!allowed.ok) throw new Error(allowed.reason)
       },
       invoke: async (scope, name, args) => {
+        if (this.#unfinalizedFor(scope.runtime, scope.sessionId)) throw new OpenUnavailableError()
         const tools = this.#requireExtensions()
         const plugin = tools.plugins().find(entry => entry.identity.id === 'git' && entry.identity.source.kind === 'builtin')
         const tool = tools.list('tool', {}).find(entry => entry.name === name && entry.owner === plugin?.instanceId && entry.namespace === String(plugin.instanceId))
@@ -1591,6 +1652,7 @@ export class Host {
       },
     })
     this.#team = new Team(join(this.#state.directory, 'team'), {
+      userActor: () => this.#harnessDeskAccount.userActor(),
       peers: () => this.#teamPeers(),
       rootOf: (cwd) => this.#boardRootOf(cwd),
       // Through `#liveFor`, not the record's handle: a member whose agent
@@ -1852,6 +1914,7 @@ export class Host {
           return { ...resolved, reviewTarget: { repository: current.repository, number: resolved.number, head: current.head, baseRef: current.baseRef, baseTip: current.base } }
         } catch { return resolved }
       },
+      branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
       hasReviewCommit: async (cwd, sha) => {
         try { await this.#frontDoorContext.git(cwd, ['cat-file', '-e', `${sha}^{commit}`]); return true } catch { return false }
       },
@@ -2219,6 +2282,13 @@ export class Host {
         build: this.#runtimes.get(runtimeId(seat.runtime))?.info.version ?? '',
         ceiling,
       }),
+      seatDefaultLabel: async (seat, cwd) => {
+        if (seat.model) return null
+        const runtime = this.#runtimes.get(runtimeId(seat.runtime))
+        if (!runtime?.defaultSessionOptions) return null
+        await this.#context.runtimes.prepareIntent(runtime)
+        return seatDefaultLabel(runtime, seat, cwd, this.options.seatReadDeadlineMs)
+      },
       seatOptionsProblem: async (seat, cwd) => {
         // Independence can leave a later, untried candidate in the preview.
         // A bare Seat asks for no controls, so do not resolve its runtime just
@@ -2388,7 +2458,9 @@ export class Host {
           return sessions.some(session => session.runtime === sender['runtime'] && session.sessionId === sender['sessionId']) ? [at] : []
         }))
       },
-      waits: () => false,
+      // A Seat whose usage-limit card waits for the person's answer waits on the person, like any card that
+      // needs one (#2317): its Team reads "Needs you" until it is answered.
+      waits: (session) => this.#carryOn?.asked(session.runtime, session.sessionId) ?? false,
       stranded: (goal: string, card: number) => this.#goalStranded(goal, card),
       held: (goal: string) => this.#goalState(goal).channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
       settledFor: async (goal: string) => {
@@ -2580,7 +2652,7 @@ export class Host {
     this.#intake = new IntakePlane({
       home: this.#state.directory,
       lead: async operation => {
-        if (!this.options.leadEnabled || !this.#leadReady) return { delivered: false, reason: 'Lead is disabled; this firing waits.' }
+        if (!this.#features.read().lead || !this.#leadEnabled || !this.#leadReady) return { delivered: false, reason: 'Lead is disabled; this firing waits.' }
         if (!operation.payload) return { delivered: false, reason: 'The firing payload is unavailable; this firing waits.' }
         // Built once, on the first firing; a Lead already running is the one it is handed to.
         if (!this.#leadAutomatic) await this.#leadAssembly?.ensure(operation.project)
@@ -2623,6 +2695,9 @@ export class Host {
         stopRun: async (run, why) => { await this.#flows.stopRun(run, why, 'desk') },
         holdTriggered: (run, why) => this.#flows.holdTriggered(run, why),
         setAsideTriggered: (run, why) => this.#flows.setAsideTriggered(run, why),
+        protectedMentionStop: (run) => this.#flows.protectedMentionStop(run),
+        freezeMentionRun: (run) => this.#flows.freezeMentionRun(run),
+        markMentionRun: (target, why, stop, afterMark) => this.#flows.markMentionRun(target, why, stop, afterMark),
         interruptChecks: (goal) => this.#flows.interruptChecks(goal),
       },
       evidence: { observeTrigger: (firing, goal, fact) => this.#evidence.observeTrigger(firing, goal, fact) },
@@ -2651,7 +2726,7 @@ export class Host {
         // The Lead's observer model, with the Lead's own key: none while the Lead is off or has no key, so a request waits for the person.
         assess: options.intake?.mentions?.assess !== undefined ? options.intake.mentions.assess : observerAssessor({
           transport: this.options.leadMessagesTransport ?? leadProviderTransport,
-          key: async () => this.options.leadEnabled && (await this.#credentials.leadStatus('anthropic')).configured ? this.#credentials.resolveLead('anthropic') : null,
+          key: async () => this.#features.read().lead && this.#leadEnabled && this.#leadReady && (await this.#credentials.leadStatus('anthropic')).configured ? this.#credentials.resolveLead('anthropic') : null,
           model: LEAD_MESSAGES_DEFAULTS.observerModel,
           account: { reserve: (requestId, inputTokens, maxOutputTokens) => this.#holdLeadSpend(requestId, inputTokens, maxOutputTokens) },
         }),
@@ -2668,6 +2743,57 @@ export class Host {
               title: `${origin.thread.kind === 'pull-request' ? 'Pull request' : 'Issue'} ${at(origin.thread.number)}` },
             { issues: links.issues.map(at), prs: links.pulls.map(at), teams: [...links.goals] })
           },
+        },
+        activeLead: firings => {
+          const state = this.#leadJournal?.state
+          if (!state?.originKey) return null
+          if (!firings.some(key => state.originKey === `trigger-${key}`)) return null
+          return !['accepted', 'declined', 'stopped'].includes(state.phase)
+        },
+        freezeLeadStop: (firings, comment) => {
+          const journal = this.#leadJournal, service = this.#leadService
+          if (!journal || !service || this.#disposed) return null
+          const state = journal.state, originKey = state.originKey, goalStartedSeq = state.goalStartedSeq, goal = state.budget?.logicalGoalId
+          if (!originKey || !goal || !firings.some(key => originKey === `trigger-${key}`) || state.stopEffectsPending !== null ||
+            state.budget?.stop || ['stopped', 'accepted', 'declined'].includes(state.phase)) return null
+          const runTargets = state.runs.flatMap(run => {
+            const frozen = this.#flows.freezeLeadRun(run.runId, goal, run.teamId, run.correlationId)
+            return frozen ? [frozen] : []
+          })
+          const hold = service.holdMentionExit()
+          if (!hold) return null
+          const target = JSON.stringify([originKey, goalStartedSeq, goal])
+          let receipted = false
+          const currentGoal = () => {
+            const current = journal.state
+            return this.#leadJournal === journal && this.#leadService === service && !this.#disposed && service.managementAvailable &&
+              current.originKey === originKey && current.goalStartedSeq === goalStartedSeq && current.budget?.logicalGoalId === goal &&
+              current.phase === 'stopped' && current.mentionStopOneShot
+          }
+          return {
+            target, runTargets,
+            releaseUncommitted: () => hold.resolve('ordinary'),
+            mark: async (receipt: () => Promise<void>) => {
+              if (this.#leadJournal !== journal || this.#leadService !== service || this.#disposed) { hold.resolve('ordinary'); return false }
+              let saved: boolean
+              try { saved = await journal.stopMentionOnce({ kind: 'mention', comment }, { originKey, goalStartedSeq }) }
+              catch (error) { hold.resolve('one-shot'); throw error }
+              if (!saved) { hold.resolve('ordinary'); return false }
+              hold.resolve('one-shot')
+              await receipt()
+              receipted = true
+              return true
+            },
+            markRun: async (runTarget: string, why: string, stop: string, receipt: () => Promise<void>) => {
+              if (!receipted || !runTargets.includes(runTarget)) throw new Error('The frozen Lead run is unavailable.')
+              await this.#flows.markLeadRun(runTarget, why, stop, currentGoal, receipt)
+            },
+            requestStop: () => {
+              if (!receipted || !currentGoal()) throw new Error('The frozen Lead goal changed.')
+              hold.authorizeStop()
+              hold.requestStop()
+            },
+          }
         },
         // A stop on the thread reaches the Lead's goal by the firing that opened it, never by a shared link.
         stopLead: (asked) => this.stopLeadForThread(asked),
@@ -2902,6 +3028,18 @@ export class Host {
           return surface
         }
         if (typeof member !== 'function') return member
+        if (key === 'beginResumeAttempt') {
+          return (session: SessionId, options: Partial<import('@harnessdesk/protocol').SessionOptions>, owner: object) => managedResumeAttempt(
+            (start, check) => this.#withRuntimeActivity(target, async () => {
+              await this.#restingSessions.get(sessionKey(id, session))
+              check()
+              await this.#ensureStarted(target, check)
+              check()
+              return start()
+            }, session),
+            () => Reflect.apply(member, target, [session, options, owner]) as import('@harnessdesk/protocol').RuntimeResumeAttempt,
+          )
+        }
         if (key === 'listSessions') {
           return async (query?: ListSessionsQuery) => this.#withHostHistory(id, (await listHistory(query))!, query)
         }
@@ -2910,9 +3048,11 @@ export class Host {
             await this.#waitForRuntimeStop(target)
             const starting = this.#startingRuntimes.get(String(target.info.id)) ?? this.#directRuntimeStarts.get(String(target.info.id))?.promise
             if (starting && !(this.#coldRuntimes.has(String(id)) && this.#hasObservation(id, key, args))) await starting
+            // A fresh defaults read needs a live probe even when the ordinary folder read is cached.
+            const freshDefaults = key === 'defaultSessionOptions' && (args[2] as { readonly fresh?: boolean } | undefined)?.fresh === true
             if (target.health().state === 'idle' &&
                 (key === 'defaultSessionOptions' || key === 'listSkills' || key === 'listSkillProblems') &&
-                target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false) {
+                (freshDefaults || target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false)) {
               await this.#ensureStarted(target)
             }
             const answer: unknown = await Reflect.apply(member, target, args)
@@ -2922,6 +3062,9 @@ export class Host {
           return key === 'getAccount'
             ? () => accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>)
             : read
+        }
+        if (key === 'accountIdentitySnapshot') {
+          return () => this.#withRuntimeRead(target, () => Reflect.apply(member, target, []) as Promise<{ key: string; generation: number } | null>)
         }
         if (LIVE_RUNTIME_METHODS.has(key)) {
           return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => {
@@ -2967,6 +3110,7 @@ export class Host {
     this.#runtimeSubscriptions.set(id, [
       runtime.subscribe((event) => { if (this.ownsRuntime(runtime)) this.#onEvent(id, event, runtime) }),
       runtime.onHealthChange((health) => { if (this.ownsRuntime(runtime)) this.#onHealthChange(id, health) }),
+      ...(runtime.onResumeOwnerDied ? [runtime.onResumeOwnerDied(owner => { if (this.ownsRuntime(runtime)) this.registry.coordinatedOwnerDied(id, owner) })] : []),
       // A capability the agent only reveals by refusing it. Optional, so a
       // runtime whose description is settled at construction says nothing.
       ...(runtime.onInfoChange
@@ -3004,6 +3148,7 @@ export class Host {
     this.#runtimeSubscriptions.delete(id)
     this.#catalogs.forget(id)
     this.#runtimes.delete(id)
+    const forgottenHistory = this.#usageService.forgetHistory(id)
     this.#runtimeSources.delete(String(id))
     this.#discoveringRuntimes.delete(String(id))
     this.#discoveryOnlyRuntimes.delete(String(id))
@@ -3028,6 +3173,7 @@ export class Host {
     } finally {
       if (stopping) this.#removalDisposals.delete(stopping)
     }
+    await forgottenHistory
     if (!this.#runtimes.has(id)) this.#push({ method: 'runtime/removed', params: { runtime: id } })
   }
 
@@ -3115,6 +3261,10 @@ export class Host {
     this.#usage ??= new UsageService({
       runtimes: () => this.#meteredRuntimes(),
       meters: this.#meters,
+      historyPath: join(this.#state.directory, 'usage-last-observation.json'),
+      historyAllowed: id => this.#meteredRuntimes().some(runtime => runtime.info.id === id),
+      historyWarning: runtime => this.#push({ method: 'event', params: { runtime, event: { type: 'notice', class: 'result', level: 'warning',
+        message: 'The saved earlier usage reading could not be cleared. It is hidden for now and may remain on this device.' } } }),
       spend: {
         spendFor: (runtime, days) => this.#ledgerService.spendFor(runtime, days),
         turnsFor: (runtime, sinceMs) => this.#ledgerService.turnsFor(runtime, sinceMs),
@@ -3170,12 +3320,27 @@ export class Host {
     }
     this.#goalWriter = writer
     this.options.startToolGateway?.()
-    if (this.options.leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
+    if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
     await this.#state.load()
     if (this.#disposed) return
+    // Capture before a window can replace listPrefs. Migrate rows already on
+    // disk now, so subsequent pin edits cannot be undone by the second pass.
+    const listPrefs = this.#state.state.preferences['listPrefs'] as Record<string, unknown> | undefined
+    const legacyPins = listPrefs?.['pinnedSessions']
+    let pendingPins: string[] = []
+    let pinMigrationFailed = false
+    let pinMigrationError: unknown
+    try {
+      pendingPins = this.#sessionIndex.migratePins(Array.isArray(legacyPins) ? legacyPins.filter((key): key is string => typeof key === 'string') : [], false)
+    } catch (error) {
+      // Keep the existing background-upgrade failure path: startup still works,
+      // and the legacy preference is not cleared after a failed migration.
+      pinMigrationFailed = true
+      pinMigrationError = error
+    }
     await this.#sweepRemoved(Date.now() - SESSION_REMOVE_UNDO_MS)
     if (this.#disposed) return
     this.#scheduleRemovalSweep()
@@ -3267,7 +3432,7 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    if (this.options.leadEnabled === true) await this.#leadBudgets.recover().catch((error: unknown) => {
+    if (this.#leadEnabled === true) await this.#leadBudgets.recover().catch((error: unknown) => {
       this.#logger.warn('Lead recovery cleanup remains pending', { error: error instanceof Error ? error.message : String(error) })
     })
     // After the runs: a finding command a stop left part-way is settled from
@@ -3294,6 +3459,7 @@ export class Host {
     // a room built before the file was read would show every conversation
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
+    await this.#lastPicks.load()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -3303,11 +3469,12 @@ export class Host {
       archiveCapability: (runtime) => this.#runtimes.get(runtime)?.info.capabilities.archiveHistory,
     }).then(async () => {
       if (this.#disposed) return
-      const listPrefs = this.#state.state.preferences['listPrefs'] as Record<string, unknown> | undefined
-      const legacyPins = listPrefs?.['pinnedSessions']
-      this.#sessionIndex.migratePins(Array.isArray(legacyPins) ? legacyPins.filter((key): key is string => typeof key === 'string') : [])
-      if (listPrefs && Object.hasOwn(listPrefs, 'pinnedSessions')) {
-        const { pinnedSessions: _legacy, ...remaining } = listPrefs
+      if (pinMigrationFailed) throw pinMigrationError
+      this.#sessionIndex.migratePins(pendingPins)
+      await this.#lastPicks.prune((runtime, id) => this.#sessionIndex.isDeleted(runtime, id)).catch(() => {})
+      const currentListPrefs = this.#state.state.preferences['listPrefs'] as Record<string, unknown> | undefined
+      if (currentListPrefs && Object.hasOwn(currentListPrefs, 'pinnedSessions')) {
+        const { pinnedSessions: _legacy, ...remaining } = currentListPrefs
         await this.#state.setPreferences({ listPrefs: remaining })
       }
       for (const row of this.#sessionIndex.managedCandidates(this.#state.directory)) {
@@ -3382,12 +3549,8 @@ export class Host {
     })().catch(resumeFailed)
     if ((this.options.catalogRefreshMs ?? 1) > 0) this.#catalogs.start()
     this.#startIdleReaper()
-    this.#leadReady = this.options.leadEnabled === true
-    if (this.#leadReady) {
-      this.#leadAssembly = this.#assembleLead()
-      this.onDispose(() => this.#leadAssembly?.close())
-      void this.#leadAssembly.restore().catch(() => { this.#logger.warn('Lead could not restore its saved thread') })
-    }
+    this.onDispose(() => this.#closeLead())
+    await this.#features.initialize()
   }
 
   /**
@@ -3595,11 +3758,13 @@ export class Host {
     return observation
   }
 
-  async #ensureStarted(runtime: AgentRuntime): Promise<void> {
+  async #ensureStarted(runtime: AgentRuntime, check: () => void = () => {}): Promise<void> {
     if (this.#disposed) throw new Error('The desk is closing.')
     await this.#waitForRuntimeStop(runtime)
+    check()
     if (runtime.health().state === 'ready') return
     await this.#beginRuntimeStart(runtime, false)
+    check()
   }
 
   async #waitForRuntimeStop(runtime: AgentRuntime): Promise<void> {
@@ -3684,7 +3849,12 @@ export class Host {
       try {
         const board = this.#team.stateFor(seat.board)
         const cards = this.#seatHeldCards.cardsFor(seat, board, (card) => this.#flows.bindingOf(seat.board!, card)?.session)
-        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done')
+        // Abandoned is finished too, as the flow engine reads it: a stopped or superseded card holds no more work for this Seat.
+        // But only for a conversation that took a prompt, the guard `#personalConversationQuiet` keeps: some agents
+        // store nothing for a conversation never prompted, and a later open or send of it would fail as unlisted.
+        // A conversation with no handle has nothing left to drop, and its turns are no longer loaded to read.
+        const accepted = !record?.live || record.session.turns.some(turn => turn.status !== 'failed' && !isNoticeTurn(turn))
+        quiet = quiet && cards.length > 0 && cards.every((card) => card.state === 'done' || (card.state === 'abandoned' && accepted))
         changedAt = Math.max(changedAt, ...cards.map((card) => card.updatedAt))
       } catch {
         quiet = false // An unreadable board is never permission to drop a handle.
@@ -3721,13 +3891,14 @@ export class Host {
         }
       })
       this.#restingSessions.set(key, resting)
+      this.#restingHandles.set(key, live)
       try {
         await resting
       } catch (error) {
         this.#seatQuietSince.delete(key)
         this.#logger.warn('a finished Seat could not release its conversation', { runtime: runtime.info.id, error: String(error) })
       } finally {
-        if (this.#restingSessions.get(key) === resting) this.#restingSessions.delete(key)
+        if (this.#restingSessions.get(key) === resting) { this.#restingSessions.delete(key); this.#restingHandles.delete(key) }
       }
     }
   }
@@ -3787,7 +3958,12 @@ export class Host {
     const delay = this.options.sessionRestMs ?? SEAT_REST_MS
     if (this.#disposed || delay <= 0 || runtime.health().state !== 'ready' ||
       !runtime.info.capabilities.resume || !runtime.stopForIdle) return
-    const seats = new Set<string>(this.#evidence.seats.all().map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    // An open Seat rests by its own rule (`#restSeats`). A closed one — released,
+    // stopped with its run, or switched away from — is no Seat any more: its
+    // conversation rests by the same rule as anyone's, or it would hold its
+    // agent's process until the desk restarts (#2321).
+    const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
+      .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)
@@ -3836,11 +4012,12 @@ export class Host {
       }
     })
     this.#restingSessions.set(key, resting)
+    this.#restingHandles.set(key, live)
     try { await resting } catch (error) {
       this.#conversationQuietSince.delete(key)
       this.#logger.warn('a quiet conversation could not release its handle', { runtime: record.runtime, error: String(error) })
     } finally {
-      if (this.#restingSessions.get(key) === resting) this.#restingSessions.delete(key)
+      if (this.#restingSessions.get(key) === resting) { this.#restingSessions.delete(key); this.#restingHandles.delete(key) }
     }
   }
 
@@ -3851,6 +4028,28 @@ export class Host {
    */
   #holdPicks(record: SessionRecord, live: AgentSession): void {
     record.restedOptions = Object.fromEntries(live.options().map(option => [option.id, option.currentValue]))
+  }
+
+  /**
+   * Writes down what a turn started on: the model and the effort the person
+   * saw in the composer, whether they picked them or the agent chose. It is
+   * what a restart reopens the conversation on (#2349).
+   */
+  #rememberPicks(record: SessionRecord): void {
+    const picks: Record<string, string> = {}
+    const labels: Record<string, string> = {}
+    const categories: Record<string, 'model' | 'thought_level'> = {}
+    // The live handle is what the agent just ran on; the snapshot is only what
+    // the renderer was last told, and can trail it.
+    for (const option of record.live?.options() ?? record.session.options ?? []) {
+      if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
+      picks[option.id] = option.currentValue
+      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : 'thought_level'
+      const label = option.choices.find(choice => choice.value === option.currentValue)?.label
+      if (label) labels[option.id] = label
+    }
+    void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
+      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
   }
 
   async #reapIdleRuntime(runtime: AgentRuntime, delay: number): Promise<void> {
@@ -3899,6 +4098,9 @@ export class Host {
   async dispose(): Promise<void> {
     // Set before anything below can yield: see the guard where `start()` makes the roster's watch.
     this.#disposed = true
+    const featuresClosed = this.#features.close()
+    this.#leadLifetime?.seal()
+    this.#mobileService?.service.seal()
     this.#retiredPersonTurns.clear()
     this.#seenTurnIds = new WeakMap()
     this.#unsubscribeChatRoots()
@@ -3982,6 +4184,11 @@ export class Host {
         this.#logger.warn('a removed runtime still did not shut down cleanly', { runtime: runtime.info.id, error: String(error) })
       })))
     })
+    // Every runtime is now fenced. Drain a pending feature transition before reading
+    // its final Mobile owner: an already-admitted enable may still publish that owner.
+    await featuresClosed
+    await this.#mobileService?.close().catch(() => { this.#logger.warn('Mobile shutdown cleanup remains pending') })
+    this.#mobileService = null
     await leadClosed
     for (const disposer of this.#disposers.splice(0)) {
       await Promise.resolve()
@@ -3996,7 +4203,19 @@ export class Host {
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
     let transcriptFailure: unknown
+    await this.#carryOn.storageIdle()
+    /* A read that met protected changes leaves its recovered body to be saved
+       by the next reopen, release or event, and a conversation read once and
+       never touched again reaches the quit with none of those. Every runtime
+       subscription is gone by now, so no event changes a body from here on;
+       save each quiet one while the transcript store is still open, before the
+       flush that would otherwise refuse its protected write (#2280). */
+    const recoveredFailure = await this.#saveQuietRecoveredTranscripts()
     try { await this.#transcripts.flush() } catch (error) { transcriptFailure = error }
+    // A pick written as a turn began may still be queued; a headless exit right
+    // after would end it half-written.
+    await this.#lastPicks.settled()
+    transcriptFailure ??= recoveredFailure
     await this.#removalSweepWork
     for (const session of this.#indexPending.values()) this.#recordSessionIndex(session, true)
     await this.#sessionIndexSeed
@@ -4009,14 +4228,15 @@ export class Host {
     this.#sessionIndex.close()
     await this.#gateways.dispose()
     this.#usage?.dispose()
+    await this.#usage?.flushHistory()
     this.#ledger?.close()
     await runtimesGone
     await removedGone
     await this.#runtimeCache.flush()
     await Promise.all(this.#runtimeNoticeWrites)
-    await Promise.all([...this.#recoveredTranscriptBases.values()].flatMap(entry => entry.saving ? [entry.saving] : []))
+    transcriptFailure ??= await this.#recoveredSavesSettled()
     if (this.#pendingTranscriptOverlays.size || this.#recoveredTranscriptBases.size || this.#conflictingTranscripts.size) {
-      transcriptFailure = new Error('Conversation activity remains unsaved because its saved history is unavailable.', { cause: transcriptFailure })
+      transcriptFailure = new Error(`Conversation activity remains unsaved because its saved history is unavailable. ${this.#unsavedTranscriptSummary()}`, { cause: transcriptFailure })
     }
     try { await this.#transcripts.close() } catch (error) { transcriptFailure ??= error }
     this.#runtimes.clear()
@@ -4048,17 +4268,117 @@ export class Host {
     if (transcriptFailure) throw transcriptFailure
   }
 
+  #onLeadDispose(disposer: () => Promise<void> | void): void { this.#leadDisposers.push(disposer) }
+
+  async #closeLead(): Promise<void> {
+    this.#leadLifetime?.seal()
+    await this.#leadRestoring.catch(() => {})
+    await this.#leadAssembly?.idle()
+    this.#leadClosing = true
+    await this.#leadService?.close()
+    await this.#leadLifetime?.drain()
+    this.#leadControls?.close()
+    await this.#leadControls?.idle()
+    await this.#leadMemoryOpen?.catch(() => {})
+    // Drain listeners and timers before releasing the journal lease. Failed cleanup remains retryable.
+    while (this.#leadDisposers.length) {
+      await this.#leadDisposers[0]!()
+      this.#leadDisposers.shift()
+    }
+    // Disposers remove producers first. Stores may have queued writes from journal callbacks
+    // or a refresh which began before the fence; the lease still belongs to them here.
+    for (const store of this.#leadStores) await store.idle()
+    this.#leadStores.length = 0
+    await this.#leadAssembly?.close()
+    this.#leadLifetime = null
+    this.#leadAssembly = null
+    this.#leadService = null
+    this.#leadClosing = false
+    this.#leadControls = null
+    this.#leadChats = null
+    this.#leadAutomatic = null
+    this.#leadRepeats = null
+    this.#leadTick = null
+    this.#leadHasWorkerRules = null
+    this.#leadAutoApproval = null
+    this.#leadOwnsWorker = null
+    this.#leadMemoryOpen = null
+    this.#leadMemoryReady = null
+  }
+
+  async #stopFeatureOwnedRuns(): Promise<void> {
+    // Corrupt preferences may have prevented journal assembly. The Flow's own binding still proves ownership.
+    const results = await Promise.allSettled(this.#flows.leadRuns().map(async run => {
+      this.#flows.interruptChecks(run.goal)
+      await this.#flows.stopRun(run.id, 'lead-disabled', 'desk')
+    }))
+    if (results.some(result => result.status === 'rejected')) throw Error('Lead work still needs shutdown cleanup.')
+  }
+
+  async #setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
+    if (this.#disposed) throw new Error('The desk is closing.')
+    if (feature === 'mobile') {
+      // The account's phone list is polled only while Mobile is on: each poll reads the account database.
+      // Off goes first, so a phone link that fails to close cannot leave the poll running.
+      if (enabled) {
+        this.#mobileService ??= await startPhoneLink(this, this.#logger,
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+        this.#harnessDeskAccount.watchPhones(true)
+      } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
+      return
+    }
+    if (!enabled) {
+      // Fence admissions before waiting for the in-flight restore or stop. Failure stays visible and retryable.
+      this.#leadReady = false
+      this.#leadLifetime?.seal()
+      await this.#leadRestoring.catch(() => {})
+      await this.#leadAssembly?.idle()
+      if (!this.#leadClosing) await this.#leadService?.setEnabled(false)
+      await this.#closeLead()
+      this.#leadEnabled = false
+      if (this.#features.read().problem) {
+        await this.#stopFeatureOwnedRuns()
+        await cleanupLeadClientDoors(this.#state.directory)
+      }
+      return
+    }
+    if (this.#leadEnabled && this.#leadReady) return
+    if (this.#leadService || this.#leadAssembly) {
+      if (!this.#leadClosing) await this.#leadService?.setEnabled(false)
+      await this.#closeLead()
+    }
+    await cleanupLeadClientDoors(this.#state.directory)
+    await this.#leadBudgets.recover()
+    this.#leadListenersAvailable = true
+    this.#leadEnabled = true
+    this.#leadReady = true
+    this.#leadLifetime = new LeadLifetime(() => !this.#features.read().problem && this.#features.read().lead && this.#leadReady && !this.#disposed)
+    this.#leadAssembly = this.#assembleLead()
+    try {
+      this.#leadRestoring = this.#leadAssembly.restore()
+      await this.#leadRestoring
+    } catch (error) {
+      this.#leadReady = false
+      await this.#closeLead()
+      this.#leadEnabled = false
+      throw error
+    }
+  }
+
   /** One host-owned supervisor, enabled explicitly by the authenticated Lead
    * service owner in the next slice step. Construction itself never spawns. */
   createLeadService(options: Pick<LeadServiceOptions, 'journal' | 'project' | 'model' | 'seats' | 'prices' | 'resolveTool' | 'freezePlan' | 'readEvidence' | 'createSupervisor' | 'messagesTransport' | 'probeRuntime'> & { readonly recovery?: { readonly now: () => number; readonly schedule: (run: () => void, delay: number) => () => void }
     /** The stored conversation (the context engine); absent, each request is rebuilt from the thread's words. */
     readonly context?: LeadContextStore }): LeadService {
-    if (this.options.leadEnabled !== true) throw leadRefusal('lead-unavailable')
+    if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
     if (this.#disposed) throw new Error('lead-host-closed')
     if (!this.#leadListenersAvailable) throw new Error('lead-listener-unavailable')
     if (!this.#leadReady) throw new Error('lead-host-starting')
     if (this.#leadService) throw new Error('lead-service-exists')
     const { journal, project } = options
+    const lifetime = this.#leadLifetime ?? new LeadLifetime(() => !this.#features.read().problem && this.#features.read().lead && this.#leadReady && !this.#disposed)
+    this.#leadLifetime = lifetime
+    const leadAvailable = lifetime.available
     const chatControl = this.#chatControlStore()
     this.#leadChatControl = chatControl
     this.#leadChatProject = project
@@ -4101,25 +4421,28 @@ export class Host {
       },
       replies: () => journal.state.messages.reduce((mark, message) => message.role === 'assistant' ? Math.max(mark, message.revision) : mark, 0),
       asked: () => journal.state.messages.reduce((mark, message) => message.role === 'user' && (message.source === undefined || message.source === 'person') ? Math.max(mark, message.revision) : mark, 0),
+      approvedRetry: (item, attempt, question) => this.#leadPresence?.approvedRetry(item, attempt, question) ?? null,
       noted: text => this.#logger.warn(text),
       revision: () => journal.state.seq,
       publish: board => { this.#push({ method: 'lead/work/changed', params: board }); void reminderTimer?.arm() },
     })
     this.#leadWork = work
-    this.onDispose(() => { if (this.#leadWork === work) this.#leadWork = null })
+    this.#leadStores.push(work)
+    this.#onLeadDispose(journal.validateRetryAsks((ask, id) => work.validateRetryAsk(ask, id)))
+    this.#onLeadDispose(() => { if (this.#leadWork === work) this.#leadWork = null })
     // #2144: each reply the Lead writes says the reminders its turn's cards called owed, so they are marked said once,
     // on the board both surfaces read and in the cards of every later turn. The turn is the newest user message before
     // the reply (the person's, a wake's or a trigger's); a reminder that fired after it began waits for the next reply.
     // Only the Lead model's own reply counts: a notice the host writes meanwhile (a takeover, a refused repeat) told
     // the person nothing about the reminder.
     let repliedAt = journal.state.messages.reduce((mark, message) => message.role === 'assistant' ? Math.max(mark, message.revision) : mark, 0)
-    this.onDispose(journal.onChange(() => {
+    this.#onLeadDispose(journal.onChange(() => {
       const messages = journal.state.messages
       for (const [index, message] of messages.entries()) {
         if (message.role !== 'assistant' || message.revision <= repliedAt) continue
         repliedAt = message.revision
         const turn = messages.slice(0, index).findLast(earlier => earlier.role === 'user')
-        if (turn && journal.isModelReply(message.id)) void work.saidInReply(turn.revision).catch(() => { this.#logger.warn('The Lead work ledger could not mark a reminder said') })
+        if (turn && journal.isModelReply(message.id)) void lifetime.run(() => work.saidInReply(turn.revision)).catch(() => { this.#logger.warn('The Lead work ledger could not mark a reminder said') })
       }
     }))
     // Presence: seen marks per device, the away digest, the morning brief and the state of each ask. Built from the
@@ -4132,12 +4455,20 @@ export class Host {
       quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()), name: () => leadDisplayName(journal.state.name),
       // What else a digest tells, from the same records the Work list, the Inbox and Settings read.
       desk: () => this.#phoneWorkspaceView().deskSummary({ limit: 20 }),
+      stoppedChat: id => {
+        const at = id.indexOf(':')
+        if (at <= 0) return false
+        const runtime = runtimeId(id.slice(0, at)), session = makeSessionId(id.slice(at + 1))
+        const held = this.registry.get(runtime, session)
+        return held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, session)
+      },
       memory: async () => (await this.#leadMemory()).entries(),
       settings: async () => (await this.#leadAutonomy?.view())?.changes ?? [],
       observe: input => observe(input).catch(() => null), briefGate: async () => await this.#leadAutonomy?.gate('brief') ?? 'act',
       push: notice => this.#push({ method: 'lead/presence/changed', params: { notice } }),
       changed: () => this.#push({ method: 'lead/presence/changed', params: {} }) })
     this.#leadPresence = presence
+    this.#leadStores.push(presence)
     // Autonomy: Off / Observe / Act per proactive kind, the person's rule sections and the goal deadline. Host-enforced.
     const autonomy = new LeadAutonomyStore({ file: join(this.#state.directory, 'lead', 'autonomy.json'), now: () => Date.now(), journal,
       goal: () => { const budget = journal.state.budget; return budget ? { id: budget.logicalGoalId, open: !['accepted', 'declined', 'stopped'].includes(journal.state.phase) } : null },
@@ -4146,19 +4477,20 @@ export class Host {
       // Where a proposal card sits (under the Lead's next reply), and whether the person has written since a No.
       seq: () => journal.state.seq, personSeq: () => this.#leadPersonSeq(), receipt: text => this.#leadReceipt(text) })
     this.#leadAutonomy = autonomy
+    this.#leadStores.push(autonomy)
     void autonomy.attach().catch(() => { this.#logger.warn('The Lead autonomy settings could not be read') })
-    this.onDispose(() => { if (this.#leadAutonomy === autonomy) this.#leadAutonomy = null })
+    this.#onLeadDispose(() => { if (this.#leadAutonomy === autonomy) this.#leadAutonomy = null })
     // An ask's clock starts when the journal appends it, not when somebody first looks at the thread.
-    this.onDispose(journal.onChange(() => { void presence.observe().catch(() => {}) }))
-    this.onDispose(() => { if (this.#leadPresence === presence) this.#leadPresence = null })
+    this.#onLeadDispose(journal.onChange(() => { void lifetime.run(() => presence.observe()).catch(() => {}) }))
+    this.#onLeadDispose(() => { if (this.#leadPresence === presence) this.#leadPresence = null })
     let workTimer: ReturnType<typeof setTimeout> | null = null
     const pokeWork = () => {
       work.stale()
-      if (workTimer || this.#disposed) return
-      workTimer = setTimeout(() => { workTimer = null; void work.refresh().catch(() => { this.#logger.warn('The Lead work ledger could not refresh') }) }, 250)
+      if (workTimer || this.#disposed || !this.#leadReady) return
+      workTimer = setTimeout(() => { workTimer = null; void lifetime.run(() => work.refresh()).catch(() => { this.#logger.warn('The Lead work ledger could not refresh') }) }, 250)
       workTimer.unref?.()
     }
-    this.onDispose(() => { if (workTimer) clearTimeout(workTimer) })
+    this.#onLeadDispose(() => { if (workTimer) clearTimeout(workTimer) })
     // An approved plan is work too: its Teams and pull request join one item, made once per goal.
     let goalLinks = ''
     const syncGoal = () => {
@@ -4175,11 +4507,11 @@ export class Host {
       if (signature === goalLinks) return
       goalLinks = signature
       const kind = state.origin?.source === 'schedule' ? 'repeat' as const : state.origin ? 'trigger' as const : 'person' as const
-      void work.attach({ kind, ref: `goal:${goal}`, title: contract.goal }, { teams, prs, issues }).then(pokeWork, () => { goalLinks = '' })
+      void lifetime.run(() => work.attach({ kind, ref: `goal:${goal}`, title: contract.goal }, { teams, prs, issues })).then(pokeWork, () => { goalLinks = '' })
     }
-    this.onDispose(journal.onChange(() => { syncGoal(); pokeWork() }))
+    this.#onLeadDispose(journal.onChange(() => { syncGoal(); pokeWork() }))
     const WORK_EVENTS = new Set(['session/started', 'session/status', 'session/closed', 'turn/started', 'turn/completed', 'approval/requested', 'approval/resolved'])
-    this.onDispose(this.addBroadcaster(notification => {
+    this.#onLeadDispose(this.addBroadcaster(notification => {
       if (notification.method === 'goal/changed' || notification.method === 'session/indexChanged' || notification.method === 'session/removed' ||
         (notification.method === 'event' && WORK_EVENTS.has(notification.params.event.type))) pokeWork()
     }))
@@ -4281,11 +4613,12 @@ export class Host {
       ledger: work,
     })
     this.#leadChatsRestored = false
-    void this.#leadChats.restore().catch(() => { this.#logger.warn('Lead incidents could not be restored') }).finally(() => { this.#leadChatsRestored = true })
-    this.onDispose(() => this.#leadChats?.close())
+    const leadChats = this.#leadChats
+    const chatsRestored = leadChats.restore().catch(() => { this.#logger.warn('Lead incidents could not be restored') }).finally(() => { if (this.#leadChats === leadChats) this.#leadChatsRestored = true })
+    this.#onLeadDispose(async () => { await chatsRestored; await leadChats.close() })
     let budgetOwner = this.registerLead(journal, project), budgetGoal = journal.state.budget!.logicalGoalId
-    this.onDispose(() => { budgetOwner.close(); this.#leadChatControl = null; this.#leadChatProject = null; this.#leadJournal = null; this.#leadChatCancellation = null; this.#leadCanRerunChecks = null })
-    this.onDispose(journal.onChange(() => {
+    this.#onLeadDispose(() => { budgetOwner.close(); this.#leadChatControl = null; this.#leadChatProject = null; this.#leadJournal = null; this.#leadChatCancellation = null; this.#leadCanRerunChecks = null })
+    this.#onLeadDispose(journal.onChange(() => {
       if (['stopped', 'accepted', 'declined'].includes(journal.state.phase)) this.#leadChats?.incidents?.cancel()
       const id = journal.state.budget!.logicalGoalId
       if (id !== budgetGoal) { this.#leadChats?.incidents?.cancel(); budgetOwner.close(); budgetOwner = this.registerLead(journal, project); budgetGoal = id }
@@ -4295,11 +4628,12 @@ export class Host {
       const stopReason = reason === 'lead-budget-stopped' || reason === 'lead-request-cancelled'
         ? journal.state.budget?.stop?.reason ?? reason : reason
       if (reason === 'lead-host-shutdown' && journal.state.handbacks.some(op => op.stage === 'prepared' || op.stage === 'running' || op.stage === 'awaiting-ci')) return
+      const personRuns = journal.state.personStopAfterMention ? personStopOwnedRuns(journal.state, this.#flows.leadRuns()) : null
       const results = await Promise.allSettled(journal.state.runs.map(async run => {
         const flow = this.#flows.leadRuns().find(flow => flow.id === run.runId)
-        if (!leadStopReachesRun(flow, stopReason)) return
+        if (!personRuns && !leadStopReachesRun(flow, stopReason)) return
         this.#flows.interruptChecks(run.teamId)
-        await this.#flows.stopRun(run.runId, reason, 'desk')
+        await this.#flows.stopRun(run.runId, reason, personRuns ? 'person' : 'desk')
       }))
       if (results.some(result => result.status === 'rejected')) throw new Error('lead-owned-work-stop-pending')
     }
@@ -4315,7 +4649,7 @@ export class Host {
       for (const runId of previous) if (!next.has(runId)) withdraw(runId)
     }
     const detach = journal.onChange(trackOwned)
-    this.onDispose(detach)
+    this.#onLeadDispose(detach)
     const personActions = new LeadPersonActions(journal, this, this.#evidence, async value => { await this.#leadService!.assertPublic(value) })
     this.#leadCanRerunChecks = runId => personActions.canRerunChecks(runId)
     this.#leadHasWorkerRules = () => journal.state.workerApprovals.length > 0
@@ -4404,9 +4738,10 @@ export class Host {
     let leadPresence: LeadPresence | null = null
     const { context: leadContext, ...serviceOptions } = options
     this.#leadContextStore = leadContext ?? null
-    this.onDispose(() => { if (this.#leadContextStore === leadContext) this.#leadContextStore = null })
+    this.#onLeadDispose(() => { if (this.#leadContextStore === leadContext) this.#leadContextStore = null })
     this.#connectLeadMemory(journal, options)
     this.#leadService = new LeadService({ ...serviceOptions,
+      available: leadAvailable,
       ...(leadContext ? {
         recordContext: async (record: LeadContextRecordInput) => { await leadContext.record(record); this.#leadControls?.contextChanged() },
         readContext: (epoch: number, room: number) => leadContext.read(epoch, room),
@@ -4500,7 +4835,7 @@ export class Host {
     const repairs = new LeadHandbacks({ journal, now: () => Date.now(),
       gate: async op => {
         const run = this.#flows.leadRuns().find(run => run.id === op.runId)
-        return this.#disposed || !run || run.goal !== op.teamId || run.lead?.logicalGoalId !== journal.state.budget?.logicalGoalId ||
+        return !leadAvailable() || !run || run.goal !== op.teamId || run.lead?.logicalGoalId !== journal.state.budget?.logicalGoalId ||
           !await this.#leadBudgets.port.member(project) ? 'lead-project-withdrawn' : null
       },
       round: id => (this.#flows.leadRuns().find(run => run.id === id)?.rounds.length ?? 0) + 1,
@@ -4525,7 +4860,7 @@ export class Host {
     })
     let repairRefresh: Promise<void> | null = null
     const refreshRepairsOnce = async (): Promise<void> => {
-      if (this.#disposed) return
+      if (!leadAvailable()) return
       await repairs.recover()
       const op = journal.state.handbacks.at(-1)
       if (!op || !leadHandbackTerminal(op) || !leadRepairResultReady(journal.state) || journal.state.handbackLimit ||
@@ -4562,16 +4897,26 @@ export class Host {
       return repairRefresh ??= refreshRepairsOnce().finally(() => { repairRefresh = null })
     }
     const repairTimer = setInterval(() => { void refreshRepairs().catch(() => {}) }, 1000)
-    repairTimer.unref(); this.onDispose(async () => { clearInterval(repairTimer); await repairRefresh?.catch(() => {}) })
-    this.#intake.followPullRequests({ watches: () => follow.watches(), deliver: async (_watch, batch) => {
-      for (const observation of batch.observations ?? []) await follow.observe(observation)
+    repairTimer.unref(); this.#onLeadDispose(async () => { clearInterval(repairTimer); await repairRefresh?.catch(() => {}) })
+    const followWork = new Set<Promise<void>>()
+    const trackFollow = (work: Promise<void>): Promise<void> => {
+      followWork.add(work)
+      void work.finally(() => followWork.delete(work)).catch(() => {})
+      return work
+    }
+    const unfollow = this.#intake.followPullRequests({ watches: () => leadAvailable() ? follow.watches() : [], deliver: (_watch, batch) => trackFollow((async () => {
+      if (!leadAvailable()) return
+      for (const observation of batch.observations ?? []) { if (!leadAvailable()) return; await follow.observe(observation) }
+      if (!leadAvailable()) return
       await follow.observeFacts(batch.facts)
+      if (!leadAvailable()) return
       await repairs.observe(batch.facts)
       await refreshRepairs()
-    } })
-    this.onDispose(journal.onChange(() => { void this.#intake.followingChanged().catch(() => {}) }))
+    })()) })
+    this.#onLeadDispose(async () => { unfollow?.(); await Promise.allSettled([...followWork]) })
+    this.#onLeadDispose(journal.onChange(() => { void this.#intake.followingChanged().catch(() => {}) }))
     // Recovery uses only journaled person authority and freshly verified worker/forge identity.
-    void follow.reconcile().then(refreshRepairs).catch(() => { this.#logger.warn('Lead publication needs attention') })
+    void trackFollow(follow.reconcile().then(refreshRepairs)).catch(() => { this.#logger.warn('Lead publication needs attention') })
     // The store opened before the ledger and the reply screen existed: checkpoints name the open work and are shown
     // only once they pass the screen a reply does.
     if (leadContext) void leadContext.connect({
@@ -4661,21 +5006,25 @@ export class Host {
         }) }, card, decision, contract),
       decideResult: (card, decision, contract) => answerLeadResult({ journal, project, now: () => Date.now(), flows: this.#flows, team: this.#team, readEvidence: decisionEvidence }, card, decision, contract),
       stopRequest: () => this.#leadService!.stopGoal(),
+      personStopRequest: (goalStartedSeq, stopSeq) => this.#leadService!.stopGoalForPerson(() => this.#leadJournal === journal &&
+        journal.state.goalStartedSeq === goalStartedSeq && journal.state.phase === 'stopped' &&
+        (stopSeq === null || journal.state.personStopProcessSeq === stopSeq)),
       meterSpend: () => this.#leadBudgets.meter(journal),
       stopEffects: () => stopOwned('lead-budget-stopped'),
     })
-    this.onDispose(() => this.#leadControls?.close())
-    const automatic = new LeadAutomaticGoals({ journal, send: (input, origin, root, trigger) => this.#leadControls!.send(input, origin, root, trigger),
-      enabled: () => this.options.leadEnabled === true && !this.#disposed,
+    const controls = this.#leadControls
+    this.#onLeadDispose(async () => { controls.close(); await controls.idle() })
+    const automatic = new LeadAutomaticGoals({ journal, send: async (input, origin, root, trigger) => { const result = await lifetime.run(() => controls.send(input, origin, root, trigger)); if (!result) throw leadRefusal('lead-unavailable'); return result },
+      enabled: leadAvailable,
       quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
       gateMention: () => autonomy.gate('mention'),
     })
     this.#leadAutomatic = { project, owner: automatic }
     const repeats = new LeadRepeats({ planner: this.#leadPlanner(), journal, now: () => Date.now(),
-      start: (task, slot) => this.#leadControls!.runScheduled(task, slot), gate: () => autonomy.gate('repeat') })
+      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat') })
     this.#leadRepeats = repeats
     let lastSettled: string | null = null
-    const settleRepeat = async () => {
+    const settleRepeat = () => lifetime.run(async () => {
       const state = journal.state, budget = state.budget
       if (!budget || !['accepted', 'declined', 'stopped'].includes(state.phase)) return
       const spend = leadBudgetProjection(budget, Date.now())
@@ -4687,55 +5036,64 @@ export class Host {
         spend.spend === 'known' && !budget.requests.length && state.stopEffectsPending === null ? spend.leadUsdMicros + spend.workerUsdMicros : undefined, spend.roundsAdmitted) }
       catch (error) { if (lastSettled === signature) lastSettled = null; throw error }
       if (!settled.tasks.some(task => task.runs?.some(run => run.logicalGoalId === budget.logicalGoalId)) && lastSettled === signature) lastSettled = null
-    }
-    this.onDispose(journal.onChange(() => { void settleRepeat().catch(() => {}) }))
+    })
+    this.#onLeadDispose(journal.onChange(() => { void settleRepeat().catch(() => {}) }))
     // A reminder wakes the Lead as a desk wake, never as the person's message: a closed thread opens a goal first, as a
     // scheduled run does, and an open conversation takes the wake as a turn. One pass at a time, from the minute tick or
     // the reminder's own timer.
     const wakeOf = (due: { readonly id: string; readonly note: string; readonly for: 'person' | 'lead' }) => ({ reminder: due.id, text: due.note, person: due.for === 'person' })
     let reminding: Promise<unknown> = Promise.resolve()
-    const remindWork = () => (reminding = reminding.catch(() => {}).then(() => wakeForLeadWork(work, {
-      quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
-      canBegin: () => canBeginLeadGoal(journal.state),
-      offer: (key, text, _id, due) => this.#leadControls!.remind(key, text, wakeOf(due), true),
-      remind: (key, text, due) => this.#leadControls!.remind(key, text, wakeOf(due)),
-      gate: () => autonomy.gate('repeat'),
-    })))
+    const remindWork = () => {
+      const previous = reminding
+      return reminding = lifetime.run(async () => {
+        await previous.catch(() => {})
+        if (!leadAvailable()) return
+        return wakeForLeadWork(work, {
+          available: leadAvailable,
+          quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
+          canBegin: () => canBeginLeadGoal(journal.state),
+          offer: (key, text, _id, due) => controls.remind(key, text, wakeOf(due), true),
+          remind: (key, text, due) => controls.remind(key, text, wakeOf(due)),
+          gate: () => autonomy.gate('repeat'),
+        })
+      })
+    }
     // A person's reminder counts as said only once the Lead's message is written; a silent wake is tried once more,
     // then marked missed. Checked as the journal moves and on the minute tick, one pass at a time.
     let settling: Promise<void> | null = null, settleAgain = false
     const settleWork = (): Promise<void> => {
+      if (!leadAvailable()) return Promise.resolve()
       if (settling) { settleAgain = true; return settling }
-      settling = settleLeadReminders(work, {
-        outcome: key => this.#leadControls?.wakeOutcome(key) ?? 'pending',
-        retry: (key, text, due) => this.#leadControls ? this.#leadControls.remind(key, text, wakeOf(due)) : Promise.resolve(false),
-      }).catch(() => { this.#logger.warn('A Lead reminder\'s delivery could not be settled') }).finally(() => {
+      settling = lifetime.run(() => settleLeadReminders(work, {
+        available: leadAvailable,
+        outcome: key => controls.wakeOutcome(key) ?? 'pending',
+        retry: (key, text, due) => leadAvailable() ? controls.remind(key, text, wakeOf(due)) : Promise.resolve(false),
+      })).then(() => {}).catch(() => { this.#logger.warn('A Lead reminder\'s delivery could not be settled') }).finally(() => {
         settling = null
-        if (settleAgain && !this.#disposed) { settleAgain = false; void settleWork() }
+        if (settleAgain && leadAvailable()) { settleAgain = false; void settleWork() }
       })
       return settling
     }
-    this.onDispose(journal.onChange(() => { void settleWork() }))
+    this.#onLeadDispose(journal.onChange(() => { void settleWork() }))
     // The minute timer's whole body, so a test can fire the same tick the timer does.
-    const tick = (): Promise<unknown> => {
-      const done = settleRepeat().then(() => repeats.tick()).catch(() => { this.#logger.warn('A scheduled Lead task could not start') })
-        .then(() => remindWork()).catch(() => { this.#logger.warn('A Lead work reminder could not wake the Lead') })
-        .then(() => settleWork())
-        .then(() => autonomy.checkDeadline()).catch(() => { this.#logger.warn('A Lead goal deadline could not be checked') })
-        .then(() => presence.tick()).catch(() => { this.#logger.warn('The Lead morning brief could not be made') })
-      pokeWork()
-      return done
-    }
+    const tick = (): Promise<unknown> => lifetime.run(async () => {
+      for (const step of [settleRepeat, () => repeats.tick(), remindWork, settleWork,
+        () => autonomy.checkDeadline(leadAvailable), () => presence.tick(leadAvailable)]) {
+        if (!leadAvailable()) return
+        try { await step() } catch { this.#logger.warn('An automatic Lead task could not finish') }
+      }
+      if (leadAvailable()) pokeWork()
+    })
     this.#leadTick = tick
     const timer = setInterval(() => { void tick() }, 60_000)
     timer.unref?.()
-    this.onDispose(() => clearInterval(timer))
+    this.#onLeadDispose(() => clearInterval(timer))
     const due = new LeadReminderTimer({ next: () => work.nextDue(), now: () => Date.now(),
-      fire: () => { void remindWork().catch(() => { this.#logger.warn('A Lead work reminder could not wake the Lead') }).then(() => due.arm()) },
+      fire: () => { if (!leadAvailable()) return; void remindWork().catch(() => { this.#logger.warn('A Lead work reminder could not wake the Lead') }).then(() => due.arm()) },
       setTimer: (run, ms) => { const one = setTimeout(run, ms); one.unref?.(); return () => clearTimeout(one) } })
     reminderTimer = due
     void due.arm()
-    this.onDispose(() => { due.close(); if (reminderTimer === due) reminderTimer = null })
+    this.#onLeadDispose(() => { due.close(); if (reminderTimer === due) reminderTimer = null })
     return this.#leadService
   }
 
@@ -4795,7 +5153,7 @@ export class Host {
     // be read leaves them out rather than the memory status.
     const autonomy = this.#leadAutonomy, shownAt = Date.now()
     const read = autonomy ? await Promise.all([autonomy.view(), autonomy.settingsShownAt()]).then(([view, since]) =>
-      ({ settings: leadSettingsStatus(view, undefined, since, leadRulesHeld(journal.state)) }), () => null) : null
+      ({ settings: leadSettingsStatus(view, undefined, since, leadRulesHeld(journal.state), journal.state.memoryEpoch?.memory.format !== 2) }), () => null) : null
     return { text: read?.settings ? `${memory}\n${read.settings}` : memory, ...(read ? { settingsShownAt: shownAt } : {}) }
   }
   /** The status a desk wake carries: null when the memory store cannot be read, or takes longer than
@@ -4809,12 +5167,14 @@ export class Host {
   /** The Lead's memory: Core, Archive, the inbox and their versions, beside the journal. Opened once; the first open
    * carries today's kept and offered lines across from the planner's file, which is left where it is. */
   #leadMemory(): Promise<LeadMemoryStore> {
-    if (this.options.leadEnabled !== true) return Promise.reject(leadRefusal('lead-unavailable'))
+    if (this.#leadEnabled !== true) return Promise.reject(leadRefusal('lead-unavailable'))
     return this.#leadMemoryOpen ??= LeadMemoryStore.open({ dir: join(this.#state.directory, 'lead'), legacy: () => this.#leadPlanner().readMemory(),
       // Forgotten is forgotten in search too: the conversation the desk kept loses the passages that said it.
       onForget: async texts => { const corpus = await this.#leadCorpus(); await (texts === 'all' ? corpus.clear() : corpus.forget(texts)) } }).then(store => {
+      this.#leadStores.push(store)
       this.#leadMemoryReady = store
-      this.onDispose(store.onChange(revision => this.#push({ method: 'lead/memory/changed', params: { revision } })))
+      this.#leadMemoryConnect?.(store)
+      this.#onLeadDispose(store.onChange(revision => this.#push({ method: 'lead/memory/changed', params: { revision } })))
       return store
     }, error => { this.#leadMemoryOpen = null; throw error })
   }
@@ -4854,7 +5214,7 @@ export class Host {
    */
   #connectLeadMemory(journal: LeadJournal, options: { readonly prices: LeadServiceOptions['prices']; readonly messagesTransport?: LeadServiceOptions['messagesTransport'] }): void {
     let closed = false
-    this.onDispose(async () => { closed = true; await Promise.all([...this.#leadMemoryWork]) })
+    this.#onLeadDispose(async () => { closed = true; this.#leadMemoryConnect = null; await Promise.all([...this.#leadMemoryWork]) })
     const fault = (next: 'journal' | null, revision: number) => {
       if (this.#leadMemoryFault === next) return
       this.#leadMemoryFault = next
@@ -4863,7 +5223,7 @@ export class Host {
     const publish = async (store: LeadMemoryStore) => {
       const current = journal.state.memory, core = store.core()
       if (closed) return
-      if (JSON.stringify(current.entries) === JSON.stringify(core.entries)) return fault(null, store.revision)
+      if (current.format === 2 && JSON.stringify(current.entries) === JSON.stringify(core.entries)) return fault(null, store.revision)
       try {
         await journal.memoryCore({ revision: Math.max(core.revision, current.revision + 1), entries: core.entries })
         fault(null, store.revision)
@@ -4873,11 +5233,20 @@ export class Host {
         throw error
       }
     }
-    this.#leadMemoryTrack(this.#leadMemory().then(store => {
-      if (closed) return
-      this.onDispose(store.onChange(() => { if (!closed) this.#leadMemoryTrack(publish(store), 'Lead memory could not reach the journal') }))
-      return publish(store)
-    }), 'Lead memory could not be opened')
+    let connected: LeadMemoryStore | null = null, publication: Promise<void> = Promise.resolve()
+    const connect = (store: LeadMemoryStore) => {
+      if (closed || connected === store) return
+      connected = store
+      const queue = () => {
+        const work = publication.then(() => publish(store))
+        publication = work.catch(() => {})
+        this.#leadMemoryTrack(work, 'Lead memory could not reach the journal')
+      }
+      this.#onLeadDispose(store.onChange(() => { if (!closed) queue() }))
+      queue()
+    }
+    this.#leadMemoryConnect = connect
+    this.#leadMemoryTrack(this.#leadMemory().then(connect), 'Lead memory could not be opened')
     // Messages carry no time of their own: each is dated when the desk first sees it, which is when it was sent for
     // every message after this desk started.
     const seen = new Map<string, number>()
@@ -4889,16 +5258,16 @@ export class Host {
       this.#leadMemoryTrack(this.#leadCorpus().then(corpus => closed ? undefined : corpus.add(messages, id => seen.get(id))), 'The Lead conversation was not copied for search')
     }
     copy()
-    this.onDispose(journal.onChange(copy))
+    this.#onLeadDispose(journal.onChange(copy))
     const tidier = createLeadMemoryTidier({ prices: options.prices, transport: options.messagesTransport ?? leadProviderTransport,
       resolveKey: async () => (await this.#credentials.leadStatus('anthropic')).configured ? await this.#credentials.resolveLead('anthropic') : null })
     const tidy = setInterval(() => {
       const phase = journal.state.phase
-      if (closed || this.#leadService?.requestInFlight || phase === 'running' || phase === 'planning' || phase === 'following') return
+      if (closed || !this.#leadReady || !this.#features.read().lead || this.#leadService?.requestInFlight || phase === 'running' || phase === 'planning' || phase === 'following') return
       this.#leadMemoryTrack(this.#leadMemory().then(store => runLeadMemoryTidy(store, tidier)), 'Lead memory tidy did not run')
     }, 60 * 60 * 1000)
     tidy.unref?.()
-    this.onDispose(() => clearInterval(tidy))
+    this.#onLeadDispose(() => clearInterval(tidy))
   }
 
   /** Search for the Lead: Archive, the conversation the desk kept, and the summaries that replaced parts of it. */
@@ -4915,12 +5284,12 @@ export class Host {
 
   /** The timetable and kept lines live beside the journal and stay readable while no Lead goal is open. */
   #leadPlanner(): LeadPlanner {
-    if (this.options.leadEnabled !== true) throw leadRefusal('lead-unavailable')
+    if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
     return this.#leadPlannerFiles ??= new LeadPlanner(this.#state.directory)
   }
 
   async #leadWindow(): Promise<LeadControls> {
-    if (this.options.leadEnabled !== true) throw leadRefusal('lead-unavailable')
+    if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
     if (!this.#leadControls) await this.#leadAssembly?.ensure()
     if (!this.#leadControls) throw leadRefusal('lead-unavailable')
     return this.#leadControls
@@ -4929,7 +5298,7 @@ export class Host {
   /** The supervisor registers before recovery and unregisters after exit.
    * No wire field can create this host owner. */
   registerLead(journal: LeadJournal, project: LeadProject): { admission: LeadAdmission; close: () => void } {
-    if (this.options.leadEnabled !== true) throw leadRefusal('lead-unavailable')
+    if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
     const close = this.#leadBudgets.register(journal)
     return { admission: new LeadAdmission({ journal, project, budgets: this.#leadBudgets, previews: this.#flowPreviews,
       readIntents: goal => this.#team.stateFor(goal).intents,
@@ -5153,6 +5522,46 @@ export class Host {
   // ------------------------------------------------------------------ methods
 
   async call<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>> {
+    if (method.startsWith('lead/')) {
+      const features = this.#features.read()
+      if (!features.problem && features.lead && this.#leadEnabled && this.#leadReady && !this.#disposed)
+        return this.#leadLifetime!.track(() => this.#call(method, params))
+      // These are desk views, independent of the optional Lead's owners. Their
+      // passive handlers must remain usable by the bell and allowance surfaces.
+      const passive = method === 'lead/usage/summary' || method === 'lead/desk/summary' || method === 'lead/inbox/read'
+      // The existing disabled controls contract is an empty list, including
+      // mutations that have nothing to control. Never reach a live store here.
+      const emptyControl = (!this.#leadEnabled || this.#disposed) &&
+        (method === 'lead/chats/control' || method === 'lead/chats/resetControl' || method === 'lead/chat/takeOver' || method === 'lead/chat/handBack')
+      if (!passive && !emptyControl) throw leadRefusal('lead-unavailable')
+      // Admission stays with this request across every await. A later enable
+      // cannot lend its owners to a read that never joined their lifetime.
+      if (passive) return this.#call(method, params, { ...this.#context,
+        leadDeskSummary: params => this.#leadDeskSummary(params, false),
+        leadInbox: () => this.#leadInboxRead(undefined, false),
+      })
+    }
+    return this.#call(method, params)
+  }
+
+  async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context): Promise<HostResult<M>> {
+    if (method === 'approval/respond') {
+      const addressed = params as HostParams<'approval/respond'>
+      if (this.#unfinalizedFor(addressed.runtime, addressed.sessionId)) {
+        const decision = addressed.decision
+        const approval = this.registry.get(addressed.runtime, addressed.sessionId)?.approvals.get(String(addressed.approvalId))
+        const safe = decision.type === 'cancel' || decision.type === 'option' && approval && 'options' in approval &&
+          approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')
+        if (!safe) throw Object.assign(new OpenUnavailableError(), { approvalNotDelivered: true })
+        const live = this.registry.get(addressed.runtime, addressed.sessionId)?.live
+        if (live) context = { ...context, sessions: { ...context.sessions, live: async query => {
+          if (query.runtime !== addressed.runtime || query.sessionId !== addressed.sessionId ||
+            this.registry.get(addressed.runtime, addressed.sessionId)?.live !== live ||
+            this.registry.get(addressed.runtime, addressed.sessionId)?.approvals.get(String(addressed.approvalId)) !== approval) throw new OpenUnavailableError()
+          return live
+        } } }
+      }
+    }
     try { this.#noteReach(params) }
     catch (error) {
       if (method === 'approval/respond' && error instanceof Error) Object.assign(error, { approvalNotDelivered: true })
@@ -5177,7 +5586,7 @@ export class Host {
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? this.#beginTranscriptOperation(runtimeId(address.runtime), makeSessionId(address.sessionId)) : null
-    try { return await dispatch(this.#context, method, params) }
+    try { return await dispatch(context, method, params) }
     finally { finish?.() }
   }
 
@@ -5444,11 +5853,23 @@ export class Host {
     const key = String(sessionKey(params.runtime, params.sessionId))
     this.#dispatching.set(key, (this.#dispatching.get(key) ?? 0) + 1)
     try {
+      const marker = this.#carryOnMarkerBarriers.get(key)
+      if (marker) {
+        const record = this.registry.get(params.runtime, params.sessionId), live = record?.live, authority = record?.bodyAuthorityEpoch
+        await marker
+        if (this.#disposed || !record || this.registry.get(params.runtime, params.sessionId) !== record || record.live !== live || record.bodyAuthorityEpoch !== authority) {
+          throw new Error('The conversation changed before the message could be sent.')
+        }
+        this.#assertDispatchable(params)
+      }
       return await work()
     } finally {
       const remaining = this.#dispatching.get(key)! - 1
       if (remaining) this.#dispatching.set(key, remaining)
-      else this.#dispatching.delete(key)
+      else {
+        this.#dispatching.delete(key)
+        if (!this.#disposed) void this.#carryOn.reachable(String(params.runtime), String(params.sessionId)).catch(() => {})
+      }
     }
   }
 
@@ -6070,7 +6491,8 @@ export class Host {
     for (const runtime of this.#spendingRuntimes(goal)) {
       const report = this.#usageService.cached(runtime)
       if (!report) { unknown = true; continue }
-      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100)) return 'spent'
+      // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
+      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100 && usageOverageCovering(lane, report.lanes) === null)) return 'spent'
       if (now - report.fetchedAt > report.staleAfterMs) unknown = true
       else if (report.error && report.lanes.length === 0 && !report.credits) unknown = true
     }
@@ -6159,7 +6581,9 @@ export class Host {
    */
   /** A seat's own recovery when its turn ends: its card handed back, and a release waiting on it answered. */
   #recoverSeat(runtime: RuntimeId, sessionId: string): void {
-    void this.#flows.reArm(runtime, sessionId)
+    void this.#flows.reArm(runtime, sessionId).catch((error: unknown) => {
+      if (!this.#disposed) this.#logger.warn('a Seat could not be re-armed after its turn', { runtime, session: sessionId, error: String(error) })
+    })
     // The same turn-ended signal answers a v2 release still waiting on this
     // Seat, rather than a poll of its own guessing when to ask again (#1027).
     this.#flows.retryRelease(runtime, sessionId)
@@ -6206,6 +6630,10 @@ export class Host {
     return new CarryOnService({
       file: join(this.#state.directory, 'carry-on', 'incidents.json'),
       problem: reason => this.#logger.warn(reason),
+      capacityNotice: (runtime, sessionId, reason, kind) => this.#push({ method: 'person/notice', params: { notice: {
+        id: randomUUID(), where: 'inbox', title: kind === 'capacity' ? 'Carry-on needs space' : 'Carry-on needs attention', body: reason,
+        from: { runtime, sessionId, name: 'HarnessDesk' }, at: Date.now(),
+      } } }),
       owner: async (runtime, sessionId) => {
         if (this.#evidence.seats.of(runtimeId(runtime), makeSessionId(sessionId)).some(seat => !seat.closed)) return 'seat'
         if (await this.#leadChats?.recovers(`${runtime}:${sessionId}`)) return 'lead'
@@ -6291,6 +6719,22 @@ export class Host {
           now.opened !== opens.opened + 1 || now.pending > 0) return null
         return this.#carryOnLease(at.runtime, at.sessionId, after.live)
       },
+      incarnation: (runtime, sessionId) => {
+        const at = key(runtime, sessionId), record = this.registry.get(at.runtime, at.sessionId)
+        return record?.live ? this.#carryOnLease(at.runtime, at.sessionId, record.live) : null
+      },
+      completedTurn: (runtime, sessionId, turnId, incarnation) => {
+        const at = key(runtime, sessionId), record = this.registry.get(at.runtime, at.sessionId)
+        if (!record?.live || this.#carryOnLease(at.runtime, at.sessionId, record.live) !== incarnation || !record.session.itemsLoaded ||
+            record.session.partialHistory || record.transcriptIncomplete || this.#recoveredTranscriptBases.has(record.bodyGeneration) ||
+            this.#transcripts.hasProtectedChanges(at.runtime, at.sessionId)) return { kind: 'unavailable' }
+        const turns = record.session.turns.filter(turn => String(turn.id) === turnId)
+        if (turns.length > 1) return { kind: 'unavailable' }
+        const turn = turns[0]
+        const seen = this.#seenTurnIds.get(record)
+        if (!turn && (seen === null || seen?.has(turnId))) return { kind: 'unavailable' }
+        return { kind: 'available', ...(turn && turn.status !== 'inProgress' ? { turn: { id: String(turn.id), status: turn.status, error: turn.error ?? null } } : {}) }
+      },
       footprint: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
         const record = this.registry.get(at.runtime, at.sessionId)
@@ -6302,7 +6746,7 @@ export class Host {
         // shows them as something the person typed. The packet is already enveloped; the continue is wrapped here.
         // `stillOurs` rides the dispatch as its admission and is read once more at the effect boundary, after the
         // last await: a person who writes while the host is resolving the handle wins there too.
-        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat) => {
+        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed) => {
           const at = key(runtime, sessionId)
           // Into a Flow's Seat, the run's own gate rides the same admission: its budget is read when the send goes
           // (a queued packet's when it drains), and its stop at the boundary itself (§9.4). A Seat's send with no gate
@@ -6313,11 +6757,24 @@ export class Host {
             return run
           }
           gate()
+          let dispatchedOn: string | null = null, started = false
           const admission = Object.assign(async () => { await gate()?.admit() }, {
             assertDispatch: () => { if (!stillOurs()) throw new Error('You sent a message first.'); gate()?.assert() },
             // Past the boundary: carry-on's marker goes in now, never for a send the person overtook. With the turns the
             // conversation already had, so carry-on watches the turn this send starts and nothing before it.
-            ...(admitted ? { dispatchStarted: () => admitted((this.registry.get(at.runtime, at.sessionId)?.session.turns ?? []).map((turn) => String(turn.id))) } : {}),
+            dispatchStarted: () => {
+              started = true
+              const record = this.registry.get(at.runtime, at.sessionId)
+              dispatchedOn = record?.live ? this.#carryOnLease(at.runtime, at.sessionId, record.live) : null
+              admitted?.((record?.session.turns ?? []).map((turn) => String(turn.id)))
+            },
+            ...(unconfirmed ? { dispatchUnconfirmed: () => { unconfirmed(); return Promise.resolve() } } : {}),
+            ...(removed ? { queueRemoved: () => { if (!started) removed() } } : {}),
+            ...(accepted ? { dispatchAccepted: (turn: string, live: AgentSession) => {
+              const current = this.registry.get(at.runtime, at.sessionId)
+              if (dispatchedOn && current?.live === live && this.#carryOnLease(at.runtime, at.sessionId, live) === dispatchedOn) accepted(turn, dispatchedOn)
+              else unconfirmed?.()
+            }, retireUnconfirmed: true } : {}),
           })
           // The continue goes as desk context too, under its own label, so the transcript never draws it as the person's.
           const input = [deskContextContent(kind === 'packet' ? text : wrapContext(CONTINUE_SOURCE, text))]
@@ -6360,8 +6817,15 @@ export class Host {
         },
         recover: (runtime, sessionId) => { if (!this.#disposed) this.#recoverSeat(runtime as RuntimeId, sessionId) },
       },
-      record: (runtime, sessionId, item) => this.#recordCarryOn(runtime, sessionId, item),
-      publish: (at, incident) => this.#push({ method: 'carryOn/changed', params: { incident, key: at } }),
+      record: (runtime, sessionId, item, turnId) => this.#recordCarryOn(runtime, sessionId, item, turnId),
+      publish: (at, incident) => {
+        this.#push({ method: 'carryOn/changed', params: { incident, key: at } })
+        // A Seat's card opening or being answered moves its Team in or out of waiting on the person (#2317).
+        const goals = new Set(this.#evidence.seats.all()
+          .filter((seat) => seat.session.runtime === at.runtime && seat.session.sessionId === at.sessionId)
+          .map((seat) => seat.board))
+        for (const goal of goals) if (goal !== null && this.#goalStore.standing(goal)) void this.#goals.refresh(goal, { install: false }).catch(() => {})
+      },
       writeRule: async (scope, agent, choice) => {
         const current = preferences()
         const patch = scope === 'desk'
@@ -6375,6 +6839,7 @@ export class Host {
   #buildContext(): HostContext {
     return {
       options: this.options,
+      hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
       registry: this.registry,
       state: this.#state,
@@ -6488,6 +6953,7 @@ export class Host {
         },
       },
       names: this.#names,
+      lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
@@ -6496,6 +6962,7 @@ export class Host {
       flows: this.#flows,
       flowPreviews: this.#flowPreviews,
       // These closures deliberately repeat the service's availability guard.
+      features: this.#features,
       phone: {
         state: () => this.#phoneLink?.state() ?? phoneLinkOff,
         pairing: () => this.#requirePhoneLink().pairing(),
@@ -6527,17 +6994,14 @@ export class Host {
         close: params => this.leadWork.close(params), setReminder: params => this.leadWork.setReminder(params),
         cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params) },
       personStopping: chat => { try { return this.#leadWork?.stopping(chat, 'person') ?? (() => {}) } catch { return () => {} } },
-      carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision) },
+      carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision),
+        historyChanged: (runtime, sessionId) => this.#carryOn.historyChanged(runtime, sessionId) },
       // Cache only: an allowance question never starts a meter/API refresh or ledger scan.
       // The accounts the Dashboard lists, from the same cache: an allowance question never starts a refresh.
       leadUsageSummary: () => this.#phoneWorkspaceView().usageSummary(this.#trackedUsage(this.#cachedUsage())),
       // The waiting count rides the summary from the Inbox the bell and the phone show, the open question included, so
       // a count the Lead says matches the rows it lists (#2182).
-      leadDeskSummary: async params => {
-        const summary = await this.#phoneWorkspaceView().deskSummary(params)
-        const inbox = await this.#leadInboxRead(summary).catch(() => null)
-        return inbox ? { ...summary, waiting: leadInboxWaiting(inbox) } : summary
-      },
+      leadDeskSummary: params => this.#leadDeskSummary(params),
       leadThreadRead: async () => (await this.#leadWindow()).readThread(),
       // One inbox for the bell and the phone: the Lead's window, the desk's needs-you work, and the kept notices.
       leadInbox: () => this.#leadInboxRead(),
@@ -6753,6 +7217,7 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        coordinatedResume: (runtime, id, options, complete) => this.#coordinatedReopen(runtime, id, options, complete),
         assertDispatchable: (params) => this.#assertDispatchable(params),
         dispatch: (params, work) => this.#dispatch(params, work),
         live: (params) => this.#live(params),
@@ -6865,7 +7330,7 @@ export class Host {
         openRoots: () => this.#openRoots(),
         fileRoots: (mode) => this.#fileRoots(mode),
         confineGitRoot: (root) => this.#confineGitRoot(root),
-        confineProvenanceRoot: (root) => this.#confineProvenanceRoot(root),
+        confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
         confineRoom: (folder) => this.#confineRoom(folder),
@@ -7116,12 +7581,12 @@ export class Host {
   }
 
   /**
-   * Provenance is keyed by Git's canonical project rather than a particular
+   * Project preferences and provenance use Git's canonical project rather than a particular
    * checkout. A linked checkout is an open root, but its main checkout is not;
-   * admit precisely that canonical project for provenance controls without
+   * admit precisely that canonical project for these controls without
    * broadening ordinary Git RPC confinement.
    */
-  async #confineProvenanceRoot(root: string): Promise<string> {
+  async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
       const confined = await this.#confineGitRoot(root)
@@ -7203,7 +7668,7 @@ export class Host {
    */
   async #backupExport(): Promise<BackupFile> {
     await this.#goalStore.flush()
-    return {
+    const backup: BackupFile = {
       kind: 'harnessdesk-backup',
       version: 1,
       exportedAt: Date.now(),
@@ -7227,6 +7692,9 @@ export class Host {
       },
       memory: await exportMemory(this.#memoryBackupPort()),
     }
+    // Read the acknowledged snapshot last: other export stores may have awaited a live transition.
+    const choices = this.#features.choices()
+    return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }) }
   }
 
   /**
@@ -7277,6 +7745,28 @@ export class Host {
       }
     }
 
+    // Like Goal preflight, reject the entire sidecar before any mutation. An absent key
+    // is not an explicit Off; older backups leave this desk's feature choices alone.
+    let featureChoices: NonNullable<BackupFile['features']>['choices'] = {}
+    if (file.features !== undefined) {
+      const payload: unknown = file.features
+      const record = (value: unknown): value is Record<string, unknown> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+      if (!record(payload) || payload['version'] !== 1 || !record(payload['choices']) ||
+        Object.keys(payload).some(key => key !== 'version' && key !== 'choices') ||
+        Object.entries(payload['choices']).some(([key, value]) => (key !== 'lead' && key !== 'mobile') || typeof value !== 'boolean')) {
+        throw new Error('The feature backup cannot be read.')
+      }
+      featureChoices = payload['choices']
+    }
+    for (const feature of ['lead', 'mobile'] as const) {
+      const enabled = featureChoices[feature]
+      if (enabled !== undefined) await this.#features.set(feature, enabled)
+    }
+    const acknowledged = this.#features.choices()
+    const featurePreferences = Object.entries(featureChoices).filter(([feature, enabled]) =>
+      acknowledged?.[feature as keyof typeof featureChoices] === enabled).length
+
     const agents = { restored: 0, skipped: 0 }
     const directory = this.options.agents
     const storedAgent = (id: string): boolean => directory?.entries().some(entry => entry['id'] === id) ?? false
@@ -7303,14 +7793,14 @@ export class Host {
       else agents.skipped += 1
     }
 
-    let preferences = 0
+    let preferences = featurePreferences
     const patch =
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {}
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
       const applied = this.#state.state.preferences
-      preferences = Object.entries(patch).filter(
+      preferences += Object.entries(patch).filter(
         ([key, value]) => JSON.stringify(applied[key]) === JSON.stringify(value),
       ).length
     }
@@ -7477,7 +7967,8 @@ export class Host {
     const file = this.#logger.file
     if (file) {
       try {
-        const raw = await readFile(file, 'utf8')
+        // The current file and, right after a rotation, the ones set aside before it.
+        const raw = await this.#logger.history(500)
         log = redactLog(raw, redact)
       } catch {
         // A missing log is a fact worth shipping as-is.
@@ -8094,15 +8585,28 @@ export class Host {
    * failure closes the reopened handle rather than leave it running on a
    * filter nobody could record.
    */
-  async #finishReopen(runtime: AgentRuntime, live: AgentSession, reopened: ReopenedSeat): Promise<void> {
+  async #finishReopen(runtime: AgentRuntime, live: AgentSession, reopened: ReopenedSeat, authority?: OpenAuthority, priorLive = false, openedAtStart?: number, ownsHandle?: (live: AgentSession) => boolean, withhold?: () => void): Promise<void> {
+    const check = () => { if (authority && !authority.current()) throw new OpenUnavailableError() }
     try {
       const receipt = await receiptFrom(runtime, live.id, reopened.prepared.input.key, { reopen: reopened.prepared, seatKeys: this.#attachments.keysOf(reopened.seat.id) })
-      await this.#attachments.record(reopened.seat, reopened.prepared, receipt)
+      check()
+      await this.#attachments.record(reopened.seat, reopened.prepared, receipt, check)
+      check()
     } catch (error) {
-      await this.#letGo(runtime.info.id, live.id, live)
-      throw new Error(
+      check()
+      const currentRecord = this.registry.get(runtime.info.id, live.id)
+      if (authority && (priorLive || currentRecord?.live && currentRecord.live !== live || this.registry.opens(runtime.info.id, live.id).opened !== openedAtStart || ownsHandle?.(live) !== true || !authority.exclusive())) {
+        withhold?.()
+        const record = currentRecord
+        if (!priorLive && record?.live === live) { record.live = null; record.detached = true }
+        throw new Error(`This conversation's approved attachments could not be re-applied: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      const failure = new Error(
         `This conversation's approved attachments could not be re-applied, so it was closed: ${error instanceof Error ? error.message : String(error)}`,
       )
+      authority?.closeFailure(failure)
+      await this.#letGo(runtime.info.id, live.id, live)
+      throw failure
     }
   }
 
@@ -8119,32 +8623,46 @@ export class Host {
    * that is live here already (it opened on its filter), or whose Seat never
    * carried one: the ordinary read serves those.
    */
-  async #scopedRead(runtime: AgentRuntime, id: SessionId, allowReopen = true): Promise<Session | null> {
+  async #scopedRead(runtime: AgentRuntime, id: SessionId, allowReopen = true, check: () => void = () => {}): Promise<Session | null> {
+    check()
     if (this.registry.get(runtime.info.id, id)?.live) return null
     // Being reopened right now, on its filter: the reopen's own read of what
     // it just opened is an ordinary one (the runtime holds it live, filtered).
     if (this.#reattaching.has(`${runtime.info.id}\u0000${id}`)) return null
     const seat = this.#evidence.seats.latestKeptOf(runtime.info.id, id)
     if (!seat) return null
-    if (!(await this.#carriesFilter(seat, 'read'))) return null
+    const carries = await this.#carriesFilter(seat, 'read')
+    check()
+    if (!carries) return null
     const kept = await this.#transcripts.recover(runtime.info.id, id)
+    check()
     // A phone read or reply preload must not reopen a filtered conversation just to recover its body.
     if (!allowReopen) {
       if (kept) return { ...kept, deskCopy: true }
       throw new Error('This conversation has no retained transcript. Open it on the desk to read it.')
     }
     const source = await this.#sourceState(runtime, id)
+    check()
     if (kept && (!source || source.kind !== 'changed')) return { ...kept, ...(source ? { deskCopy: source.kind === 'gone' } : {}) }
     try {
       const live = await this.#liveFor(runtime.info.id, id)
+      check()
       const raw = await runtime.readSession(live.id)
+      check()
+      const advancedWithoutUsage = await this.#gateReplayRead(runtime, raw, check)
+      check()
+      const replayed = this.registry.get(runtime.info.id, live.id)
+      if (replayed?.transcriptIncomplete) return this.#pendingTranscriptView(replayed)
       this.#admitFirstReadBase(raw)
       const enriched = await this.#transcripts.enrichForRefresh(raw)
-      if (source) return this.#cacheRead(enriched.session, source.source, enriched.base)
+      check()
+      this.#clearAdvancedReplayUsage(runtime.info.id, live.id, advancedWithoutUsage)
+      if (source) return this.#cacheRead(enriched.session, source.source, enriched.base, check)
       const stable = this.#preserveReadRecency(enriched.session)
       this.#transcripts.rememberReadBase(stable, enriched.base)
       return stable
     } catch (error) {
+      check()
       if (this.#transcripts.hasProtectedChanges(runtime.info.id, id)) throw error
       if (kept && source) return { ...kept, deskCopy: true }
       throw error
@@ -8188,7 +8706,9 @@ export class Host {
     refused: (call, reason) => this.#forge.refuseTool(call.tool, call.args, { runtime: String(call.scope.runtime), sessionId: String(call.scope.sessionId) }, reason, call.startedAt),
     rootOf: (runtime, sessionId) => this.#rootOf(runtime, sessionId),
     ceilingOf: (runtime, sessionId) => this.#ceilingOf(runtime, sessionId),
-    closedOf: (runtime, sessionId) => this.#closedConsultRefusal(runtime, sessionId),
+    closedOf: (runtime, sessionId) => this.#unfinalizedFor(runtime, sessionId)
+      ? 'This conversation is still completing its reopen.'
+      : this.#closedConsultRefusal(runtime, sessionId),
     causeOf: (runtime, sessionId, turnId) => this.#causeOf(runtime, sessionId, turnId),
     nameOf: (runtime, sessionId) => this.#conversationName(runtime, sessionId),
     say: (runtime, sessionId, text) => void this.#say(runtime, sessionId, text),
@@ -8615,10 +9135,12 @@ export class Host {
   async #gitSteerScope(runtime: string, sessionId: string): Promise<SteerScope | null> {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record?.live) return null
+    const owner = record.live
     await this.#shellWorkspace({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
+    if (this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live !== owner || this.#unfinalizedReopens.has(owner)) return null
     const cwd = record.shellCheckout?.cwd
     if (!cwd) return null
-    return { runtime, sessionId, cwd, root: record.shellCheckout!.project, turn: String([...record.running].at(-1) ?? record.session.turns.at(-1)?.id ?? ''), name: this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'Agent' }
+    return { runtime, sessionId, owner, cwd, root: record.shellCheckout!.project, turn: String([...record.running].at(-1) ?? record.session.turns.at(-1)?.id ?? ''), name: this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'Agent' }
   }
 
   /** Put a desk decision in the conversation's running or latest turn. */
@@ -8648,19 +9170,56 @@ export class Host {
     return true
   }
 
-  /**
-   * A carry-on marker, the way a publication is recorded: into the running or
-   * latest turn, through the host's own door, so the transcript store keeps it
-   * and every window learns of it. The agent never hears of it, so a replay
-   * puts it back where it stood (`publications.ts`).
-   */
-  #recordCarryOn(runtime: string, sessionId: string, item: CarryOnItem): boolean {
-    const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
-    if (!record) return false
-    const turnId = [...record.running].at(-1) ?? record.session.turns.at(-1)?.id
-    if (turnId === undefined) return false
-    this.#onEvent(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId, item })
-    return true
+  /** Conflicting marker IDs are reported once while their protected entry remains pending. */
+  readonly #carryOnMarkerConflicts = new Set<string>()
+  /** Finite marker storage operations, fenced against new dispatches for the same conversation. */
+  readonly #carryOnMarkerBarriers = new Map<string, Promise<void>>()
+
+  /** A marker is acknowledged only after its exact turn and payload are read from durable storage. */
+  async #recordCarryOn(runtime: string, sessionId: string, item: CarryOnItem, turn: string): Promise<boolean> {
+    const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+    const record = this.registry.get(at.runtime, at.sessionId)
+    const key = String(sessionKey(at.runtime, at.sessionId))
+    if (!record || this.#queueBusy(record) || this.#dispatching.has(key) || this.#draining.has(key) || this.#carryOnMarkerBarriers.has(key)) return false
+    let release!: () => void
+    const barrier = new Promise<void>(resolve => { release = resolve })
+    this.#carryOnMarkerBarriers.set(key, barrier)
+    try { return await this.#recordCarryOnIdle(runtime, sessionId, item, turn) }
+    finally { this.#carryOnMarkerBarriers.delete(key); release() }
+  }
+
+  async #recordCarryOnIdle(runtime: string, sessionId: string, item: CarryOnItem, turn: string): Promise<boolean> {
+    const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+    const record = this.registry.get(at.runtime, at.sessionId)
+    const safe = () => !!record && this.registry.get(at.runtime, at.sessionId) === record && record.session.itemsLoaded &&
+      !record.session.partialHistory && !record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration) &&
+      !this.#transcripts.hasProtectedChanges(at.runtime, at.sessionId)
+    if (!record || !safe()) return false
+    const found = record.session.turns.flatMap(one => one.items.filter(existing => existing.id === item.id).map(existing => ({ turn: String(one.id), existing })))
+    const conflict = () => {
+      const key = `${runtime}\0${sessionId}\0${item.id}`
+      if (!this.#carryOnMarkerConflicts.has(key)) {
+        this.#carryOnMarkerConflicts.add(key)
+        if (this.#carryOnMarkerConflicts.size > 512) this.#carryOnMarkerConflicts.delete(this.#carryOnMarkerConflicts.values().next().value!)
+        this.#push({ method: 'person/notice', params: { notice: {
+          id: randomUUID(), where: 'inbox', title: 'A carry-on marker needs attention',
+          body: 'The saved marker conflicts with another transcript item. It remains pending.',
+          from: { runtime, sessionId, name: 'HarnessDesk' }, at: Date.now(),
+        } } })
+      }
+    }
+    if (found.some(one => one.turn !== turn || !isDeepStrictEqual(one.existing, item)) || found.length > 1) { conflict(); return false }
+    if (!record.session.turns.some(one => String(one.id) === turn)) return false
+    if (!found.length) this.#onEvent(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId: turn as TurnId, item })
+    const generation = record.bodyGeneration, authority = record.bodyAuthorityEpoch, revision = record.bodyRevision
+    try {
+      await this.#transcripts.flushSession(at.runtime, at.sessionId)
+      const durable = await this.#transcripts.recover(at.runtime, at.sessionId)
+      if (!safe() || record.bodyGeneration !== generation || record.bodyAuthorityEpoch !== authority || record.bodyRevision !== revision) return false
+      const copies = durable?.turns.flatMap(one => one.items.filter(existing => existing.id === item.id).map(existing => ({ turn: String(one.id), existing }))) ?? []
+      if (copies.some(one => one.turn !== turn || !isDeepStrictEqual(one.existing, item)) || copies.length > 1) { conflict(); return false }
+      return copies.length === 1 && copies[0]!.turn === turn && isDeepStrictEqual(copies[0]!.existing, item)
+    } catch { return false }
   }
 
   /** The live handle a `(runtime, sessionId)` pair names, reconnecting if it must. */
@@ -8691,12 +9250,46 @@ export class Host {
    * A caller that names a route has the reopen run on it. One that arrives
    * while a reopen is already in flight shares that reopen, route and all.
    */
+  #canAnswer(runtime: RuntimeId, id: SessionId, live: AgentSession): boolean {
+    return this.registry.get(runtime, id)?.live === live && !this.#unfinalizedReopens.has(live)
+  }
+
+  #unfinalizedFor(runtime: string, id: string): boolean {
+    const live = this.registry.get(runtimeId(runtime), makeSessionId(id))?.live
+    const key = String(sessionKey(runtimeId(runtime), makeSessionId(id)))
+    // Withholding a preserved owner clears record.live without stopping its
+    // callers. Its exact-owner death subscription retires this quarantine;
+    // losing the registry reference must not restore access to tools.
+    return this.#withheldResumeEvents.has(key) ||
+      (live ? this.#unfinalizedReopens.has(live) : this.#hostReopenWork.has(key))
+  }
+
+  /** Newly attached filtered handles remain unavailable until their receipt completes. */
+  readonly #unfinalizedReopens = new WeakSet<AgentSession>()
+  readonly #unfinalizedApprovals = new WeakMap<AgentSession, Set<string>>()
+
   async #liveFor(runtime: RuntimeId, id: SessionId, route?: ResolvedModelRoute): Promise<AgentSession> {
     const key = sessionKey(runtime, id)
     this.#seatQuietSince.delete(key)
-    await this.#restingSessions.get(key)
+    const agent = this.#runtime({ runtime })
     const held = this.registry.get(runtime, id)
-    if (held?.live) return held.live
+    if (held?.live && !this.#restingSessions.has(key) && this.registry.opens(runtime, id).pending === 0) {
+      if (this.#unfinalizedReopens.has(held.live)) throw new OpenUnavailableError()
+      return held.live
+    }
+    if (agent.resumeOwner && agent.beginResumeAttempt) {
+      const promise = this.#coordinatedReopen(agent, id, async check => {
+        await this.#restingSessions.get(key)
+        check()
+        return route ? { route } : {}
+      }, async live => live)
+      if (!this.#reattaching.has(key)) {
+        this.#reattaching.set(key, promise)
+        void promise.finally(() => { if (this.#reattaching.get(key) === promise) this.#reattaching.delete(key) }).catch(() => {})
+      }
+      return promise
+    }
+    await this.#restingSessions.get(key)
     // Each caller that needs the conversation opened is an open of its own, the one that joins a reopen in flight
     // too: all of them are handed the one handle.
     const release = this.registry.opening(runtime, id)
@@ -8725,6 +9318,7 @@ export class Host {
   }
 
   /** Conversations being re-opened right now, so concurrent callers share one. */
+  readonly #withheldResumeEvents = new Map<string, object>()
   readonly #reattaching = new Map<string, Promise<AgentSession>>()
   /** How many callers are waiting on a reopen already in flight, per conversation. */
   readonly #reopenWaiters = new Map<string, number>()
@@ -8934,33 +9528,71 @@ export class Host {
    * and the picks are spent either way, so one that fails once cannot fail
    * every reopen after it.
    */
-  async #restoreRestedPicks(runtime: AgentRuntime, live: AgentSession, id: SessionId): Promise<void> {
+  async #restoreRestedPicks(runtime: AgentRuntime, live: AgentSession, id: SessionId, check: () => void = () => {}, explicit: ReadonlySet<string> = new Set()): Promise<void> {
     const held = this.registry.forReopen(runtime.info.id, id)
-    if (!held?.restedOptions) return
+    // Held in this process wins; after a restart nothing is held, and the
+    // picks the last turn ran on are what the conversation comes back to.
+    const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
+    const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
+    if (!stored) return
+    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' }
+    // What this reopen named itself (its options, its route, a seat's or
+    // role's configured model) was asked for just now, and wins over what a
+    // turn once ran on. A model named for the reopen (`model` stands for it,
+    // whatever the agent calls its control) passes over every model control,
+    // so one declared under an id of its own cannot put the old model back.
+    const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
+    const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
     try {
-      for (const [optionId, value] of Object.entries(held.restedOptions)) {
+      // The model first: what effort levels exist depends on it.
+      const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
+      for (const [optionId, value] of ordered) {
+        check()
         const option = live.options().find(one => one.id === optionId)
-        if (!option || option.currentValue === value) continue
-        const refusal = refuseOptionValue(option, value)
+        if (option?.currentValue === value) continue
+        const refusal = option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.'
         if (refusal) {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: refusal,
           })
+          // A model the agent no longer offers is the one pick the person
+          // would otherwise find out about from a different reply.
+          if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
+            const was = remembered.labels[optionId] ?? String(value)
+            const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
+            const now = current?.type === 'select'
+              ? current.choices.find(choice => choice.value === current.currentValue)?.label ?? String(current.currentValue) : null
+            this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
+              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
+            // Said once: forget the stale control and remember its replacement,
+            // or clear the entry when the agent no longer exposes a model.
+            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories: { ...remembered.categories } }
+            delete next.picks[optionId]; delete next.labels[optionId]; delete next.categories[optionId]
+            if (current?.type === 'select') {
+              next.picks[current.id] = String(current.currentValue)
+              next.labels[current.id] = now!
+              next.categories[current.id] = 'model'
+            }
+            void this.#lastPicks.set(runtime.info.id, id, next)
+              .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
+          }
           continue
         }
-        await live.setOption(optionId, value)
+        await live.setOption(optionId, value as OptionValue)
+        check()
       }
     } finally {
-      delete held.restedOptions
+      try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
     }
   }
 
-  async #prepareReopenTranscript(runtime: RuntimeId, id: SessionId): Promise<void> {
+  async #prepareReopenTranscript(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<void> {
     // Rehydrate an existing durable body before the runtime can synchronously
     // announce a replay. This gives that replay the current record and exact
     // observed base, so it cannot replace a richer, unbound startup snapshot.
     if (!this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
       const kept = await this.#transcripts.recover(runtime, id)
+      check()
       if (kept && !this.registry.get(runtime, id) && !this.#sessionIndex.isRemoved(runtime, id)) {
         const base = this.#transcripts.observeBase(kept, false)
         if (base) {
@@ -8973,8 +9605,134 @@ export class Host {
     }
   }
 
+  /** Host work may outlive an adapter generation, including after owner death. */
+  readonly #hostReopenWork = new Map<string, { callers: number; work: number; current: () => boolean; owner?: object; approvals: Map<string, Approval> }>()
+
+  /** Questions raised during load belong to that exact pending adapter owner. */
+  #pendingReopenApprovals(runtime: RuntimeId, id: SessionId, source?: AgentRuntime): Map<string, Approval> | undefined {
+    const pending = this.#hostReopenWork.get(String(sessionKey(runtime, id)))
+    const adapter = source ?? this.#runtimes.get(runtime)
+    return pending?.owner && pending.current() && adapter?.resumeOwner?.(id) === pending.owner ? pending.approvals : undefined
+  }
+
+  #coordinatedReopen<U>(runtime: AgentRuntime, id: SessionId, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
+    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U> {
+    if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
+    const observedOwner = runtime.resumeOwner(id)
+    const hostKey = String(sessionKey(runtime.info.id, id))
+    let held = this.#hostReopenWork.get(hostKey)
+    if (held && !held.current()) return Promise.reject(new OpenUnavailableError())
+    const live = this.registry.get(runtime.info.id, id)?.live
+    if (live && this.#unfinalizedReopens.has(live) && !held) return Promise.reject(new OpenUnavailableError())
+    if (!held) { held = { callers: 0, work: 0, current: () => true, approvals: new Map() }; this.#hostReopenWork.set(hostKey, held) }
+    const fence = held
+    const release = () => { if (!fence.callers && !fence.work && this.#hostReopenWork.get(hostKey) === fence) this.#hostReopenWork.delete(hostKey) }
+    fence.callers++
+    const answer = this.registry.coordinatedAdmission(runtime.info.id, id, observedOwner, (authority, bindOwner, admission) => {
+      fence.current = authority.current
+      let owner: object | undefined
+      const openedAtStart = this.registry.opens(runtime.info.id, id).opened
+      let attempt: import('@harnessdesk/protocol').RuntimeResumeAttempt | undefined
+      const ownsHandle = (live: AgentSession) => attempt?.ownsHandle?.(live) === true
+      let withheld = false, died!: () => void
+      const death = new Promise<void>(resolve => { died = resolve })
+      const key = String(sessionKey(runtime.info.id, id))
+      const unsubscribe = runtime.onResumeOwnerDied?.(dead => {
+        if (dead !== owner) return
+        fence.approvals.clear()
+        if (this.#withheldResumeEvents.get(key) === owner) this.#withheldResumeEvents.delete(key)
+        died()
+      })
+      const preparedAttempt = ownedResumePreparation<AgentSession, Partial<import('@harnessdesk/protocol').SessionOptions>, AgentSession>(
+      async (start, check) => {
+        const rest = this.#restingSessions.get(key), restHandle = this.#restingHandles.get(key)
+        if (rest && restHandle) {
+          const waiting = { promise: rest, handle: restHandle, authority }
+          this.#admissionRests.set(key, waiting)
+          try { await rest } finally { if (this.#admissionRests.get(key) === waiting) this.#admissionRests.delete(key) }
+          check()
+        }
+        await this.#waitForRuntimeStop(runtime)
+        check()
+        const health = runtime.health()
+        const runtimeKey = String(runtime.info.id)
+        const mayStart = health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey)
+        if (health.state !== 'ready' && mayStart) {
+          const starting = this.#beginRuntimeStart(runtime, false)
+          const waiting = { promise: starting, admission }
+          this.#admissionStarts.set(key, waiting)
+          try { await starting } finally { if (this.#admissionStarts.get(key) === waiting) this.#admissionStarts.delete(key) }
+          check()
+        }
+        owner = runtime.resumeOwner!(id)
+        bindOwner(owner)
+        check()
+        const options = await optionsOf(check)
+        check()
+        const existing = this.registry.get(runtime.info.id, id)?.live
+        if (existing) {
+          const live = await start(options)
+          check()
+          return this.#publishReattach(runtime, id, { live, reopened: null, priorLive: true }, authority, openedAtStart, ownsHandle, () => { withheld = true; this.#withheldResumeEvents.set(key, owner!) })
+        }
+        const prepared = await this.#prepareReattach(runtime, id, options.route, start, check, options, async (live, error, priorLive) => {
+          const current = this.registry.get(runtime.info.id, id)?.live
+          if (priorLive || current && current !== live || this.registry.opens(runtime.info.id, id).opened !== openedAtStart || !ownsHandle(live) || !authority.exclusive()) {
+            withheld = true
+            this.#withheldResumeEvents.set(key, owner!)
+            if (!priorLive && current === live) { const record = this.registry.get(runtime.info.id, id); if (record) { record.live = null; record.detached = true } }
+            return
+          }
+          authority.closeFailure(new Error(this.#cannotReopen(runtime, error)))
+          await live.close().catch((closeError: unknown) => this.#logger.warn('a handle the reopen could not finish with did not close', {
+            runtime: runtime.info.id, session: String(id), error: String(closeError),
+          }))
+        })
+        check()
+        return this.#publishReattach(runtime, id, prepared, authority, openedAtStart, ownsHandle, () => { withheld = true; this.#withheldResumeEvents.set(key, owner!) })
+      },
+      selected => {
+        if (!owner) throw new OpenUnavailableError()
+        fence.owner = owner
+        attempt = runtime.beginResumeAttempt!(id, selected, owner)
+        return attempt
+      },
+    )
+      fence.work++
+      return {
+        result: preparedAttempt.result.finally(() => { if (!withheld) unsubscribe?.(); fence.work--; release() }),
+        retire: async state => {
+          fence.approvals.clear()
+          fence.work++
+          try {
+            await preparedAttempt.retire(state)
+            if (withheld) await death
+            unsubscribe?.()
+          } finally { fence.work--; release() }
+        },
+      }
+    }, async (live, authority) => {
+      fence.work++
+      try { return await complete(live, authority) }
+      finally { fence.work--; release() }
+    })
+    return answer.finally(() => { fence.callers--; release() })
+  }
+
   async #reattach(runtime: AgentRuntime, id: SessionId, route?: ResolvedModelRoute): Promise<AgentSession> {
+    const prepared = await this.#prepareReattach(runtime, id, route)
+    return this.#publishReattach(runtime, id, prepared)
+  }
+
+  /** Prepare the same frozen inputs and adapter handle before publishing the reopened conversation. */
+  async #prepareReattach(runtime: AgentRuntime, id: SessionId, route?: ResolvedModelRoute,
+    start?: (options: Partial<import('@harnessdesk/protocol').SessionOptions>) => Promise<AgentSession>,
+    check: () => void = () => {}, options: Partial<import('@harnessdesk/protocol').SessionOptions> = {},
+    cleanup?: (live: AgentSession, error: unknown, priorLive: boolean) => Promise<void>): Promise<{ live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }> {
+    const priorLive = !!this.registry.get(runtime.info.id, id)?.live
+    check()
     if (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id))) await this.#ensureStarted(runtime)
+    check()
     const name = runtime.info.presentation.name
     const health = runtime.health()
     if (health.state !== 'ready' && health.state !== 'idle') {
@@ -8989,18 +9747,27 @@ export class Host {
         `${name} cannot reopen a conversation after it restarts, so this one has ended. Start a new one — what you typed is still in the box.`,
       )
     }
-    await this.#prepareReopenTranscript(runtime.info.id, id)
+    await this.#prepareReopenTranscript(runtime.info.id, id, check)
+    check()
     let live: AgentSession | undefined
     // A Seat that froze attachments reopens on that same filter, revalidated
     // — never on the runtime's own defaults, which would load every ambient
     // skill and server its approval was there to keep out.
     const reopened = await this.#reopenAttachments(runtime, id)
-    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id)
+    check()
+    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
+    check()
     try {
       const environment = await this.#context.laneEnvironment.forSession(String(runtime.info.id), String(id))
+      check()
       const frozen = this.#evidence.seats.latestKeptOf(runtime.info.id, String(id))
       const standing = this.#evidence.seats.latestOf(runtime.info.id, String(id))?.standing
-      live = await resumeSeatSession(runtime, id, {
+      const adapter = start ? new Proxy(runtime, { get(target, key) {
+        if (key === 'resumeSession') return (_id: SessionId, selected: Partial<import('@harnessdesk/protocol').SessionOptions>) => start(selected)
+        return Reflect.get(target, key, target)
+      } }) : runtime
+      live = await resumeSeatSession(adapter, id, {
+        ...options,
         ...(restored.cwd ? { cwd: restored.cwd, knownCwd: restored.cwd } : {}),
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
@@ -9008,16 +9775,25 @@ export class Host {
         ...(environment ? { environment } : {}),
         ...(reopened ? { attachments: reopened.prepared.input } : {}),
       }, this.#evidence.seats.latestOf(runtime.info.id, String(id))?.checkout.cwd)
-      await this.#restoreRestedPicks(runtime, live, id)
+      check()
+      await this.#restoreRestedPicks(runtime, live, id, check, new Set([
+        ...Object.keys(options.options ?? {}),
+        ...(options.model || options.route?.model ? ['model'] : []),
+      ]))
+      check()
     } catch (error) {
       // The adapter hands a handle it still holds to the next resume, picks and
       // all, so one this reopen resumed and could not finish with must not
       // outlive it: every later open would be handed the same stale handle.
-      if (live) {
+      let current = true
+      try { check() } catch { current = false }
+      if (live && current && cleanup) await cleanup(live, error, priorLive)
+      else if (live && current && !start) {
         await live.close().catch((closeError: unknown) => this.#logger.warn('a handle the reopen could not finish with did not close', {
           runtime: runtime.info.id, session: String(id), error: String(closeError),
         }))
       }
+      if (!current || error instanceof OpenUnavailableError) throw new OpenUnavailableError()
       if (isSessionBusy(error)) throw await this.#busyElsewhere(runtime, id, error)
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
@@ -9035,22 +9811,56 @@ export class Host {
           ? new SessionGoneError(sentence)
           : new Error(sentence)
     }
+    return { live, reopened, priorLive }
+  }
+
+  /** Restore and publish the prepared handle using the host's normal transcript and attachment path. */
+  async #publishReattach(runtime: AgentRuntime, id: SessionId, prepared: { live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }, authority?: OpenAuthority, openedAtStart?: number, ownsHandle?: (live: AgentSession) => boolean, withhold?: () => void): Promise<AgentSession> {
+    const check = () => { if (authority && !authority.current()) throw new OpenUnavailableError() }
+    check()
+    const { live, reopened, priorLive } = prepared
+    const alreadyAttached = this.registry.get(runtime.info.id, id)?.live === live
     // The same fold `session/resume` does: the transcript from the read, the
     // settings and options from the handle, which is the only place they are.
-    const transcript = await this.#read(runtime, live.id)
+    const transcript = await this.#read(runtime, live.id, check)
+    check()
     const session: Session = { ...transcript, settings: live.settings(), options: live.options() }
     const removed = this.#sessionIndex.isRemoved(runtime.info.id, id)
     if (removed) {
       // Keep the record withheld through every part of the open that can
       // fail, then restore its queue before attaching the resumed handle.
-      if (reopened) await this.#finishReopen(runtime, live, reopened)
+      if (reopened) await this.#finishReopen(runtime, live, reopened, authority, priorLive, openedAtStart, ownsHandle, withhold)
+      check()
       this.#context.sessionIndex.reopen(session)
     }
+    check()
+    const needsReceipt = !!reopened && !removed && !priorLive && !!authority
+    if (needsReceipt) this.#unfinalizedReopens.add(live)
+    authority?.published()
+    const previousLive = this.registry.get(runtime.info.id, id)?.live
+    if (previousLive && previousLive !== live) this.#unfinalizedApprovals.delete(previousLive)
     const record = this.registry.upsert(session, live)
+    this.#context.sessions.noteReconciled(record, transcript)
     this.#recordSessionIndex(record.session, true)
-    if (reopened && !removed) await this.#finishReopen(runtime, live, reopened)
+    if (reopened && !removed) await this.#finishReopen(runtime, live, reopened, authority, priorLive, openedAtStart, ownsHandle, withhold)
+    check()
     if (reopened) this.registry.recordAttachmentSeat(runtime.info.id, live.id, reopened.seat.id)
-    this.#loadoutHandles.delete(live)
+    if (needsReceipt) this.#unfinalizedReopens.delete(live)
+    // Loading can ask before upsert, including while a removed conversation is
+    // still hidden. Neither policy nor a human may answer until finalization.
+    const pending = this.#pendingReopenApprovals(runtime.info.id, id, runtime) ?? new Map<string, Approval>()
+    for (const approvalId of this.#unfinalizedApprovals.get(live) ?? []) {
+      const approval = record.approvals.get(approvalId)
+      if (approval) pending.set(approvalId, approval)
+    }
+    this.#unfinalizedApprovals.delete(live)
+    for (const [approvalId, approval] of pending) {
+      check()
+      if (this.registry.get(runtime.info.id, id)?.live !== live) break
+      pending.delete(approvalId)
+      this.#foldEvent(runtime.info.id, { type: 'approval/requested', approval })
+    }
+    if (!alreadyAttached) this.#loadoutHandles.delete(live)
     this.#observeLoadout(runtime, id, record.session.cwd)
     this.#logger.info('reopened a conversation whose agent had restarted', {
       runtime: runtime.info.id,
@@ -9121,6 +9931,8 @@ export class Host {
     }
   }
 
+  readonly #deferredRegistryMutations = new Map<string, { record: SessionRecord; previous: Session }>()
+
   #beginTranscriptOperation(runtime: RuntimeId, id: SessionId): () => void {
     const key = String(sessionKey(runtime, id))
     this.#transcriptOperations.set(key, (this.#transcriptOperations.get(key) ?? 0) + 1)
@@ -9135,16 +9947,27 @@ export class Host {
         record.invalidateBodyRevision()
         this.#invalidateTranscriptCache(record)
       }
+      if (!remaining) {
+        const deferred = this.#deferredRegistryMutations.get(key)
+        this.#deferredRegistryMutations.delete(key)
+        if (deferred && this.registry.get(runtime, id) === deferred.record && deferred.previous.turns.some(turn =>
+          turn.status === 'inProgress' && deferred.record.session.turns.some(next => next.id === turn.id && next.status !== 'inProgress'))) {
+          this.#recordRegistryMutation(deferred.record, deferred.previous)
+        }
+      }
     }
   }
 
-  async #read(runtime: AgentRuntime, id: SessionId): Promise<Session> {
+  async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}): Promise<Session> {
+    check()
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
       const indexed = this.#sessionIndex.get(runtime.info.id, id)
-      if (indexed?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false })
-      const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id)
+      if (indexed?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
+      check()
+      const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
+      check()
       const pending = this.registry.get(runtime.info.id, id)
       if (pending) this.#clearSettledHistoryPending(pending)
       let read: Session
@@ -9153,9 +9976,11 @@ export class Host {
       } else if (pending && this.#recoveredTranscriptBases.has(pending.bodyGeneration)) {
         this.#saveRecoveredTranscript(pending)
         await this.#recoveredTranscriptBases.get(pending.bodyGeneration)?.saving
+        check()
         if (this.registry.get(runtime.info.id, id) !== pending) throw new Error('The conversation changed while its history was being recovered.')
         read = this.#recoveredTranscriptBases.has(pending.bodyGeneration) ? this.#historyPendingView(pending) : { ...pending.session }
-      } else read = await this.#readTranscript(runtime, id)
+      } else read = await this.#readTranscript(runtime, id, true, undefined, check)
+      check()
       const cwd = restored.cwd || indexed?.cwd || read.cwd
       const session = this.#preserveReadRecency({ ...read, cwd, ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
@@ -9172,7 +9997,8 @@ export class Host {
       if (!this.#sessionIndex.isRemoved(runtime.info.id, id) && !this.#recoveredTranscriptBases.has(this.registry.get(runtime.info.id, id)?.bodyGeneration ?? '') && !runtime.info.capabilities.sourceTranscript &&
         (this.#sessionIndex.isImported(runtime.info.id, id) || !this.registry.get(runtime.info.id, id)?.live)) {
         const owner = this.#readBaseOwner(session)
-        const result = await this.#transcripts.refresh(session, null, this.#transcripts.readBase(read))
+        const result = await this.#transcripts.refresh(session, null, this.#transcripts.readBase(read), check)
+        check()
         if (!result.saved) return this.#holdProtectedRead(session, result.base)
         else {
           const verified = result.base
@@ -9196,14 +10022,16 @@ export class Host {
     return timing ? { ...session, ...(held?.itemsLoaded ? { createdAt: held.createdAt } : {}), updatedAt: timing.updatedAt } : session
   }
 
-  async #cacheRead(session: Session, source: SessionSource | null, base?: import('./transcripts.js').DurableTranscriptBase): Promise<Session> {
+  async #cacheRead(session: Session, source: SessionSource | null, base?: import('./transcripts.js').DurableTranscriptBase, check: () => void = () => {}): Promise<Session> {
+    check()
     const stable = this.#preserveReadRecency(session)
     this.#recordSessionIndex(stable, true)
     // A successful explicit read admits a removed row only after returning to
     // session/read; do not write through its tombstone before that decision.
     if (this.#sessionIndex.isRemoved(stable.runtime, stable.id)) return stable
     const owner = this.#readBaseOwner(stable)
-    const result = await this.#transcripts.refresh(stable, source, base)
+    const result = await this.#transcripts.refresh(stable, source, base, check)
+    check()
     if (!result.saved) this.#protectedReadBases.set(stable, result.base)
     else {
       const verified = result.base
@@ -9238,7 +10066,8 @@ export class Host {
     this.#transcripts.bindBase(owner.record.session, owner.record.bodyGeneration, base)
   }
 
-  async #readTranscript(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>): Promise<Session> {
+  async #readTranscript(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>, check: () => void = () => {}): Promise<Session> {
+    check()
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
@@ -9249,8 +10078,9 @@ export class Host {
       }
       if (pending) this.#clearSettledHistoryPending(pending)
       try {
-        return await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd)
+        return await this.#readTranscriptUntracked(runtime, id, allowReopen, admitCwd, check)
       } catch (error) {
+        check()
         // Only a refused persistence operation permits this projection. Runtime,
         // scope and programming errors retain their original meaning.
         const record = this.registry.get(runtime.info.id, id)
@@ -9264,7 +10094,42 @@ export class Host {
     finally { finishHistoryRead(); finishRead() }
   }
 
-  async #readTranscriptUntracked(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>): Promise<Session> {
+  /** Check a silent read against the exact retained body before it can be saved. */
+  async #gateReplayRead(runtime: AgentRuntime, raw: Session, check: () => void = () => {}): Promise<{ record: SessionRecord; revision: number; epoch: number } | undefined> {
+    const held = this.registry.get(runtime.info.id, raw.id)
+    if (!held || held.transcriptIncomplete || held.running.size > 0) return undefined
+    const revision = held.bodyRevision, epoch = held.bodyAuthorityEpoch
+    const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
+    const turns = held.session.itemsLoaded ? held.session.turns : descriptor
+      ? descriptor.durableIdentity ? this.#transcripts.readRetainedTurnsAtBase(runtime.info.id, raw.id, descriptor.durableIdentity) : null
+      : this.#transcripts.readRetainedTurns(runtime.info.id, raw.id)
+    const verified = turns && (held.session.itemsLoaded || !descriptor || createHash('sha256').update(canonicalTranscriptBody(turns).canonical).digest('hex') === descriptor.identity)
+    // A newer independently readable SQLite body can legitimately supersede
+    // the old released descriptor (for example after a source refresh).
+    const durable = !verified && descriptor ? await this.#transcripts.recover(runtime.info.id, raw.id).catch(() => null) : null
+    check()
+    if (this.registry.get(runtime.info.id, raw.id) !== held || held.bodyRevision !== revision || held.bodyAuthorityEpoch !== epoch) {
+      throw Object.assign(new Error('Conversation history changed while it was being read.'), { wireCode: 'historyUnavailable' })
+    }
+    const basis = verified ? turns : durable?.itemsLoaded ? durable.turns : null
+    const replay = basis ? reconcileProseReplay(raw, { turns: basis }) : null
+    if (replay?.kind === 'ambiguous' || (!basis && !held.session.itemsLoaded && !!descriptor)) {
+      // The ordinary event path owns hydration, conflict capture and fencing.
+      this.#onEvent(runtime.info.id, { type: 'session/started', session: raw }, runtime)
+    }
+    return replay?.kind !== 'ambiguous' && replay?.advanced === true && !raw.usage ? { record: held, revision, epoch } : undefined
+  }
+
+  /** Clear only an unchanged owner's stale usage, after enrichment succeeds. */
+  #clearAdvancedReplayUsage(runtime: RuntimeId, id: SessionId, proof: { record: SessionRecord; revision: number; epoch: number } | undefined): void {
+    if (proof && this.registry.get(runtime, id) === proof.record && proof.record.bodyRevision === proof.revision &&
+        proof.record.bodyAuthorityEpoch === proof.epoch && proof.record.session.usage) {
+      proof.record.session = { ...proof.record.session, usage: null }
+    }
+  }
+
+  async #readTranscriptUntracked(runtime: AgentRuntime, id: SessionId, allowReopen = true, admitCwd?: DispatchAdmission<string>, check: () => void = () => {}): Promise<Session> {
+    check()
     const held = this.registry.get(runtime.info.id, id)
     if (held && this.#recoveredTranscriptBases.has(held.bodyGeneration)) {
       if (admitCwd) throw Object.assign(new Error('The chat project location cannot be verified while its history is unsaved.'), { wireCode: 'historyUnavailable' })
@@ -9282,19 +10147,26 @@ export class Host {
         await readKeptTranscriptFile(join(this.#state.directory, 'transcripts'), runtime.info.id, id)
       if (kept) return { ...kept, deskCopy: true }
     }
-    const scoped = await this.#scopedRead(runtime, id, allowReopen)
+    check()
+    const scoped = await this.#scopedRead(runtime, id, allowReopen, check)
+    check()
     if (scoped) {
       if (admitCwd) throw new Error('The chat project location cannot be verified from its retained transcript.')
       return scoped
     }
     const source = await this.#sourceState(runtime, id)
+    check()
     if (!admitCwd && source && source.kind !== 'changed') {
       const cached = await this.#transcripts.recover(runtime.info.id, id)
       if (cached) return { ...held?.session, ...cached, deskCopy: source.kind === 'gone' }
     }
     try {
-      await this.#prepareReopenTranscript(runtime.info.id, id)
+      await this.#prepareReopenTranscript(runtime.info.id, id, check)
+      check()
       const raw = await runtime.readSession(id)
+      check()
+      const advancedWithoutUsage = await this.#gateReplayRead(runtime, raw, check)
+      check()
       const replayed = this.registry.get(runtime.info.id, id)
       if (replayed?.transcriptIncomplete) {
         if (admitCwd) throw Object.assign(new Error('The chat project location cannot be verified while its history is unsaved.'), { wireCode: 'historyUnavailable' })
@@ -9303,24 +10175,32 @@ export class Host {
       // The index owns the desk's display location, not proof of a runtime
       // transcript's scope. Check the body being returned before replacing cwd.
       await admitCwd?.(raw.cwd)
+      check()
       this.#admitFirstReadBase(raw)
       const enriched = await this.#transcripts.enrichForRefresh(raw)
+      check()
+      // A silent read must not let the registry carry an older usage value
+      // forward. Clear only that fact after enrichment, under the same owner
+      // fence. Synthesizing a session event here would enqueue a body write
+      // before refresh has obtained its durable base and protection path.
+      this.#clearAdvancedReplayUsage(runtime.info.id, id, advancedWithoutUsage)
       const session = { ...enriched.session,
         ...(runtime.info.capabilities.sourceTranscript ? { deskCopy: false } : {}) }
       if (this.#sessionIndex.fillMissingMetadata(session)) this.#sessionIndexRepos.read(session.cwd)
       session.cwd = this.#sessionIndex.get(runtime.info.id, id)?.cwd || session.cwd
       // Read the fingerprint before replay, so a concurrent append always forces another refresh.
-      if (source) return this.#cacheRead(session, source.source, enriched.base)
+      if (source) return this.#cacheRead(session, source.source, enriched.base, check)
       else if (runtime.info.capabilities.sourceTranscript && runtime.sourceOf) {
         // Startup can negotiate this capability inside readSession. A stat
         // taken now could include an append the replay missed, so leave it
         // unstamped until a subsequent read captures metadata before replay.
-        return this.#cacheRead(session, null, enriched.base)
+        return this.#cacheRead(session, null, enriched.base, check)
       }
       const stable = this.#preserveReadRecency(session)
       this.#transcripts.rememberReadBase(stable, enriched.base)
       return stable
     } catch (error) {
+      check()
       if (this.#transcripts.hasProtectedChanges(runtime.info.id, id)) throw error
       // A retained display copy cannot prove the current raw location, and a
       // scope refusal must never fall back to bytes from that same old index.
@@ -9438,7 +10318,9 @@ export class Host {
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
-        return this.#sendWithPersonMarker(record, live, input, personSeat)
+        const turn = await this.#sendWithPersonMarker(record, live, input, personSeat)
+        try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
+        return turn
       }
       return await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
     } catch (error) {
@@ -9515,7 +10397,9 @@ export class Host {
           admit?.assertDispatch?.()
           sendStarted = true
           admit?.dispatchStarted?.()
-          return this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null)
+          const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null)
+          try { admit?.dispatchAccepted?.(String(turn), current) } catch { /* Receipt observation cannot change delivery. */ }
+          return turn
         })
         this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)
@@ -9536,6 +10420,12 @@ export class Host {
         // queued message and cannot itself retire their recovery receipts.
         if (!sendStarted) this.registry.queuedAdmission(record, sending.id)?.dispatchRefused?.()
         if (sendStarted) await sendingAdmission?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
+        if (sendStarted && sendingAdmission?.retireUnconfirmed) {
+          this.registry.cancelQueued(record, sending.id)
+          this.#pushQueue(record)
+          cancelled = true
+          return
+        }
         // Put it back exactly where it was and stop: the message is the thing
         // worth keeping, and a queue that kept firing into a broken agent would
         // burn the rest of it the same way.
@@ -9563,6 +10453,7 @@ export class Host {
       }
     } finally {
       this.#draining.delete(key)
+      if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       // Cancellation may have emptied the queue long enough for a person to
       // start a new turn. Its completion will drain any new tail in that case.
       if (cancelled && !this.#queueBusy(record)) void this.#drain(record)
@@ -10034,7 +10925,7 @@ export class Host {
   async #forgetSeat(runtime: RuntimeId, id: SessionId, left: SeatLeft | null): Promise<void> {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
     }
     for (const [what, forget] of forgets) {
       try {
@@ -10473,7 +11364,33 @@ export class Host {
   }
 
   #evictCached(cap = this.options.cachedBodyCapBytes ?? 500 * 1024 * 1024): { count: number; bytes: number } {
-    return this.#transcripts.evictCached(cap, (runtime, id) => Boolean(this.registry.get(runtime, id)?.live))
+    // A cache eviction intentionally removes the durable base. Only that exact
+    // transaction can retire its released descriptor; a missing or unreadable
+    // body observed by a later read is not proof that the cache evicted it.
+    const owners = new Map<string, { record: SessionRecord; revision: number; epoch: number }>()
+    return this.#transcripts.evictCached(cap, (runtime, id) => {
+      const record = this.registry.get(runtime, id)
+      if (!record) return false
+      const generation = record.bodyGeneration, key = recordKey(record)
+      if (record.live || record.running.size > 0 || record.approvals.size > 0 ||
+          record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running') || this.#queueBusy(record) ||
+          record.transcriptIncomplete || this.#transcripts.hasOutstandingWrite(runtime, id) ||
+          this.#descriptorReleases.has(generation) || this.#pendingTranscriptOverlays.has(generation) ||
+          this.#recoveredTranscriptBases.has(generation) || this.#transcriptOperations.has(key) || this.#reattaching.has(key) ||
+          this.#reopenWaiters.has(key) || this.#dispatching.has(key) || this.#draining.has(key)) return true
+      owners.set(String(sessionKey(runtime, id)), { record, revision: record.bodyRevision, epoch: record.bodyAuthorityEpoch })
+      return false
+    }, (runtime, id) => {
+      const owner = owners.get(String(sessionKey(runtime, id)))
+      if (!owner || this.registry.get(runtime, id) !== owner.record || owner.record.bodyRevision !== owner.revision ||
+          owner.record.bodyAuthorityEpoch !== owner.epoch || owner.record.session.itemsLoaded || owner.record.live ||
+          owner.record.transcriptIncomplete) return
+      const generation = owner.record.bodyGeneration
+      this.#recoveryDescriptors.remove(generation)
+      this.#descriptorOwners.delete(generation)
+      this.#durableTranscriptBases.delete(owner.record)
+      this.#transcripts.unbindBase(owner.record.session, generation)
+    })
   }
 
   #scheduleCacheEviction(): void {
@@ -10502,6 +11419,10 @@ export class Host {
   /** Registry-only body changes have no runtime event to schedule their write. */
   #recordRegistryMutation(record: SessionRecord, previous: Session): void {
     const key = recordKey(record), next = record.session
+    if (this.#transcriptOperations.has(key)) {
+      if (!this.#deferredRegistryMutations.has(key)) this.#deferredRegistryMutations.set(key, { record, previous })
+      return
+    }
     const persisted = (value: Session) => ({ turns: value.turns, cwd: value.cwd, title: value.title, preview: value.preview,
       usage: value.usage, createdAt: value.createdAt, updatedAt: value.updatedAt })
     if (this.#disposed || this.registry.get(record.runtime, next.id) !== record || this.#runtimeFolds.has(key) ||
@@ -10580,7 +11501,10 @@ export class Host {
     this.#sessionIndex.admitCreated(runtime.info.id, id)
     const existing = this.registry.get(runtime.info.id, id)
     if (existing) {
-      if (existing.live !== live) this.#loadoutHandles.delete(live)
+      if (existing.live !== live) {
+        if (existing.live) this.#unfinalizedApprovals.delete(existing.live)
+        this.#loadoutHandles.delete(live)
+      }
       existing.live = live
       this.#recordSessionIndex(existing.session, true)
       if (observe) this.#observeLoadout(runtime, id, existing.session.cwd)
@@ -10651,9 +11575,33 @@ export class Host {
     return [...byBrand.values()]
   }
 
+  /** Keep the retained body and all pending observations until a replay is proven safe. */
+  #quarantineTranscriptReplay(held: SessionRecord, runtime: RuntimeId): { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript } {
+    const key = `${held.bodyGeneration}\u0000${held.bodyAuthorityEpoch}`
+    const owner = {}, capture = new PendingTranscript({ runtime: String(runtime), sessionId: String(held.session.id), owner })
+    if (!capture.retainLocal(held.session, owner)) throw new Error('Cannot protect the current conversation body')
+    for (const body of this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)) {
+      if (!capture.retainLocal(body, owner)) throw new Error('Cannot protect pending conversation activity')
+    }
+    const conflict = { runtime, id: held.session.id, owner, capture }
+    this.#conflictingTranscripts.set(key, conflict)
+    held.transcriptIncomplete = true
+    this.#logger.warn('Conversation history pending', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
+    this.#transcripts.protectPending(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)
+    this.#invalidateTranscriptCache(held)
+    return conflict
+  }
+
   #onEvent(runtime: RuntimeId, event: AgentEvent, source?: AgentRuntime): void {
     if (this.#disposed) return
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
+    if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
+    if (id && event.type === 'approval/requested' && !this.registry.get(runtime, id)?.live) {
+      const pending = this.#pendingReopenApprovals(runtime, id, source)
+      if (pending) { pending.set(String(event.approval.id), event.approval); return }
+    }
+    if (event.type === 'approval/resolved') this.#pendingReopenApprovals(runtime, event.sessionId, source)?.delete(String(event.approvalId))
+    if (id && (event.type === 'session/closed' || event.type === 'session/detached')) this.#pendingReopenApprovals(runtime, id, source)?.clear()
     if (id && this.#sessionIndex.isRemoved(runtime, id)) return
     const held = id ? this.registry.get(runtime, id) : undefined
     // Loading history can announce the adapter's open time. Only announcements
@@ -10665,7 +11613,17 @@ export class Host {
       event.session.runtime === runtime && event.session.itemsLoaded && !event.session.partialHistory &&
       !this.#sessionIndex.isRemoved(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(event.session)
       ? this.#transcripts.observeBase(event.session, true) : undefined
-    if (held && event.type === 'session/started') {
+    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false
+    if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
+      if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running)
+      else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
+        const candidate = reconcileProseReplay(event.session, held.session)
+        ambiguousProse = candidate.kind === 'ambiguous'
+        if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
+        else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
+      }
+    }
+    if (held && event.type === 'session/started' && !ambiguousProse) {
       event = { ...event, session: this.#transcripts.replayWithPendingMetadata(event.session, held.bodyGeneration, held.bodyAuthorityEpoch) }
     }
     if (held) {
@@ -10689,19 +11647,9 @@ export class Host {
       }
       const hasOldConflict = [...this.#conflictingTranscripts.keys()].some(entry => entry.startsWith(`${held.bodyGeneration}\u0000`))
       if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete &&
-          this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) ||
+          (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
-        const owner = {}, capture = new PendingTranscript({ runtime: String(runtime), sessionId: String(held.session.id), owner })
-        if (!capture.retainLocal(held.session, owner)) throw new Error('Cannot protect the current conversation body')
-        for (const body of this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)) {
-          if (!capture.retainLocal(body, owner)) throw new Error('Cannot protect pending conversation activity')
-        }
-        conflict = { runtime, id: held.session.id, owner, capture }
-        this.#conflictingTranscripts.set(key, conflict)
-        held.transcriptIncomplete = true
-        this.#logger.warn('Conversation history pending', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
-        this.#transcripts.protectPending(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)
-        this.#invalidateTranscriptCache(held)
+        conflict = this.#quarantineTranscriptReplay(held, runtime)
       }
       if (conflict) {
         if (event.type === 'session/started') conflict.capture.quarantine(event, conflict.owner)
@@ -10721,6 +11669,7 @@ export class Host {
     }
     if (held?.transcriptIncomplete) this.#restorePendingTranscript(held)
     let hydrated = false
+    const wasUnloaded = !!held && !held.session.itemsLoaded
     if (held && !held.session.itemsLoaded && (event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error')) {
       const descriptor = this.#recoveryDescriptors.get(held.bodyGeneration)
       const turns = descriptor
@@ -10743,6 +11692,18 @@ export class Host {
           message: 'Saved conversation history is unavailable. New activity is being kept in memory.' } } })
       }
     }
+    // A released body is only comparable after its exact base is hydrated.
+    // Decide before registry.apply can fold the replay into that base.
+    if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
+      const candidate = reconcileProseReplay(event.session, held.session)
+      if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
+      else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
+      else if (candidate.kind === 'ambiguous') {
+        const conflict = this.#quarantineTranscriptReplay(held, runtime)
+        conflict.capture.quarantine(event, conflict.owner)
+        event = { ...event, session: { ...held.session, historyPending: true } }
+      }
+    }
     let replayOnlyBody = false
     if (held && !held.transcriptIncomplete && event.type === 'session/started') {
       const enriched = this.#transcripts.enrichReplay(event.session, held.session)
@@ -10752,7 +11713,17 @@ export class Host {
         enriched !== event.session && isDeepStrictEqual(transcriptSessionFacts(enriched), transcriptSessionFacts(held.session))
       event = { ...event, session: enriched }
     }
-    if (event.type === 'account/changed') this.#accountReads.get(runtime)?.invalidate()
+    // The exact prose proof covers both histories. When source segmentation
+    // carries independent facts, merging turns by ID would duplicate moved
+    // items; fold against that proven replacement instead.
+    if ((replaceReplayTurns || clearReplayUsage) && held && !held.transcriptIncomplete && event.type === 'session/started') {
+      held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
+    }
+    if (event.type === 'account/changed') {
+      this.#accountReads.get(runtime)?.invalidate()
+      // The first observation can be a runtime's startup state, not a change of account.
+      if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
+    }
     if (event.type === 'catalog/changed' || event.type === 'runtime/options') {
       const owner = this.#runtimeSources.get(String(runtime))
       if (owner?.observations && owner.health().state === 'ready') this.#recordObservations(owner, owner.observations())
@@ -10842,7 +11813,8 @@ export class Host {
     record.transcriptIncomplete = false
     this.#pendingTranscriptOverlays.delete(generation)
     this.#pendingTranscriptBases.delete(generation)
-    this.#recoveredTranscriptBases.set(generation, { base: { kind: 'body', identity: descriptor.durableIdentity }, saving: null })
+    this.#forgottenTranscripts.delete(`${record.runtime}\u0000${String(record.session.id)}`)
+    this.#recoveredTranscriptBases.set(generation, { base: { kind: 'body', identity: descriptor.durableIdentity }, saving: null, runtime: record.runtime, id: record.session.id })
     this.#recoveryDescriptors.remove(generation)
     this.#descriptorOwners.delete(generation)
     this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/started', session: recovered },
@@ -10852,7 +11824,10 @@ export class Host {
 
   #holdProtectedRead(session: Session, base: import('./transcripts.js').DurableTranscriptBase): Session {
     const record = this.registry.upsert(session, this.registry.get(session.runtime, session.id)?.live ?? null)
-    if (!this.#recoveredTranscriptBases.has(record.bodyGeneration)) this.#recoveredTranscriptBases.set(record.bodyGeneration, { base, saving: null })
+    if (!this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
+      this.#forgottenTranscripts.delete(`${record.runtime}\u0000${String(record.session.id)}`)
+      this.#recoveredTranscriptBases.set(record.bodyGeneration, { base, saving: null, runtime: record.runtime, id: record.session.id })
+    }
     return this.#historyPendingView(record, session)
   }
 
@@ -10882,9 +11857,96 @@ export class Host {
       }
       else if (record.running.size === 0) this.#saveRecoveredTranscript(record)
     })()
+    // A save that started while its conversation was being deleted kept the delete's cleanup from dropping its
+    // entry. Once it settles, either way, with no record left to reopen and no protected change, drop it (#2288).
+    const settled = () => {
+      if (this.#recoveredTranscriptBases.get(generation) === state) this.#forgetRecoveredBody(record.runtime, snapshot.id, false, generation)
+    }
+    state.saving.then(settled, settled)
+  }
+
+  /**
+   * The quit's one last save of every quiet recovered body. A body with a turn,
+   * a dispatch, a drain or a transcript operation still in flight is left as it
+   * is: it is not settled, and the quit reports it rather than guess.
+   */
+  /**
+   * A conversation deleted for good leaves no body to save, so its recovered
+   * entry goes once three things hold: the store confirmed its transcript gone
+   * (a failed forget never says so), no record is left to reopen (Undo still
+   * holds a removed one), and no save of it is in flight. Each of the three
+   * can come last — the registry's delete, the store's forget, or a save
+   * settling — so each asks again (#2288). `deleting` is the registry's own
+   * delete hook, called before the record leaves it; `only` a settled save's
+   * own generation, whose promise may have rejected.
+   */
+  #forgetRecoveredBody(runtime: RuntimeId, id: SessionId, deleting = false, only?: string): void {
+    if (!this.#forgottenTranscripts.has(`${runtime}\u0000${String(id)}`) || this.#transcripts.hasProtectedChanges(runtime, id)) return
+    if (!deleting && this.registry.forReopen(runtime, id)) return
+    for (const [generation, entry] of this.#recoveredTranscriptBases) {
+      if (entry.runtime !== runtime || entry.id !== id) continue
+      if (generation === only || !entry.saving) this.#recoveredTranscriptBases.delete(generation)
+    }
+  }
+
+  async #saveQuietRecoveredTranscripts(): Promise<unknown> {
+    for (const record of this.registry.all()) {
+      const key = recordKey(record)
+      if (!this.#recoveredTranscriptBases.has(record.bodyGeneration) || record.running.size > 0 ||
+          this.#transcriptOperations.has(key) || this.#dispatching.has(key) || this.#draining.has(key)) continue
+      this.#saveRecoveredTranscript(record)
+    }
+    return this.#recoveredSavesSettled()
+  }
+
+  /**
+   * Await every recovered save, including one a finished save starts. Returns the
+   * first save that threw; a write the store refused resolves and leaves its body
+   * recovered, which the quit then reports.
+   */
+  async #recoveredSavesSettled(): Promise<unknown> {
+    const awaited = new Set<Promise<void>>()
+    let failure: unknown
+    for (;;) {
+      // A rejected save keeps its promise on the entry, so each is awaited once.
+      const fresh = [...this.#recoveredTranscriptBases.values()].flatMap(entry => entry.saving && !awaited.has(entry.saving) ? [entry.saving] : [])
+      if (!fresh.length) return failure
+      for (const saving of fresh) awaited.add(saving)
+      await Promise.all(fresh.map(saving => saving.catch((error: unknown) => { failure ??= error })))
+    }
+  }
+
+  /** Counts per map and the conversations left, so an unsaved quit can be followed up. */
+  #unsavedTranscriptSummary(): string {
+    const byGeneration = new Map<string, string>()
+    for (const [generation, owner] of this.#descriptorOwners) {
+      const record = owner.deref()
+      if (record) byGeneration.set(generation, `${record.runtime}/${record.session.id}`)
+    }
+    for (const record of this.registry.all()) byGeneration.set(record.bodyGeneration, `${record.runtime}/${record.session.id}`)
+    const conversations = new Set<string>()
+    for (const entry of this.#recoveredTranscriptBases.values()) conversations.add(`${entry.runtime}/${entry.id}`)
+    for (const generation of this.#pendingTranscriptOverlays.keys()) {
+      conversations.add(byGeneration.get(generation) ?? `unknown conversation ${generation}`)
+    }
+    for (const conflict of this.#conflictingTranscripts.values()) conversations.add(`${conflict.runtime}/${conflict.id}`)
+    const listed = [...conversations], shown = listed.slice(0, 20)
+    const more = listed.length > shown.length ? `, and ${listed.length - shown.length} more` : ''
+    return `(recovered ${this.#recoveredTranscriptBases.size}, overlays ${this.#pendingTranscriptOverlays.size}, ` +
+      `conflicts ${this.#conflictingTranscripts.size}: ${shown.join(', ')}${more})`
   }
 
   #foldEvent(runtime: RuntimeId, event: AgentEvent, initialBase?: import('./transcripts.js').DurableTranscriptBase, source?: AgentRuntime, replayOnlyBody = false): void {
+    if (event.type === 'approval/requested' && this.#unfinalizedFor(runtime, event.approval.sessionId)) {
+      const live = this.registry.get(runtime, event.approval.sessionId)?.live
+      if (live) {
+        const pending = this.#unfinalizedApprovals.get(live) ?? new Set<string>()
+        pending.add(String(event.approval.id))
+        this.#unfinalizedApprovals.set(live, pending)
+        this.registry.apply(runtime, event)
+      } else this.#pendingReopenApprovals(runtime, event.approval.sessionId, source)?.set(String(event.approval.id), event.approval)
+      return
+    }
     if (event.type === 'approval/requested') {
       this.#abandonedApprovals.delete(`${runtime}\u0000${event.approval.sessionId}\u0000${event.approval.id}`)
     } else if (event.type === 'approval/resolved' && this.#abandonedApprovals.has(`${runtime}\u0000${event.sessionId}\u0000${event.approvalId}`)) {
@@ -10950,7 +12012,11 @@ export class Host {
       }
     }
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
-    if (event.type === 'session/closed' || event.type === 'session/detached') this.#clearPersonTurnMarkers(String(runtime), String(event.sessionId))
+    if (event.type === 'session/closed' || event.type === 'session/detached') {
+      const live = this.registry.get(runtime, event.sessionId)?.live
+      if (live) this.#unfinalizedApprovals.delete(live)
+      this.#clearPersonTurnMarkers(String(runtime), String(event.sessionId))
+    }
     // The host's permission policy runs before the backend's own
     // question reaches a human. A matched approval never renders: it is
     // answered here, audited here, and reported as a notice.
@@ -10975,6 +12041,8 @@ export class Host {
       }
     }
     if (event.type === 'approval/resolved') {
+      const live = this.registry.get(runtime, event.sessionId)?.live
+      if (live) this.#unfinalizedApprovals.get(live)?.delete(String(event.approvalId))
       this.#questions.answered(questionKey(String(runtime), String(event.sessionId)), String(event.approvalId))
     }
     // A denial, noticed while the original approval is still in the
@@ -11056,7 +12124,10 @@ export class Host {
     const foldKey = eventSession ? String(sessionKey(runtime, eventSession)) : null
     if (foldKey) this.#runtimeFolds.set(foldKey, (this.#runtimeFolds.get(foldKey) ?? 0) + 1)
     let record: SessionRecord | undefined
-    try { record = this.registry.apply(runtime, event) } finally {
+    const restKey = event.type === 'session/closed' ? String(sessionKey(runtime, event.sessionId)) : null
+    const waitingRest = restKey ? this.#admissionRests.get(restKey) : undefined
+    const expectedClose = !!(waitingRest && waitingRest.authority.current() && this.#restingSessions.get(restKey!) === waitingRest.promise && localSessionCloseOrigin(event) === waitingRest.handle)
+    try { record = this.registry.apply(runtime, event, expectedClose) } finally {
       for (const id of temporarilyWatched) priorRecord?.watched.delete(id)
       if (foldKey) {
         const remaining = this.#runtimeFolds.get(foldKey)! - 1
@@ -11101,6 +12172,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#rememberPicks(record)
       this.#sendingNow.delete(recordKey(record))
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
@@ -11137,7 +12209,8 @@ export class Host {
     // What the host just folded in is what a read tomorrow will be missing.
     if (record && event.type !== 'approval/requested' && event.type !== 'approval/resolved') {
       if (event.type === 'turn/completed') this.#turnInsight.complete(runtime, record.session.id, String(event.turn.id), Date.now(), record.session.usage ?? null)
-      if (!replayOnlyBody && !record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) this.#transcripts.record(record.session, { now: event.type === 'turn/completed', insight: this.#turnInsight.forSession(runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
+      if (!replayOnlyBody && !record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) this.#transcripts.record(record.session, { now: event.type === 'turn/completed', insight: this.#turnInsight.forSession(runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch,
+        ...(!source && event.type === 'notice' && classifyNotice(event) === 'conversation' ? { hostNotice: event } : {}) })
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
@@ -11147,7 +12220,7 @@ export class Host {
     // any interval.
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
-      void this.#usageService.refresh(runtime).catch(() => undefined)
+      this.#usageService.invalidate(runtime)
     }
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
@@ -11428,14 +12501,15 @@ export class Host {
           const base = approval.cwd ?? record.session.cwd
           const cwd = base && this.gitSteering.commandCwd(command, base)
           if (!scope || !cwd || !await this.gitSteering.sameCheckout(scope.cwd, cwd)) throw new Error('Native git command is outside the conversation checkout.')
+          if (!this.#canAnswer(runtime, approval.sessionId, live)) return
           await live.respondToApproval(approval.id, { type: 'option', optionId: deny.id })
           declined = true
           this.#say(String(runtime), String(approval.sessionId), `Steered ${redactGitCommand(command)} to HarnessDesk — ask the agent to use git_push`)
-          if (scope) await this.gitSteering.steer(scope, command, write, false, undefined, cwd)
+          if (scope && this.#canAnswer(runtime, approval.sessionId, live)) await this.gitSteering.steer(scope, command, write, false, undefined, cwd)
         }).catch(error => {
           this.#logger.warn('Git approval steering failed', { error: String(error) })
           if (declined) this.#say(String(runtime), String(approval.sessionId), 'Git steering could not finish; ask the agent to use git_push.')
-          else {
+          else if (this.#canAnswer(runtime, approval.sessionId, live)) {
             const event: AgentEvent = { type: 'approval/requested', approval }
             this.registry.apply(runtime, event)
             this.#audit.record(runtime, event, () => record.session.cwd)
@@ -11495,8 +12569,9 @@ export class Host {
       // Both async rejections and synchronous throws from the runtime responder
       // are caught and safely degrade to surfacing human approval.
       void Promise.resolve()
-        .then(() => live.respondToApproval(approval.id, { type: 'option', optionId: option.id }))
+        .then(() => this.#canAnswer(runtime, approval.sessionId, live) ? live.respondToApproval(approval.id, { type: 'option', optionId: option.id }) : undefined)
         .catch((error: unknown) => {
+          if (!this.#canAnswer(runtime, approval.sessionId, live)) return
           this.#logger.warn('failed to auto-decide approval by policy, falling back to human approval', {
             runtime,
             approvalId: approval.id,
@@ -11566,10 +12641,12 @@ export class Host {
     const option = approval.options.find((entry) => entry.intent === 'approve')
     const record = this.registry.get(runtime, approval.sessionId)
     if (!option || !record?.live) return false
+    const live = record.live
 
     void Promise.resolve()
       .then(async () => {
-        await record.live!.respondToApproval(approval.id, { type: 'option', optionId: option.id })
+        if (!this.#canAnswer(runtime, approval.sessionId, live)) return
+        await live.respondToApproval(approval.id, { type: 'option', optionId: option.id })
         this.#audit.append({
           at: Date.now(),
           runtime,
@@ -11582,6 +12659,7 @@ export class Host {
         })
       })
       .catch((error: unknown) => {
+        if (!this.#canAnswer(runtime, approval.sessionId, live)) return
         this.#logger.warn('failed to answer a flow board tool permission, falling back to human approval', {
           runtime,
           approvalId: approval.id,
@@ -11709,9 +12787,9 @@ export class Host {
     this.#folding.add(id)
     try {
       const identity = accounts.identityOf(runtime.info)
-      if (identity === null) return
+      if (identity === null) { await this.#foldSessionDuplicateAccount(runtime); return }
       const peers = this.#peerAccounts(runtime, identity)
-      if (peers.length === 0) return
+      if (peers.length === 0) { await this.#foldSessionDuplicateAccount(runtime); return }
       const mine = accounts.slotOf(runtime.info)?.removable === true
       // Whichever row survives, the notice has to name it — so the agent's own
       // account is preferred over another slot, because that is the row the
@@ -11771,6 +12849,92 @@ export class Host {
       })
     } finally {
       this.#folding.delete(id)
+    }
+  }
+
+  /** Compare provider-issued person/workspace pairs only while both owners are ready. */
+  async #foldSessionDuplicateAccount(runtime: AgentRuntime): Promise<void> {
+    const accounts = this.options.accounts
+    const mine = accounts?.slotOf(runtime.info)
+    if (!accounts?.prepareRemove || !accounts.ownsSlot || !mine || mine.gateway || !runtime.accountIdentitySnapshot || !runtime.accountIdentityGeneration) return
+    const agent = mine.agent
+    const previous = this.#sessionFolding.get(agent)
+    let release!: () => void
+    const next = new Promise<void>(resolve => { release = resolve })
+    this.#sessionFolding.set(agent, next)
+    try {
+      if (previous) await previous
+      if (!this.ownsRuntime(runtime) || !accounts.slotOf(runtime.info)) return
+      const identity = await runtime.accountIdentitySnapshot()
+      if (!identity || !this.ownsRuntime(runtime) || runtime.accountIdentityGeneration() !== identity.generation) return
+      const generation = identity.generation
+      const peers = [...this.#runtimes.values()].filter(other => other !== runtime && accounts.slotOf(other.info)?.agent === agent)
+      peers.sort((a, b) => {
+        const aSlot = accounts.slotOf(a.info), bSlot = accounts.slotOf(b.info)
+        const primary = Number(aSlot?.removable === true) - Number(bSlot?.removable === true)
+        return primary || (accounts.identityOrder?.(a.info) ?? Number.MAX_SAFE_INTEGER) - (accounts.identityOrder?.(b.info) ?? Number.MAX_SAFE_INTEGER)
+      })
+      let keptForNotice: { runtime: AgentRuntime; owner: AgentRuntime; generation: number; home: string | null; removable: boolean } | null = null
+      for (const peer of peers) {
+        const peerSlot = accounts.slotOf(peer.info)
+        if (!peerSlot || peerSlot.gateway || !peer.accountIdentitySnapshot || !peer.accountIdentityGeneration) continue
+        const otherIdentity = await peer.accountIdentitySnapshot()
+        const recheckedPeer = accounts.slotOf(peer.info)
+        if (!recheckedPeer || !otherIdentity || peer.accountIdentityGeneration() !== otherIdentity.generation || otherIdentity.key !== identity.key) continue
+        const peerGeneration = otherIdentity.generation
+        const leftIdentity = accounts.identityOf?.(runtime.info) ?? null
+        const rightIdentity = accounts.identityOf?.(peer.info) ?? null
+        if (leftIdentity !== null && rightIdentity !== null && leftIdentity !== rightIdentity) continue
+        const nowMine = accounts.slotOf(runtime.info), nowPeer = accounts.slotOf(peer.info)
+        const mineOwner = this.#runtimeSources.get(String(runtime.info.id)), peerOwner = this.#runtimeSources.get(String(peer.info.id))
+        if (!mineOwner || !peerOwner || !accounts.ownsSlot(mineOwner) || !accounts.ownsSlot(peerOwner) || !this.ownsRuntime(runtime) || !this.ownsRuntime(peer) ||
+          runtime.accountIdentityGeneration() !== generation || peer.accountIdentityGeneration() !== peerGeneration ||
+          !nowMine || !nowPeer || nowMine.agent !== agent || nowPeer.agent !== agent ||
+          nowMine.home !== mine.home || nowPeer.home !== peerSlot.home || nowMine.removable !== mine.removable || nowPeer.removable !== peerSlot.removable || nowMine.gateway || nowPeer.gateway) break
+        const mineOrder = accounts.identityOrder?.(runtime.info) ?? null
+        const peerOrder = accounts.identityOrder?.(peer.info) ?? null
+        if (mine.removable && peerSlot.removable && (mineOrder === null || peerOrder === null || mineOrder === peerOrder)) continue
+        const keepMine = !mine.removable || (peerSlot.removable && mineOrder !== null && peerOrder !== null && mineOrder < peerOrder)
+        const target = keepMine ? peer : runtime
+        const keep = keepMine ? runtime : peer
+        if (accounts.slotOf(target.info)?.removable !== true) continue
+        const owner = this.#runtimeSources.get(String(target.info.id)) ?? target
+        if (!this.ownsRuntime(owner)) break
+        const finish = accounts.prepareRemove(owner)
+        if (!finish) break
+        let stopped = false
+        try {
+          await this.unregister(target.info.id, () => { stopped = true })
+          finish(false, stopped)
+        } catch (error) {
+          if (this.ownsRuntime(target)) finish.rollback?.()
+          else finish(false, false)
+          throw error
+        }
+        if (!stopped || !this.ownsRuntime(keep)) break
+        keptForNotice = { runtime: keep, owner: keep === runtime ? mineOwner : peerOwner,
+          generation: keep === runtime ? generation : peerGeneration,
+          home: keep === runtime ? mine.home : peerSlot.home, removable: keep === runtime ? mine.removable : peerSlot.removable }
+        if (target === runtime) break
+      }
+      if (keptForNotice) {
+        const kept = keptForNotice
+        const stillKept = (): boolean => {
+          const slot = accounts.slotOf(kept.runtime.info)
+          return this.ownsRuntime(kept.runtime) && this.ownsRuntime(kept.owner) && accounts.ownsSlot?.(kept.owner) === true &&
+            kept.runtime.accountIdentityGeneration?.() === kept.generation && slot !== null && slot.agent === agent &&
+            slot.home === kept.home && slot.removable === kept.removable && !slot.gateway
+        }
+        if (!stillKept()) return
+        const name = await this.#accountLabel(kept.runtime)
+        if (!stillKept()) return
+        this.#push({ method: 'event', params: { runtime: kept.runtime.info.id, event: {
+          type: 'notice', level: 'warning', message: `A duplicate account was dropped because you are already signed in to ${kept.runtime.info.presentation.name}${name === null ? '' : ` as ${name}`}. The sign-in page uses whichever account your browser is in — choose a different one there to add a second.`,
+        } } })
+      }
+    } finally {
+      release()
+      if (this.#sessionFolding.get(agent) === next) this.#sessionFolding.delete(agent)
     }
   }
 
@@ -12216,7 +13380,12 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       this.#invalidateDelegations(runtime)
       this.#settleHeld(runtime)
-      for (const record of this.registry.detachAll(runtime)) this.#pushQueue(record)
+      const preserve = new Set<object>()
+      if (health.state === 'starting') {
+        const current = this.#startingRuntimes.get(id)
+        for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
+      }
+      for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
       // Same reason as `unregister`: these sessions went down without a
@@ -12247,13 +13416,20 @@ export class Host {
       Array.isArray(off) ? off.filter((id): id is RuntimeId => typeof id === 'string') : [], Date.now(), id => this.#usageService.asked(id))
   }
 
+  async #leadDeskSummary(params: HostParams<'lead/desk/summary'>, includeLead = true): Promise<LeadDeskSummary> {
+    const summary = await this.#phoneWorkspaceView().deskSummary(params)
+    const inbox = await this.#leadInboxRead(summary, includeLead).catch(() => null)
+    return inbox ? { ...summary, waiting: leadInboxWaiting(inbox) } : summary
+  }
+
   /** One inbox for the bell, the phone and the Work list: the Lead's window, the desk's needs-you work, the kept notices. */
-  async #leadInboxRead(summary?: LeadDeskSummary): Promise<LeadInbox> {
+  async #leadInboxRead(summary?: LeadDeskSummary, includeLead = true): Promise<LeadInbox> {
     return leadInbox({
-      window: await this.#leadWindow().then(window => window.readThread()).catch(() => null),
+      window: includeLead && this.#leadEnabled && this.#leadReady && !this.#disposed && !this.#features.read().problem
+        ? await this.#leadWindow().then(window => window.readThread()).catch(() => null) : null,
       desk: summary ?? await this.#phoneWorkspaceView().deskSummary({ limit: 20 }).catch(() => null),
-      kept: this.#currentNotices(), now: Date.now(), askSeenAt: id => this.#leadPresence?.askSeenAt(id),
-      ask: this.#leadPresence?.openAsk() ?? null,
+      kept: this.#currentNotices(), now: Date.now(), askSeenAt: id => includeLead ? this.#leadPresence?.askSeenAt(id) : undefined,
+      ask: includeLead ? this.#leadPresence?.openAsk() ?? null : null,
     })
   }
 
@@ -12289,6 +13465,7 @@ export class Host {
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
         counts: () => this.#sessionIndex.phoneCounts(),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
+        coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit),
       },
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
@@ -12437,7 +13614,7 @@ export class Host {
       // inherit the admission of the handle that was actually inspected.
       if (this.registry.get(params.runtime, params.sessionId)?.live !== live || !samePath(live.settings().cwd, cwd) ||
         !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('The chat project scope changed before dispatch.')
-    }, { assertDispatch: admitCwd.assertDispatch, dispatchStarted: admitCwd.dispatchStarted, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
+    }, { assertDispatch: admitCwd.assertDispatch, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
     this.#leadChatAdmissions.add(admission)
     return admission
   }
@@ -12448,7 +13625,7 @@ export class Host {
 
   /** A passive read never builds the Lead or pins a new project. */
   async #chatControlList(): Promise<LeadChatControlList> {
-    if (this.options.leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
+    if (this.#leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
     const project = this.#leadChatProject ?? await readRememberedLeadProject(this.#state.directory)
     if (!project) return { project: null, chats: [] }
     const store = this.#chatControlStore(), failure = store.failure
@@ -12461,7 +13638,7 @@ export class Host {
   }
 
   async #resetChatControl(): Promise<LeadChatControlList> {
-    if (this.options.leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
+    if (this.#leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
     await this.#chatControlStore().reset()
     const list = await this.#chatControlList()
     this.#push({ method: 'lead/chats/controlChanged', params: list })
@@ -12491,7 +13668,7 @@ export class Host {
   }
 
   async #setChatHolder(id: string, holder: LeadChatHolder): Promise<LeadChatControlList> {
-    if (this.options.leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
+    if (this.#leadEnabled !== true || this.#disposed) return { project: null, chats: [] }
     // An active Lead already has its selected project. Install its fence before
     // yielding, even if a final path check is currently completing.
     const project = this.#leadChatProject ?? await readRememberedLeadProject(this.#state.directory)
@@ -12560,17 +13737,20 @@ export class Host {
 
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
+    // Phone snapshots have their own lifetime, but each Lead-backed projection
+    // must join the current Lead owner before touching it and stay until done.
+    const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     return this.#phoneWork ??= new PhoneWork({
       workspace: this.#phoneWorkspaceView(),
-      leadWork: async () => this.#leadWork && !this.#disposed ? await this.#leadWork.board() : null,
-      leadInbox: async () => this.#leadWork && !this.#disposed ? await this.#leadInboxRead() : null,
+      leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
+      leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
-      leadAutonomy: async () => this.#leadAutonomy && !this.#disposed ? await this.#leadAutonomy.view() : null,
-      leadMemory: async () => {
-        if (!this.#leadWork || this.#disposed) return null
+      leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
+      leadMemory: () => readLead(async () => {
+        if (!this.#leadWork) return null
         const view = (await this.#leadMemory()).view()
         return { revision: view.revision, inbox: view.inbox, core: view.core.length, archive: view.archive.length, auto: view.auto }
-      },
+      }),
       wrapTeam: team => this.#wrapLeadTeam(team),
       cancelRecovery: async id => {
         const project = this.#leadChatProject
@@ -12687,13 +13867,22 @@ export class Host {
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
 
-  attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): void {
+  attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): () => void {
+    this.#phoneUnsubscribe?.()
     this.#phoneLink = control
-    this.onDispose(control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() })))
+    const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
+    this.#phoneUnsubscribe = unsubscribe
+    return () => {
+      unsubscribe()
+      if (this.#phoneLink !== control) return
+      this.#phoneLink = null
+      this.#phoneUnsubscribe = null
+      this.#push({ method: 'phone/changed', params: phoneLinkOff })
+    }
   }
 
   #requirePhoneLink(): import('./phone-link.js').PhoneLinkControl {
-    if (!this.#phoneLink) throw Object.assign(new Error('phone-link-unavailable'), { wireCode: 'phone-link-unavailable' })
+    if (!this.#phoneLink || this.#features.read().problem) throw Object.assign(new Error('phone-link-unavailable'), { wireCode: 'phone-link-unavailable' })
     return this.#phoneLink
   }
 
@@ -13015,14 +14204,16 @@ const approvalKey = (runtime: string, sessionId: string, approvalId: string): st
  * choice by the label the agent offered, anything typed as it was typed.
  * Null when nothing was chosen.
  */
-const questionWords = (
+export const questionWords = (
   approval: Extract<Approval, { type: 'userInput' }>,
   decision: Extract<ApprovalDecision, { type: 'answers' }>,
 ): { readonly question: string; readonly answer: string } | null => {
   const asked = approval.questions.map((one) => {
     const chosen = (decision.answers[one.id] ?? []).map((value) => value.trim()).filter(Boolean)
       .map((value) => one.options.find((option) => option.id === value)?.label ?? value)
-    return { question: one.question, answer: chosen.join(', ') }
+    // A typed answer, after any chosen, only where the question took one.
+    const typed = one.text ? decision.text?.[one.id]?.trim() : undefined
+    return { question: one.question, answer: [...chosen, ...(typed ? [typed] : [])].join(', ') }
   })
   if (asked.every((one) => one.answer === '')) return null
   return {

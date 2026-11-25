@@ -1,0 +1,114 @@
+import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
+
+/**
+ * What the merge-back notice over a worktree conversation says, read from
+ * the host's `worktree/mergeState` and the last merge's outcome. Pure, so the
+ * notice, its tests and the preview rig all draw from one place.
+ *
+ * Four questions, each with its answers recommended first:
+ * - work not committed yet: have the agent commit it, then merge;
+ * - commits ready: merge them into the main checkout's branch;
+ * - a merge stopped on conflicts in the worktree: the agent resolves them,
+ *   the person does, or the merge is aborted;
+ * - merged: push, or remove the worktree.
+ */
+
+export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done'
+
+export interface MergeBackView {
+  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged'
+  readonly tone: 'neutral' | 'warning' | 'success'
+  readonly message: string
+  readonly detail?: string
+  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean }[]
+}
+
+const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
+
+/** A few file names, then how many more: a card names, it does not list. */
+export const someFiles = (files: readonly string[], shown = 2): string => {
+  const names = files.slice(0, shown).map((file) => file.split('/').at(-1) ?? file)
+  const rest = files.length - names.length
+  return rest > 0 ? `${names.join(', ')} and ${rest} more` : names.join(', ')
+}
+
+/**
+ * The notice for this state, or null when there is nothing to ask: the work
+ * is already in the base, or there is no base to merge into.
+ */
+export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null): MergeBackView | null => {
+  if (merged) {
+    return {
+      kind: 'merged',
+      tone: 'success',
+      message: merged.upToDate ? `${merged.base} already has this work.` : `Merged into ${merged.base}.`,
+      detail: merged.upToDate ? undefined : `As ${merged.commit.slice(0, 7)}, not pushed`,
+      choices: [
+        ...(merged.upToDate ? [] : [{ id: 'push' as const, label: `Push ${merged.base}`, primary: true }]),
+        { id: 'remove', label: 'Remove the worktree…' },
+        { id: 'done', label: 'Done' },
+      ],
+    }
+  }
+  const base = state.base
+  if (!base || !state.branch || base === state.branch) return null
+  if (state.merging && state.conflicts.length > 0) {
+    return {
+      kind: 'conflicts',
+      tone: 'warning',
+      // One file is named in the sentence; more are counted there and named after it.
+      message: state.conflicts.length === 1
+        ? `The merge into ${base} stopped: ${someFiles(state.conflicts)} conflicts.`
+        : `The merge into ${base} stopped: ${state.conflicts.length} files conflict.`,
+      ...(state.conflicts.length > 1 ? { detail: someFiles(state.conflicts) } : {}),
+      choices: [
+        { id: 'agent', label: 'Let the agent resolve it', primary: true },
+        { id: 'self', label: 'Resolve myself' },
+        { id: 'abort', label: 'Abort merge' },
+      ],
+    }
+  }
+  if (state.uncommitted.length > 0 || state.merging) {
+    // A merge whose conflicts are resolved but not yet committed is the same
+    // question — commit, then merge — with a way back out of the merge.
+    return {
+      kind: 'uncommitted',
+      tone: 'neutral',
+      message: `This work is not in ${base} yet.`,
+      detail: state.merging
+        ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
+        : `${plural(state.uncommitted.length, 'file')} not committed`,
+      choices: [
+        { id: 'commit', label: `Commit and merge into ${base}`, primary: true },
+        { id: 'review', label: 'Review first' },
+        state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
+  if (state.ahead === 0) return null
+  return {
+    kind: 'ready',
+    tone: 'neutral',
+    message: `Merge ${plural(state.ahead, 'commit')} into ${base}?`,
+    ...(state.behind > 0 ? { detail: `${base} has ${plural(state.behind, 'new commit')} since this branch started` } : {}),
+    choices: [
+      { id: 'merge', label: `Merge into ${base}`, primary: true },
+      ...(state.behind > 0 ? [{ id: 'bring' as const, label: `Bring ${base} in first` }] : []),
+      { id: 'later', label: 'Not now' },
+    ],
+  }
+}
+
+/** The state a dismissal is held against: new work shows the notice again. */
+export const mergeBackMark = (state: WorktreeMergeState): string =>
+  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0')].join('|')
+
+/** What the agent is asked when the person hands it the commit. */
+export const commitPrompt = (base: string): string =>
+  `Commit the work in this worktree, with a message that says what changed and why. Do not push. It is merged into ${base} when this turn ends.`
+
+/** What the agent is asked when the person hands it the conflicts. */
+export const resolvePrompt = (base: string, conflicts: readonly string[]): string =>
+  `Merging ${base} into this worktree stopped on conflicts in ${conflicts.join(', ')}. ` +
+  'Resolve each conflict so both sides keep what they were for, run the checks that cover those files, then commit to conclude the merge. ' +
+  `Do not abort the merge and do not push. The result is merged into ${base} when this turn ends.`

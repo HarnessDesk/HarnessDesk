@@ -1,7 +1,7 @@
 import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
-import { InfoCardBody, SubjectActionsMenu } from '..'
+import { FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
 import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
@@ -207,7 +207,7 @@ import {
   ToolbarGap,
   toast,
 } from '../ui'
-import { ConversationEmptyState } from '../patterns/ConversationEmptyState'
+import { ConversationEmptyAside, ConversationEmptyState } from '../patterns/ConversationEmptyState'
 import { entriesFromSilent, NotReportingList } from '../../components/usage/NotReporting'
 import { PlansTable, ShapeFilters } from '../../components/usage/PlansTable'
 import type { SilentAgent } from '../../components/usage/shared'
@@ -974,6 +974,13 @@ const ToolPaneBoard = () => {
             <ToolPaneBody bleed><ToolPaneMessage>Pages the runtime opens appear here.</ToolPaneMessage></ToolPaneBody>
           </ToolPane>
         </Case>
+        <Case label="find bar — a query, a count, no results">
+          <div className="flex w-full flex-col" data-catalog-case="find-bar">
+            <FindBar label="Find in page" query="zebra" onQueryChange={() => {}} position={2} total={5} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+            <FindBar label="Find in page" query="giraffe" onQueryChange={() => {}} position={0} total={0} onStep={() => {}} onClose={() => {}} />
+          </div>
+        </Case>
         <Case label="integrated tool — page failed to load">
           <ToolPane variant="integrated" className="@container/browser h-56 w-full" data-catalog-case="tool-pane-failure">
             <ToolPaneBar variant="address">http://127.0.0.1:9/</ToolPaneBar>
@@ -1298,6 +1305,7 @@ const EmptyBoard = () => (
             <Text as="p" role="prose" className="m-0">
               Describe a task.
             </Text>
+            <ConversationEmptyAside><Text as="span" role="meta">A line that arrives late hangs below</Text></ConversationEmptyAside>
           </ConversationEmptyState>
         </div>
         <div className="flex h-64 flex-col rounded-(--hd-radius-lg) border border-(--hd-border)">
@@ -3664,9 +3672,8 @@ import type { Section as SettingsSection } from '../../components/Settings'
 export const SettingsNavigationBoard = () => {
   const store = useMemo(() => previewStore(), [])
   const [section, setSection] = useState<SettingsSection>('general')
-  return <StoreProvider store={store}><LeftColumnBody>
-    <SettingsNavigation section={section} onSection={setSection} onBack={() => setSection('general')} />
-  </LeftColumnBody></StoreProvider>
+  return <StoreProvider store={store}><LeftColumn top={null} head={null} footer={null}
+    body={<SettingsNavigation section={section} onSection={setSection} onBack={() => setSection('general')} />} /></StoreProvider>
 }
 COMPOSITION_BOARDS.push({ id: 'settings-navigation', title: 'Settings navigation', about: 'Controlled preferences with Back and search.', render: SettingsNavigationBoard })
 

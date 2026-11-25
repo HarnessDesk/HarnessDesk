@@ -1,3 +1,4 @@
+import { ResumeEventFence } from './resume-event-fence.js'
 import { recommendAcpOptions } from './recommendations.js'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -20,6 +21,7 @@ import {
   type AgentItem,
   type AgentRuntime,
   type CatalogRefresh,
+  type IdleRuntimeRead,
   type AgentSession,
   type Approval,
   type ApprovalDecision,
@@ -86,6 +88,8 @@ import {
   type AcpInitializeResult,
   type AcpUpdateMeta,
   type AcpNewSessionResult,
+  type AcpElicitationRequest,
+  type AcpElicitationResponse,
   type AcpPermissionOutcome,
   type AcpPermissionRequest,
   type AcpModel,
@@ -99,6 +103,8 @@ import {
   type AcpStopReason,
   type AcpUsage,
   ACP_TASKS_CAPABILITY,
+  ACP_USAGE_CAPABILITY,
+  ACP_USAGE_READ,
   ACP_TASKS_NOTIFICATION,
   type AcpTasksChanged,
   ACP_SESSION_SOURCE,
@@ -121,13 +127,15 @@ import {
 
 import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
-import { classifyAcpError, isAuthRefusal } from './errors.js'
+import { elicitationResponse, elicitedQuestions } from './elicitation.js'
+import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
 import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
+import { usageLimits } from './usage.js'
 import { projectToolItem, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
@@ -295,6 +303,14 @@ export interface AcpAgentConfig {
    */
   readonly cancelLeavesSubagents?: boolean
   /**
+   * The agent's replay is its whole record, in order, so a history that ends
+   * on a step with no result and nothing after it is a turn that was cut off
+   * (the app quit, or the process died). Off by default: an agent whose
+   * replay is lossy or reordered can end on a pending step that finished,
+   * and calling that a cut-off would be a false claim.
+   */
+  readonly replayShowsCutOff?: boolean
+  /**
    * How long a stop under `cancelLeavesSubagents` waits for the cancelled
    * prompt to settle, and then for the close and reopen to finish, before it
    * gives up on each. The defaults suit a real agent; tests shorten them.
@@ -429,6 +445,8 @@ export interface AcpAgentConfig {
   readonly gitEnvironment?: (cwd: string, caller: string, path?: string) => Promise<Readonly<Record<string, string>> | undefined>
   /** Host-owned identities of option-only sessions, retained across desk recreation. */
   readonly probeSessionsFile?: string
+  /** How long after a turn ends the agent is asked once more for a name it had not given yet. */
+  readonly titleRetryMs?: number
   readonly logger?: {
     debug?(message: string, details?: unknown): void
     info?(message: string, details?: unknown): void
@@ -438,13 +456,16 @@ export interface AcpAgentConfig {
 
 const PROTOCOL_VERSION = 1
 
+/** How long after a turn the agent is asked once more for a name it had not given. */
+const TITLE_RETRY_MS = 3_000
 /** How long a stop waits for the cancelled prompt to settle before closing the session regardless. */
 const CANCEL_SETTLE_MS = 5_000
 /** How long a stop's close and reopen may take before the conversation is given up as a dead agent's. */
 const REOPEN_DEADLINE_MS = 15_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
-interface ReopenTrack { connection?: AcpConnection; abandoned?: boolean }
+interface ReopenTrack { connection?: AcpConnection; abandoned?: boolean; effectStarted?: boolean; owner?: object; id?: SessionId; replay?: AcpSession; published?: boolean }
+type ResumeOwner = { readonly token: object; readonly death: Promise<void>; readonly died: () => void; track?: ReopenTrack }
 
 /**
  * What a start that arrives after the host has finished with the agent says.
@@ -942,6 +963,59 @@ export class AcpRuntime implements AgentRuntime {
   readonly #sessions = new Map<SessionId, AcpSession>()
   readonly #environments = new Map<SessionId, Readonly<Record<string, string>>>()
   readonly #resuming = new Map<SessionId, Promise<AgentSession>>()
+  readonly #resumeEventFence = new ResumeEventFence()
+  readonly #resumeOwners = new Map<SessionId, ResumeOwner>()
+  readonly #resumeOwnerListeners = new Set<(owner: object) => void>()
+  #forgetResumeOwners(connection?: AcpConnection, owners = [...this.#resumeOwners.entries()]): void {
+    for (const [id, owner] of owners) {
+      if (this.#resumeOwners.get(id) !== owner || connection && owner.track?.connection !== connection) continue
+      this.#resumeOwners.delete(id)
+      this.#resumeEventFence.forget(id, owner.token)
+      owner.died()
+      for (const listener of this.#resumeOwnerListeners) listener(owner.token)
+    }
+  }
+  #trackOwnedReplay(track?: ReopenTrack): void {
+    if (!track?.owner || !track.id || !track.connection || !track.replay || track.published) return
+    this.#resumeEventFence.track(track.id, track.owner, track.connection, track.replay)
+    if (track.abandoned) this.#resumeEventFence.retire(track.id, track.owner)
+  }
+  resumeOwner(id: SessionId): object {
+    if (this.#disposed) throw new Error('The agent has stopped.')
+    let owner = this.#resumeOwners.get(id)
+    if (!owner) {
+      let died!: () => void
+      const death = new Promise<void>(resolve => { died = resolve })
+      owner = { token: {}, death, died }; this.#resumeOwners.set(id, owner)
+    }
+    return owner.token
+  }
+  onResumeOwnerDied(listener: (owner: object) => void): Unsubscribe {
+    this.#resumeOwnerListeners.add(listener)
+    return () => { this.#resumeOwnerListeners.delete(listener) }
+  }
+  beginResumeAttempt(id: SessionId, options: Partial<SessionOptions>, token: object): import('@harnessdesk/protocol').RuntimeResumeAttempt {
+    const owner = this.#resumeOwners.get(id)
+    if (!owner || owner.token !== token || owner.track?.abandoned) throw new Error('wrong or retired resume owner')
+    const track: ReopenTrack = { owner: token, id }
+    owner.track = track
+    this.#cancelReadRest(id); this.#transientReads.delete(id)
+    const result = this.#resumeSession(id, options, track)
+    return { result, ownsHandle: handle => this.#resumeOwners.get(id) === owner && owner.track === track && track.replay === handle && this.#sessions.get(id) === handle, retire: async state => {
+      track.abandoned = true
+      track.published = state.published
+      if (state.published) this.#resumeEventFence.forget(id, token)
+      else this.#trackOwnedReplay(track)
+      await result.catch(() => {})
+      if (!track.effectStarted) {
+        if (owner.track === track) owner.track = undefined
+        return
+      }
+      // The shared peer can keep sending same-ID updates after its response. Only its actual death proves retirement.
+      await owner.death
+    } }
+  }
+
   /**
    * The folder each conversation opened here was opened in, as the agent
    * accepted it in `session/new`. For an agent that keeps no listing — Gemini
@@ -1064,8 +1138,8 @@ export class AcpRuntime implements AgentRuntime {
         if (!worker) this.#handedKeys = new Set(Object.keys(keys))
         return { ...config.env, ...keys }
       },
-      onNotification: (method, params) => this.#onNotification(method, params),
-      onRequest: (method, params) => this.#onAgentRequest(method, params),
+      onNotification: (method, params) => this.#onNotification(connection, method, params),
+      onRequest: (method, params) => this.#onAgentRequest(connection, method, params),
       onStderr: (line) => config.logger?.debug?.('agent stderr', { agent: config.id, line }),
       /* Not `onStderr`: that is the agent's own output and the host files it
          at `debug`, which a default run drops on the floor. This is the host
@@ -1095,12 +1169,41 @@ export class AcpRuntime implements AgentRuntime {
     this.#cancelReadRest(session.id)
     const timer = setTimeout(() => {
       this.#readRest.delete(session.id)
-      void session.close().catch(error => this.#config.logger?.warn?.('a read handle could not close', {
-        agent: this.#config.id, error: describeAcp(error),
-      }))
+      const id = session.id
+      const probe = this.#isProbe(id)
+      // Registered before the close resolves its waiters, so a reader waiting
+      // on this close finds the spare instead of opening another session.
+      const draft = probe && this.#probe === session && this.#storedProbeIds.has(id)
+      if (draft) this.#spareProbes.set(id, session.settings().cwd)
+      void session.close()
+        .then(() => probe ? this.#eraseProbe(id) : undefined, (error) => {
+          this.#spareProbes.delete(id)
+          this.#config.logger?.warn?.('a read handle could not close', {
+            agent: this.#config.id, error: describeAcp(error),
+          })
+        })
     }, 5_000)
     timer.unref()
     this.#readRest.set(session.id, timer)
+  }
+
+  /**
+   * A probe that has been closed no longer needs to exist. An agent that
+   * declared `ACP_SESSION_DELETE` is asked to remove it from its own history,
+   * so it never shows up there as an untitled conversation; any other agent
+   * keeps it, and the next draft probe takes it up again (`#spareProbe`)
+   * rather than opening one more.
+   */
+  async #eraseProbe(id: SessionId): Promise<void> {
+    if (!this.#canDelete || !this.#storedProbeIds.has(id) || this.#sessions.has(id)) return
+    try {
+      await this.#connection.request<AcpSessionDeleted>(ACP_SESSION_DELETE, { sessionId: String(id) })
+      this.#retireProbe(id)
+    } catch (error) {
+      this.#config.logger?.warn?.('the agent would not delete a probe session', {
+        agent: this.#config.id, error: describeAcp(error),
+      })
+    }
   }
 
   async #restSharedIfUnused(): Promise<void> {
@@ -1118,7 +1221,15 @@ export class AcpRuntime implements AgentRuntime {
       if (!this.#isProbe(id)) this.emit({ type: 'session/detached', sessionId: id })
     }
     // Keep the connection until its process group has been reaped.
-    void connection.stop().finally(() => this.#workers.delete(connection))
+    void this.#stopWorker(connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
+  }
+
+  /** Retire only the owners held by this exact dedicated worker after it stops. */
+  async #stopWorker(connection: AcpConnection): Promise<void> {
+    const owners = [...this.#resumeOwners.entries()].filter(([, owner]) => owner.track?.connection === connection)
+    await connection.stop()
+    this.#workers.delete(connection)
+    this.#forgetResumeOwners(connection, owners)
   }
 
   #stoppingConnections: Promise<void> | null = null
@@ -1216,6 +1327,7 @@ export class AcpRuntime implements AgentRuntime {
     const shaken = this.#initialized !== null
     return {
       ...NO_CAPABILITIES,
+      metered: (this.#initialized?._meta?.['harnessdesk'] as Record<string, unknown> | undefined)?.[ACP_USAGE_CAPABILITY] === true,
       perToolMcpApproval: Boolean(this.#config.perToolMcpApproval),
       sessionEnvironment: environmentSupported(this.#initialized?._meta),
       // ACP declares how to authenticate but never whether you already are
@@ -1302,6 +1414,12 @@ export class AcpRuntime implements AgentRuntime {
         // boundary; keeping the capability here also lets other ACP agents
         // use the same standard surface.
         subagents: {},
+        // Form elicitation is how an ACP agent asks the person a question:
+        // OpenCode's question tool and Claude Code's AskUserQuestion both go
+        // out as `elicitation/create` when the client says it can show a
+        // form, and are otherwise answered by the agent itself or disabled.
+        // URL mode, which sends the person to a page, is not offered.
+        elicitation: { form: {} },
         _meta: {
           'subagent-transcript': true,
           jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } },
@@ -1314,7 +1432,12 @@ export class AcpRuntime implements AgentRuntime {
     await this.#idleStopping
     // A new process refreshes the observations cached for an idle runtime.
     this.#probeOptions = null
+    this.#probeOptionsAt = null
+    this.#folderOptions.clear()
+    this.#folderDefaultModels.clear()
+    this.#draftDefaultRead.clear()
     this.#catalogKnown = false
+    this.#catalogDefault = null
     this.#commandsKnown = false
     this.#draftValues = {}
     // Read beside the start, never ahead of it; `providerAt` waits for it.
@@ -1610,7 +1733,9 @@ export class AcpRuntime implements AgentRuntime {
     // because `map` runs each `dispose()` up to its first yield before any of
     // them gets to continue.
     this.#disposed = true
+    for (const id of [...this.#titleRetries.keys()]) this.#dropTitleRetry(id)
     await this.#stopConnections()
+    this.#forgetResumeOwners()
     this.#sessions.clear()
     this.#invalidateSearchListing()
     this.#resuming.clear()
@@ -1626,12 +1751,15 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#health.state !== 'ready' || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
     const live = [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id) && !this.#transientReads.has(session.id))
     if (live.length > 0 || live.some((session) => session.busy)) return false
+    if (this.#probe) this.#probeOptionsAt = this.#probe.settings().cwd
     this.#probeOptions = this.#probe?.options() ?? this.#probeOptions
     this.#idleInfo = this.info
     // Publish both the state and the entire cleanup barrier before yielding.
     // Host callers then join start(), which waits for this stop to finish.
+    const owners = [...this.#resumeOwners.entries()]
     const stopping = Promise.resolve().then(async () => {
       await this.#stopConnections()
+      this.#forgetResumeOwners(undefined, owners)
       for (const session of this.#sessions.values()) session.released()
       this.#sessions.clear()
       this.#transientReads.clear()
@@ -1780,7 +1908,9 @@ export class AcpRuntime implements AgentRuntime {
       }
     }
     this.#config.logger?.info?.('restarting agent', { agent: this.#config.id, why })
+    const owners = [...this.#resumeOwners.entries()]
     await this.#stopConnections()
+    this.#forgetResumeOwners(undefined, owners)
     this.#sessions.clear()
     this.#probe = null
     this.#probeId = null
@@ -1822,7 +1952,9 @@ export class AcpRuntime implements AgentRuntime {
       return 'busy'
     }
     this.#config.logger?.info?.('restarting agent', { agent: this.#config.id, why: 'a secret changed' })
+    const owners = [...this.#resumeOwners.entries()]
     await this.#stopConnections()
+    this.#forgetResumeOwners(undefined, owners)
     this.#sessions.clear()
     this.#probe = null
     this.#probeId = null
@@ -2024,10 +2156,11 @@ export class AcpRuntime implements AgentRuntime {
    * own bridges put per-model levels in `_meta`, because Claude Code's Haiku
    * has none while its Opus has five — and otherwise from the session's own
    * `thought_level` option, which is the best a conforming agent offers.
-   * `currentModelId` is the default only on the first declaration: the probe's
-   * model changes as drafts are tried, and the agent's default does not.
+   * Only an untouched home probe can declare the runtime's default. A project
+   * session, a requested model or a resumed draft says what that session runs,
+   * not what the runtime's own configuration would choose for a new one.
    */
-  #learnCatalog(result: AcpNewSessionResult): void {
+  #learnCatalog(result: AcpNewSessionResult, observesDefault = false): void {
     // A conversation opened, so the agent has said what it offers — nothing included.
     this.#catalogKnown = true
     const configOptions = flatConfigOptions(result.configOptions)
@@ -2041,9 +2174,12 @@ export class AcpRuntime implements AgentRuntime {
       }))
     if (models.length === 0) return
     const shared = levelsOfOptions(configOptions)
-    const currentModelId = result.models?.currentModelId ?? (modelOption ? String(modelOption.currentValue) : null)
-    const isDefault = (modelId: string): boolean =>
-      this.#catalogDefault === null ? modelId === currentModelId : modelId === this.#catalogDefault
+    // The declared config control is authoritative, as it is in options()
+    // and setOption(). A peer may still carry a different v1 currentModelId.
+    // An empty control says unknown; the legacy value cannot fill that gap.
+    const currentModelId = modelOption ? modelIn(configOptions) : result.models?.currentModelId ?? null
+    if (observesDefault && this.#catalogDefault === null) this.#catalogDefault = currentModelId
+    const isDefault = (modelId: string): boolean => modelId === this.#catalogDefault
     const catalog = models.map((model): ModelInfo => {
       const own = levelsOfModel(model) ?? levelsOfModelOption(modelOption ?? ({} as AcpConfigOption), model.modelId)
       return {
@@ -2062,7 +2198,6 @@ export class AcpRuntime implements AgentRuntime {
         ...(isDefault(model.modelId) ? { isDefault: true } : {}),
       }
     })
-    if (this.#catalogDefault === null) this.#catalogDefault = currentModelId
     if (JSON.stringify(catalog) === JSON.stringify(this.#catalog)) return
     this.#catalog = catalog
     // Learning it before anyone asked is not news: `listModels` opens the
@@ -2448,7 +2583,12 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   async getRateLimits(): Promise<RateLimits | null> {
-    return null
+    if (!this.info.capabilities.metered || this.#health.state !== 'ready') return null
+    try {
+      return usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
+    } catch {
+      throw new Error('Could not refresh usage from the running agent.')
+    }
   }
 
   async listSessions(query?: ListSessionsQuery): Promise<Page<SessionSummary>> {
@@ -2532,6 +2672,79 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * Asks the agent, once a turn has ended, for the name it gave a session it
+   * did not announce one for. An agent may name a conversation after the turn
+   * and say nothing of it — `session_info_update` is optional — so the only
+   * place the name exists is the agent's own listing. The row is looked for
+   * under the session's own folder first (a worktree is not the project
+   * root), then in the whole listing. A name already learned is left alone,
+   * and so is whatever a person called the conversation: the host decides
+   * that when it sees `session/title`.
+   */
+  async refreshTitle(session: AcpSession, retry = true): Promise<void> {
+    const id = session.id
+    if (this.#isProbe(id) || this.#transientReads.has(id) || this.#sessions.get(id) !== session) return
+    if (this.#titleEmitted.has(id) || this.#health.state !== 'ready') return
+    if (!this.#initialized?.agentCapabilities?.sessionCapabilities?.list) return
+    // At most once a conversation, plus its one retry: an agent that never
+    // names it, or names it with a placeholder, is not asked again every turn.
+    if (retry) {
+      if (this.#titleAsked.has(id)) return
+      this.#titleAsked.add(id)
+    }
+    let found: string | null = null
+    try {
+      const cwd = this.#openedIn.get(id) ?? session.settings().cwd
+      let listed = false
+      for (const where of cwd ? [cwd, undefined] : [undefined]) {
+        for await (const page of this.#listPages(where)) {
+          const row = page.find((entry) => entry.sessionId === String(id))
+          if (row) { listed = true; found = titleOf(row); break }
+        }
+        // A row that is there with no usable name is the answer; only a row
+        // that is missing is looked for beyond the session's own folder.
+        if (listed) break
+      }
+    } catch (error) {
+      this.#config.logger?.debug?.('a title could not be read after the turn', { session: String(id), error: describeAcp(error) })
+      // A listing that failed may succeed on the one retry. Even a failed
+      // retry must reach the readiness check below to release its asked mark
+      // if the process exited, so a reopened conversation can ask again.
+    }
+    // The listing took time: the conversation may have been closed or the
+    // runtime stopped, and neither is given a name.
+    if (this.#health.state !== 'ready') {
+      this.#titleAsked.delete(id)
+      return
+    }
+    if (this.#disposed || this.#sessions.get(id) !== session) return
+    if (found && !this.#titleEmitted.has(id)) {
+      this.noteTitle(id, found)
+      this.emit({ type: 'session/title', sessionId: id, title: found })
+      return
+    }
+    if (found || !retry) return
+    this.#dropTitleRetry(id)
+    const timer = setTimeout(() => {
+      this.#titleRetries.delete(id)
+      void this.refreshTitle(session, false)
+    }, this.#config.titleRetryMs ?? TITLE_RETRY_MS)
+    timer.unref()
+    this.#titleRetries.set(id, timer)
+  }
+
+  /** Conversations already asked for their name, and the retries waiting. */
+  readonly #titleAsked = new Set<SessionId>()
+  /** History reads cache names without announcing them to the live host. */
+  readonly #titleEmitted = new Set<SessionId>()
+  readonly #titleRetries = new Map<SessionId, ReturnType<typeof setTimeout>>()
+
+  #dropTitleRetry(id: SessionId): void {
+    clearTimeout(this.#titleRetries.get(id))
+    this.#titleRetries.delete(id)
+  }
+
   /** The agent's own name for a session, as of the last listing. */
   titleOf(id: SessionId): string | null {
     return this.#titles.get(id) ?? null
@@ -2543,6 +2756,7 @@ export class AcpRuntime implements AgentRuntime {
    * current between listings so a `summary()` taken right after reflects it.
    */
   noteTitle(id: SessionId, title: string): void {
+    this.#titleEmitted.add(id)
     this.#titles.set(id, title)
     this.#invalidateSearchListing()
   }
@@ -2655,6 +2869,10 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  get replayShowsCutOff(): boolean {
+    return this.#config.replayShowsCutOff === true
+  }
+
   get cancelLeavesSubagents(): boolean {
     return this.#config.cancelLeavesSubagents === true
   }
@@ -2691,8 +2909,7 @@ export class AcpRuntime implements AgentRuntime {
         await connection.request('session/close', { sessionId: id }, 3_000)
       } else {
         this.#sessionConnections.delete(id)
-        await connection.stop()
-        this.#workers.delete(connection)
+        await this.#stopWorker(connection)
       }
       session.closeFinished()
       const environment = this.#environments.get(id)
@@ -2724,8 +2941,7 @@ export class AcpRuntime implements AgentRuntime {
       // that answers later is closed again rather than left behind.
       opening.abandoned = true
       if (opening.connection && opening.connection !== this.#connection && this.#workers.has(opening.connection)) {
-        void opening.connection.stop()
-        this.#workers.delete(opening.connection)
+        void this.#stopWorker(opening.connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
       }
       void work.then(() => this.#discardReopened(id, this.connectionFor(id), session), () => {})
       const message = `${this.#config.name} could not reopen this conversation after it was stopped: ${describeAcp(error)}`
@@ -2782,8 +2998,7 @@ export class AcpRuntime implements AgentRuntime {
       return
     }
     if (this.#sessionConnections.get(id) === connection) this.#sessionConnections.delete(id)
-    void connection.stop()
-    this.#workers.delete(connection)
+    void this.#stopWorker(connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
   }
 
   /** Release only this handle; the agent owns the stored conversation. */
@@ -2793,6 +3008,8 @@ export class AcpRuntime implements AgentRuntime {
     if (pending) return pending
     const closing = Promise.resolve().then(async () => {
       this.#cancelReadRest(session.id)
+      if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
+      this.#dropTitleRetry(session.id)
       const connection = this.connectionFor(session.id)
       try {
         const hasSiblings = [...this.#sessionConnections].some(([id, sibling]) => id !== session.id && sibling === connection)
@@ -2806,8 +3023,7 @@ export class AcpRuntime implements AgentRuntime {
             if (connection === this.#connection && !this.#isProbe(session.id) && !this.#transientReads.has(session.id)) this.#sharedReleasePending = true
           }
         } else {
-          await connection.stop()
-          this.#workers.delete(connection)
+          await this.#stopWorker(connection)
         }
       } catch (error) {
         this.#config.logger?.warn?.('the agent refused to close a session', {
@@ -2822,8 +3038,7 @@ export class AcpRuntime implements AgentRuntime {
       // Two siblings can close concurrently, each initially seeing the other.
       // The last released mapping also owns reaping their shared worker.
       if (connection !== this.#connection && !this.#pendingForks.has(connection) && ![...this.#sessionConnections.values()].includes(connection)) {
-        await connection.stop()
-        this.#workers.delete(connection)
+        await this.#stopWorker(connection)
       }
       this.#tasks?.forget(session.id)
       if (this.#tasks && !this.#isProbe(session.id)) {
@@ -2871,6 +3086,9 @@ export class AcpRuntime implements AgentRuntime {
       sessionId: String(id),
     })
     this.#tasks?.forget(id)
+    this.#dropTitleRetry(id)
+    this.#titleAsked.delete(id)
+    this.#titleEmitted.delete(id)
     this.#titles.delete(id)
     this.#previews.delete(id)
     this.#openedIn.delete(id)
@@ -2899,31 +3117,60 @@ export class AcpRuntime implements AgentRuntime {
     values?: Readonly<Record<string, OptionValue>>,
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) {
-      if (this.#health.state === 'idle') throw new Error(`${this.#config.name}'s session options cannot be read while idle.`)
-      this.#optionReads++
-      let probe: AcpSession | undefined
-      try {
-        const where = cwd ?? homedir()
-        // Match the initial metadata used by createSession: some bridges
-        // can only apply a dimension while spawning the agent.
-        const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', {
-          cwd: where,
-          ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
-        }, undefined, true)
-        probe = AcpSession.probe(this, opened, where)
-        this.#rememberProbe(probe.id)
-        this.#sessions.set(probe.id, probe)
-        return recommendAcpOptions(await this.#draftOptions(probe, values), this.#catalogDefault)
-      } finally {
-        try { if (probe) this.#restReadLater(probe) } finally {
-          this.#optionReads--
-          await this.#restSharedIfUnused()
-        }
+    if (request?.fresh) return this.#recommendOptions(await this.#freshSessionOptions(cwd, values), cwd)
+    return this.#sessionOptions(cwd, values)
+  }
+
+  #recommendOptions(options: readonly ConfigOption[], cwd?: string): readonly ConfigOption[] {
+    return recommendAcpOptions(options, this.#folderDefaultModels.get(cwd ?? homedir()) ?? null)
+  }
+
+  #rememberDefaultModel(cwd: string, probe: AcpSession): void {
+    const model = findOption(probe.options(), 'model')?.currentValue
+    this.#folderDefaultModels.set(cwd, typeof model === 'string' && model.trim() ? model : null)
+  }
+
+  /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
+  async #freshSessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    if (this.#health.state === 'idle') throw new Error(`${this.#config.name}'s session options cannot be read while idle.`)
+    this.#optionReads++
+    let probe: AcpSession | undefined
+    try {
+      const where = cwd ?? homedir()
+      // Match the initial metadata used by createSession: some bridges
+      // can only apply a dimension while spawning the agent.
+      const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', {
+        cwd: where,
+        ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
+      }, undefined, true)
+      probe = AcpSession.probe(this, opened, where)
+      if (values?.['model'] === undefined) this.#rememberDefaultModel(where, probe)
+      this.#rememberProbe(probe.id)
+      this.#sessions.set(probe.id, probe)
+      return await this.#draftOptions(probe, values)
+    } finally {
+      try { if (probe) this.#restReadLater(probe) } finally {
+        this.#optionReads--
+        await this.#restSharedIfUnused()
       }
     }
-    if (this.#health.state === 'idle' || this.#health.state !== 'ready' && this.#restored?.sessionOptions) {
-      let options = [...(this.#restored?.sessionOptions ?? this.#probeOptions ?? [])]
+  }
+
+  async #sessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    const where = cwd ?? homedir()
+    // Another folder's answer is not this folder's: an agent reads its own
+    // configuration per folder, and a project can start it on another model.
+    const elsewhere = (at: string | null): boolean => at !== null && at !== where
+    // The host caches one unscoped answer, so restored defaults are the home
+    // folder's: a project read probes its own folder instead.
+    const restored = where === homedir() ? this.#restored?.sessionOptions : undefined
+    const idle = this.#health.state === 'idle'
+    const cached = restored ?? this.#folderOptions.get(where) ?? (elsewhere(this.#probeOptionsAt) ? undefined : this.#probeOptions ?? undefined)
+    if (idle && !cached && cwd !== undefined && (this.#probeOptions !== null || this.#restored?.sessionOptions)) {
+      throw new Error(`${this.#config.name}'s session options for this folder cannot be read while idle.`)
+    }
+    if (idle || this.#health.state !== 'ready' && restored) {
+      let options = [...(cached ?? [])]
       const entries = Object.entries(values ?? {}).sort(([a], [b]) => rankOptionId(a) - rankOptionId(b))
       for (const [id, value] of entries) {
         const option = findOption(options, id)
@@ -2945,17 +3192,32 @@ export class AcpRuntime implements AgentRuntime {
           )
         }
       }
-      return recommendAcpOptions(options, this.#catalogDefault)
+      return this.#recommendOptions(options, cwd)
+    }
+    // The shared draft, open, opening or cached, belongs to another folder:
+    // read this one on a probe of its own, and leave the draft where it is.
+    // Its sticky picks are that folder's, so only the picks asked for here
+    // are applied (#2323).
+    if (elsewhere(this.#probe?.settings().cwd ?? (this.#opening ? this.#openingAt : this.#probeOptionsAt))) {
+      const asked = Object.keys(values ?? {}).length > 0
+      const known = asked ? undefined : this.#folderOptions.get(where)
+      if (known) return this.#recommendOptions(known, cwd)
+      // A draft still opening elsewhere settles first, as a reader sharing it
+      // would have waited: the runtime is not left mid-open when this answers.
+      if (this.#opening) await this.#opening.catch(() => {})
+      const read = await this.#freshSessionOptions(cwd, values)
+      if (!asked) this.#folderOptions.set(where, read)
+      return this.#recommendOptions(read, cwd)
     }
     if (!values || Object.keys(values).length === 0) {
-      if (this.#probeOptions && !this.#opening && !this.#probe) return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
+      if (this.#probeOptions && !this.#opening && !this.#probe) return this.#recommendOptions(this.#probeOptions, cwd)
     }
     return this.#useProbe(cwd, async (probe) => {
       this.#probeOptions = await this.#draftOptions(probe, { ...this.#draftValues, ...values })
       this.#draftValues = Object.fromEntries(this.#probeOptions
         .filter(option => !option.disabled)
         .map(option => [option.id, option.currentValue]))
-      return recommendAcpOptions(this.#probeOptions, this.#catalogDefault)
+      return this.#recommendOptions(this.#probeOptions, cwd)
     })
   }
 
@@ -3020,6 +3282,7 @@ export class AcpRuntime implements AgentRuntime {
     // null and both open one. Only the last is remembered as the probe; the
     // others stay registered, unprompted and unnameable, and the agent lists
     // them forever as "Untitled session".
+    if (!this.#opening) this.#openingAt = cwd ?? homedir()
     this.#opening ??= this.#startProbe(cwd)
     try {
       return await this.#opening
@@ -3042,8 +3305,28 @@ export class AcpRuntime implements AgentRuntime {
     // home folder is the same however it was, and holds the agent's own
     // settings, which are what a conversation has before a folder is chosen.
     const where = cwd ?? homedir()
-    const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
+    // Retry closed probes left by a transient deletion failure, including ids
+    // restored from disk. Deletion is idempotent; live handles are excluded.
+    if (this.#canDelete) {
+      for (const id of this.#storedProbeIds) await this.#eraseProbe(id)
+    }
+    // Without deletion or a spare, nothing is awaited: an extra turn of the event
+    // loop here would let a conversation opened on the same tick overtake the probe.
+    // A reopened spare says what its stored session runs, not what this
+    // process's configuration would choose for a new one. Until this process
+    // has read the folder's default from an untouched probe (a restart clears
+    // it), the probe is a new session; later rests reopen that one. A one-off
+    // fresh read fills the recommendation but is not that reading: the
+    // catalogue learns its default only from a draft probe.
+    const spare = this.#draftDefaultRead.has(where) ? this.#spareProbe(where) : null
+    const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
+      await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
     const probe = AcpSession.probe(this, opened, where)
+    if (spare === null) {
+      this.#rememberDefaultModel(where, probe)
+      this.#draftDefaultRead.add(where)
+    }
+    this.#declaredByProbe.set(probe.id, opened)
     this.#rememberProbe(probe.id)
     // Registered so the agent's follow-up notifications (an agent may
     // re-declare its options after set_model) reach it — but silent, and
@@ -3052,14 +3335,50 @@ export class AcpRuntime implements AgentRuntime {
     this.#probe = probe
     this.#probeId = probe.id
     this.#probeOptions = probe.options()
-    this.#learnCatalog(opened)
+    this.#probeOptionsAt = where
+    this.#learnCatalog(opened, where === homedir() && spare === null)
     return probe
+  }
+
+  /**
+   * The draft probe a quiet interval closed, opened again instead of
+   * opening another. An agent that keeps its conversations lists every
+   * session it was ever given, so a probe per interval was a new "Untitled
+   * session" in its own history each time; one identity, reused, is one row.
+   * Only an agent that can reopen a stored session takes part, and one that
+   * has forgotten the id simply gets a new session.
+   */
+  #spareProbe(cwd: string): SessionId | null {
+    if (this.#canDelete) return null
+    const capabilities = this.#initialized?.agentCapabilities
+    if (!capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
+    // Only under the folder it was opened in: the agent keeps that with the session.
+    return [...this.#spareProbes].reverse().find(([id, where]) =>
+      where === cwd && this.#storedProbeIds.has(id) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
+  }
+
+  async #reopenSpareProbe(spare: SessionId, cwd: string): Promise<AcpNewSessionResult | null> {
+    const verb = this.#initialized?.agentCapabilities?.loadSession ? 'session/load' : 'session/resume'
+    try {
+      const reopened = await this.#openWithTools<AcpNewSessionResult>(verb, { sessionId: String(spare), cwd }, undefined, true)
+      // A resume may answer with less than a new session does; what the probe declared when it opened stands where it says nothing.
+      return { ...this.#declaredByProbe.get(spare), ...reopened, sessionId: String(spare) }
+    } catch (error) {
+      this.#config.logger?.debug?.('a spare probe could not be reopened', { error: describeAcp(error) })
+      // A spare the agent no longer knows is not kept for ever.
+      this.#sessionConnections.delete(spare)
+      this.#retireProbe(spare)
+      return null
+    }
   }
 
   #probe: AcpSession | null = null
   #probeId: SessionId | null = null
   /** Option probes in this helper generation, including agents with no stored history. */
   readonly #optionProbeIds = new Set<SessionId>()
+  /** Draft probes this process has closed, with the folder each was opened in, to reopen. */
+  readonly #spareProbes = new Map<SessionId, string>()
+  readonly #declaredByProbe = new Map<SessionId, AcpNewSessionResult>()
   /** Only agents that keep conversations can leave a probe in durable history. */
   readonly #storedProbeIds = new Set<SessionId>()
   #rememberProbe(id: SessionId): void {
@@ -3077,6 +3396,8 @@ export class AcpRuntime implements AgentRuntime {
   }
   #retireProbe(id: SessionId): void {
     this.#optionProbeIds.delete(id)
+    this.#spareProbes.delete(id)
+    this.#declaredByProbe.delete(id)
     if (this.#probeId === id) {
       this.#probe = null
       this.#probeId = null
@@ -3092,8 +3413,22 @@ export class AcpRuntime implements AgentRuntime {
   }
   /** The probe being opened right now, so concurrent askers share one. */
   #opening: Promise<AcpSession> | null = null
+  /** The folder `#opening` is opening in. */
+  #openingAt: string | null = null
   /** Last options from the draft probe; a picker can keep working while stopped. */
   #probeOptions: readonly ConfigOption[] | null = null
+  /**
+   * The folder `#probeOptions` were declared in. An agent reads its own
+   * configuration per folder, so a project's new-session defaults can name
+   * another model than the home folder's do (#2323).
+   */
+  #probeOptionsAt: string | null = null
+  /** Defaults read on a one-off probe in a folder other than the shared draft's, by folder. */
+  #folderOptions = new Map<string, readonly ConfigOption[]>()
+  /** Untouched session defaults, separate from the shared draft's changing picks. */
+  readonly #folderDefaultModels = new Map<string, string | null>()
+  /** Folders whose draft probe this process opened new, so a spare there may be reopened. */
+  readonly #draftDefaultRead = new Set<string>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
@@ -3205,7 +3540,11 @@ export class AcpRuntime implements AgentRuntime {
   historyAuthorityKnown(): boolean { return true }
 
   observations(): RuntimeObservations {
-    const options = this.#probe?.options() ?? this.#probeOptions
+    // The host keeps one unscoped answer for new-session defaults; another
+    // folder's would be handed out for home.
+    const options = (this.#probe?.settings().cwd ?? this.#probeOptionsAt ?? homedir()) === homedir()
+      ? this.#probe?.options() ?? this.#probeOptions
+      : null
     return {
       ...(this.#catalogKnown ? { models: this.#catalog } : {}),
       ...(options ? { sessionOptions: options } : {}),
@@ -3214,6 +3553,20 @@ export class AcpRuntime implements AgentRuntime {
       ...(this.launchedVersion ? { launchedVersion: this.launchedVersion } : {}),
       info: { version: this.info.version, capabilities: this.info.capabilities },
     }
+  }
+
+  /**
+   * New-session defaults are answerable while idle only for the folder a
+   * cached answer was read in: restored ones are the home folder's, and the
+   * last probe's are its own folder's. Any other folder starts the agent and
+   * probes there.
+   */
+  canReadWhileIdle(read: IdleRuntimeRead): boolean {
+    if (read.method !== 'defaultSessionOptions') return true
+    const where = read.cwd ?? homedir()
+    if (this.#folderOptions.has(where)) return true
+    if (this.#probeOptions !== null) return (this.#probeOptionsAt ?? homedir()) === where
+    return this.#restored?.sessionOptions === undefined || where === homedir()
   }
 
   restoreObservations(observations: RuntimeObservations): void {
@@ -3346,11 +3699,11 @@ export class AcpRuntime implements AgentRuntime {
         if (!(await connection.start()) || this.#disposed) throw shutDown(this.#config.name)
         await this.#initializeConnection(connection)
       } catch (error) {
-        await connection.stop()
-        this.#workers.delete(connection)
+        await this.#stopWorker(connection)
         throw error
       }
     }
+    if (track) { track.connection = connection; this.#trackOwnedReplay(track) }
     const existingId = params['sessionId']
     if (method !== 'session/fork' && typeof existingId === 'string') this.#sessionConnections.set(makeSessionId(existingId), connection)
     let opened = false
@@ -3381,11 +3734,15 @@ export class AcpRuntime implements AgentRuntime {
     if (forking) this.#pendingForks.set(connection, (this.#pendingForks.get(connection) ?? 0) + 1)
     try {
       if (track?.abandoned) throw new Error('The reopen was given up.')
-      return this.#opened(
-        claim(await connection.request<T>(method, extend({ ...params, mcpServers: servers }))),
-        authGeneration,
-      )
+      if (track) track.effectStarted = true
+      const result = await connection.request<T>(method, extend({ ...params, mcpServers: servers }))
+      // A cancelled stop/reopen must finish so its existing late-discard path can close it.
+      if (track?.abandoned && track.owner) throw new Error('The reopen was given up.')
+      return this.#opened(claim(result), authGeneration)
     } catch (error) {
+      // A retired open no longer owns capability or authentication observations,
+      // and must not start the fallback request.
+      if (track?.abandoned) throw new Error('The reopen was given up.')
       const message = describeAcp(error)
       // The tool-server refusal is answered first, by a retry without the
       // server; only a failure that is not that refusal is read for what
@@ -3411,8 +3768,11 @@ export class AcpRuntime implements AgentRuntime {
         for (const listener of this.#infoListeners) listener()
       }
       try {
-        return this.#opened(claim(await connection.request<T>(method, extend({ ...params, mcpServers: [] })), false), authGeneration)
+        const result = await connection.request<T>(method, extend({ ...params, mcpServers: [] }))
+        if (track?.abandoned) throw new Error('The reopen was given up.')
+        return this.#opened(claim(result, false), authGeneration)
       } catch (again) {
+        if (track?.abandoned) throw new Error('The reopen was given up.')
         if (isAuthRefusal(again)) this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(again) }, 'refusal')
         throw again
       }
@@ -3422,13 +3782,11 @@ export class AcpRuntime implements AgentRuntime {
         if (remaining > 0) this.#pendingForks.set(connection, remaining)
         else this.#pendingForks.delete(connection)
         if (connection !== this.#connection && remaining === 0 && ![...this.#sessionConnections.values()].includes(connection)) {
-          await connection.stop()
-          this.#workers.delete(connection)
+          await this.#stopWorker(connection)
         }
       }
       if (!opened && ownsWorker) {
-        await connection.stop()
-        this.#workers.delete(connection)
+        await this.#stopWorker(connection)
         if (method !== 'session/fork' && typeof existingId === 'string' && this.#sessionConnections.get(makeSessionId(existingId)) === connection) {
           this.#sessionConnections.delete(makeSessionId(existingId))
         }
@@ -3730,8 +4088,11 @@ export class AcpRuntime implements AgentRuntime {
     return this.#resumeSession(id, options)
   }
 
-  async #resumeSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AcpSession> {
+  async #resumeSession(id: SessionId, options: Partial<SessionOptions> = {}, track?: ReopenTrack): Promise<AcpSession> {
+    const check = () => { if (track?.abandoned || !track && this.#resumeOwners.get(id)?.track?.abandoned) throw new Error('The reopen was given up.') }
+    check()
     await this.#closing.get(id)
+    check()
     const saved = this.#environments.get(id)
     const environment = options.environment ? laneEnvironmentOf(options.environment) : saved
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
@@ -3748,7 +4109,8 @@ export class AcpRuntime implements AgentRuntime {
     const inFlight = this.#resuming.get(id)
     if (inFlight) {
       await inFlight
-      return this.#resumeSession(id, options)
+      check()
+      return this.#resumeSession(id, options, track)
     }
     const live = this.#sessions.get(id)
     // An open handle can acquire host refusal immediately; a native guard
@@ -3771,7 +4133,9 @@ export class AcpRuntime implements AgentRuntime {
     // Replacing a live handle to acquire its guard preserves its frozen filter.
     const attachments = unguarded ? this.#attachmentInputs.get(id) ?? options.attachments : options.attachments
     if (live) {
+      if (track) track.effectStarted = true
       await live.close()
+      check()
     }
 
     const run = (async () => {
@@ -3794,6 +4158,7 @@ export class AcpRuntime implements AgentRuntime {
       // `cwd` can come from whoever called, and a folder a caller names is
       // exactly the open-root risk `#cwdOf`'s listing-only rule refuses.
       const cwd = options.knownCwd ?? (await this.#cwdOf(id))
+      check()
       // A stored session names the folder it ran in, and loading it starts the
       // agent there. Once that folder is deleted the spawn fails deep inside the
       // agent and comes back as a bare "Internal error" that names nothing —
@@ -3809,6 +4174,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       const session = AcpSession.forReplay(this, id, cwd)
       this.#sessions.set(id, session)
+      if (track) { track.replay = session; this.#trackOwnedReplay(track) }
       // An agent that keeps its conversations but cannot replay one offers
       // `session/resume` alone — DeepSeek Harness's own server does. It
       // restores the context and replays nothing; the session says so
@@ -3822,7 +4188,8 @@ export class AcpRuntime implements AgentRuntime {
           ...(environment
             ? { _meta: environmentMeta(heldCeiling && this.#readCeiling ? { harnessdesk: { ceiling: heldCeiling } } : {}, environment, this.info.capabilities.sessionEnvironment) }
             : heldCeiling && this.#readCeiling ? { _meta: { harnessdesk: { ceiling: heldCeiling } } } : {}),
-        }, attachments)
+        }, attachments, false, track)
+        check()
         // Reapplied, never re-resolved: the caller (the host) is the one that
         // decides whether a resume repeats a Seat's frozen input, exactly as
         // it decided at create. This only remembers what it was handed.
@@ -3835,6 +4202,11 @@ export class AcpRuntime implements AgentRuntime {
         session.finishReplay(loaded, verb === 'session/load')
         return session
       } catch (error) {
+        if (track?.abandoned) {
+          // The attempt is quarantined until its owning connection dies. Never close by shared session id.
+          if (this.#sessions.get(id) === session) this.#sessions.delete(id)
+          throw error
+        }
         this.#environments.delete(id)
         await session.close().catch(() => {})
         if (this.#sessions.get(id) === session) this.#sessions.delete(id)
@@ -3847,7 +4219,7 @@ export class AcpRuntime implements AgentRuntime {
     try {
       return await run
     } finally {
-      this.#resuming.delete(id)
+      if (this.#resuming.get(id) === run) this.#resuming.delete(id)
       await this.#restSharedIfUnused()
     }
   }
@@ -4114,7 +4486,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   #onExit(code: number | null): void {
-    void this.#stopConnections()
+    void this.#stopConnections().then(() => this.#forgetResumeOwners())
     this.#setHealth({
       state: 'unavailable',
       reason: 'crashed',
@@ -4150,7 +4522,9 @@ export class AcpRuntime implements AgentRuntime {
     return this.#tasks
   }
 
-  #onNotification(method: string, params: unknown): void {
+  #onNotification(connection: AcpConnection, method: string, params: unknown): void {
+    const id = params && typeof params === 'object' && 'sessionId' in params ? (params as { sessionId?: unknown }).sessionId : undefined
+    if (typeof id === 'string' && this.#resumeEventFence.suppress(id, connection, this.#sessions.get(makeSessionId(id)))) return
     if (method === ACP_TASKS_NOTIFICATION) {
       const changed = params as AcpTasksChanged
       if (typeof changed?.sessionId !== 'string' || !Array.isArray(changed.tasks)) return
@@ -4183,7 +4557,31 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.get(makeSessionId(sessionId))?.applyUpdate(update)
   }
 
-  async #onAgentRequest(method: string, params: unknown): Promise<unknown> {
+  /**
+   * Whether a permission request from a read seat is already inside the
+   * ceiling, so asking the person adds nothing.
+   *
+   * Two claims are trusted, and both only from a bridge HarnessDesk ships
+   * (`trustsBridgeProvenance`, set by the host for its own bridge configs,
+   * never by the peer): a desk read tool named by the bridge's provenance, and
+   * the bridge's own record that its read-ceiling guard admitted this exact
+   * call (`readGuardAdmitted`, added from the bridge's record of the one
+   * pending call and stripped from anything a request arrives with). The
+   * latter also needs the peer to have declared the native guard. A kind the
+   * agent claims for itself never earns this, and a question is the person's.
+   */
+  #admittedByReadCeiling(request: AcpPermissionRequest): boolean {
+    if (questionOf(request)) return false
+    const tool = this.trustsBridgeProvenance ? flowBoardToolOf(request) : null
+    if (tool) return READ_PERMISSION_TOOLS.has(tool.tool)
+    if (!this.#readCeiling || !this.trustsBridgeProvenance) return false
+    const marker = request._meta?.['harnessdesk'] as { readGuardAdmitted?: unknown } | undefined
+    return marker?.readGuardAdmitted === true
+  }
+
+  async #onAgentRequest(connection: AcpConnection, method: string, params: unknown): Promise<unknown> {
+    const id = params && typeof params === 'object' && 'sessionId' in params ? (params as { sessionId?: unknown }).sessionId : undefined
+    if (typeof id === 'string' && this.#resumeEventFence.suppress(id, connection, this.#sessions.get(makeSessionId(id)))) throw new AcpError('The reopen was given up.')
     if (method === 'session/request_permission') {
       const request = params as AcpPermissionRequest
       const session = this.#sessions.get(makeSessionId(request.sessionId))
@@ -4212,7 +4610,33 @@ export class AcpRuntime implements AgentRuntime {
           return { outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' } }
         }
       }
+      // A seat's grant is the approval. A call the seat's ceiling already
+      // admits is answered here instead of being put to the person once per
+      // read. Only an option that allows once is taken, never an always-allow.
+      if (this.#sessionCeilings.get(session.id) === 'read' && this.#admittedByReadCeiling(request)) {
+        const allow = request.options.find(option => option.kind === 'allow_once')
+        if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+      }
       return session.requestPermission(request)
+    }
+    if (method === 'elicitation/create') {
+      // A question is a read: a Read only ceiling has nothing to refuse here.
+      const request = (params ?? {}) as AcpElicitationRequest
+      if (typeof request.sessionId !== 'string' && (typeof request.requestId === 'string' || typeof request.requestId === 'number')) {
+        /* A request-scoped form: asked while the agent was signing in or
+           being set up, outside any conversation. A question is answered on
+           its conversation's card, and there is none to put this one on, so
+           it is declined (the person was not asked, and the agent is told
+           no answer was given rather than left waiting) and the Inbox says
+           so, so the person knows why whatever asked went on without them. */
+        this.emit({
+          type: 'notice', class: 'info', kind: 'runtime:question', level: 'warning',
+          message: `${this.agentName} asked a question outside any conversation, while it was starting or being set up. Questions can only be answered in a conversation, so it was told there was no answer.`,
+        })
+        return { action: 'decline' }
+      }
+      const session = typeof request.sessionId === 'string' ? this.#sessions.get(makeSessionId(request.sessionId)) : undefined
+      return session ? session.requestElicitation(request) : { action: 'cancel' }
     }
     // fs/* and terminal/* land here if an agent ignores the declined
     // capabilities. Refusing loudly is the boundary working, not an error in it.
@@ -4720,6 +5144,21 @@ const userContentOf = (block: AcpContentBlock): UserContent => {
  * replays as a user message is read as one.
  */
 /**
+ * A decision on a permission request, as ACP's outcome. A question's answer
+ * is an option too: the card answers with the chosen option ids per
+ * question, and the one question a request carries has its answers, which
+ * are options the agent offered. Several — a multi-select — travel as one id
+ * joined with `+`, because ACP's outcome carries one; our Claude bridge
+ * splits it again. (Codex's and Cursor's reviews of #50.) No decision — the
+ * agent exited, the conversation closed — is a cancel.
+ */
+const permissionOutcome = (decision: ApprovalDecision | null): AcpPermissionOutcome => {
+  if (decision?.type === 'option') return { outcome: 'selected', optionId: decision.optionId }
+  const chosen = decision?.type === 'answers' ? (Object.values(decision.answers)[0] ?? []).filter(Boolean) : []
+  return chosen.length > 0 ? { outcome: 'selected', optionId: chosen.join('+') } : { outcome: 'cancelled' }
+}
+
+/**
  * The question a permission request is really asking, when our Claude bridge
  * says so — in `_meta.harnessdesk.question`, or, for a transport that drops
  * `_meta`, as the tool call's own input: one `questions` entry with a
@@ -4794,7 +5233,7 @@ const overlaid = (
 /** The model a `model` control holds, when there is one holding a model id. */
 const modelIn = (options: readonly AcpConfigOption[]): string | null => {
   const control = options.find((option) => option.id === 'model')
-  return typeof control?.currentValue === 'string' ? control.currentValue : null
+  return typeof control?.currentValue === 'string' && control.currentValue.trim() ? control.currentValue : null
 }
 
 class AcpSession implements AgentSession {
@@ -4847,10 +5286,13 @@ class AcpSession implements AgentSession {
     return this.#currentTurn !== null && !this.#replaying
   }
   #counter = 0
+  /** What answers each open approval: the person's decision, or `null` when nobody can answer any more. */
   readonly #pendingPermissions = new Map<
     ApprovalId,
-    (outcome: AcpPermissionOutcome) => void
+    (decision: ApprovalDecision | null) => void
   >()
+  /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
+  readonly #pendingForms = new Set<ApprovalId>()
 
   #replaying = false
   /** A stop's close and reopen, while it runs; a send waits for it. */
@@ -4926,15 +5368,38 @@ class AcpSession implements AgentSession {
     // Close the trailing history turn, then adopt whatever the load declared.
     const open = this.#currentTurn
     if (open) {
+      // A history that ends on a step with no result, with nothing after it, is
+      // a turn cut off — by the app quitting or the process dying — not one
+      // that finished: said so in one line, with the step no longer pending.
+      // Only where the agent vouches that its replay is faithful. Decided
+      // before the children are closed below, which would read a running
+      // subagent as completed.
+      const isStep = (item: AgentItem): item is Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }> =>
+        item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
+      const last = open.items[open.items.length - 1]
+      const cutOff = this.#host.replayShowsCutOff && last !== undefined && isStep(last) && last.status === 'inProgress'
+      const pending = new Set<string>(cutOff ? open.items.filter(isStep).filter((item) => item.status === 'inProgress').map((item) => item.id) : [])
       // History keeps no stop reason, so replayed children read as completed.
       this.#finishToolDelegations(open, 'end_turn')
       this.#currentTurn = null
-      this.#turns.push({
-        id: open.id,
-        items: [...open.items],
-        status: 'completed',
-        startedAt: open.startedAt,
-      })
+      const items = cutOff
+        ? open.items.map((item): AgentItem => isStep(item) && pending.has(item.id) ? { ...item, status: 'failed' } : item)
+        : [...open.items]
+      this.#turns.push(cutOff
+        ? {
+            id: open.id,
+            items,
+            status: 'failed',
+            error: { message: CUT_OFF_MESSAGE, code: 'interrupted' },
+            interruptedItems: [...pending],
+            startedAt: open.startedAt,
+          }
+        : {
+            id: open.id,
+            items,
+            status: 'completed',
+            startedAt: open.startedAt,
+          })
     }
     // History says what ran then, not what runs now: the live session's next
     // list says that (one that arrived before this point was dropped with
@@ -4954,8 +5419,8 @@ class AcpSession implements AgentSession {
 
   settings(): SessionSettings {
     const declaredModel = this.#configOptions.find((option) => option.id === 'model')
-    const configModel = declaredModel && typeof declaredModel.currentValue === 'string' ? declaredModel.currentValue : null
-    return { cwd: this.#cwd, model: this.#models?.currentModelId ?? configModel ?? this.#host.agentName }
+    const model = declaredModel ? modelIn(this.#configOptions) : this.#models?.currentModelId
+    return { cwd: this.#cwd, model: model ?? this.#host.agentName }
   }
 
   /**
@@ -5091,7 +5556,7 @@ class AcpSession implements AgentSession {
       // Claude Code records every model change as a `/model` command in its
       // own transcript, and that echo is read back on the next open.
       const modelOption = this.#configOptions.find((entry) => entry.id === 'model')
-      const currentModel = this.#models?.currentModelId ?? (modelOption && typeof modelOption.currentValue === 'string' ? modelOption.currentValue : null)
+      const currentModel = modelOption ? modelIn(this.#configOptions) : this.#models?.currentModelId
       if (currentModel === value) return
       const before = { ...this.#announced }
       const response = await this.#host.connectionFor(this.id).request<{
@@ -5253,7 +5718,10 @@ class AcpSession implements AgentSession {
       })
       .catch((error: unknown) => {
         this.#host.refusedForSignIn(error)
-        this.#failTurn(turn, describeAcp(error), classifyAcpError(error))
+        const code = classifyAcpError(error)
+        // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
+        this.#failTurn(turn, message, code, statedLimitReset(error, code))
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
@@ -5358,6 +5826,26 @@ class AcpSession implements AgentSession {
   cancelOnly(): void {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
+    this.#cancelForms()
+  }
+
+  /**
+   * A stop answers every open form with a cancel, on every way it is sent:
+   * an agent that waits on `elicitation/create` before it ends its prompt
+   * would otherwise hold the stopped turn open on a question nobody is asked
+   * any more. The card itself stays the desk's, as every stopped turn's
+   * question does, so a late answer to an unattended Seat's question is still
+   * heard in a turn of its own; whatever the person does with it then only
+   * closes it, since the agent has already been told.
+   */
+  #cancelForms(): void {
+    for (const id of this.#pendingForms) {
+      const resolve = this.#pendingPermissions.get(id)
+      if (!resolve) continue
+      this.#pendingPermissions.set(id, () => {})
+      resolve(null)
+    }
+    this.#pendingForms.clear()
   }
 
   /**
@@ -5418,20 +5906,8 @@ class AcpSession implements AgentSession {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
-    // A question's answer is an option too: the card answers with the chosen
-    // option ids per question, and the one question a request carries has
-    // its answers, which are options the agent offered. Several — a
-    // multi-select — travel as one id joined with `+`, because ACP's outcome
-    // carries one; our Claude bridge splits it again. (Codex's and Cursor's
-    // reviews of #50.)
-    const chosen = decision.type === 'answers' ? (Object.values(decision.answers)[0] ?? []).filter(Boolean) : []
-    const outcome: AcpPermissionOutcome =
-      decision.type === 'option'
-        ? { outcome: 'selected', optionId: decision.optionId }
-        : chosen.length > 0
-          ? { outcome: 'selected', optionId: chosen.join('+') }
-          : { outcome: 'cancelled' }
-    resolve(outcome)
+    this.#pendingForms.delete(id)
+    resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
       sessionId: this.id,
@@ -6143,7 +6619,7 @@ class AcpSession implements AgentSession {
         ],
       }
       return new Promise((resolve) => {
-        this.#pendingPermissions.set(id, (outcome) => resolve({ outcome }))
+        this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
         this.#host.emit({ type: 'approval/requested', approval })
       })
     }
@@ -6187,7 +6663,65 @@ class AcpSession implements AgentSession {
       }),
     }
     return new Promise((resolve) => {
-      this.#pendingPermissions.set(id, (outcome) => resolve({ outcome }))
+      this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
+      this.#host.emit({ type: 'approval/requested', approval })
+    })
+  }
+
+  /**
+   * `elicitation/create`: the agent asks the person, and the card asks for
+   * it. A form the card cannot draw is cancelled at once, with a line in the
+   * transcript saying so: nobody was shown it, so nobody declined it, and
+   * the agent must not wait for an answer.
+   */
+  requestElicitation(request: AcpElicitationRequest): Promise<AcpElicitationResponse> {
+    if (this.#reopenPhase) return Promise.resolve({ action: 'cancel' })
+    const questions = elicitedQuestions(request)
+    if (!questions) {
+      const message = `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.`
+      if (!this.#currentTurn) {
+        this.#host.emit({ type: 'notice', sessionId: this.id, class: 'info', kind: 'runtime:question', level: 'warning', message })
+        return Promise.resolve({ action: 'cancel' })
+      }
+      this.applyUpdate({
+        sessionUpdate: 'user_message_chunk',
+        content: { type: 'text', text: message },
+        _meta: { harnessdesk: { notice: true } },
+      })
+      return Promise.resolve({ action: 'cancel' })
+    }
+    const id = approvalId(`acp-ask-${request.toolCallId ?? 'form'}-${Date.now().toString(36)}-${++this.#counter}`)
+    const approval: Approval = {
+      id,
+      sessionId: this.id,
+      ...(this.#currentTurn ? { turnId: this.#currentTurn.id } : {}),
+      ...(typeof request.toolCallId === 'string' ? { itemId: itemId(request.toolCallId) } : {}),
+      requestedAt: Date.now(),
+      type: 'userInput',
+      tool: 'question',
+      questions: questions.map((question) => ({
+        id: question.key,
+        question: question.question,
+        ...(question.header ? { header: question.header } : {}),
+        multiSelect: question.multiSelect,
+        options: question.options.map((option) => ({
+          id: option.id,
+          label: option.label,
+          ...(option.description ? { description: option.description } : {}),
+        })),
+        ...(question.text ? { text: true as const } : {}),
+      })),
+    }
+    return new Promise((resolve) => {
+      // Anything but answers is a cancel. The host sends a cancel for the
+      // card's dismissal (Esc on the agent's own question does the same),
+      // for a stop or an interrupt, for a question answered in words
+      // instead, and for an unattended Seat's question past its wait; in
+      // each the agent must stop asking, not read "skipped" and go on.
+      this.#pendingPermissions.set(id, (decision) => resolve(
+        decision?.type === 'answers' ? elicitationResponse(questions, decision.answers, decision.text) : { action: 'cancel' },
+      ))
+      this.#pendingForms.add(id)
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -6211,7 +6745,7 @@ class AcpSession implements AgentSession {
 
   #abandonPermissions(reason: string): void {
     for (const [id, resolve] of this.#pendingPermissions) {
-      resolve({ outcome: 'cancelled' })
+      resolve(null)
       this.#host.emit({
         type: 'approval/resolved',
         sessionId: this.id,
@@ -6220,6 +6754,7 @@ class AcpSession implements AgentSession {
       })
     }
     this.#pendingPermissions.clear()
+    this.#pendingForms.clear()
   }
 
   /**
@@ -6298,6 +6833,8 @@ class AcpSession implements AgentSession {
     this.#turns.push(finished)
     this.#host.emit({ type: 'turn/completed', sessionId: this.id, turn: finished })
     this.#host.emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
+    // An agent may name the conversation after the turn without saying so.
+    if (!this.#replaying) void this.#host.refreshTitle(this)
   }
 
   /** Idle, and whether counted sub-agents still running outlast the turn. */
@@ -6323,7 +6860,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code']): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number): void {
     if (this.#currentTurn?.id !== turn.id) return
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
@@ -6334,7 +6871,7 @@ class AcpSession implements AgentSession {
       status: 'failed',
       // The code goes on the turn as well as the event: the turn is what the
       // transcript keeps, and what it reads to offer the one fix that helps.
-      error: { message, code },
+      error: { message, code, ...(resetsAt !== undefined ? { resetsAt } : {}) },
       startedAt: turn.startedAt,
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
@@ -6349,6 +6886,9 @@ class AcpSession implements AgentSession {
     })
   }
 }
+
+/** What a replayed turn that ends mid-step says: it was cut off, and a message carries on. */
+const CUT_OFF_MESSAGE = 'Stopped before it finished. Send a message to continue.'
 
 /** `acceptDelegations`' stand-in index for the turn in flight. */
 const OPEN_TURN = -1

@@ -1,7 +1,7 @@
 /** Synthetic first-run desk: no native picker, host, or real account data. */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { runtimeId, type AgentTemplateInfo } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type AgentTemplateInfo } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import { StoreProvider } from '../state/context'
 import { previewStore, runtime } from './harness'
@@ -13,13 +13,31 @@ const templates: readonly AgentTemplateInfo[] = infos.slice(1).map(info => ({
   key: info.id, name: info.presentation.name, available: true, registered: false,
   requires: { command: `${info.id}-cli`, found: true },
 }))
+const query = new URLSearchParams(location.search)
+// `worked`: the same desk after a first finished turn, which opens drafts on the plain pane again.
+const worked = query.has('worked')
+  ? [{ id: sessionId('first'), runtime: runtimeId('alpha'), cwd: '/work/storefront', status: { type: 'idle' as const }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }]
+  : []
+// `signedout`: Alpha has no account yet. `quota`: Alpha's window is spent and Beta, already added, takes the draft.
+const signedIn = { accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] }
+const signedOut = { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }] }
+const quota = query.has('quota')
+const spent = {
+  runtime: 'alpha', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
+  lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+  source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
+}
+const registered = quota ? [infos[0]!, infos[1]!] : [infos[0]!]
 const store = previewStore({
-  status: 'open', theme: 'system', runtimes: [infos[0]!], activeRuntime: runtimeId('alpha'),
-  health: { state: 'ready' }, healthByRuntime: { alpha: { state: 'ready' } },
-  workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(), history: [],
-  teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: [],
+  status: 'open', theme: 'system', runtimes: registered, activeRuntime: runtimeId(quota ? 'beta' : 'alpha'),
+  health: { state: 'ready' }, healthByRuntime: Object.fromEntries(registered.map(info => [info.id, { state: 'ready' }])),
+  accountsByRuntime: Object.fromEntries(registered.map(info => [info.id, query.has('signedout') ? signedOut : signedIn])) as never,
+  workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(),
+  // The desk's index has answered: a preview never connects, so it says so itself.
+  history: worked, historyIdentity: worked, historyLoaded: true, deskWorked: worked.length > 0,
+  teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: (quota ? [spent] : []) as never,
 })
-store.agentCatalog = async () => new URLSearchParams(location.search).has('none') ? [] : templates
+store.agentCatalog = async () => query.has('none') ? [] : templates
 store.addAgent = async ({ template }) => {
   const added = infos.find(info => info.id === template)!
   store.patch({ runtimes: [...store.getSnapshot().runtimes, added] })

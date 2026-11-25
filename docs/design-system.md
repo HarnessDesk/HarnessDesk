@@ -1297,6 +1297,10 @@ the safety policy explicit and keeps the portal inside its conversation.
 The warning mark hangs in a gutter; title and body share one text column
 in both placements.
 
+The overlay leaves the conversation readable: its scrim tints without a
+blur and takes no pointer, only the surface does, and its layer sits under
+the menus so the Inbox and other popovers open above a waiting request.
+
 `placement="docked"` is the same question as a card in the chat stream:
 no scrim, no blur, no portal, not a dialog. The conversation scrolls the
 whole request while the composer remains available below it. It has
@@ -1347,13 +1351,9 @@ because the difference between "still reading" and "ran out of its window
 forty minutes ago" is the whole reason the row exists, and a grey sentence
 in a busy channel is not that difference.
 
-When the stop waits on the person, the same row carries the decision:
-`choices` as a line of buttons under the sentence, the first one the
-filled act the composer's own decision card draws, `always` as the box that
-turns the answer into the rule from now on (its label states its scope, and
-it is unticked each time the question is shown), and `note` for the one
-fact that varies (a candidate that was skipped and why). A Team never gets a second card for it — the notice is where the
-room already says the member stopped.
+It is the record of the stop, never the question: when the stop waits on
+the person (a seat out of its usage limit that could go on elsewhere), the
+Team's Work page asks it, with the same decision card a conversation uses.
 
 ### `Checklist`
 
@@ -1373,6 +1373,14 @@ Exact command text and its output, drawn as one readable plate.
 `packages/ui/src/design/patterns/CommandPalette.tsx`
 
 The fixed, viewport-bounded surface shared by the search palette.
+
+A palette is mounted only while it is open and its field takes focus as it
+mounts, before the dialog records what had focus — so the dialog's own
+return would hand focus back to that removed field, which lands on the
+page. The panel therefore owns focus return: it reads the opener on its
+first render and, once the panel is gone, gives focus back to it only if
+focus fell to the page. A command that closed the palette by opening a
+surface of its own (a dialog whose field took focus) keeps that focus.
 
 ### `CommandPaletteSearch`
 
@@ -1490,7 +1498,7 @@ Moves a thread to its end and keeps it following there, as when the person sends
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-Whether a thread is following its end: true until the reader scrolls away from it.
+Reconcile a held-pointer move before a reply or resize follows, even if its scroll event is still pending.
 
 ### `ConversationDock`
 
@@ -1852,6 +1860,22 @@ The retained frame's containing block, shared by standing and floating modes.
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
 
+### `FindBar`
+
+`packages/ui/src/design/patterns/FindBar.tsx`
+
+The find bar: a query, a count, the way between matches and the way out.
+
+It sits in the flow under whatever heads the thing being searched, never
+floating over it, because a floating bar covers the very text it just found.
+Enter walks forward, ⇧Enter back and Escape closes — the three keys every
+find bar has taught people — so the pattern answers them and the screen only
+says what each one does to its own content. The browser pane and a
+conversation wear the same bar; what they look for is theirs.
+
+The count reads `n/total`, "No results" for a query nothing matches, and
+nothing at all before there is a query. It is a polite live region.
+
 ### `FixedShell`
 
 `packages/ui/src/design/patterns/FixedShell.tsx`
@@ -2066,6 +2090,12 @@ a runtime. Labels are text, wrap whole, and cannot introduce markup.
 
 A pending reply's body, inside the same LeadTurn as its eventual text. The clock is a fact, never a live announcement.
 
+### `LeftColumnSettings`
+
+`packages/ui/src/design/patterns/LeftColumn.tsx`
+
+Settings owns a fixed Back/search header and one independently scrolling destination list.
+
 ### `LeftColumnTop`
 
 `packages/ui/src/design/patterns/LeftColumn.tsx`
@@ -2197,7 +2227,7 @@ remove the body's inset. `reading` is an inset document or facts column.
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-One same-height footer band, with an optional quiet link at the left and actions at the right.
+One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right.
 
 ### `modalSurfaceClass`
 
@@ -2341,6 +2371,8 @@ Content blocks share a page's stack; fact cards and captions use the smaller nam
 `packages/ui/src/design/patterns/Page.tsx`
 
 A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
+`stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
+body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
 
 ### `PageControls`
 
@@ -2778,32 +2810,19 @@ built for.
 
 `packages/ui/src/design/patterns/Settings.tsx`
 
-A person's face: the picture they chose, or the house mark when they have
-not.
+Retained artwork contract for existing design examples.
 
-It is the avatar above, filled with its plate and hairline, in the face
-shape, because a person is not an account: account marks are hollow rings,
-a face is whatever the person chose for faces (`--hd-face-radius`, round
-unless they picked square), and it is the same corner the agents' marks
-beside it wear. When faces are square the corner steps up the radius scale
-with the size, so the seat's 24px and the profile page's 44px read as one
-object at two sizes.
-Plated colourways crop their inset plate to that same corner without
-enlarging the mark. Transparent marks and sticker artwork stay whole.
+### `PersonFace`
 
-Without a `size` it fills the box it is put in and takes that box's corner:
-a room's message rows draw a tile for every sender, and a person's face
-belongs in the same tile as the agents' marks beside it.
+`packages/ui/src/design/patterns/Settings.tsx`
 
-`avatar` is whatever the profile stores. Anything this build does not ship —
-a face a later build added, a picture it keeps — draws the house mark. It is
-not dropped: keeping what it cannot draw is the profile's job
-(`lib/profile.ts`), so a later build finds it where it left it.
+A person uses only the host's bounded raster, with a neutral person fallback.
 
-A signed-in account may supply `pictureDataUrl` independently of the local
-avatar. Only host-provided PNG, JPEG or WebP data is displayed; remote
-URLs are refused. Pictures fall back to the house mark when they cannot
-load, without changing the local profile.
+### `AppIcon`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+Application artwork is a thing's tile, independent of account identity and Faces.
 
 ### `Clipped`
 
@@ -2901,6 +2920,12 @@ One line of `DescLines`: a mark, the name, then what is true of it.
 `packages/ui/src/design/patterns/Settings.tsx`
 
 Inline parts of one value, wrapped together with the shared chip gap.
+
+### `SettingsBack`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+Back navigation whose label sits on the page content edge.
 
 ### `PictureChoices`
 
@@ -3032,6 +3057,10 @@ Prose and a missing-fact note stand on the card's row edge; a note takes second-
 
 A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
 
+A strip of tabs takes the last line of its own. Beside a filter it would
+squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
+Events); on its own line the filter keeps the first line with its button.
+
 ### `TopBarToolButton`
 
 `packages/ui/src/design/patterns/TopBar.tsx`
@@ -3093,7 +3122,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1997 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1996 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3126,14 +3155,14 @@ before anyone edits the source.
 | `conversation-file` | 9 | 3 | 1 |
 | `conversation-terminal` | 9 | 3 | 0 |
 | `conversation-tasks` | 9 | 3 | 0 |
-| `changes-review` | 5 | 1 | 0 |
+| `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
 | `conversation-status-tasks` | 8 | 3 | 0 |
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 11 | 2 | 0 |
+| `width-720` | 12 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3200,4 +3229,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 704 | 162 | 10 |
+| **total** | 709 | 162 | 10 |

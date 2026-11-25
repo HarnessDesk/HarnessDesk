@@ -1,10 +1,11 @@
+import { describeHostReport } from '../lib/usage'
 import { effectiveWindowMode } from '../editor'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RuntimeMark } from './BrandIcons'
 
 import type { RuntimeId, Session } from '@harnessdesk/protocol'
 
-import { allItems, carryOnFor, isNoticeTurn, sessionKey, type CarryOnState, type SessionId } from '@harnessdesk/protocol'
+import { allItems, carryOnFor, isNoticeTurn, sessionKey, usageIsFresh, type CarryOnState, type SessionId } from '@harnessdesk/protocol'
 
 import {
   useIsFocusedPane,
@@ -28,11 +29,11 @@ import {
   type NoticeTone,
 } from '../design'
 import { shortPath } from '../lib/paths'
-import { describeLimits } from '../lib/limits'
+import { describeLimits, hostLimits } from '../lib/limits'
 import { composerPaceVisible } from '../lib/composer-usage'
 import { teamInboxAction } from '../lib/team-inbox'
 import { conditionFor } from '../lib/usage-alerts'
-import { canTakeTurn, inPoolOrder } from '../lib/account-pool'
+import { canTakeTurn, inPoolOrder, nextInPool, runtimeOut, whenOutOf } from '../lib/account-pool'
 import { accountKey, accountName, agentKey } from '../lib/accounts'
 import { isSilenced, offersMute, surfaceFor, wasKept, type NoticeIdentity, type NoticePolicy, type NoticeSurface } from '../lib/notice-policy'
 import { useShell, type ShellActions } from '../panels/views'
@@ -199,6 +200,92 @@ const useStanding = (): Standing | null => {
     return info?.presentation.name ?? String(id)
   }
 
+  // Four surfaces (the strip, the composer, the inbox keeper and the quota
+  // warning) each ask for this on every render, and a streaming turn renders
+  // on every event: worked out each time, the usage views below were a sixth
+  // of the main thread while someone typed over a running turn. They read
+  // only the fields listed with them and the Host clock, so they are worked
+  // out again when one of those fields changes, when any reading turns fresh
+  // or stale at either end of the Host interval, or when the clock enters a
+  // new second — whose words move by the minute.
+  const hostTime = store.hostTime?.() ?? null
+  const clockKey = hostTime
+    ? [Math.floor(hostTime.lowerMs / 1000), Math.floor(hostTime.upperMs / 1000),
+        ...snapshot.usage.map(report => `${+usageIsFresh(report, hostTime.lowerMs)}${+usageIsFresh(report, hostTime.upperMs)}`)].join(':')
+    : null
+  const usageNotice = useMemo((): Notice | null => {
+    // What the agent this conversation talks to is up against, and somewhere
+    // else to take the work — by the rule that applies to this agent (its
+    // own, or the desk's), never past it: a Stop rule offers nothing, and a
+    // desk that keeps switches inside the agent offers no other agent.
+    // While a carry-on incident owns this conversation's answer (its card is
+    // asking, or a wait or a send is under way), the banner states the
+    // condition and offers no way out of its own beside the card's.
+    const rule = carryOnFor(snapshot.carryOnPolicy, pool)
+    const incident = conversation ? snapshot.carryOnIncidents.get(conversation) : undefined
+    const deciding = incident !== undefined && CARRY_ON_LIVE.has(incident.state)
+    const activeReports = snapshot.usage.filter(report => report.runtime === runtime.id)
+    const selected = activeReports[0]
+    const verifiedReports = hostTime ? snapshot.usage.filter(report => !describeHostReport(report, hostTime).stale) : []
+    const projectCondition = (now: number, rankReports: typeof snapshot.usage) => conditionFor(runtime.id, snapshot.usage, nameFor, now, {
+      prefer: inPoolOrder(siblings.filter((entry) => canTakeTurn(entry, snapshot)), pool, { reports: rankReports, now }).map((entry) => entry.id),
+      offer: rule.choice !== 'stop' && !deciding,
+      confirmReport: (report) => verifiedReports.includes(report),
+      canTake: (id) => {
+        const entry = snapshot.runtimes.find((one) => one.id === id)
+        return entry !== undefined && canTakeTurn(entry, snapshot) && (snapshot.carryOnPolicy.otherAgents || agentKey(entry) === agent)
+      },
+    })
+    const activeVerified = hostTime && selected && !describeHostReport(selected, hostTime).stale
+    const lower = activeVerified ? projectCondition(hostTime.lowerMs, snapshot.usage) : null
+    const upper = hostTime && lower ? projectCondition(hostTime.upperMs, snapshot.usage) : null
+    const withoutHandoff = (value: typeof lower) => value && { ...value, handoff: null }
+    const stableWarning = lower && upper && JSON.stringify(withoutHandoff(lower)) === JSON.stringify(withoutHandoff(upper))
+    const rankedLower = hostTime && lower ? projectCondition(hostTime.lowerMs, verifiedReports) : null
+    const rankedUpper = hostTime && lower ? projectCondition(hostTime.upperMs, verifiedReports) : null
+    const stableHandoff = lower && upper && rankedLower && rankedUpper &&
+      [upper, rankedLower, rankedUpper].every(value => JSON.stringify(value.handoff) === JSON.stringify(lower.handoff))
+    const condition = stableWarning ? { ...lower, handoff: stableHandoff ? lower.handoff : null } : null
+    if (condition) {
+      let elsewhere = condition.handoff
+      // The automatic new-session choice still uses its existing renderer-clock
+      // policy. Do not name a different same-agent recipient as its advice.
+      if (elsewhere && whenOutOf(pool, snapshot.carryOnPolicy) === 'next' && runtimeOut(runtime.id, snapshot.usage)) {
+        const target = snapshot.runtimes.find(entry => entry.id === elsewhere?.runtime)
+        if (target && agentKey(target) === agent) {
+          const ordered = inPoolOrder(siblings, pool, { reports: snapshot.usage, now: Date.now() })
+          const usable = (entry: typeof siblings[number]) => entry.id !== runtime.id && !runtimeOut(entry.id, snapshot.usage) && canTakeTurn(entry, snapshot)
+          const actual = snapshot.activeRuntime === runtime.id
+            ? pool?.pace === 'soonest' ? ordered.find(usable) : nextInPool(ordered, runtime.id, id => ordered.some(entry => entry.id === id && usable(entry)))
+            : ordered.find(entry => entry.id === snapshot.activeRuntime && usable(entry))
+          if (actual?.id !== elsewhere.runtime) elsewhere = null
+        }
+      }
+      return {
+        key: condition.key,
+        kind: condition.kind,
+        lifetime: 'occurrence',
+        tone: condition.tone,
+        title: condition.title,
+        body: condition.detail,
+        ...(elsewhere
+          ? {
+              action: {
+                label: snapshot.activeSessionKey ? `Continue with ${elsewhere.name}` : `Switch to ${elsewhere.name}`,
+                onSelect: () => void store.handOff(elsewhere.runtime),
+              },
+            }
+          : {}),
+      }
+    }
+    return null
+  }, [
+    clockKey, store, runtime, agent, pool, conversation,
+    snapshot.carryOnPolicy, snapshot.carryOnIncidents, snapshot.usage, snapshot.runtimes,
+    snapshot.healthByRuntime, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses,
+    snapshot.activeRuntime, snapshot.activeSessionKey,
+  ])
+
   const notice = ((): Notice | null => {
     if (health?.state === 'unavailable') {
       return {
@@ -233,46 +320,12 @@ const useStanding = (): Standing | null => {
         ...(driveable ? { inboxOpen: `runtime:${runtime.id}:signin` } : {}),
       }
     }
-    // What the agent this conversation talks to is up against, and somewhere
-    // else to take the work — by the rule that applies to this agent (its
-    // own, or the desk's), never past it: a Stop rule offers nothing, and a
-    // desk that keeps switches inside the agent offers no other agent.
-    // While a carry-on incident owns this conversation's answer (its card is
-    // asking, or a wait or a send is under way), the banner states the
-    // condition and offers no way out of its own beside the card's.
-    const rule = carryOnFor(snapshot.carryOnPolicy, pool)
-    const incident = conversation ? snapshot.carryOnIncidents.get(conversation) : undefined
-    const deciding = incident !== undefined && CARRY_ON_LIVE.has(incident.state)
-    const condition = conditionFor(runtime.id, snapshot.usage, nameFor, Date.now(), {
-      prefer: inPoolOrder(siblings.filter((entry) => canTakeTurn(entry, snapshot)), pool, { reports: snapshot.usage, now: Date.now() }).map((entry) => entry.id),
-      offer: rule.choice !== 'stop' && !deciding,
-      canTake: (id) => {
-        const entry = snapshot.runtimes.find((one) => one.id === id)
-        return entry !== undefined && canTakeTurn(entry, snapshot) && (snapshot.carryOnPolicy.otherAgents || agentKey(entry) === agent)
-      },
-    })
-    if (condition) {
-      const elsewhere = condition.handoff
-      return {
-        key: condition.key,
-        kind: condition.kind,
-        lifetime: 'occurrence',
-        tone: condition.tone,
-        title: condition.title,
-        body: condition.detail,
-        ...(elsewhere
-          ? {
-              action: {
-                label: snapshot.activeSessionKey ? `Continue with ${elsewhere.name}` : `Switch to ${elsewhere.name}`,
-                onSelect: () => void store.handOff(elsewhere.runtime),
-              },
-            }
-          : {}),
-      }
-    }
+    if (usageNotice) return usageNotice
     // Nothing metered reached us: the narrow view still speaks for a runtime
     // that answers `runtime/limits` and has no report of its own.
-    const blocked = runtime.capabilities.metered ? describeLimits(snapshot.limits)?.blocked : null
+    const lowerLimits = runtime.capabilities.metered && !snapshot.usage.some(report => report.runtime === runtime.id) ? hostLimits(snapshot.limits, hostTime) : null
+    const upperLimits = hostTime && lowerLimits ? describeLimits(snapshot.limits, hostTime.upperMs) : null
+    const blocked = lowerLimits && JSON.stringify(lowerLimits.blocked) === JSON.stringify(upperLimits?.blocked) ? lowerLimits.blocked : null
     if (blocked) {
       return {
         key: `limits:${runtime.id}:${blocked.title}`,

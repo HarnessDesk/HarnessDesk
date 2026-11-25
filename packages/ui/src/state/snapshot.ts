@@ -1,6 +1,7 @@
 import { DEFAULT_DIFF_PREFS, type DiffPrefs } from '../editor'
 import type { BrowserTileMount } from '../lib/browser-tiles'
 import type {
+  DeskFeatureState,
   HarnessDeskAccountStatus,
   HistoryImportState,
   AccountStatus,
@@ -270,14 +271,17 @@ export interface AppSnapshot {
   /** Window-local secondary transcript; never a navigation subject. */
   readonly adjacentSession: { readonly key: SessionKey; readonly subject: string; readonly loading: boolean; readonly error: string | null } | null
   /** Startup capability proved by the host handshake; absent until then. */
+  readonly features: DeskFeatureState | null
   readonly leadAvailable: boolean
   /** The desk was started with the phone link on; the Phone page and its command exist only then. */
   readonly phoneLink: boolean
   /**
    * Carry-on incidents of Team and Flow seats, by the seat's session key. The
-   * Team's own `limit` notice carries the question; nothing else reads these.
+   * Team's Work page asks the question (`SeatCarryOnNotices`).
    */
   readonly seatCarryOn: ReadonlyMap<string, CarryOnIncidentView>
+  /** Seats' finished moves, by incident, until the person puts each notice away (`createSeatCarryOnState`). */
+  readonly seatMoves: ReadonlyMap<string, import('./seat-carry-on').SeatMove>
   readonly teamFrameRequests: Readonly<Record<string, TeamFrameRequest>>
   /** Per-project state of local, opt-in commit-to-Seat capture. */
   readonly captureHealth: ReadonlyMap<string, import('@harnessdesk/protocol').CaptureHealth>
@@ -364,14 +368,11 @@ export interface AppSnapshot {
    * in it — Settings › General.
    */
   readonly hideAccountAddresses: boolean
-  /**
-   * Who you are on this desk — the name and face the seat, its menu, the top
-   * of the settings rail and your messages in a room all draw. Only what
-   * differs from the default is here; `{}` is "HarnessDesk" and the house
-   * mark. Read it through `profileName` and `ProfileFace`, never the fields,
-   * so a signed-in account can supply it later in one place. `lib/profile.ts`.
-   */
+  /** The authenticated person, independent of agent credentials and application artwork. */
   readonly harnessDeskAccount: HarnessDeskAccountStatus | null
+  /** Effective application artwork; unknown future values are retained without drawing them. */
+  readonly appIcon: unknown
+  /** Legacy local profile, retained losslessly for older clients and icon migration. */
   readonly profile: Profile
   /**
    * Sign-ins in flight, by runtime. Keyed rather than singular because the
@@ -418,6 +419,14 @@ export interface AppSnapshot {
   readonly historyIdentity: readonly SessionSummary[]
   readonly history: readonly SessionSummary[]
   readonly historyLoading: boolean
+  /** The desk's index has answered once: until then an empty `history` means "not read yet", not "nothing here". */
+  readonly historyLoaded: boolean
+  /**
+   * Whether any conversation on this desk, archived ones included, has
+   * finished a turn: null until asked. The sidebar index leaves archived rows
+   * out, so it alone cannot say a desk is new (#2346). Once true it stays true.
+   */
+  readonly deskWorked: boolean | null
   readonly historyCursor: string | null
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
@@ -593,6 +602,14 @@ export interface AppSnapshot {
     readonly context: StartContext
     readonly goal: { readonly id: string; readonly revision: number } | null
     readonly preview: FrontDoorPreview | null
+    /**
+     * Roles the person answered the dry run's one question for: treat them as
+     * independent of the work they review although a provider cannot be read.
+     * Every dry run of this front door carries them, and the token carries
+     * them to the run. Choosing another shape opens the door afresh, so it
+     * asks again.
+     */
+    readonly independent?: readonly string[]
   } | null
   /**
    * The Agent each seated conversation was seated as, read for the folder it
@@ -913,9 +930,11 @@ export const withClosedTurnFiles = (closed: ReadonlySet<string>, session: string
   new Set(closed).add(closedTurnFilesKey(session, turn))
 
 const EMPTY: AppSnapshot = {
+  features: null,
   leadAvailable: false,
   phoneLink: false,
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
   teamFrameRequests: {},
   captureHealth: new Map(),
   provenanceRevision: new Map(),
@@ -944,6 +963,7 @@ const EMPTY: AppSnapshot = {
   carryOnIncidents: new Map(),
   hideAccountAddresses: false,
   harnessDeskAccount: null,
+  appIcon: null,
   profile: {},
   logins: {},
   limits: null,
@@ -966,6 +986,8 @@ const EMPTY: AppSnapshot = {
   historyIdentity: [],
   history: [],
   historyLoading: false,
+  historyLoaded: false,
+  deskWorked: null,
   historyCursor: null,
   usage: [],
   scan: null,
@@ -1093,4 +1115,5 @@ export const emptySnapshot = (): AppSnapshot => ({
   findingRuns: new Map(),
   carryOnIncidents: new Map(),
   seatCarryOn: new Map(),
+  seatMoves: new Map(),
 })

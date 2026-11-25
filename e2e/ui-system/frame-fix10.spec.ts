@@ -1,6 +1,6 @@
 import { selectFrameTab } from './frame-actions'
 import { expect, test, type Page } from '@playwright/test'
-import { installFramePreviewFixture } from './frame-preview-fixture'
+import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'light') => {
@@ -12,16 +12,17 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
 
 {
 
-  for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`FIX10 partly read spend agrees across ranges and keeps quiet days known [item ${[item0].join('-')}]`, async ({ page }) => {
+  for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`FIX10 partly read spend agrees across ranges and keeps rowless days unknown [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix10-ledger=partial', theme)
     const cost = page.getByRole('region', { name: 'What it cost', exact: true })
-    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('$23.09so far')
-    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('$0')
+    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('$23.09')
+    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('3 of 7 days with history')
+    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('No record yet')
     await page.getByRole('combobox', { name: 'How far back', exact: true }).selectOption('7')
     await expect(cost.locator('[data-slot="chart-title"]').first()).toHaveText('$23.09')
     await expect(cost).toContainText('3 of 7 days with usage')
-    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('$0')
+    await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('No record yet')
 
 
   })
@@ -88,10 +89,11 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`FIX10 theme thumbnails keep their selected rows visible and neutral [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=settings&frame-section=appearance', theme)
-    for (const face of ['studio', 'desk']) {
-      await page.getByRole('combobox', { name: 'Interface', exact: true }).selectOption(face)
+    for (const face of ['studio', 'desk'] as const) {
+      await setFrameLook(page, face)
       for (const accent of ['Violet', 'Green']) {
         await page.getByRole('radio', { name: accent, exact: true }).click()
+        await expect.poll(() => page.locator('body').getAttribute('data-hd-interface')).toBe(face === 'desk' ? null : face)
         const colors = await page.getByRole('radiogroup', { name: 'Theme', exact: true }).locator('svg g').evaluateAll(groups => groups.map(group => {
           const fill = (selector: string) => getComputedStyle(group.querySelector(selector)!).fill
           return { selected: fill('rect[x="10"][y="30"]'), rail: fill('rect[x="0"][width="64"]'), ink: fill('rect[x="186"][y="118"]') }

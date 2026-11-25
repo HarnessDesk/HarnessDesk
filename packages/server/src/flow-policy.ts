@@ -50,7 +50,7 @@ const CHECK_VALUE_FIELDS = new Set(['run', 'exits', 'otherwise', 'timeout', 'cwd
 const PERSON_FIELDS = new Set(['kind', 'outcomes', 'review'])
 const RULE_FIELDS = new Set(['id', 'on', 'when', 'then'])
 const THEN_FIELDS = new Set(['role', 'title', 'detail', 'files', 'split'])
-const WHEN_FIELDS = new Set(['every', 'any', 'evidence'])
+const WHEN_FIELDS = new Set(['every', 'any', 'evidence', 'findings'])
 
 export interface SlotInput {
   readonly uses: readonly string[]
@@ -374,7 +374,11 @@ const parseAgents = (root: Record<string, unknown>, problems: FlowProblem[]): Fl
     const every = words(when?.['every'], `${at}.when.every`, problems)
     const any = words(when?.['any'], `${at}.when.any`, problems)
     const evidence = when?.['evidence'] === undefined ? [] : readEvidence(when['evidence'], `${at}.when.evidence`, problems)
-    rules.push({ id: asText(record['id'])?.trim() || `${on}-${index + 1}`, on, ...(every.length ? { when: { every, ...(any.length ? { any } : {}), ...(evidence.length ? { evidence } : {}) } } : any.length || evidence.length ? { when: { ...(any.length ? { any } : {}), ...(evidence.length ? { evidence } : {}) } } : {}), then })
+    const rawFindings = when?.['findings']
+    if (rawFindings !== undefined && rawFindings !== 'open') problems.push(problem('error', `${at}.when.findings`, 'findings is "open": the round raised findings that are still open'))
+    const findings = rawFindings === 'open' ? 'open' as const : undefined
+    const pieces = { ...(any.length ? { any } : {}), ...(evidence.length ? { evidence } : {}), ...(findings ? { findings } : {}) }
+    rules.push({ id: asText(record['id'])?.trim() || `${on}-${index + 1}`, on, ...(every.length ? { when: { every, ...pieces } } : Object.keys(pieces).length ? { when: pieces } : {}), then })
   })
   const seed = readThen(root['seed'], 'seed', problems)
   const wait = integer(root['wait'], 'wait', problems, DEFAULT_WAIT, 1, DEFAULT_TIMEOUT)
@@ -761,6 +765,7 @@ export const serializeFlowPolicy = (policy: FlowPolicy): string => {
         const [key, value] = Object.entries(guard)[0]!
         return `{ ${key}: ${typeof value === 'string' ? scalar(value) : value} }`
       }).join(', ')}]`)
+      if (rule.when.findings) fields.push(`findings: ${rule.when.findings}`)
       lines.push(`    when: { ${fields.join(', ')} }`)
     }
     lines.push(`    then: ${thenValue(rule.then)}`)

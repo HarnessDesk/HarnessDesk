@@ -29,6 +29,7 @@ export const authoringMethods = {
     source: params.source,
     vars: params.vars,
     ...(params.goal ? { goal: params.goal } : {}),
+    ...(params.independent ? { independent: params.independent } : {}),
   }),
   /** A shape's exact YAML for one policy — the ordered editor and its graph both render through this. */
   'authoring/shape/render': (ctx: HostContext, params) => ctx.authoring.renderShape(params.policy),

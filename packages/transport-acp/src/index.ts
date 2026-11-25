@@ -66,6 +66,10 @@ export interface AcpAgentCapabilities {
 /** ACP's sign-out request, declared by `agentCapabilities.auth.logout`. */
 export const ACP_LOGOUT = 'logout'
 
+/** Optional account quota control; no prompt or new session. Copied in the bridge's usage.ts. */
+export const ACP_USAGE_READ = '_harnessdesk/usage/read'
+export const ACP_USAGE_CAPABILITY = 'accountUsage'
+
 /**
  * ACP's sign-in request: `{ methodId }`, one of `initialize`'s `authMethods`.
  * It answers nothing — the agent does whatever signing in means for it, a
@@ -631,6 +635,28 @@ export type AcpPermissionOutcome =
   | { readonly outcome: 'selected'; readonly optionId: string }
   | { readonly outcome: 'cancelled' }
 
+/**
+ * `elicitation/create`, ACP's question to the person. The client advertises
+ * `elicitation.form` only, so a request in any other mode is refused. The
+ * schema is a flat object of primitive fields, the subset ACP allows; it is
+ * read defensively all the same.
+ */
+export interface AcpElicitationRequest {
+  readonly mode?: string
+  readonly sessionId?: string
+  /** A request-scoped form names the client request it belongs to instead of a session. */
+  readonly requestId?: string | number
+  readonly toolCallId?: string
+  readonly message?: string
+  readonly requestedSchema?: unknown
+  readonly _meta?: Readonly<Record<string, unknown>>
+}
+
+export type AcpElicitationResponse =
+  | { readonly action: 'accept'; readonly content: Readonly<Record<string, string | number | boolean | readonly string[]>> }
+  | { readonly action: 'decline' }
+  | { readonly action: 'cancel' }
+
 // ---------------------------------------------------------------- transport
 
 interface Pending {
@@ -653,6 +679,8 @@ export class AcpError extends Error {
     readonly details?: string,
     /** The child process exit code, when the failure came from process exit. */
     readonly exitCode?: number,
+    /** Structured error data for adapter interpretation; never appended to displayed details. */
+    readonly data?: unknown,
   ) {
     super(message)
     this.name = 'AcpError'
@@ -1224,7 +1252,7 @@ export class AcpConnection {
       if ('error' in message && message['error']) {
         const error = message['error'] as { message?: string; code?: number; data?: unknown }
         const said = error.message ?? 'agent error'
-        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said)))
+        pending.reject(new AcpError(said, error.code, detailOf(error['data'], said), undefined, error['data']))
       } else {
         pending.resolve(message['result'])
       }

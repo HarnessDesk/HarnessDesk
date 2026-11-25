@@ -21,13 +21,15 @@ export {
   type EditorPrefs,
 } from './prefs'
 
-export { DiffView, type DiffViewProps } from './DiffView'
+export { COLLAPSE_AFTER, DiffView, type DiffViewProps } from './DiffView'
+export { DiffOptions, useDiffPreferences } from './DiffOptions'
 export {
   asAdditions,
   asRemovals,
   countChanges,
   countDrawn,
   countFileChange,
+  changeLines,
   drawnWhole,
   linesIn,
   parseDiff,

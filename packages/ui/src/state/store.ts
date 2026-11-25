@@ -1,3 +1,4 @@
+import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, readChatsPreferences, recentWorkspace } from '../lib/chats'
@@ -108,6 +109,7 @@ import {
   type TriggerArmPreview,
   type TriggerDecision,
   type TriggerDecisionsPage,
+  type TriggerUnconfirmedStop,
   type TriggerGoalStatus,
   type TriggerMode,
   type TriggerHistoryPage,
@@ -160,6 +162,8 @@ import {
   type InsightOrderQuery,
   type InsightOrderPreview,
   type Worktree,
+  type WorktreeMergeBack,
+  type WorktreeMergeState,
   type AgentFieldEdit,
   type AuthoringDocument,
   type AuthoringPending,
@@ -180,10 +184,11 @@ import {
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
-import { applyProfile, readProfile, sameProfile, storedProfile, type ProfilePatch } from '../lib/profile'
+import { applyProfile, readAppIcon, readProfile, sameProfile, storedProfile, type ProfilePatch } from '../lib/profile'
 import { coalesce } from '../lib/coalesce'
 import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type FindingsListState } from '../lib/findings'
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
@@ -247,6 +252,7 @@ import {
   only as onlyIn,
   sameView,
   addBrowserTab,
+  claimBrowser,
   browserView,
   duplicateBrowserTab,
   keepBrowserTabs,
@@ -315,6 +321,8 @@ import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
 import { Transport, transportUrl } from '../lib/transport'
+import { HostClockController } from './host-clock'
+import type { HostTimeInterval } from '../lib/host-clock'
 
 /** How many decisions Agents may have waiting on composers at once; the oldest give way. */
 const AGENT_NOTICE_LIMIT = 6
@@ -390,7 +398,7 @@ export type UnheldCeilings = 'seat' | 'refuse'
 
 interface TerminalOpenOptions {
   readonly cwd?: string
-  readonly command?: readonly string[]
+  readonly command?: string | readonly string[]
   readonly size?: TerminalSize
 }
 
@@ -412,10 +420,13 @@ const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<
 export class AppStore {
   #windowModeChanged = false
   #editorPreferencesLoaded = false
+  /** Whether the person has picked the runtime new drafts run as, now or on an earlier launch (`#startOnReadyRuntime`). */
+  #runtimePicked = false
   readonly #editorChanged = new Set<string>()
   readonly #editorTouched = new Set<string>()
   /** What each conversation has typed and not sent. See `state/drafts`. */
   readonly drafts: Drafts
+  #appIconExplicit = false
   #harnessDeskAccountRevision = 0
   #harnessDeskAccountRequested = false
   #captureEpoch = 0
@@ -579,6 +590,16 @@ export class AppStore {
   /** Judge one decision's comment again, as it reads now; an accept in act mode opens work at most once. */
   reevaluateTriggerDecision(root: string, id: string, decision: string): Promise<TriggerDecision> {
     return this.transport.request('trigger/decision/reevaluate', { root, id, decision })
+  }
+
+  /** Read locally retained stop history independently of trigger configuration. */
+  triggerStopHistory(root: string): Promise<Pick<TriggerProjectView, 'retainedStopTriggers' | 'stopHistoryFull'>> {
+    return this.transport.request('trigger/stop-unconfirmed/list', { root })
+  }
+
+  /** Acknowledge uncertainty without retrying or claiming a stop succeeded. */
+  reviewTriggerStop(root: string, id: string, stop: string): Promise<TriggerUnconfirmedStop> {
+    return this.transport.request('trigger/stop-unconfirmed/review', { root, id, stop })
   }
 
   /** Switch a mention trigger between recording what it would do and acting on it. */
@@ -925,11 +946,16 @@ export class AppStore {
   }
 
   readonly transport: Transport
+  readonly #hostClock: HostClockController
+  #clockListening = false
+  readonly #clockVisibility = () => { if (document.visibilityState !== 'hidden') this.#hostClock.resume() }
+
+  hostTime(): HostTimeInterval | null { return this.#hostClock.read() }
   readonly lead: ReturnType<typeof createLeadState>
   readonly phone: ReturnType<typeof createPhoneState>
   /** Carry-on questions of Team and Flow seats, answered from the Team's `limit` notice. */
   readonly seatCarryOn: ReturnType<typeof createSeatCarryOnState>
-  #leadCapabilityEpoch = 0
+  #featureRevision = 0
   #chatRootsVersion: { epoch: string; revision: number } | null = null
   #chatConnectionGeneration = 0
   /**
@@ -971,7 +997,7 @@ export class AppStore {
   readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; hostMetadata: string; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
   readonly #releasedOrphans: { identity: string; watermark: TranscriptWatermark; pending: PendingTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
-  readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }; change: number; draftRevision: number }>()
+  readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }; change: number; planningChange: number; draftRevision: number }>()
   readonly #transcriptTouches = new Map<SessionKey, number>()
   #transcriptClock = 0
   #transcriptPressureTail: Promise<void> = Promise.resolve()
@@ -1072,12 +1098,15 @@ export class AppStore {
   }
 
   async #drainTranscriptPressure(generation: number): Promise<void> {
+    // Once a burst actually releases a body, finish this drain at a lower
+    // count so later passes can refill to the normal high water.
+    let burst = false
     const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation
     try {
       while (active() && this.#transcriptPressureDirty) {
         this.#transcriptPressureDirty = false
         for (;;) {
-          const planned = await this.prepareTranscriptPressure()
+          const planned = await this.prepareTranscriptPressure(burst ? { count: 32, bytes: 8 * 1024 * 1024 } : undefined)
           if (!active() || planned.length === 0) break
           let unloaded = false
           for (const key of planned) {
@@ -1086,6 +1115,7 @@ export class AppStore {
             if (await this.#unloadTranscript(runtime, id, active)) { unloaded = true; break }
           }
           if (!unloaded) break
+          burst = true
           // Each mutation starts a fresh proof round; a prior plan is not a
           // receipt authorizing any later unload.
         }
@@ -1124,7 +1154,7 @@ export class AppStore {
   // Planning may reuse an unchanged proof; an actual unload always obtains a new one.
   #currentTranscriptPlanningReceipt(key: SessionKey, session: Session): boolean {
     const authority = this.#transcriptAuthority.get(key), receipt = this.#transcriptReceipts.get(key)
-    if (!authority || !receipt || receipt.authority !== authority || receipt.change !== this.#transcriptChange || receipt.draftRevision !== this.drafts.revision) {
+    if (!authority || !receipt || receipt.authority !== authority || receipt.planningChange !== this.#transcriptChange || receipt.draftRevision !== this.drafts.revision) {
       this.#transcriptReceipts.delete(key)
       return false
     }
@@ -1148,11 +1178,35 @@ export class AppStore {
       }
       if (candidates.length <= limits.count && candidates.reduce((sum, item) => sum + item.bytes, 0) <= limits.bytes) return []
       candidates.sort((a, b) => a.touched - b.touched || String(a.key).localeCompare(String(b.key)))
+      const checked: SessionKey[] = []
+      let provenCount = 0, provenBytes = 0
+      let change = this.#transcriptChange, draftRevision = this.drafts.revision
+      const countProof = (key: SessionKey, validNow = false): void => {
+        const session = this.#snapshot.sessions.get(key)
+        if (!session || (!validNow && !this.#currentTranscriptPlanningReceipt(key, session))) return
+        try { const bytes = canonicalTranscriptBody(session.turns).bytes; provenCount++; provenBytes += bytes } catch { /* Keep unsupported bodies. */ }
+      }
       for (const candidate of candidates) {
         const session = this.#snapshot.sessions.get(candidate.key)
-        if (session && this.#currentTranscriptPlanningReceipt(candidate.key, session)) continue
-        const { runtime, id } = splitSessionKey(candidate.key)
-        await this.prepareTranscriptEviction(runtime, id)
+        const validNow = !!session && this.#currentTranscriptPlanningReceipt(candidate.key, session)
+        if (!validNow) {
+          const { runtime, id } = splitSessionKey(candidate.key)
+          await this.prepareTranscriptEviction(runtime, id)
+        }
+        checked.push(candidate.key)
+        // An awaited proof may have crossed a body, owner, or draft change.
+        // Recount only current receipts rather than carrying stale authority.
+        // The successful check immediately above is reusable only when no
+        // proof was awaited and these generations still match.
+        if (change !== this.#transcriptChange || draftRevision !== this.drafts.revision) {
+          change = this.#transcriptChange; draftRevision = this.drafts.revision
+          provenCount = 0; provenBytes = 0
+          for (const key of checked) countProof(key)
+        } else countProof(candidate.key, validNow)
+        if (provenCount > limits.count || provenBytes > limits.bytes) {
+          const planned = this.planTranscriptEvictions(limits)
+          if (planned.length) return planned
+        }
       }
       return this.planTranscriptEvictions(limits)
     })
@@ -1277,7 +1331,7 @@ export class AppStore {
       const current = this.#snapshot.sessions.get(key) === session && this.#transcriptAuthority.get(key) === authority &&
         this.#transcriptChange === change && this.drafts.revision === draftRevision && !this.#transcriptProtected(key, session) &&
         transcriptSessionFingerprint(session) === authority.sessionFingerprint
-      if (current) this.#transcriptReceipts.set(key, { authority, change, draftRevision })
+      if (current) this.#transcriptReceipts.set(key, { authority, change, planningChange: change, draftRevision })
       return current
     } catch { return false }
   }
@@ -1733,6 +1787,17 @@ export class AppStore {
           const floor = cursor ?? (prior?.change === this.#transcriptChange - 1 && prior.connection === this.#chatConnectionGeneration &&
             prior.removal === (this.#sessionRemovalRevisions.get(key) ?? 0) ? prior.watermark : undefined)
           const incoming = notification.params.watermark
+          // A continuous, known session invalidation only changes that session's
+          // planning evidence. Actual unload receipts still carry the original
+          // global change and must be freshly proved before a body is dropped.
+          if (floor && this.#snapshot.sessions.has(key) && !released && !this.#transcriptPending.has(key) &&
+              this.#transcriptOrphans.size === 0 && this.#releasedOrphans.length === 0 &&
+              this.#validTranscriptFence(incoming) && incoming.epoch === floor.epoch && incoming.generation === floor.generation &&
+              incoming.sequence === floor.sequence + 1 && incoming.revision >= floor.revision) {
+            for (const [other, receipt] of this.#transcriptReceipts) {
+              if (other !== key && receipt.planningChange === this.#transcriptChange - 1) receipt.planningChange = this.#transcriptChange
+            }
+          }
           if (!released && !this.#transcriptPending.has(key) && floor && this.#validTranscriptFence(incoming) &&
               incoming.epoch === floor.epoch && incoming.generation === floor.generation &&
               incoming.sequence > floor.sequence && incoming.revision >= floor.revision) {
@@ -1767,8 +1832,9 @@ export class AppStore {
           this.#harnessDeskAccountRevision += 1
           this.#patch({ harnessDeskAccount: notification.params.status })
         }
-        this.lead.changed(notification)
-        this.phone.changed(notification)
+        if (notification.method === 'app/features/changed') { ++this.#featureRevision; this.#applyFeatures(notification.params) }
+        if (this.#snapshot.leadAvailable) this.lead.changed(notification)
+        if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
         this.seatCarryOn.changed(notification)
         if (notification.method === 'provenance/changed') {
           const { project, revision, health } = notification.params
@@ -2027,6 +2093,7 @@ export class AppStore {
           )
           const usage = [...rest, report]
           this.#patch({ usage })
+          this.#syncUsageLimits()
           this.#announceUsage(before, usage)
           this.#followPool(usage)
         }
@@ -2142,6 +2209,8 @@ export class AppStore {
       onStatus: (status) => {
         const previous = this.#snapshot.status
         if (status !== 'open') {
+          this.#hostClock.disconnect()
+          if (status === 'closed' && this.#clockListening) { document.removeEventListener('visibilitychange', this.#clockVisibility); window.removeEventListener('focus', this.#clockVisibility); this.#clockListening = false }
           this.#transcriptChange++
           for (const key of this.#transcriptCursors.keys()) this.#transcriptRecoveryBlocked.add(key)
           this.#transcriptAuthority.clear()
@@ -2150,16 +2219,17 @@ export class AppStore {
           this.#chatConnectionGeneration += 1
           if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: { ...this.#snapshot.adjacentSession, loading: false, error: 'Connection lost. Reconnecting…' } })
           this.#chatRootsVersion = null
-          this.#leadCapabilityEpoch += 1
+          this.#featureRevision += 1
           this.#captureEpoch += 1
           this.#flowGeneration += 1
-          this.#patch({ status, leadAvailable: false, captureHealth: new Map(), provenanceRevision: new Map() })
+          this.#patch({ status, features: null, leadAvailable: false, captureHealth: new Map(), provenanceRevision: new Map() })
           this.lead.reset()
           this.phone.reset()
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
           if (previous === 'reconnecting') {
+            void this.#negotiateClock()
             const adjacent = this.#snapshot.adjacentSession
             if (adjacent) { const { runtime, id } = splitSessionKey(adjacent.key); void this.openAdjacentSession(id, runtime) }
             void this.#refreshLeadAvailability()
@@ -2178,11 +2248,12 @@ export class AppStore {
         }
       },
     })
+    this.#hostClock = new HostClockController(() => this.transport.request('host/clock', {}), () => this.#patch({}))
     this.lead = createLeadState(this.transport, () => this.#snapshot.leadAvailable)
     this.phone = createPhoneState(this.transport)
-    this.phone.subscribe(() => { const phoneLink = this.phone.state.enabled; if (phoneLink !== this.#snapshot.phoneLink) this.#patch({ phoneLink }) })
+    this.phone.subscribe(() => { const phoneLink = this.#snapshot.features?.mobile === true && !this.#snapshot.features.problem; if (phoneLink !== this.#snapshot.phoneLink) this.#patch({ phoneLink }) })
     this.seatCarryOn = createSeatCarryOnState(this.transport)
-    this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state }))
+    this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state, seatMoves: this.seatCarryOn.moves }))
     this.#watchWindowWidth()
     this.enableTranscriptCache()
   }
@@ -2229,6 +2300,9 @@ export class AppStore {
   async deleteHarnessDeskAccount(): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/delete', {}))
   }
+  async updateHarnessDeskProfile(nickname: string | null): Promise<void> {
+    await this.#updateHarnessDeskAccount(() => this.transport.request('account/updateProfile', { nickname }))
+  }
   async renameHarnessDesk(name: string): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/renameDesk', { name }))
   }
@@ -2249,23 +2323,54 @@ export class AppStore {
     })
   }
 
+  #applyFeatures(features: DeskFeatureState): void {
+    const previous = this.#snapshot
+    const leadAvailable = features.lead === true && !features.problem
+    const mobile = features.mobile === true && !features.problem
+    this.#patch({ features, leadAvailable, phoneLink: mobile })
+    if (!leadAvailable) this.lead.reset()
+    else if (!previous.leadAvailable) this.#readLeadChatControl()
+    if (!mobile) this.phone.reset()
+    else if (!previous.phoneLink) this.#readPhoneLink(true)
+  }
+
+  async loadFeatures(): Promise<void> {
+    const revision = ++this.#featureRevision
+    const state = await this.transport.request('app/features/read', {})
+    if (revision === this.#featureRevision) this.#applyFeatures(state)
+  }
+
+  async setFeature(feature: DeskFeature, enabled: boolean): Promise<void> {
+    const revision = ++this.#featureRevision
+    const state = await this.transport.request('app/features/set', { feature, enabled })
+    if (revision === this.#featureRevision) this.#applyFeatures(state)
+  }
+
+  async repairFeatures(): Promise<void> {
+    const revision = ++this.#featureRevision
+    const state = await this.transport.request('app/features/repair', {})
+    if (revision === this.#featureRevision) this.#applyFeatures(state)
+  }
+
   async #refreshLeadAvailability(): Promise<void> {
-    const epoch = this.#leadCapabilityEpoch
+    try { await this.loadFeatures() } catch { /* Remain disabled until the host answers. */ }
+  }
+
+  async #negotiateClock(): Promise<void> {
+    const generation = this.#chatConnectionGeneration
     try {
       const hello = await this.transport.request('host/hello', { clientVersion: '0.1.0' })
-      if (epoch === this.#leadCapabilityEpoch && this.#snapshot.status === 'open') {
-        this.#patch({ leadAvailable: hello.capabilities?.lead === true })
-        this.#readPhoneLink(hello.capabilities?.phone === true)
-        if (this.#snapshot.leadAvailable) this.#readLeadChatControl()
-      }
-    } catch { /* Remain disabled until the host can prove the capability. */ }
+      if (generation === this.#chatConnectionGeneration && this.transport.status === 'open') this.#hostClock.connect(hello.capabilities?.hostClock === true)
+    } catch { /* Unsupported or disconnected: keep the estimate unverified. */ }
   }
 
   async connect(): Promise<void> {
+    if (!this.#clockListening) { document.addEventListener('visibilitychange', this.#clockVisibility); window.addEventListener('focus', this.#clockVisibility); this.#clockListening = true }
     this.transport.connect()
     await this.#waitForOpen()
-    const capabilityEpoch = this.#leadCapabilityEpoch
+    const generation = this.#chatConnectionGeneration
     const hello = await this.transport.request('host/hello', { clientVersion: '0.1.0' })
+    if (generation === this.#chatConnectionGeneration && this.transport.status === 'open') this.#hostClock.connect(hello.capabilities?.hostClock === true)
     this.#patch({
       runtimes: hello.runtimes,
       activeRuntime: this.#snapshot.activeRuntime ?? hello.runtimes[0]?.id ?? null,
@@ -2273,10 +2378,8 @@ export class AppStore {
       home: hello.home,
       stateDir: hello.stateDir,
       goalMigrationPending: hello.goalMigrationPending,
-      leadAvailable: capabilityEpoch === this.#leadCapabilityEpoch && this.#snapshot.status === 'open' && hello.capabilities?.lead === true,
     })
-    this.#readPhoneLink(hello.capabilities?.phone === true)
-    if (this.#snapshot.leadAvailable) this.#readLeadChatControl()
+    void this.loadFeatures().catch(() => {})
     // The local index does not wait for an agent or its account catalogue.
     const history = this.loadHistory({ reset: true })
     // Preferences first: they may restore the runtime the user last worked
@@ -2331,7 +2434,11 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean } = {}): Promise<void> {
+    // A pick the desk made for the person (`remember: false`) is not theirs:
+    // it is not saved, and it leaves the first-launch pick free to move again.
+    const remember = options.remember !== false
+    if (remember) this.#runtimePicked = true
     // An agent that crashed says "select the runtime again to restart it",
     // and this is the selecting. The catalogue refresh is the verb that
     // restarts it — and only a crash is restartable that way: an agent that
@@ -2360,7 +2467,7 @@ export class AppStore {
     })
     // Remembered across launches; losing the user's runtime pick on every
     // restart made the shell feel like it had a favourite vendor.
-    void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+    if (remember) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
@@ -2391,7 +2498,7 @@ export class AppStore {
     this.#patch({
       health,
       account,
-      limits,
+      limits: this.#usageLimits(limits),
       models,
       runtimeOptions,
       ...(health ? { healthByRuntime: { ...this.#snapshot.healthByRuntime, [runtime]: health } } : {}),
@@ -2549,6 +2656,15 @@ export class AppStore {
     }
   }
 
+  /** The failure last told for each agent's new-session options, so the same one is told once. */
+  readonly #draftOptionsFailure = new Map<RuntimeId, string>()
+
+  /** The agent a failure belongs to, as a possessive from its presentation name. */
+  #agentPossessive(runtime: RuntimeId | null): string {
+    const name = this.#snapshot.runtimes.find(entry => entry.id === runtime)?.presentation.name
+    return name ? `${name}'s` : "the agent's"
+  }
+
   /**
    * Refreshes what the next session would start with. Draft picks the user
    * already made ride along so the runtime re-declares the list with them
@@ -2558,10 +2674,20 @@ export class AppStore {
   async loadDraftOptions(): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    let failed = false
     const options = await this.newSessionDefaultsFor(runtime).catch(error => {
-      if (this.#snapshot.activeRuntime === runtime && !explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])) this.resultNotice('warning', describe(error))
+      failed = true
+      // Said once for a failure, not again each time something re-reads the same options: a health change, a
+      // folder switch or a settings load would otherwise bring the same toast back over any conversation (#2332).
+      const failure = describe(error)
+      if (this.#snapshot.activeRuntime === runtime && !explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])
+        && this.#draftOptionsFailure.get(runtime) !== failure) {
+        this.#draftOptionsFailure.set(runtime, failure)
+        this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${failure}`)
+      }
       return []
     })
+    if (!failed) this.#draftOptionsFailure.delete(runtime)
     if (this.#snapshot.activeRuntime !== runtime) return
     this.#patch({ draftOptions: options.length > 0 ? options : null, draftValues: this.#draftsByRuntime[runtime] ?? {} })
   }
@@ -2618,6 +2744,19 @@ export class AppStore {
 
   #navigationQueue: Promise<void> = Promise.resolve()
   #navigationEpoch = 0
+  /**
+   * What each queued Back, Forward or leave-Settings step expects to find: the
+   * epoch and folder at the time it was asked for. A history step that moves
+   * to another folder moves every pending ticket with it, so the steps queued
+   * behind it carry on; a navigation from outside changes the epoch under
+   * them, and they stand down.
+   */
+  #historyTickets = new Set<{ epoch: number; project: string | null }>()
+  #historyTicket(): { ticket: { epoch: number; project: string | null }; stillSelected: () => boolean } {
+    const ticket = { epoch: this.#navigationEpoch, project: this.#snapshot.workspace?.path ?? null }
+    this.#historyTickets.add(ticket)
+    return { ticket, stillSelected: () => ticket.epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === ticket.project }
+  }
   /** The source before a provisional conversation replaced it; shared by overlapping opens. */
   #conversationWorkspaceSource: { navigation: number; path: string | null; workbench: Workbench } | null = null
 
@@ -2644,7 +2783,9 @@ export class AppStore {
     const session = view.kind === 'conversation' && view.session ? this.#snapshot.sessions.get(view.session) : null
     this.openDestination({ kind: 'changes-review', root: session?.cwd ?? this.#snapshot.workspace?.path ?? null, returnTo: view })
   }
-  /** Select already mounted work for a review quote, without resuming or sending. */
+  /**
+   * Select already mounted work for a review quote, without resuming or sending.
+   */
   selectWork(view: WorkView): boolean {
     if (view.kind === 'conversation' && view.session && !this.#snapshot.sessions.has(view.session)) return false
     this.#selectWork(view)
@@ -2683,10 +2824,43 @@ export class AppStore {
         ? { ...entry, returnTo: { kind: 'conversation', session: null } } : entry
     return { current: clearReturn(history.current), back: history.back.filter(keep).map(clearReturn), forward: history.forward.filter(keep).map(clearReturn) }
   }
+  /**
+   * A history step to a conversation in another folder shows it in its own
+   * folder, as a click on its row would, and keeps the step's history: the
+   * window's Back and Forward run across projects (#2351). `here` means the
+   * conversation belongs to this folder, or its folder would not open, so the
+   * caller shows it in place.
+   */
+  async #historyInItsFolder(key: SessionKey, after: DestinationHistory, project: string | null): Promise<'shown' | 'superseded' | 'here'> {
+    // A page hides work without leaving it. Revealing that same conversation
+    // must retain its docks and terminals, even when its checkout differs
+    // from the selected project; reopening the folder restores another layout.
+    const retained = focusedPane(this.#snapshot.layout).view
+    if (retained.kind === 'conversation' && retained.session === key) return 'here'
+    const cwd = this.#snapshot.sessions.get(key)?.cwd
+    if (!cwd || cwd === project) return 'here'
+    const source = { path: project, workbench: this.#snapshot.workbench }
+    const navigation = ++this.#navigationEpoch
+    const selected = await this.#openWorkspace(cwd, () => navigation === this.#navigationEpoch, key, source)
+    if (selected !== null) {
+      if (selected !== this.#navigationEpoch) return 'superseded'
+      // Nothing from outside intervened: the steps still queued follow this one.
+      const folder = this.#snapshot.workspace?.path ?? null
+      for (const ticket of this.#historyTickets) { ticket.epoch = selected; ticket.project = folder }
+      this.#setWorkbench({ ...this.#snapshot.workbench, navigation: after })
+      this.closeFloatingSidebar()
+      return 'shown'
+    }
+    if (navigation === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project) {
+      // The folder would not open and nothing from outside intervened: the
+      // bump above was this step's own, so the steps behind it follow it.
+      for (const ticket of this.#historyTickets) if (ticket.project === project) ticket.epoch = navigation
+      return 'here'
+    }
+    return 'superseded'
+  }
   #enqueueHistory(direction: 'back' | 'forward'): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       while (stillSelected()) {
@@ -2700,8 +2874,8 @@ export class AppStore {
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2712,14 +2886,15 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
   leaveSettings(): Promise<void> {
-    const project = this.#snapshot.workspace?.path ?? null
-    const epoch = this.#navigationEpoch
-    const stillSelected = () => epoch === this.#navigationEpoch && (this.#snapshot.workspace?.path ?? null) === project
+    const { ticket, stillSelected } = this.#historyTicket()
     const step = async (): Promise<void> => {
       if (!stillSelected()) return
       let skipped = false
@@ -2742,8 +2917,8 @@ export class AppStore {
             skipped = true
             continue
           }
-        }
-        if (!stillSelected()) return
+          if (!stillSelected() || await this.#historyInItsFolder(target.view.session, after, ticket.project) !== 'here') return
+        } else if (!stillSelected()) return
         const remembered = focusedPane(this.#snapshot.layout).view
         const unchanged = target.kind !== 'work' || ((remembered.kind === 'conversation' || remembered.kind === 'room')
           && sameDestination(destinationOf(remembered), target))
@@ -2754,7 +2929,10 @@ export class AppStore {
         return
       }
     }
-    const next = this.#navigationQueue.then(step, step)
+    const run = async (): Promise<void> => {
+      try { await step() } finally { this.#historyTickets.delete(ticket) }
+    }
+    const next = this.#navigationQueue.then(run, run)
     this.#navigationQueue = next.catch(() => {})
     return next
   }
@@ -3484,6 +3662,25 @@ export class AppStore {
     return this.transport.request('runtime/models', { runtime }).catch(() => [])
   }
 
+  /**
+   * The model a fresh conversation on this agent in `cwd` starts with when
+   * nothing names one: the agent's own configuration settles it, so it is
+   * read from the agent's new-session defaults (no composer pick applied),
+   * never from the catalogue's default, which that configuration can
+   * override (#2323). The agent's own note on the model travels with it.
+   * Null when the agent cannot say.
+   */
+  async startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+    // `fresh`: a Composer or Settings pick already applied to the shared draft
+    // is not what a bare Seat starts with, so it must not be read back here.
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
+    const option = options ? findOption(options, 'model') : undefined
+    if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
+    // The note belongs to the selected choice; `description` describes the control.
+    const choice = option.choices.find(one => one.value === option.currentValue)
+    return { model: option.currentValue, note: choice?.description?.trim() || null }
+  }
+
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
   recycleRuntime(runtime: RuntimeId) { return this.transport.request('runtime/recycle', { runtime }) }
 
@@ -3536,6 +3733,7 @@ export class AppStore {
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
         ...reports.filter((report) => unchanged(report.runtime)),
       ] })
+      this.#syncUsageLimits()
       // A reading that arrives here, and not as a push, can retire a notice as well as one a refresh brings.
       this.#retireSupersededUsage(this.#snapshot.usage)
       // A host with a fresh reading cached answers here and sends no update,
@@ -3583,6 +3781,45 @@ export class AppStore {
     const asked = new Set(this.#snapshot.usageAsked ?? [])
     for (const id of [...asking, ...reports.map((report) => report.runtime)]) asked.add(id)
     return [...asked]
+  }
+
+  /** Reuse an accepted host reading, only for the credential the timestamped limits name. */
+  #usageLimits(limits: RateLimits | null): RateLimits | null {
+    if (!limits || limits.fetchedAt === undefined || limits.account === undefined || limits.planLimitsUnavailable) return limits
+    const report = this.#snapshot.usage.find(entry => entry.runtime === this.#snapshot.activeRuntime &&
+      (entry.account ?? '') === (limits.account ?? ''))
+    if (!report) return limits
+    // A failed source can retain its last good figures, but cannot renew compact quota.
+    if (!Number.isFinite(report.fetchedAt) || report.fetchedAt <= 0) return { ...limits, fetchedAt: 0 }
+    if (Number.isFinite(limits.fetchedAt) && limits.fetchedAt > report.fetchedAt) return limits
+    if (report.error) return { ...limits, fetchedAt: 0 }
+    return {
+      ...limits,
+      planType: report.plan,
+      planLabel: report.planLabel,
+      lanes: report.lanes,
+      windows: report.lanes.map(lane => ({
+        label: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
+        usedPercent: lane.usedPercent,
+        windowMinutes: lane.windowMinutes,
+        resetsAt: lane.resetsAt,
+      })),
+      reached: report.reached,
+      credits: report.credits ?? undefined,
+      hasCredits: report.credits !== null,
+      balance: report.credits?.remaining ?? null,
+      unlimited: report.credits?.unlimited === true,
+      billing: report.billing ?? limits.billing,
+      source: report.source,
+      fetchedAt: report.fetchedAt,
+      staleAfterMs: report.staleAfterMs,
+      account: report.account,
+    }
+  }
+
+  #syncUsageLimits(): void {
+    const limits = this.#usageLimits(this.#snapshot.limits)
+    if (limits !== this.#snapshot.limits) this.#patch({ limits })
   }
 
   /* A notice whose figures a newer read no longer bears out leaves: a window back under its line, or one in a cycle
@@ -3637,6 +3874,7 @@ export class AppStore {
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
       this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
+      this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#followPool(usage)
     } catch {
@@ -3680,7 +3918,7 @@ export class AppStore {
       await this.transport.request('runtime/options/set', { runtime, optionId: id, value })
       if (runtime === this.#snapshot.activeRuntime) await this.refreshRuntime()
     } catch (error) {
-      this.resultNotice('warning', describe(error))
+      this.resultNotice('warning', `Couldn't change ${this.#agentPossessive(runtime)} option: ${describe(error)}`)
     }
   }
 
@@ -3778,6 +4016,8 @@ export class AppStore {
         ...(nextFoldersGone ? { foldersGone: nextFoldersGone } : {}),
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+        historyLoaded: true,
+        ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
@@ -3810,6 +4050,10 @@ export class AppStore {
       else this.#historyExcluded.add(key)
     }
     const identity = new Map(this.#snapshot.historyIdentity.map(row => [sessionKey(row.runtime, row.id), row]))
+    // Archiving or removing the conversation that finished a turn does not
+    // make the desk new again: the fact is kept before the row leaves.
+    const deskWorked = this.#snapshot.deskWorked === true || upserted.some(row => row.lastCompletedAt !== undefined) ||
+      [...changes].some(([key, row]) => !row && identity.get(key)?.lastCompletedAt !== undefined)
     for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
     const rows = new Map(this.#historyRows.map(row => [sessionKey(row.runtime, row.id), row]))
     for (const [key, row] of changes) {
@@ -3863,7 +4107,52 @@ export class AppStore {
       historyIdentity: [...identity.values()],
       ...(sessions !== this.#snapshot.sessions ? { sessions } : {}),
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
+      ...(deskWorked && this.#snapshot.deskWorked !== true ? { deskWorked: true } : {}),
     })
+  }
+
+  /**
+   * Answers whether the desk has worked (#2346). The sidebar index holds only
+   * its newest page and leaves archived conversations out, so this reads the
+   * whole index, unarchived and then archived, across every runtime, until a
+   * conversation has finished a turn. Asked only while the loaded index shows
+   * no finished turn, so a desk whose recent work shows never pays for it. A
+   * failed read is asked again after a growing wait rather than leaving the
+   * answer unknown.
+   */
+  async checkDeskWorked(): Promise<void> {
+    if (this.#snapshot.deskWorked !== null) return
+    this.#deskWorkedCheck ??= (async () => {
+      try {
+        for (const archived of [undefined, 'only'] as const) {
+          let cursor: string | undefined
+          for (;;) {
+            const page = await this.transport.request('session/index', {
+              pageSize: 500, ...(archived ? { archived } : {}), ...(cursor ? { cursor } : {}),
+            })
+            if (this.#snapshot.deskWorked === true) return
+            if (page.data.some(row => row.lastCompletedAt !== undefined)) { this.#patch({ deskWorked: true }); return }
+            if (!page.nextCursor) break
+            cursor = page.nextCursor
+          }
+        }
+        const worked = [...this.#snapshot.history, ...this.#snapshot.historyIdentity].some(row => row.lastCompletedAt !== undefined)
+        this.#patch({ deskWorked: worked })
+        this.#deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
+      } catch (error) {
+        this.#backgroundNotice('warning', describe(error))
+        const delay = this.#deskWorkedRetryDelay
+        this.#deskWorkedRetryDelay = Math.min(delay * 2, ACCOUNT_RETRY_LAST_MS)
+        if (this.#deskWorkedRetry) clearTimeout(this.#deskWorkedRetry)
+        this.#deskWorkedRetry = setTimeout(() => {
+          this.#deskWorkedRetry = null
+          void this.checkDeskWorked()
+        }, delay)
+      } finally {
+        this.#deskWorkedCheck = null
+      }
+    })()
+    await this.#deskWorkedCheck
   }
 
   /** One search across every backend that can search. */
@@ -4430,14 +4719,21 @@ export class AppStore {
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
       let reveal = options.reveal !== false
-      if (reveal && !cwd) {
+      // A conversation's view state is saved under its own folder, the one a
+      // later open of it restores. One started in a worktree, or in a folder
+      // the host chose, moves the window there now with the draft's tools, so
+      // a page opened beside it is still there after a switch away (#2328).
+      if (reveal && session.cwd !== (this.#snapshot.workspace?.path ?? null)) {
         // Adopt the host's folder without replacing the draft and its tools.
         // A newer navigation owns the screen and the host's workspace scope.
+        // A folder that will not open leaves a chosen folder's conversation
+        // shown where it started, as it always was; only a host-chosen one
+        // waits for its folder.
         const selected = navigation === this.#navigationEpoch
           ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
-            undefined, undefined, undefined, { preserveLayout: true })
+            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
           : null
-        reveal = selected !== null && selected === this.#navigationEpoch
+        reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
       }
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)
@@ -4677,10 +4973,16 @@ export class AppStore {
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
 
+  #armAutomaticWorktree(root: string): Extract<DraftPlace, { kind: 'worktree' }> {
+    const place = { kind: 'worktree' as const, root, name: `session-${crypto.randomUUID()}`, fromDefault: true }
+    this.#patch({ draftPlace: place })
+    return place
+  }
+
   /**
    * Where a draft's session starts. The place chosen for it comes first —
    * an existing worktree, or a new one the host cuts now, on the first
-   * message, and not a moment before. Then a draft carrying a hand-off,
+   * message unless the person explicitly runs setup first. Then a draft carrying a hand-off,
    * which becomes a session in the source conversation's folder: the packet
    * names that folder as ground truth, and an agent dropped anywhere else
    * either wastes a trip finding it or, worse, answers about the folder it
@@ -4714,11 +5016,10 @@ export class AppStore {
       }
     }
     if (workspace && canIsolateDraft(workspace)) {
-      const name = `session-${crypto.randomUUID()}`
       // Keep the choice before allocation so a failed runtime start retries
       // in the checkout already made for this draft.
-      this.#patch({ draftPlace: { kind: 'worktree', root: workspace.path, name, fromDefault: true } })
-      return { cwd: workspace.path, worktree: name, fromDefault: true }
+      const place = this.#armAutomaticWorktree(workspace.path)
+      return { cwd: place.root, worktree: place.name, fromDefault: true }
     }
     return {}
   }
@@ -5372,6 +5673,23 @@ export class AppStore {
     return view?.kind === 'browser' ? { id, view } : null
   }
 
+  /**
+   * A subject's browser intent says the right panel is open on it. With the
+   * browser gone — its last tab closed, or an agent closing it — that intent
+   * outlived the view and drew an empty panel a third of the window wide.
+   */
+  #withoutEmptyBrowserIntent(before: Workbench, after: Workbench, id: string): Workbench {
+    // Only a view in the right dock has an intent: a browser in the main split
+    // has no owner here, and `closePane` never touches `frameTools`.
+    const owner = before.toolOwners[id]
+    const intent = owner ? after.frameTools[owner] : undefined
+    if (!owner || intent?.tool !== 'browser') return after
+    const holds = dockViews(after.right).some(one => one.view.kind === 'browser' && after.toolOwners[one.id] === owner)
+    // Even a collapsed intent goes: toggling the panel would flip it back to
+    // open on a browser that no longer exists.
+    return holds ? after : { ...after, frameTools: { ...after.frameTools, [owner]: { ...intent, tool: 'details', mode: 'details', open: false, expanded: false } } }
+  }
+
   readonly #browserTileRegistry = new BrowserTileRegistry()
 
   mountBrowserTile(profile: string | null, mount: BrowserTileMount): () => void {
@@ -5397,7 +5715,7 @@ export class AppStore {
     if (current?.kind !== 'browser') return
     const next = change(current)
     if (next === null) {
-      this.#setWorkbench(removeAtIn(this.#snapshot.workbench, id))
+      this.#setWorkbench(this.#withoutEmptyBrowserIntent(this.#snapshot.workbench, removeAtIn(this.#snapshot.workbench, id), id))
       return
     }
     if (next !== current) this.#setWorkbench(replaceViewIn(this.#snapshot.workbench, id, next))
@@ -5473,8 +5791,11 @@ export class AppStore {
       const driven = drivenBrowserTab(view)
       return { ...patchBrowserTab(view, driven.id, { url }), active: driven.id }
     }
+    // An open the person made — the globe, a link, a command — makes the
+    // browser theirs; only the shell's own opens (`driven`) leave it the agent's.
+    const claim = (view: BrowserView): BrowserView => (options.driven ? view : claimBrowser(view))
     if (existing) {
-      if (url) this.#patchBrowser(existing.id, sendDriven)
+      if (url || !options.driven) this.#patchBrowser(existing.id, (view) => claim(url ? sendDriven(view) : view))
       if (options.driven) this.focusDrivenBrowserTab(profile)
       else if (!this.#frontBrowserTile(profile)) this.revealView(existing.id)
       return
@@ -5484,7 +5805,7 @@ export class AppStore {
     // than landing on top of whatever the person was reading.
     const restored = this.#closedBrowsers.get(profile ?? 'default')
     this.#closedBrowsers.delete(profile ?? 'default')
-    const view = sendDriven(restored ?? browserView(BLANK, profile))
+    const view = claim(sendDriven(restored ?? browserView(BLANK, profile)))
     // A first tool open can arrive for a background conversation. Its browser
     // belongs to that conversation, even while the person keeps reading another.
     const owner = profile && browserProfileSession(profile)
@@ -5571,6 +5892,16 @@ export class AppStore {
     )
   }
 
+  /** The person used this browser through its chrome: it is theirs. */
+  claimBrowser(paneId: PaneId): void {
+    this.#patchBrowser(paneId, (view) => claimBrowser(view))
+  }
+
+  /** An address the person typed: the page goes there, and the browser is theirs. */
+  navigateBrowserTab(paneId: PaneId, tabId: string, url: string): void {
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { url })))
+  }
+
   /** Records what a page calls itself, which is what the tab strip shows. */
   noteBrowserTitle(paneId: PaneId, tabId: string, title: string): void {
     this.#patchBrowser(paneId, (view) =>
@@ -5578,12 +5909,21 @@ export class AppStore {
     )
   }
 
-  newBrowserTab(paneId: PaneId, url?: string): void {
-    this.#patchBrowser(paneId, (view) => addBrowserTab(view, url ?? BLANK))
+  /**
+   * A tab the person added makes the browser theirs. One a page opened
+   * (`target=_blank`, `window.open`, handed back by the shell) does not: an
+   * agent's page can open those on its own, and using a page's content was
+   * never what marks a browser the person's.
+   */
+  newBrowserTab(paneId: PaneId, url?: string, options: { fromPage?: boolean } = {}): void {
+    this.#patchBrowser(paneId, (view) => {
+      const added = addBrowserTab(view, url ?? BLANK)
+      return options.fromPage ? added : claimBrowser(added)
+    })
   }
 
   selectBrowserTab(paneId: PaneId, tabId: string): void {
-    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : { ...view, active: tabId }))
+    this.#patchBrowser(paneId, (view) => (view.active === tabId ? view : claimBrowser({ ...view, active: tabId })))
   }
 
   /**
@@ -5598,11 +5938,21 @@ export class AppStore {
     if (view?.kind !== 'browser') return
     const last = this.#closedTabs.get(view.profile ?? 'default')?.pop()
     if (!last) return
-    this.#patchBrowser(paneId, (view) => addBrowserTab(view, last.url))
+    this.#patchBrowser(paneId, (view) => claimBrowser(addBrowserTab(view, last.url)))
   }
 
   get hasClosedBrowserTabs(): boolean {
-    return (this.#closedTabs.get(this.#activeBrowserProfile() ?? 'default')?.length ?? 0) > 0
+    return this.hasClosedBrowserTabsFor(this.#activeBrowserProfile())
+  }
+
+  /**
+   * Whether a pane of this profile has a closed page to put back. A pane reads
+   * its own profile: `reopenClosedBrowserTab` pops from there. The cache is not
+   * in the snapshot, but every change to it comes with a change to the view
+   * (a tab closed, a tab put back), which is what re-renders the pane.
+   */
+  hasClosedBrowserTabsFor(profile: string | null): boolean {
+    return (this.#closedTabs.get(profile ?? 'default')?.length ?? 0) > 0
   }
 
   /** Closing the last tab closes the pane, the way closing a window's last tab does. */
@@ -5618,7 +5968,12 @@ export class AppStore {
         this.#closedTabs.set(key, [...(this.#closedTabs.get(key) ?? []).slice(-9), tab])
       }
     }
-    this.#patchBrowser(paneId, (view) => removeBrowserTab(view, tabId))
+    // Closing a tab of someone else's pane is the person's doing; the last
+    // tab takes the pane with it, so there is nothing left to mark.
+    this.#patchBrowser(paneId, (view) => {
+      const next = removeBrowserTab(view, tabId)
+      return next && claimBrowser(next)
+    })
     // That last tab was closed on purpose, so unlike closing the panel there
     // is nothing to bring back — `#release` will have kept it otherwise.
     if (closing?.kind === 'browser' && !this.#browserPane(closing.profile ?? null)) {
@@ -5628,11 +5983,11 @@ export class AppStore {
 
   /** Drags a tab along the strip, as every browser lets you. */
   moveBrowserTab(paneId: PaneId, tabId: string, to: number): void {
-    this.#patchBrowser(paneId, (view) => moveBrowserTab(view, tabId, to))
+    this.#patchBrowser(paneId, (view) => claimBrowser(moveBrowserTab(view, tabId, to)))
   }
 
   duplicateBrowserTab(paneId: PaneId, tabId: string): void {
-    this.#patchBrowser(paneId, (view) => duplicateBrowserTab(view, tabId))
+    this.#patchBrowser(paneId, (view) => claimBrowser(duplicateBrowserTab(view, tabId)))
   }
 
   /** "Close other tabs" and "Close tabs to the right", from a tab's own menu. */
@@ -5640,7 +5995,7 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => {
       const index = view.tabs.findIndex((tab) => tab.id === tabId)
       if (index === -1) return view
-      return keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId))
+      return claimBrowser(keepBrowserTabs(view, (tab, at) => (options.toTheRight ? at <= index : tab.id === tabId)))
     })
   }
 
@@ -5652,12 +6007,18 @@ export class AppStore {
   }
 
   setBrowserDevice(paneId: PaneId, tabId: string, device: BrowserDevice): void {
-    this.#patchBrowser(paneId, (view) => patchBrowserTab(view, tabId, { device }))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device })))
   }
 
-  closeBrowser(profile: string | null = this.#activeBrowserProfile()): void {
+  /**
+   * `agent` is the shell reporting that a tool closed its browser. A pane the
+   * agent opened goes with it; one the person has used stays as they left it,
+   * since closing a page they were reading is not the agent's to do.
+   */
+  closeBrowser(profile: string | null = this.#activeBrowserProfile(), options: { readonly agent?: boolean } = {}): void {
     const existing = this.#browserPane(profile)
     if (!existing) return
+    if (options.agent && existing.view.person) return
     // A pane in the middle or a view in a dock: `closePane` knows only the
     // split tree, and the browser has opened on the right since the panel
     // system — so `browser_close` asked the pane to go and nothing went, and
@@ -6028,8 +6389,11 @@ export class AppStore {
     const current = held && held.handoff === this.#snapshot.draftHandoff ? findPane(this.#snapshot.layout, held.pane.id) : null
     const draft = current?.view.kind === 'conversation' && current.view.session === null ? current : null
     const view = selected ? { kind: 'conversation' as const, session: selected.conversation } : null
+    // Going to a conversation in another folder is one step of the window's
+    // history, not a jump into that folder's saved one: Back from it returns
+    // to where the person was, never to the folder's last New session (#2351).
     const target: Workbench = view ? { ...restored, main: onlyIn(restored.main, view),
-      navigation: visitDestination(restored.navigation, destinationOf(view)) }
+      navigation: visitDestination(this.#snapshot.workbench.navigation, destinationOf(view)) }
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
         navigation: visitDestination(restored.navigation, destinationOf({ kind: 'conversation', session: null })) }
         : restored
@@ -6193,6 +6557,7 @@ export class AppStore {
     const found = DOCKS.flatMap((area) => dockViews(mounted[area])).find((entry) => entry.id === id)
     if (found) this.#release(found.view)
     let next = undockIn(mounted, id)
+    if (found?.view.kind === 'browser') next = this.#withoutEmptyBrowserIntent(mounted, next, id)
     const owner = mounted.toolOwners[id]
     const intent = owner ? next.frameTools[owner] : undefined
     if (found?.view.kind === 'terminal' && owner && intent?.tool === 'terminal'
@@ -6448,7 +6813,7 @@ export class AppStore {
   }
 
   /**
-   * Arms the draft to start in a new worktree of `root`, cut on send.
+   * Arms the draft to start in a new worktree of `root`, cut on Send or Run setup.
    *
    * The host cuts a worktree only inside a folder it has open, and a draft
    * belongs to the workspace it is in — so a project reached from its own
@@ -6460,6 +6825,36 @@ export class AppStore {
     if (this.#snapshot.workspace?.path !== root) return false
     this.startDraftIn({ kind: 'worktree', root, name, ...(base ? { base } : {}) })
     return true
+  }
+
+  #worktreeSetupOpening: Promise<boolean> | null = null
+
+  /** Explicit setup is the one draft action that creates its checkout before Send. */
+  runWorktreeSetup(command: string): Promise<boolean> {
+    if (this.#worktreeSetupOpening) return this.#worktreeSetupOpening
+    const navigation = this.#navigationEpoch, runtime = this.#snapshot.activeRuntime
+    if (!runtime || !command.trim()) return Promise.resolve(false)
+    const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
+    const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
+    if (place?.kind !== 'worktree') return Promise.resolve(false)
+    const run = async (): Promise<boolean> => {
+      try {
+        const created = await this.transport.request('worktree/create', { root: place.root, name: place.name,
+          ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) })
+        void this.loadWorktrees()
+        // Allocation belongs to the click, but a newer draft or runtime must
+        // not inherit its command or be repointed by its late answer.
+        if (this.#snapshot.draftPlace !== place || this.#navigationEpoch !== navigation || this.#snapshot.activeRuntime !== runtime) {
+          this.resultNotice('info', 'The worktree was created. Setup was not started because the draft changed.')
+          return false
+        }
+        this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
+        await this.openTerminal({ cwd: created.path, command })
+        return true
+      } catch (error) { this.resultNotice('error', describe(error)); return false }
+    }
+    this.#worktreeSetupOpening = run().finally(() => { this.#worktreeSetupOpening = null })
+    return this.#worktreeSetupOpening
   }
 
   /**
@@ -7059,7 +7454,7 @@ export class AppStore {
    * guards and its commands verbatim. `flow/start-goal` redeems the token
    * this mints, for exactly the inputs and seating it was taken of.
    */
-  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly continues?: string }): Promise<FlowPreview> {
+  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly continues?: string; readonly independent?: readonly string[] }): Promise<FlowPreview> {
     return this.transport.request('flow/preview', { root, source, vars, ...options })
   }
 
@@ -7266,6 +7661,15 @@ export class AppStore {
     return execution
   }
 
+  /** Send a person's review card back to the reviewer, because the branch moved after the approval. */
+  async reviewFlowAgain(run: string, card: number): Promise<FlowExecution> {
+    const execution = await this.transport.request('flow/review/again', { run, card })
+    const flowExecutions = new Map(this.#snapshot.flowExecutions)
+    flowExecutions.set(execution.id, execution)
+    this.#patch({ flowExecutions })
+    return execution
+  }
+
   // ------------------------------------------------------------- front door
 
   /**
@@ -7281,6 +7685,17 @@ export class AppStore {
   openFrontDoor(context: StartContext, goal?: { readonly id: string; readonly revision: number }): void {
     this.#frontDoorGen += 1
     this.#patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
+  }
+
+  /**
+   * The person's answer to the dry run's one question: treat `role` as
+   * independent of the work it reviews although a provider cannot be read.
+   * The next dry run carries it; ask for one after this.
+   */
+  confirmFrontDoorIndependent(role: string): void {
+    const front = this.#snapshot.frontDoor
+    if (!front || front.independent?.includes(role)) return
+    this.#patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
   }
 
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
@@ -7302,7 +7717,11 @@ export class AppStore {
     if (options.publish === false) return this.transport.request('authoring/start/preview', input)
     const mine = ++this.#frontDoorGen
     if (this.#snapshot.frontDoor) this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview: null } })
-    const preview = await this.transport.request('authoring/start/preview', input)
+    // A person is at the dialog to answer, so its dry run asks (#2316).
+    // Whoever asks for it — the form, the shape editor inside it — the
+    // person's answer to its one question goes with it.
+    const independent = input.independent ?? this.#snapshot.frontDoor?.independent ?? []
+    const preview = await this.transport.request('authoring/start/preview', { ...input, independent })
     if (mine === this.#frontDoorGen && this.#snapshot.frontDoor) {
       this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
     }
@@ -7940,6 +8359,62 @@ export class AppStore {
     }
   }
 
+  /** What stands between a worktree's work and the main checkout's branch. */
+  async mergeState(path: string): Promise<WorktreeMergeState> {
+    return this.transport.request('worktree/mergeState', { path })
+  }
+
+  /**
+   * Merges a worktree's branch into the branch the main checkout is on
+   * (`worktree/mergeBack`). A merge that would conflict changes nothing in
+   * the main checkout and stops in the worktree instead; the outcome says
+   * which. Refusals reject, in the host's own words, for the notice that
+   * asked to show where the click was.
+   */
+  async mergeWorktreeBack(path: string, base: string): Promise<WorktreeMergeBack> {
+    try {
+      return await this.transport.request('worktree/mergeBack', { path, base })
+    } finally {
+      await this.loadWorktrees()
+    }
+  }
+
+  /** Aborts the merge that was shown — its `MERGE_HEAD`, and its branch when it had one — and no other. */
+  async abortMerge(root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<string> {
+    return (await this.transport.request('git/mergeAbort', { root, mergeHead: expected.mergeHead, ...(expected.branch ? { branch: expected.branch } : {}) })).summary
+  }
+
+
+  /**
+   * Conversations whose next turn end should merge their worktree back: the
+   * person asked the agent to commit, or to resolve a conflict, and then to
+   * merge, in one answer. Held here rather than in the notice so the answer
+   * survives the conversation being looked away from mid-turn.
+   */
+  #mergeBackArmed = new Map<SessionKey, string>()
+  /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
+  #mergeBackDismissed = new Map<SessionKey, string>()
+
+  /** Arms a merge back into `base`, the branch the person was offered. */
+  armMergeBack(key: SessionKey, base: string): void {
+    this.#mergeBackArmed.set(key, base)
+  }
+
+  /** The branch a merge back was armed into for `key`, or null; disarms it. */
+  takeMergeBack(key: SessionKey): string | null {
+    const base = this.#mergeBackArmed.get(key) ?? null
+    this.#mergeBackArmed.delete(key)
+    return base
+  }
+
+  dismissMergeBack(key: SessionKey, at: string): void {
+    this.#mergeBackDismissed.set(key, at)
+  }
+
+  mergeBackDismissed(key: SessionKey, at: string): boolean {
+    return this.#mergeBackDismissed.get(key) === at
+  }
+
   /**
    * Removes a worktree. Without `force` the host refuses when work would be
    * lost; the caller shows what would be lost and asks before sending force.
@@ -7981,7 +8456,7 @@ export class AppStore {
     try {
       await this.transport.request('session/options/set', { ...address(key), optionId: id, value })
     } catch (error) {
-      this.resultNotice('warning', describe(error))
+      this.resultNotice('warning', `Couldn't change ${this.#agentPossessive(this.#snapshot.sessions.get(key)?.runtime ?? null)} option: ${describe(error)}`)
     }
   }
 
@@ -8070,7 +8545,9 @@ export class AppStore {
     if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
     const accepted = kept(saved, options, this.#draftOptionsByRuntime[runtime])
     for (const [id, value] of Object.entries(draftRecommendations(options, accepted))) {
-      if (!(id in accepted) && findOption(options, id)?.currentValue !== value) {
+      // An effort the agent will not take as recommended falls back to the value it holds now: the start
+      // is still valid, and no setting the person could change would fix it (#2332).
+      if (!(id in accepted) && findOption(options, id)?.currentValue !== value && findOption(options, id)?.category !== 'thought_level') {
         throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
       }
     }
@@ -8778,6 +9255,8 @@ export class AppStore {
       // exists — a registry edit must not strand the shell on a ghost.
       const savedRuntime = preferences['activeRuntime']
       const restored = this.#snapshot.runtimes.find((runtime) => runtime.id === savedRuntime)
+      // A runtime the person picked before is theirs: the first-launch pick never moves it.
+      if (restored) this.#runtimePicked = true
       if (restored && restored.id !== this.#snapshot.activeRuntime) {
         this.#patch({ activeRuntime: restored.id })
       }
@@ -8902,6 +9381,8 @@ export class AppStore {
         keepExternalProfile: rawBrowser?.keepExternalProfile !== false,
       }
       const profile = readProfile(preferences['profile'])
+      const appIcon = readAppIcon(preferences)
+      this.#appIconExplicit = Object.hasOwn(preferences, 'appIcon')
       const spendChartMode = preferences['spendChartMode'] === 'line' ? 'line' : 'bars'
       this.#patch({
         accountPrefs,
@@ -8909,6 +9390,7 @@ export class AppStore {
         carryOnPolicy: carryOnPolicyOf(preferences),
         hideAccountAddresses: preferences['hideAccountAddresses'] === true,
         profile,
+        appIcon,
         customPresets: readCustomPresets(preferences['customPresets']),
         planEdits,
         listPrefs,
@@ -8957,7 +9439,7 @@ export class AppStore {
       })
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
-      setDockIcon(isAvatarId(profile.avatar) ? profile.avatar : null)
+      setDockIcon(isAvatarId(appIcon) ? appIcon : null)
     } catch {
       // Preferences are a convenience; their absence must not block startup —
       // including for the banners that wait on them, which would otherwise be
@@ -9163,8 +9645,37 @@ export class AppStore {
         this.#restoreLayout(workspace.path, { workspace, conversation })
       }
       else {
+        // A promoted draft adopts its panes only when the destination has no
+        // layout. Move its resources out of the source's saved layout then;
+        // tools belonging to other conversations still belong to that folder.
+        const saved = preserveLayout && Boolean(this.#layouts?.[workspace.path])
+        const source = this.#snapshot.workspace?.path
+        const subject = fixedSubject(this.#snapshot.workbench.main)
+        if (preserveLayout && !saved && source && source !== workspace.path && subject?.startsWith('draft:')) {
+          let retained = this.#layouts?.[source] ?? this.#snapshot.workbench
+          const moved = new Set(Object.entries(this.#snapshot.workbench.toolOwners)
+            .filter(([, owner]) => owner === subject).map(([id]) => id))
+          for (const id of moved) retained = removeAtIn(retained, id)
+          retained = forgetFrameSubject(retained, subject)
+          retained = { ...retained, toolOwners: Object.fromEntries(Object.entries(retained.toolOwners).filter(([id]) => !moved.has(id))) }
+          this.#layouts = { ...this.#layouts, [source]: retained }
+          this.#persistLayouts()
+          // The destination receives only the draft's resources. Other
+          // subjects keep their panes and live terminal processes at source.
+          let adopted = this.#snapshot.workbench
+          for (const { mounted } of mountedViewsIn(adopted)) {
+            if (!moved.has(mounted.id)) adopted = removeAtIn(adopted, mounted.id)
+          }
+          adopted = { ...adopted,
+            toolOwners: Object.fromEntries(Object.entries(adopted.toolOwners).filter(([id]) => moved.has(id))),
+            frameTools: Object.fromEntries(Object.entries(adopted.frameTools).filter(([owner]) => owner === subject)),
+            frameSubjects: Object.fromEntries(Object.entries(adopted.frameSubjects).filter(([owner]) => owner === subject)),
+          }
+          this.#patch({ workbench: adopted, layout: adopted.main })
+        }
         this.#patch({ workspace })
-        if (!preserveLayout && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, draft)
+        // A destination with saved panes gets them back, with the draft in main.
+        if ((!preserveLayout || saved) && (this.#layouts || draft)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft)
       }
       const selected = this.#navigationEpoch
       await this.loadWorkspaces()
@@ -9577,7 +10088,18 @@ export class AppStore {
     void this.#writePreference({ surface }, 'The surface')
   }
 
+  /** Choose application artwork independently; null is an explicit reset, never legacy fallback. */
+  setAppIcon(icon: import('../lib/avatars').AvatarId | null): void {
+    if (this.#appIconExplicit && this.#snapshot.appIcon === icon) return
+    this.#appIconExplicit = true
+    this.#patch({ appIcon: icon })
+    try { setDockIcon(icon) } catch { /* Native Dock changes are best effort. */ }
+    void this.#writePreference({ appIcon: icon }, 'App icon')
+  }
+
   /**
+   * Legacy profile fields. The product uses account identity and the independent app icon.
+   *
    * Your name and face. `null` puts a field back to its default, so a patch
    * naming both as `null` is the page's "Reset".
    *
@@ -9591,7 +10113,8 @@ export class AppStore {
     const profile = applyProfile(this.#snapshot.profile, patch)
     if (sameProfile(profile, this.#snapshot.profile)) return
     this.#patch({ profile })
-    if (previous.avatar !== profile.avatar) {
+    if (!this.#appIconExplicit && previous.avatar !== profile.avatar) {
+      this.#patch({ appIcon: profile.avatar ?? null })
       try {
         setDockIcon(isAvatarId(profile.avatar) ? profile.avatar : null)
       } catch {
@@ -9645,6 +10168,23 @@ export class AppStore {
   }
 
   /**
+   * A desk where nobody has picked a runtime yet starts its draft on one that
+   * can run (#2333). The roster's first runtime is only the host's detection
+   * order: on a first launch it was a runtime out of quota while a signed-in
+   * one with room sat beside it, and the first screen read "Usage limit
+   * reached". So until the person picks one (or a saved pick is restored),
+   * each fresh reading of accounts or usage asks again, and a runtime that
+   * cannot run gives way to the first that reads ready — never saved, and
+   * never under a conversation on screen. Runs where the pool does, because
+   * those are the moments a reading changes.
+   */
+  #startOnReadyRuntime(): void {
+    if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
+    const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
+    if (next) void this.selectRuntime(next, { remember: false })
+  }
+
+  /**
    * When the account new sessions run as is out and its agent's rule says to
    * use the next one, new sessions move there — once, and said once. Only
    * the pick for new sessions moves: an open conversation stays where its
@@ -9653,6 +10193,7 @@ export class AppStore {
    * agent whose every account is out stays put and says so the usual way.
    */
   #followPool(reports: readonly UsageReport[]): void {
+    this.#startOnReadyRuntime()
     const active = this.#snapshot.activeRuntime
     if (!active || !runtimeOut(active, reports)) return
     const runtimes = this.#snapshot.runtimes
@@ -10335,7 +10876,7 @@ export class AppStore {
     const next = reduceSession(existing, event)
     if (next !== existing) this.#setSession(next)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
-      void this.newSessionDefaultsFor(runtime).catch(error => this.resultNotice('warning', describe(error)))
+      void this.newSessionDefaultsFor(runtime).catch(error => this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${describe(error)}`))
     }
   }
 
@@ -10347,6 +10888,9 @@ export class AppStore {
   #historyCapacity = 50
   #sessionPinsRevision = 0
   #historyLoaded = false
+  #deskWorkedCheck: Promise<void> | null = null
+  #deskWorkedRetry: ReturnType<typeof setTimeout> | null = null
+  #deskWorkedRetryDelay = ACCOUNT_RETRY_FIRST_MS
   #historyRows: readonly SessionSummary[] = []
   #historyAgent: RuntimeId | null = null
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()

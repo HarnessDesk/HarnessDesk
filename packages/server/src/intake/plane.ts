@@ -22,12 +22,13 @@ import { Admission, AGAIN_MISSING, PAUSED, SKIP_CHANGED, type AdmissionOptions, 
 import { IntakeEffects, type IntakeObservationPort, type TriggerExecutionPort, type TriggerGoalPort } from './apply.js'
 import { AttentionOutbox, type AttentionInput } from './attention.js'
 import { BudgetWatch, TriggerBudgets, utcDay, type BudgetVerdict } from './budget.js'
+import { BackgroundMeter } from './background-meter.js'
 import { CONSULT_USAGE_UNKNOWN, type SessionMeter } from './spend.js'
 import { consentMatches, TriggerClosures, TriggerConsent, type ArmBinding, type ArmedTrigger, type TriggerClosure } from './consent.js'
 import { usdMicros } from './definition.js'
 import { ForgeSource } from './forge.js'
 import { goalWaits, type HostWaits } from './waits.js'
-import { MentionTriage, NO_WORK_ITEMS, type MentionAssessor, type WorkItemsPort } from './mentions.js'
+import { MentionTriage, NO_WORK_ITEMS, type FrozenLeadOnce, type MentionAssessor, type WorkItemsPort } from './mentions.js'
 import { IntakeMonitor, intakeSources, SourceCursors } from './poll.js'
 import { readTriggerSource, type TriggerSourceFile } from './source.js'
 import { IntakeStore, type IntakeFiring, type IntakeOperation } from './store.js'
@@ -67,11 +68,14 @@ const DESK_POSTS_FILE = 'triggers-desk-posts.json'
 const DESK_POSTS_LIMIT = 5000
 const ISSUE_COMMENT = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/[1-9][0-9]{0,15}#issuecomment-([1-9][0-9]{0,18})$/
 const PR_REVIEW = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]{0,15}#pullrequestreview-([1-9][0-9]{0,18})$/
+const PR_REVIEW_COMMENT = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]{0,15}#discussion_r([1-9][0-9]{0,18})$/
 const postId = (url: string): { repository: string; id: string } | null => {
   const comment = ISSUE_COMMENT.exec(url)
   if (comment) return { repository: comment[1]!, id: comment[2]! }
   const review = PR_REVIEW.exec(url)
-  return review ? { repository: review[1]!, id: `review:${review[2]}` } : null
+  if (review) return { repository: review[1]!, id: `review:${review[2]}` }
+  const inline = PR_REVIEW_COMMENT.exec(url)
+  return inline ? { repository: inline[1]!, id: `review-comment:${inline[2]}` } : null
 }
 const METER_MS = 30_000
 /** How often open mention threads are followed to their pull requests' end. */
@@ -114,6 +118,9 @@ export interface IntakeHostPort {
     execution(run: string): FlowExecution | null
     /** Stops a run with the reason; its cards, answers and findings are kept, and every Seat it lets go is interrupted. */
     stopRun(run: string, why: string): Promise<void>
+    protectedMentionStop?(run: string): boolean
+    freezeMentionRun?(run: string): string | null
+    markMentionRun?(target: string, why: string, stop: string, afterMark: () => Promise<void>): Promise<void>
     /** Holds a run for a pause or the cap: nothing recorded as a stop; `resumeTriggered` lets it go. */
     holdTriggered(run: string, why: string): Promise<void>
     /** Stops every check running on the Goal now, without waiting for the run's queue; each is left for a person. */
@@ -164,6 +171,8 @@ export interface IntakeHostPort {
     leadName?(): string
     pullRequests?(repository: string, goals: readonly string[], firings: readonly string[]): Promise<readonly number[]>
     readonly workItems?: WorkItemsPort
+    activeLead?(firings: readonly string[]): boolean | null
+    freezeLeadStop?(firings: readonly string[], comment: string): FrozenLeadOnce | null
     /** Stops the Lead's goal when a firing of the thread opened it, as the person's Stop does; what it stopped. */
     stopLead?(asked: { readonly firings: readonly string[]; readonly comment: string }): Promise<{ readonly plan: boolean; readonly runs: number }>
   }
@@ -211,6 +220,7 @@ export class IntakePlane {
   readonly #closures: TriggerClosures
   readonly #mentions: MentionTriage
   readonly #mentionsAbort = new AbortController()
+  readonly #closedFiringLogs = new Set<string>()
   #mentionSwept: number | null = null
   readonly #prefsSerial = new Serial()
   #prefs: Preferences = DEFAULT_PREFERENCES
@@ -221,6 +231,7 @@ export class IntakePlane {
   #closed = false
   #meterTimer: unknown = null
   #metering: Promise<void> | null = null
+  readonly #backgroundMeter = new BackgroundMeter()
   #reconciling: Promise<void> | null = null
   #dirty = false
   readonly #work = new Set<Promise<unknown>>()
@@ -236,9 +247,14 @@ export class IntakePlane {
   /** What each source read learned of its arms, by the read: gone with it. */
   #following: { watches(): readonly HostPullWatch[]; deliver(watch: HostPullWatch, batch: PollBatch): Promise<void> } | null = null
 
-  followPullRequests(port: { watches(): readonly HostPullWatch[]; deliver(watch: HostPullWatch, batch: PollBatch): Promise<void> }): void {
+  followPullRequests(port: { watches(): readonly HostPullWatch[]; deliver(watch: HostPullWatch, batch: PollBatch): Promise<void> }): () => void {
     this.#following = port
     void this.followingChanged().catch(() => {})
+    return () => {
+      if (this.#following !== port) return
+      this.#following = null
+      void this.followingChanged().catch(() => {})
+    }
   }
   async followingChanged(): Promise<void> {
     if (!this.#closed && this.#dispatchReady && !this.#prefs.paused && this.#problem === null) await this.#monitor.refresh()
@@ -269,10 +285,10 @@ export class IntakePlane {
       armed: () => this.#consent.armed(),
       watches: () => this.#following?.watches() ?? [],
       deliver: (watch, batch) => this.#following?.deliver(watch, batch) ?? Promise.resolve(),
-      sources: intakeSources(this.#forge),
+      sources: intakeSources(this.#forge, (project, repository) => this.#mentions.linkedPulls(project, repository)),
       cursors: new SourceCursors(port.home),
-      offer: async (arm, fact, batch) => {
-        if (arm.definition.on.kind === 'mention') await this.#judge(arm, fact, batch)
+      offer: async (arm, fact, batch, route) => {
+        if (arm.definition.on.kind === 'mention') await this.#judge(arm, fact, batch, route)
         else await this.#offer(arm, fact, batch)
       },
       wall: () => port.now(),
@@ -327,10 +343,45 @@ export class IntakePlane {
       gate: async (operation) => {
         if (operation.payload && 'lead' in operation.payload.definition.opens) {
           if (this.#closed || this.#prefs.paused || !this.#dispatchReady) return 'Triggers are paused; this firing waits.'
+          let closed: Awaited<ReturnType<MentionTriage['closedFiring']>> | 'read-failed' | undefined
+          if (operation.payload.fact.source === 'mention') {
+            try { closed = await this.#mentions.closedFiring(operation.key) }
+            catch { closed = 'read-failed' }
+          }
           try {
             const binding = await this.#consent.binding(operation.project, operation.trigger)
             if (!binding || !consentMatches(operation.payload.binding, binding)) return { reason: 'This trigger changed since it was armed; arm it again.', final: true }
           } catch { return 'The trigger arm could not be read; this firing waits.' }
+          if (operation.payload.fact.source === 'mention') {
+            if (closed === 'read-failed') return 'The mention decisions could not be read; this firing waits.'
+            if (closed === 'protected') return 'This firing waits because a previous stop is unconfirmed.'
+            if (closed === 'recorded') return { reason: 'The firing was refused because its mention thread is closed.', final: true }
+            if (closed === 'unknown') {
+              // A new admission reaches here before its thread is written.
+              // Associate outside admission's queue; an evicted legacy key
+              // with no proof stays held, never assumed open.
+              if (!this.#closedFiringLogs.has(operation.key)) {
+                this.#closedFiringLogs.add(operation.key)
+                void this.#track(this.#mentions.associateFiring(operation.key).then(() => this.#retryMentionFirings([operation.key]))
+                  .catch(error => this.#port.log('a pending mention could not be associated', { error: String(error) }))
+                  .finally(() => this.#closedFiringLogs.delete(operation.key)))
+              }
+              return 'This firing waits for its mention thread to be identified.'
+            }
+            if (closed === 'unverified') return 'This firing waits for its mention thread to be checked.'
+            if (closed === 'unrecorded') {
+              // Admission cannot wait for the mention queue: a mention may
+              // already be waiting for admission. Keep the firing durable
+              // until its decision is saved, then try its gate again.
+              if (!this.#closedFiringLogs.has(operation.key)) {
+                this.#closedFiringLogs.add(operation.key)
+                void this.#track(this.#mentions.recordClosedFiring(operation.key, operation.payload.fact).then(() => this.#retryMentionFirings([operation.key]))
+                  .catch(error => this.#port.log('a closed mention firing could not be recorded', { error: String(error) }))
+                  .finally(() => this.#closedFiringLogs.delete(operation.key)))
+              }
+              return 'The mention thread is closed; its refusal waits to be recorded.'
+            }
+          }
           return null
         }
         const run = port.flows.execution(operation.run)
@@ -341,7 +392,19 @@ export class IntakePlane {
       },
       supersede: (operation) => this.#supersede(operation),
       releaseHeld: () => this.#releaseHeld(),
-      ended: (operation) => port.flows.execution(operation.run)?.state === 'stopped',
+      ended: (operation) => port.flows.execution(operation.run)?.state === 'stopped' && port.flows.protectedMentionStop?.(operation.run) !== true,
+      oneShotHeld: async operation => {
+        if (operation.payload && operation.payload.fact.source !== 'mention') return false
+        try {
+          if (await this.#mentions.closedFiring(operation.key) !== 'protected') return false
+          if (!operation.payload || 'lead' in operation.payload.definition.opens) return true
+          const run = port.flows.execution(operation.run)
+          // A person's later explicit Stop releases ordinary cleanup; a desk,
+          // budget or unknown state does not release this one-shot fence.
+          return !(run?.state === 'stopped' && run.end?.kind === 'stopped' && run.end.by === 'person' &&
+            port.flows.protectedMentionStop?.(operation.run) !== true)
+        } catch { return true }
+      },
       setAside: async (operation, reason, stop) => {
         // Nothing of it can ever run: its run is stopped, so its released slot and reservation can never be spent under.
         if (port.flows.execution(operation.run)) {
@@ -353,7 +416,10 @@ export class IntakePlane {
         this.#schedule()
       },
     }), {
-      onStep: () => this.#schedule(),
+      onStep: step => {
+        this.#schedule()
+        if (step === 'dispatched' || step === 'set-aside') void this.#track(this.#mentions.prunePending()).catch(() => {})
+      },
       onFault: (fault) => { void this.#track(this.#faulted(fault)).catch(() => {}) },
     })
     this.#mentions = new MentionTriage({
@@ -361,7 +427,39 @@ export class IntakePlane {
       forge: this.#forge,
       assess: port.mentions?.assess ?? null,
       leadName: () => port.mentions?.leadName?.() ?? 'dex',
+      planStop: async ({ goals, firings, comment }) => {
+        const keys = new Set(firings), targets = new Set<string>()
+        for (const goal of goals) for (const run of port.flows.runs(goal)) {
+          if (!run.intake || !keys.has(run.intake.key) || (run.state !== 'running' && run.state !== 'stalled')) continue
+          const target = port.flows.freezeMentionRun?.(run.id)
+          if (target) targets.add(target)
+        }
+        const queuedTargets = this.#admission.freezeMentionFirings(firings)
+        const leadOnce = port.mentions?.freezeLeadStop?.(firings, comment) ?? null
+        return { queuedTargets, runTargets: [...targets], interruptTargets: [], leadRunTargets: leadOnce?.runTargets ?? [], leadPlanTarget: leadOnce?.target ?? null,
+          ...(leadOnce ? { leadOnce, releaseUncommitted: () => leadOnce.releaseUncommitted() } : {}) }
+      },
+      stopOnce: async (_work, why, plan, receipt, stop) => {
+        const leadMarked = plan.leadOnce ? await plan.leadOnce.mark(() => receipt({ kind: 'leadPlan', target: plan.leadOnce!.target })) : false
+        for (const target of plan.queuedTargets) {
+          await this.#admission.cancelMentionFiringOnce(target, 'The mention thread was stopped; its queued firing was dropped.',
+            () => receipt({ kind: 'queued', target }))
+        }
+        for (const target of plan.runTargets) {
+          if (!port.flows.markMentionRun) throw new Error('The frozen run cannot be stopped safely.')
+          await port.flows.markMentionRun(target, why, stop, () => receipt({ kind: 'run', target }))
+        }
+        if (leadMarked) for (const target of plan.leadRunTargets) {
+          await plan.leadOnce!.markRun(target, why, stop, () => receipt({ kind: 'leadRun', target }))
+        }
+        if (leadMarked) plan.leadOnce!.requestStop()
+        // Turn ownership and Lead/queued effects are not proven by a run mark.
+        return { complete: false }
+      },
       stop: async ({ goals, firings, comment }, why) => {
+        // Serialize with delivery: a firing that already crossed the gate may
+        // have opened the Lead's goal, which stopLead checks afterwards.
+        const queued = await this.#admission.cancelMentionFirings(firings, 'The mention thread was stopped; its queued firing was dropped.')
         // The trigger's own runs, by the host's stop: checks first, then each intake run still going, then any live turn on
         // the Goal's Seats. Never a run a person started on the Goal, and never another trigger's.
         let own = 0
@@ -376,8 +474,30 @@ export class IntakePlane {
         // The Lead's goal, only when a firing of this thread opened it: stopped as the person's Stop stops it.
         const lead = await port.mentions?.stopLead?.({ firings, comment }) ?? { plan: false, runs: 0 }
         this.#schedule()
-        return { own, lead: lead.runs, plan: lead.plan }
+        return { own, lead: lead.runs, plan: lead.plan, queued }
       },
+      activeWork: (goals, firings) => {
+        if (goals.some(goal => port.flows.runs(goal).some(run => run.intake && (run.state === 'running' || run.state === 'stalled')))) return true
+        const lead = port.mentions?.activeLead?.(firings)
+        if (lead !== null && lead !== undefined) return lead
+        // A delivered Lead firing without a readable Lead journal is unknown;
+        // a still-queued firing has not opened Lead work and may be refused.
+        const snapshot = this.#store.read()
+        const pending = new Set(snapshot.operations.filter(one => !one.dispatched).map(one => one.key))
+        return firings.some(key => {
+          if (pending.has(key)) return false
+          const run = snapshot.firings[key]?.run
+          return !run || !port.flows.execution(run)
+        })
+      },
+      observationWindowMs: MENTION_SWEEP_MS,
+      knowsFirings: (project, trigger, keys) => {
+        const firings = this.#store.read().firings
+        return keys.every(key => firings[key]?.project === project && firings[key]?.trigger === trigger)
+      },
+      pendingFirings: () => this.#store.read().operations.flatMap(one =>
+        !one.dispatched && one.payload && 'lead' in one.payload.definition.opens && one.payload.fact.source === 'mention' ? [one.key] : []),
+      closeThread: close => this.#admission.closeMentionThread(close),
       pullRequests: (repository, goals, firings) => port.mentions?.pullRequests?.(repository, goals, firings) ?? Promise.resolve([]),
       workItems: port.mentions?.workItems ?? NO_WORK_ITEMS,
       ask: (arm, decision) => this.#attention.notice(`triage:${arm.project}:${arm.id}`, {
@@ -559,11 +679,12 @@ export class IntakePlane {
    * nothing for this trigger. What it admits goes through the trigger's own
    * admission, exactly as any other firing.
    */
-  async #judge(arm: ArmedTrigger, fact: TriggerFact, batch?: object): Promise<void> {
+  async #judge(arm: ArmedTrigger, fact: TriggerFact, batch?: object, route?: import('./forge.js').MentionSubscriber): Promise<void> {
     if (this.#closed) throw new Error('The desk is closing.')
     if (this.#prefs.paused) throw new Error(PAUSED)
     if (fact.desk !== true && await this.#postedHere(fact)) fact = { ...fact, desk: true }
-    await this.#mentions.judge(arm, fact, (one, admitted) => this.#offer(one, admitted, batch))
+    if (route) fact = { ...fact, trigger: null }
+    await this.#mentions.judge(arm, fact, (one, admitted) => this.#offer(one, admitted, batch), route)
   }
 
   /**
@@ -591,7 +712,7 @@ export class IntakePlane {
       if (isMap(parsed) && parsed['version'] === 1 && isMap(parsed['comments'])) {
         // Whatever reads is kept; an entry that does not is dropped from memory, never from the file on its own.
         for (const [repository, ids] of Object.entries(parsed['comments'])) {
-          if (REPO.test(repository) && Array.isArray(ids)) posts.set(repository, ids.filter((one): one is string => typeof one === 'string' && /^(?:review:)?[1-9][0-9]{0,18}$/.test(one)).slice(-DESK_POSTS_LIMIT))
+          if (REPO.test(repository) && Array.isArray(ids)) posts.set(repository, ids.filter((one): one is string => typeof one === 'string' && /^(?:review:|review-comment:)?[1-9][0-9]{0,18}$/.test(one)).slice(-DESK_POSTS_LIMIT))
         }
       } else {
         this.#deskPostsUnreadable = 'it is not a record this desk wrote'
@@ -778,6 +899,22 @@ export class IntakePlane {
     })
   }
 
+  /** A mention observation only releases its own applied firings; it does not spend another fault retry. */
+  async #retryMentionFirings(keys?: readonly string[]): Promise<void> {
+    if (this.#closed || this.#prefs.paused || !this.#dispatchReady || this.#problem !== null) return
+    let selected = keys
+    if (!selected) {
+      try {
+        selected = this.#store.read().operations.flatMap(one =>
+          !one.dispatched && one.payload && 'lead' in one.payload.definition.opens && one.payload.fact.source === 'mention' ? [one.key] : [])
+      } catch { return }
+    }
+    if (selected.length === 0) return
+    await this.#admission.releaseMentionFirings(selected).catch((error: unknown) => {
+      this.#port.log('a held mention firing could not be released', { error: error instanceof Error ? error.message : String(error) })
+    })
+  }
+
   /** What a trigger would run, frozen from the same reads its arm consented to: a run's start re-reads it. */
   freeze(root: string, definition: TriggerDefinition): Promise<TriggerClosure> {
     return this.#closures.freeze(root, definition)
@@ -813,7 +950,9 @@ export class IntakePlane {
     const view = await this.#consent.list(root)
     const triggers = view.triggers.map((one) => this.#decorate(view.project, one))
     for (const trigger of triggers) await this.#armWait(view.project, trigger)
-    return { ...view, triggers }
+    const project = await this.#project(root)
+    const currentMentionIds = triggers.filter(one => one.definition?.on.kind === 'mention').map(one => one.id)
+    return { ...view, triggers, ...await this.#mentions.retainedStops(project, currentMentionIds) }
   }
 
   preview(root: string, id: string): Promise<TriggerArmPreview> {
@@ -1071,6 +1210,11 @@ export class IntakePlane {
     return this.#mentions.page(project, id, arm?.definition.on.kind === 'mention' ? arm : null)
   }
 
+  /** Read stored stop attention without reading trigger declarations or the forge. */
+  async unconfirmedStops(root: string) {
+    return this.#mentions.retainedStops(await this.#project(root), [])
+  }
+
   /** Switches an armed mention trigger between observing and acting, on this machine, for this arm only. */
   async setMode(root: string, id: string, mode: TriggerMode): Promise<TriggerDecisionsPage> {
     this.#refuseWhenOff()
@@ -1088,9 +1232,20 @@ export class IntakePlane {
     return this.#mentions.reevaluate(arm, decision, (one, fact) => this.#offer(one, fact))
   }
 
+  /** Acknowledges uncertainty for this project and trigger; it never repeats the stop. */
+  async reviewUnconfirmedStop(root: string, id: string, stop: string) {
+    if (this.#closed) throw coded('The desk is closing, so triggers are not changed now.', 'HD_TRIGGER_REFUSED')
+    const project = await this.#project(root)
+    return this.#mentions.reviewStop(project, id, stop)
+  }
+
   /** Every mention decision on this desk, newest first, for the phone: read only. */
   triage(limit: number): Promise<readonly PhoneTriageRow[]> {
     return this.#mentions.phone(limit)
+  }
+
+  triageStops(limit: number) {
+    return this.#mentions.phoneStops(limit)
   }
 
   /** The armed mention triggers, for the phone's Mentions page: where each watches, its mode here, and who may ask. */
@@ -1319,19 +1474,34 @@ export class IntakePlane {
     await this.#afterConsultRead(goal)
   }
 
-  /**
-   * Every live budget read once: what keeps a Seat inside a turn under a
-   * minute stale — and every Goal, stopped or not, whose reservation is still
-   * held, so the reading that can repair its spend settles it.
-   */
+  /** Active budgets retain their cadence. Stopped held reservations share a bounded,
+   * volatile background schedule; later settlement may therefore wait longer. */
   meter(): Promise<void> {
     this.#metering ??= (async () => {
       const live = this.#budgets.live()
-      const reading = [...new Set([...live, ...this.#budgets.unsettled()])]
-      if (reading.length === 0 || this.#closed) return
+      if (this.#closed) return
       if (live.length > 0) await this.#port.refreshLanes?.(live).catch(() => {})
-      for (const goal of reading) {
+      for (const goal of live) {
         if (this.#closed) return
+        await this.#meterGoal(goal).catch((error: unknown) => this.#port.log('a trigger Goal could not be metered', { error: String(error) }))
+      }
+      const meteredLive = new Set(live)
+      while (!this.#closed) {
+        // Recheck membership before each start: a newly live Goal belongs to the active path.
+        const currentLive = new Set(this.#budgets.live())
+        const newlyLive = [...currentLive].filter(goal => !meteredLive.has(goal))
+        if (newlyLive.length > 0) {
+          await this.#port.refreshLanes?.(newlyLive).catch(() => {})
+          for (const goal of newlyLive) {
+            if (this.#closed) return
+            meteredLive.add(goal)
+            await this.#meterGoal(goal).catch((error: unknown) => this.#port.log('a trigger Goal could not be metered', { error: String(error) }))
+          }
+          continue
+        }
+        const held = this.#budgets.unsettled().filter(goal => !currentLive.has(goal))
+        const goal = this.#backgroundMeter.take(held, this.#port.monotonic())
+        if (goal === null) break
         await this.#meterGoal(goal).catch((error: unknown) => this.#port.log('a trigger Goal could not be metered', { error: String(error) }))
       }
     })().finally(() => { this.#metering = null })
@@ -1361,6 +1531,10 @@ export class IntakePlane {
     if (this.#mentionSwept !== null && now - this.#mentionSwept < MENTION_SWEEP_MS) return
     this.#mentionSwept = now
     await this.#mentions.sweep()
+    if (this.#mentions.problem) return
+    // The sweep refreshes pending threads before admission retries them.
+    await this.#retryMentionFirings()
+    await this.#mentions.prunePending()
   }
 
   // ------------------------------------------------------------ attention

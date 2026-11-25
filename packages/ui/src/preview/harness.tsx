@@ -110,7 +110,7 @@ import {
   previewWorkspace,
   previewWorkspaces,
 } from './sidebar-fixture'
-import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktrees } from './git-fixture'
+import { gitCommit, gitLog, gitRefs, gitStatus, gitWorktreeRemove, gitWorktreesFrom } from './git-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_CHECKS, PREVIEW_SEAT, PREVIEW_UNSEEN } from './evidence-fixture'
 import { terminalAttach } from './terminal-fixture'
 import { PREVIEW_GOAL, PREVIEW_GOALS, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
@@ -941,6 +941,16 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
 
 /** The smallest store the mounted screens call. */
 class PreviewStore {
+  /** No page was closed in a fixture, so a blank pane offers an address, not a reopen. */
+  readonly hasClosedBrowserTabs = false
+  hasClosedBrowserTabsFor(_profile: string | null): boolean { return false }
+
+  /** Preview fixtures share the renderer's explicit synthetic clock. */
+  hostTime(): { lowerMs: number; upperMs: number } {
+    const now = Date.now()
+    return { lowerMs: now, upperMs: now }
+  }
+
   /** The same unavailable facade as a flag-off real desk; opt-in fixtures replace it. */
   readonly lead = createLeadState({ request: (method, params) => this.transport.request(method, params) as never }, () => this.getSnapshot().leadAvailable)
 
@@ -957,6 +967,9 @@ class PreviewStore {
       ...emptySnapshot(),
       status: 'open',
       preferencesLoaded: true,
+      // The fixture desk has worked: its drafts open on the plain pane, and
+      // only the first-run entry (`first-run.tsx`) shows a new desk's welcome.
+      deskWorked: true,
       // The sidebar wants a real project open; the team room wants its board,
       // and the board is keyed on the folder — so the fixture folder is the
       // sidebar's own root and the board moves to it.
@@ -1220,6 +1233,7 @@ class PreviewStore {
       // Preview seeds model a full history unless they name the separate
       // identity history explicitly (as the unloaded-search fixture does).
       // Keep that store invariant when a screen supplies its own history.
+      features: seed.features ?? { lead: seed.leadAvailable ?? false, mobile: seed.phoneLink ?? false },
       historyIdentity: seed.historyIdentity ?? seed.history ?? previewHistory,
     } as AppSnapshot
     this.#watchWindowWidth()
@@ -1243,7 +1257,20 @@ class PreviewStore {
 
   getSnapshot = (): AppSnapshot => this.#snapshot
 
+  async loadFeatures(): Promise<void> {}
+  async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
+    const features = this.#snapshot.features ?? { lead: false, mobile: false }
+    if (features.problem) throw new Error(features.problem.message)
+    this.patch({ features: { ...features, [feature]: enabled } })
+  }
+  async repairFeatures(): Promise<void> { this.patch({ features: { lead: false, mobile: false } }) }
+
   patch(partial: Partial<AppSnapshot>): void {
+    if (partial.features) {
+      partial = { ...partial, leadAvailable: partial.features.lead && !partial.features.problem, phoneLink: partial.features.mobile && !partial.features.problem }
+      if (!partial.phoneLink) this.phone.reset()
+      else this.phone.changed({ method: 'phone/changed', params: { ...this.phone.state, enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455 } })
+    }
     const next = { ...this.#snapshot, ...partial }
     if (partial.windowWidth !== undefined || partial.workbench !== undefined) {
       const narrowWindow = sidebarCannotHaveColumn(next.workbench, next.windowWidth)
@@ -1434,7 +1461,7 @@ class PreviewStore {
   openGitHistory(): void { this.showViewIn('right', { kind: 'git', root: PREVIEW_ROOT }) }
   openFile(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'file', path, runtime: this.#snapshot.activeRuntime }) }
   openPreview(path: string): void { if (this.#snapshot.activeRuntime) this.showViewIn('right', { kind: 'preview', path, runtime: this.#snapshot.activeRuntime }) }
-  async openTerminal(): Promise<void> {
+  async openTerminal(options: { cwd?: string; command?: readonly string[] } = {}): Promise<void> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -1442,7 +1469,7 @@ class PreviewStore {
     if (!this.#snapshot.activeRuntime) return
     const subject = this.workSubject()
     const before = this.#snapshot.workbench
-    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: PREVIEW_ROOT }, subject ?? undefined)
+    const next = dock(before, 'bottom', { kind: 'terminal', terminalId: 'frame-pty', runtime: this.#snapshot.activeRuntime, cwd: options.cwd ?? PREVIEW_ROOT, ...(options.command ? { command: options.command } : {}) }, subject ?? undefined)
     const entry = dockViews(next.bottom).find(one => one.view.kind === 'terminal' && !before.toolOwners[one.id])
     this.#workbench({ ...next, toolOwners: entry && subject ? { ...next.toolOwners, [entry.id]: subject } : next.toolOwners })
     this.chooseWorkTool('terminal')
@@ -1636,6 +1663,7 @@ class PreviewStore {
 
   // --- intake ------------------------------------------------------------
   projectTriggers = async (): Promise<import('@harnessdesk/protocol').TriggerProjectView> => triggerProjectView()
+  triggerStopHistory = async () => ({ retainedStopTriggers: [], stopHistoryFull: false })
   previewTrigger = async (): Promise<import('@harnessdesk/protocol').TriggerArmPreview> => triggerArmPreview()
   armTrigger = async (): Promise<import('@harnessdesk/protocol').TriggerView> => triggerView({ armed: true, state: 'armed' })
   disarmTrigger = async (): Promise<import('@harnessdesk/protocol').TriggerView> => triggerView({ armed: false, state: 'off' })
@@ -1710,6 +1738,10 @@ class PreviewStore {
   openFrontDoor = (context: StartContext, goal?: { readonly id: string; readonly revision: number }): void =>
     this.patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
   closeFrontDoor = (): void => this.patch({ frontDoor: null })
+  confirmFrontDoorIndependent = (role: string): void => {
+    const front = this.#snapshot.frontDoor
+    if (front && !front.independent?.includes(role)) this.patch({ frontDoor: { ...front, independent: [...(front.independent ?? []), role] } })
+  }
   previewFrontDoor = async (input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> => {
     const preview = frontDoorPreviewFor(input)
     if (options.publish !== false && this.#snapshot.frontDoor) this.patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
@@ -1745,6 +1777,11 @@ class PreviewStore {
   setSurface = (surface: AppSnapshot['surface']): void => this.patch({ surface })
   setFaces = (faces: AppSnapshot['faces']): void => this.patch({ faces })
   setLook = (next: AppSnapshot['look']): void => this.patch({ look: next })
+  setAppIcon = (appIcon: import('../lib/avatars').AvatarId | null): void => this.patch({ appIcon })
+  updateHarnessDeskProfile = async (nickname: string | null): Promise<void> => {
+    const status = this.#snapshot.harnessDeskAccount
+    if (status?.status === 'signedIn' && status.account) this.patch({ harnessDeskAccount: { ...status, account: { ...status.account, nickname } } })
+  }
   setProfile = (patch: ProfilePatch): void =>
     this.patch({ profile: applyProfile(this.#snapshot.profile, patch) })
   setDiffPrefs = (prefs: Partial<AppSnapshot['diffPrefs']>): void =>
@@ -2242,11 +2279,23 @@ class PreviewStore {
 
   // --- the wire, method-aware ----------------------------------------------
   #previewTicket = 0
+  #projectCommands = { run: new URLSearchParams(location.search).has('frame-run-command') ? 'pnpm dev' : null as string | null, setup: new URLSearchParams(location.search).get('frame-setup-command') === '1' ? 'pnpm install --frozen-lockfile' : null as string | null }
+
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
+      if (method === 'app/features/read') return this.#snapshot.features
+      if (method === 'app/features/set') {
+        const { feature, enabled } = params as { feature: 'lead' | 'mobile'; enabled: boolean }
+        await this.setFeature(feature, enabled)
+        return this.#snapshot.features
+      }
+      if (method === 'app/features/repair') { await this.repairFeatures(); return this.#snapshot.features }
+      if (method === 'phone/state') return this.phone.state
+      if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
       if (method.startsWith('account/')) {
         if (method === 'account/signIn') await this.signInToHarnessDesk()
         if (method === 'account/cancel' || method === 'account/signOut') await this.cancelHarnessDeskSignIn()
+        if (method === 'account/updateProfile') await this.updateHarnessDeskProfile((params as { nickname: string | null }).nickname)
         if (method === 'account/renameDesk') await this.renameHarnessDesk((params as { name: string }).name)
         if (method === 'account/setReachable') await this.setHarnessDeskReachable((params as { reachable: boolean }).reachable)
         if (method === 'account/unlinkPhone') await this.unlinkHarnessDeskPhone((params as { deviceId: string }).deviceId)
@@ -2321,7 +2370,17 @@ class PreviewStore {
       /* A terminal redraws from its scrollback before anything else; see
          `terminal-fixture.ts`. Writes and resizes answer `null`, as the host
          does — there is no shell here to receive them. */
-      if (method === 'terminal/attach') return terminalAttach()
+      if (method === 'workspace/commands/read') return this.#projectCommands
+      if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...(params as { run: string | null; setup?: string | null }) }; return this.#projectCommands }
+      if (method === 'terminal/stop') {
+        for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
+        return null
+      }
+      if (method === 'terminal/attach') {
+        const query = new URLSearchParams(location.search)
+        const command = query.get('frame-setup-command') === '1' ? this.#projectCommands.setup : query.has('frame-run-command') ? this.#projectCommands.run : null
+        return command ? { ...terminalAttach(), scrollback: btoa(`$ ${command}\r\n${query.get('frame-setup-command') === '1' ? 'Installing project dependencies...' : 'Local: http://localhost:5733/'}\r\n`) } : terminalAttach()
+      }
       if (method === 'tasks/list') {
         const address = params as { runtime: string; sessionId: string }
         return this.#snapshot.tasks.get(sessionKey(address.runtime, address.sessionId)) ?? []
@@ -2352,7 +2411,9 @@ class PreviewStore {
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
       if (method === 'git/status') return gitStatus()
-      if (method === 'git/worktrees') return gitWorktrees()
+      if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
+      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')
       if (method === 'audit/query') {
         return [{

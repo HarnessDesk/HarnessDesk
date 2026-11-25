@@ -5,7 +5,7 @@ import type { FlowPermission } from './flow.js'
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
-import type { UsageBilling, UsageLane, UsageSource } from './usage.js'
+import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage.js'
 
 /**
  * Session, turn, and settings — the container model around items.
@@ -376,6 +376,8 @@ export interface UsageWindow {
   readonly windowMinutes: number | null
   /** Epoch milliseconds when the window refills, when the backend says. */
   readonly resetsAt: number | null
+  /** A cap on spend past the plan's windows, not a window of its own: `UsageLane.beyondPlan`. */
+  readonly beyondPlan?: boolean
 }
 
 /**
@@ -390,6 +392,14 @@ export interface UsageWindow {
  * hit and turns will fail.
  */
 export interface RateLimits {
+  /** Source observation time and lifetime when an adapter reuses a reading. */
+  readonly fetchedAt?: number
+  readonly staleAfterMs?: number
+  /** Identity of the effective credential, when a session-specific provider differs from the global login. */
+  readonly account?: string | null
+  /** The effective credential has no plan quota; a meter from a different sign-in must not fill it in. */
+  readonly planLimitsUnavailable?: boolean
+  readonly credits?: UsageCredits
   readonly hasCredits?: boolean
   readonly unlimited?: boolean
   readonly balance?: number | null
@@ -432,6 +442,12 @@ export interface TurnError {
   readonly message: string
   readonly code?: string
   readonly retrying?: boolean
+  /**
+   * When a usage limit resets, as the failure's own words stated it (epoch ms),
+   * read by the adapter with `statedResetOf` for a `credits` or `rateLimit`
+   * failure. Absent when nothing believable was said; the meter is still read.
+   */
+  readonly resetsAt?: number
 }
 
 export type PlanStepStatus = 'pending' | 'inProgress' | 'completed'
@@ -448,6 +464,8 @@ export interface Turn {
   readonly items: readonly AgentItem[]
   readonly status: TurnStatus
   readonly error?: TurnError | null
+  /** Steps still pending when replay was cut off, whose failed status is synthesized. */
+  readonly interruptedItems?: readonly string[]
   readonly startedAt?: number | null
   readonly completedAt?: number | null
   readonly durationMs?: number | null

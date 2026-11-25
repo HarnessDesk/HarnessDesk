@@ -79,6 +79,7 @@ const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): voi
     openFile: vi.fn(),
     notice: vi.fn(),
     selectWork,
+    focusView: vi.fn(),
   } as unknown as AppStore
   mountedStore = store
   act(() => {
@@ -220,7 +221,8 @@ describe('the review workspace', () => {
     try {
       await act(async () => root.render(render(false, '/w')))
       await act(async () => root.render(render(true, '/w')))
-      expect(rejects).toHaveLength(2)
+      // Status is read first; the diff follows only when it changed.
+      expect(rejects).toHaveLength(1)
       await act(async () => root.render(render(false, '/w')))
       await act(async () => rejects.forEach(reject => reject(new Error('Synthetic late read'))))
       expect(container.textContent).toContain('2 files · +3 −1')
@@ -312,5 +314,162 @@ describe('which view a file is in (#180)', () => {
     } finally {
       request.mockImplementation(answer)
     }
+  })
+
+  it('folds a file with more changed lines than the diff view shows, and unfolds on request', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `+line ${i}`)
+    const big = ['diff --git a/package-lock.json b/package-lock.json', '--- a/package-lock.json', '+++ b/package-lock.json',
+      '@@ -1,0 +1,225 @@', ...lines.slice(0, 225), '@@ -300,0 +301,225 @@', ...lines.slice(225)].join('\n')
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'package-lock.json', status: 'modified', staged: false }] }
+      : { diff: big })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('450 changed lines, folded')
+      expect(container.textContent).toContain('+450')
+      expect(container.querySelector('table')).toBeNull()
+      // The sentence stands in for the hunks inside the patch card, at the
+      // file header's text edge, with Show all as the note's one action.
+      const note = container.querySelector('[data-review-file="package-lock.json"] [data-slot="note"]')!
+      expect(note.getAttribute('data-inset')).toBe('patch')
+      // A folded file has no diff to set options for.
+      expect(container.querySelector('[aria-label="Diff view options"]')).toBeNull()
+      const show = note.querySelector('[data-slot="note-action"] button')!
+      expect(show.textContent).toBe('Show all')
+      act(() => (show as HTMLButtonElement).click())
+      expect(container.querySelector('table')).not.toBeNull()
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('sets the diff view options once in each file header, not in a bar above every hunk', async () => {
+    mount(() => true)
+    await flush()
+    // src/a.ts has two hunks and docs/guide.md one: three diffs, two files.
+    expect(container.querySelectorAll('table')).toHaveLength(3)
+    const headers = [...container.querySelectorAll('[data-slot="patch-header"][data-level="file"]')]
+    expect(headers).toHaveLength(2)
+    for (const header of headers) expect(header.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[aria-label="Diff view options"]')).toHaveLength(2)
+  })
+
+  it('insets a file\'s sentence in place of its hunks to the file header\'s text edge', async () => {
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'notes.bin', status: 'modified', staged: false }] }
+      : { diff: '' })
+    try {
+      mount(() => true)
+      await flush()
+      const note = container.querySelector('[data-review-file="notes.bin"] [data-slot="note"]')!
+      expect(note.textContent).toBe('No diff to show.')
+      expect(note.getAttribute('data-inset')).toBe('patch')
+    } finally { request.mockImplementation(answer) }
+  })
+
+  describe('moving between files', () => {
+    const scrolled: string[] = []
+    const restore = Element.prototype.scrollIntoView
+    beforeEach(() => {
+      scrolled.length = 0
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-review-file') ?? '?') }
+    })
+    afterEach(() => { Element.prototype.scrollIntoView = restore })
+
+    /** Lays the files out one screen apart and puts the viewport's top at the named one. */
+    const viewAt = (path: string): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      const at = sections.findIndex((section) => section.getAttribute('data-review-file') === path)
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: (index - at) * 800, bottom: (index - at) * 800 + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+    }
+    const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+      act(() => { target.dispatchEvent(event) })
+      return event
+    }
+
+    it('keeps the file list in a stuck column beside the diffs', async () => {
+      mount(() => true)
+      await flush()
+      const aside = container.querySelector('[data-slot="page-aside"]')
+      expect(aside).not.toBeNull()
+      expect(aside!.querySelector('[aria-label="Filter files"]')).not.toBeNull()
+      expect(aside!.querySelector('[data-slot="summary-list"]')).not.toBeNull()
+      expect(aside!.textContent).toContain('guide.md')
+      expect(aside!.querySelector('[data-review-file]')).toBeNull()
+      expect(container.querySelectorAll('[data-slot="page-columns"] > [data-review-file], [data-slot="page-columns"] [data-review-file]')).toHaveLength(2)
+    })
+
+    it('J goes to the next file and K to the previous one, and neither runs off the ends', async () => {
+      mount(() => true)
+      await flush()
+      // Files read in folder order: docs/guide.md, then src/a.ts.
+      viewAt('docs/guide.md')
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['src/a.ts'])
+      viewAt('src/a.ts')
+      press('j')
+      expect(scrolled).toEqual(['src/a.ts'])
+      press('k')
+      expect(scrolled).toEqual(['src/a.ts', 'docs/guide.md'])
+      viewAt('docs/guide.md')
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toHaveLength(2)
+    })
+
+    /** Puts each file's top at the given offset, and the scroll box (the test's container) at the bottom or not. */
+    const layout = (tops: readonly number[], atBottom = false): void => {
+      const sections = [...container.querySelectorAll<HTMLElement>('[data-review-file]')]
+      sections.forEach((section, index) => {
+        section.getBoundingClientRect = () => ({ top: tops[index]!, bottom: tops[index]! + 800, left: 0, right: 0, width: 0, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+      })
+      container.style.overflowY = 'auto'
+      Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 })
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: atBottom ? 1400 : 0 })
+    }
+
+    it('J from above the first file goes to the first, and K there goes nowhere', async () => {
+      mount(() => true)
+      await flush()
+      layout([300, 1100])
+      expect(press('k').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('j').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('at the bottom of a short last file, K goes to the file before it and J stays', async () => {
+      mount(() => true)
+      await flush()
+      // The last file is shorter than the box, so its top never reaches the box's top edge.
+      layout([-500, 300], true)
+      expect(press('j').defaultPrevented).toBe(false)
+      expect(scrolled).toEqual([])
+      expect(press('k').defaultPrevented).toBe(true)
+      expect(scrolled).toEqual(['docs/guide.md'])
+    })
+
+    it('leaves the key alone while typing, with a modifier, or when the page is not the one in view', async () => {
+      mount(() => true)
+      await flush()
+      viewAt('docs/guide.md')
+      const filter = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+      press('j', {}, filter)
+      press('j', { metaKey: true })
+      press('j', { ctrlKey: true })
+      press('j', { altKey: true })
+      const prevented = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+      prevented.preventDefault()
+      act(() => { document.body.dispatchEvent(prevented) })
+      expect(scrolled).toEqual([])
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(() => true, false)
+      await flush()
+      press('j')
+      expect(scrolled).toEqual([])
+    })
   })
 })

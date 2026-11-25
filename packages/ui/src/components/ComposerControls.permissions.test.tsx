@@ -72,3 +72,37 @@ it('keeps an unavailable permission value visible instead of calling it planning
   draw({ ...permissionMode, currentValue: 'retired' } as ConfigOption)
   expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('retired — Unavailable')
 })
+const claudeModes = {
+  id: 'mode', label: 'Mode', category: '_permissions', type: 'select', currentValue: 'auto',
+  collaboration: { planValue: 'plan', actValue: 'auto' },
+  choices: [
+    { value: 'default', label: 'Manual', description: 'Asks before every edit and command.' },
+    { value: 'acceptEdits', label: 'Accept edits', description: 'Edits files without asking; commands still ask.' },
+    { value: 'plan', label: 'Plan', description: 'Plans without changing anything.' },
+    { value: 'auto', label: 'Auto', description: 'Claude decides which actions need your approval.' },
+    { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
+  ],
+} as ConfigOption
+it('names the current mode on the chip and says what each mode allows when the agent describes every one', () => {
+  draw(claudeModes)
+  expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('Auto')
+  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(rows.map(row => row.textContent)).toEqual([
+    'ManualAsks before every edit and command.',
+    'Accept editsEdits files without asking; commands still ask.',
+    'AutoClaude decides which actions need your approval.',
+    'Bypass permissionsRuns everything without asking.',
+  ])
+})
+it('keeps the second line off a permission list that is not mode-shaped', () => {
+  draw({ ...claudeModes, collaboration: undefined } as ConfigOption)
+  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissionsRuns everything without asking.'])
+})
+it('does not hang a permission level\'s sentence on Act or Plan', () => {
+  draw(claudeModes)
+  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="mode"] button')!.click())
+  expect([...document.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent)).toEqual(['Act', 'Plan'])
+})

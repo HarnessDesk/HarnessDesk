@@ -390,5 +390,13 @@ const EFFORT_WORDS: Readonly<Record<string, string>> = {
   ultra: 'Ultra',
 }
 
+/**
+ * Whether a word is an effort level this table names. A seat's compact spec
+ * takes an effort only from the last `/` and only when it is one of these,
+ * so a model id that itself contains a `/` (`opencode-go/kimi-k3.1-pro`) is
+ * not cut in two.
+ */
+export const isKnownEffort = (word: string): boolean => Object.hasOwn(EFFORT_WORDS, word)
+
 export const effortWord = (effort: string): string =>
   Object.hasOwn(EFFORT_WORDS, effort) ? (EFFORT_WORDS[effort] ?? effort) : effort

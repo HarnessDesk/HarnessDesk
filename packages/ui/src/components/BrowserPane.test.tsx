@@ -2,12 +2,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest'
 
-import type { Session, SessionKey } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, type Session, type SessionKey } from '@harnessdesk/protocol'
 
 import type { DesktopBridge } from '../lib/desktop'
 import { StoreProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
-import { addBrowserTab, browserView, patchBrowserTab, type BrowserView, type PaneId } from '../state/layout'
+import { BLANK, addBrowserTab, browserView, patchBrowserTab, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
 import { BrowserPane, normaliseUrl, stepZoom, tabName, zoomPercent } from './BrowserPane'
@@ -73,10 +73,12 @@ const storeOf = (persistSession = true, focused = false) => {
     browserPrefs: { persistSession, linksInPane: true },
   }
   const calls = {
+    claimBrowser: vi.fn(),
     selectBrowserTab: vi.fn(),
     closeBrowserTab: vi.fn(),
     newBrowserTab: vi.fn(),
     reopenClosedBrowserTab: vi.fn(),
+    hasClosedBrowserTabsFor: vi.fn((_profile: string | null) => false),
     setBrowserDriven: vi.fn(),
     setBrowserDevice: vi.fn(),
     setBrowserPrefs: vi.fn(),
@@ -181,6 +183,26 @@ const click = (element: Element | null | undefined): void => {
     element?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 }
+
+describe('BrowserPane blank page', () => {
+  test('offers to reopen a closed page from the pane’s own profile, and does', () => {
+    const profile = sessionBrowserProfile('fixture', 'alpha')
+    const harness = storeOf()
+    harness.calls.hasClosedBrowserTabsFor.mockImplementation((asked) => asked === profile)
+    const view = { ...browserView(BLANK, profile), person: true as const }
+    mount(view, harness)
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Reopen closed page')
+    expect(button).toBeDefined()
+    expect(harness.calls.hasClosedBrowserTabsFor).toHaveBeenCalledWith(profile)
+    click(button)
+    expect(harness.calls.reopenClosedBrowserTab).toHaveBeenCalledWith('p1')
+  })
+
+  test('offers an address when nothing was closed', () => {
+    mount(browserView(BLANK))
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)
+  })
+})
 
 describe('BrowserPane', () => {
   it('covers a blank page with an empty state of its own, webview and all', () => {
@@ -338,8 +360,52 @@ describe('BrowserPane', () => {
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/'), harness)
     // Still marked — something here can drive a page, and the tab says so.
-    expect(container.querySelectorAll('[title="Runtimes drive this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title="The browser tools drive this tab"]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
+    expect(container.textContent).not.toContain('Runtimes')
+  })
+
+  /**
+   * A conversation's own browser profile says whose it is. Between that
+   * conversation's turns nobody has the wheel, and the mark read "Runtimes" —
+   * a settings page's name — on a tab only one conversation can ever drive.
+   */
+  it('names the conversation that owns the tab’s profile between its turns', () => {
+    const base = storeOf()
+    const snapshot = {
+      ...base.store.getSnapshot(),
+      activeSessionKey: null,
+      sessions: new Map(),
+      runtimes: [
+        { id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: true } },
+        { id: 'opencode', presentation: { name: 'OpenCode' }, capabilities: { pluginTools: true } },
+      ] as unknown as AppSnapshot['runtimes'],
+    }
+    const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
+    mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
+    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('OpenAI Codex')
+  })
+
+  /* Another conversation selected beside a tab whose profile is not its own:
+     the owner is the only agent that can drive that tab, so the mark and the
+     capability check both answer with the owner, never one of each. */
+  it('answers with the profile’s owner while another conversation is selected', () => {
+    const base = storeOf()
+    const key = 'codex:s1' as unknown as SessionKey
+    const snapshot = {
+      ...base.store.getSnapshot(),
+      activeSessionKey: key,
+      sessions: new Map([[key, { id: 's1', runtime: 'codex', turns: [] } as unknown as Session]]),
+      runtimes: [
+        { id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: false } },
+        { id: 'opencode', presentation: { name: 'OpenCode' }, capabilities: { pluginTools: true } },
+      ] as unknown as AppSnapshot['runtimes'],
+    }
+    const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
+    mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
+    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
   /**
@@ -688,6 +754,21 @@ describe('BrowserPane', () => {
       second.dispatchEvent(Object.assign(new Event('page-title-updated'), { title: 'Alpha' }))
     })
     expect(harness.calls.noteBrowserTitle).toHaveBeenCalledWith('p1', id, 'Alpha')
+  })
+
+  it.each(['Back', 'Forward', 'Reload'])('claims the browser before the person uses %s', (label) => {
+    const harness = mount(browserView('https://a.test/'))
+    const guest = webviews()[0]!
+    const action = vi.fn()
+    Object.assign(guest, {
+      canGoBack: () => true, canGoForward: () => true, getWebContentsId: () => 7,
+      goBack: action, goForward: action, reload: action,
+    })
+    act(() => guest.dispatchEvent(new Event('dom-ready')))
+    click(container.querySelector(`[aria-label="${label}"]`))
+    expect(action).toHaveBeenCalledOnce()
+    expect(harness.calls.claimBrowser).toHaveBeenCalledWith('p1')
+    expect(harness.calls.claimBrowser.mock.invocationCallOrder[0]).toBeLessThan(action.mock.invocationCallOrder[0]!)
   })
 
   it('enables back and forward from what the guest reports', () => {
@@ -1113,6 +1194,30 @@ describe('BrowserPane find', () => {
     mount({ ...view, active: view.tabs[0]!.id }, harness)
     expect(findField()).toBeNull()
   })
+})
+
+it('a tab the page opens in an agent’s pane does not make the pane the person’s', () => {
+  const store = new AppStore('ws://localhost:0/')
+  store.openBrowser('https://example.com/', { driven: true })
+  const handlers = new Set<(request: { url: string; profile: string | null }) => void>()
+  window.harnessdesk!.onBrowserOpenTab = handler => {
+    handlers.add(handler)
+    return () => { handlers.delete(handler) }
+  }
+  const pane = () => dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <MountProvider scope={{ area: 'right', id: pane().id, view: pane().view }}>
+        <BrowserPane />
+      </MountProvider>
+    </StoreProvider>,
+  ))
+  act(() => {
+    for (const handler of handlers) handler({ profile: null, url: 'https://example.com/popup' })
+  })
+  const view = pane().view as BrowserView
+  expect(view.tabs.map(tab => tab.url)).toContain('https://example.com/popup')
+  expect(view.person).toBeUndefined()
 })
 
 it('reopening the default browser across Teams mounts one bridge subscriber and opens one target tab', () => {

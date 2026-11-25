@@ -206,6 +206,17 @@ describe('the remedy beside a failed turn', () => {
     expect(button).toBeNull()
   })
 
+  it('says when a usage limit resets, from the reset the adapter read, and only while it is ahead (#2317)', async () => {
+    const resetsAt = new Date(2026, 10, 21, 16, 19).getTime()
+    vi.useFakeTimers({ now: new Date(2026, 10, 21, 14, 0), toFake: ['Date'] })
+    const spent = failedTurn('credits')
+    const { alert } = await renderFailed({ ...spent, error: { message: 'Fake Agent reached its usage limit.', code: 'credits', resetsAt } })
+    const time = new Date(resetsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(alert?.querySelector('[data-slot="alert-content"]')?.textContent).toContain(`Fake Agent reached its usage limit. It resets at ${time}.`)
+    const past = await renderFailed({ ...spent, error: { message: 'Fake Agent reached its usage limit.', code: 'credits', resetsAt: Date.now() - 1 } })
+    expect(past.alert?.textContent).not.toContain('It resets at')
+  })
+
   it('offers nothing while the runtime is retrying on its own', async () => {
     const turn = failedTurn('rateLimit')
     const { button } = await renderFailed({ ...turn, error: { ...turn.error!, retrying: true } })
@@ -224,4 +235,20 @@ describe('the remedy beside a failed turn', () => {
     expect((await renderFailed(earlier, info(), [earlier, later])).button).toBeNull()
     expect((await renderFailed(failedTurn('network'), null)).button, 'its runtime is not installed').toBeNull()
   })
+})
+
+it('draws a stopped turn as a neutral notice, not a failure, with no retry', async () => {
+  const stopped = await render({
+    id: turnId('t-stopped'),
+    items: [],
+    status: 'failed',
+    diff: null,
+    error: { message: 'Stopped before it finished. Send a message to continue.', code: 'interrupted' },
+  } as Turn)
+
+  expect(stopped?.getAttribute('data-tone')).toBe('neutral')
+  expect(stopped?.getAttribute('role')).toBe('status')
+  expect(stopped?.textContent).toBe('Stopped before it finished. Send a message to continue.')
+  expect(container.querySelector('button[aria-label="Ask the runtime to try again"]')).toBeNull()
+  expect(container.querySelector('[data-tone="danger"]')).toBeNull()
 })

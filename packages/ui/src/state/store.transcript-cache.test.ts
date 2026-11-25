@@ -111,7 +111,7 @@ it('bounds planning requests while every unload gets fresh Host proof', async ()
   for (let i = 0; i < 132; i++) handlers.onEvent(runtime, { type: 'session/started', session: body(sessionId(`bounded-${i}`)) })
   for (let i = 0; i < 4; i++) {
     const planned = await store.prepareTranscriptPressure()
-    expect(planned.length).toBe(4 - i)
+    expect(planned.length).toBe(1)
     const { id } = splitSessionKey(planned[0]!)
     const callsBefore = request.mock.calls.length
     expect(await store.unloadTranscript(runtime, id)).toBe(true)
@@ -232,6 +232,7 @@ it('the default body-count target plans the oldest of 129 verified quiet bodies'
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   for (let index = 0; index < 129; index++) handlers.onEvent(runtime, { type: 'session/started', session: body(sessionId(`s-${index}`)) })
   expect(await store.prepareTranscriptPressure()).toEqual([sessionKey(runtime, 's-0')])
+  expect(store.planTranscriptEvictions()).toEqual([sessionKey(runtime, 's-0')])
   expect(store.getSnapshot().sessions.size).toBe(129)
 })
 
@@ -1195,9 +1196,11 @@ it('runs default pressure after a real pane close and unloads the oldest confirm
   expect(await store.openSession(opened, { runtime })).toBe(true)
   expect(store.transcriptCacheStats().enabled).toBe(true)
   store.closePane(store.getSnapshot().layout.focused)
-  await vi.waitFor(() => { const unloaded = [...store.getSnapshot().sessions.values()].filter(session => !session.itemsLoaded).length; const snapshots = request.mock.calls.filter(([method]) => method === 'session/cache-snapshot').length; const receipts = request.mock.calls.filter(([method]) => method === 'session/prepare-eviction').length; expect({ unloaded, snapshots, receipts }).toMatchObject({ unloaded: 1 }) }, { timeout: 3000 })
+  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false }), { timeout: 3000 })
   expect(request.mock.calls.some(([method]) => method === 'session/close')).toBe(true)
-  expect([...store.getSnapshot().sessions.values()].filter(session => !session.itemsLoaded)).toHaveLength(1)
+  expect(store.getSnapshot().sessions.get(sessionKey(runtime, sessionId('pressure-0')))?.itemsLoaded).toBe(false)
+  expect(request.mock.calls.filter(([method, params]) => method === 'session/cache-snapshot' && params && 'sessionId' in params && params.sessionId === sessionId('pressure-0')).length).toBeGreaterThanOrEqual(2)
+  expect(request.mock.calls.filter(([method, params]) => method === 'session/prepare-eviction' && params && 'sessionId' in params && params.sessionId === sessionId('pressure-0')).length).toBeGreaterThanOrEqual(2)
 })
 
 it('restores an unloaded session before a queued person operation', async () => {
@@ -1326,7 +1329,7 @@ it('serially re-proves each candidate when pressure requires multiple unloads', 
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   for (let i = 0; i < 130; i++) handlers.onEvent(runtime, { type: 'session/started', session: body(sessionId(`multi-${i}`)) })
   store.enableTranscriptCache(); store.enableTranscriptCache()
-  await vi.waitFor(() => expect(store.transcriptCacheStats().releasedBodies).toBe(2))
+  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 98, pressureRunning: false }))
   expect(maxInFlight).toBe(1)
   expect(receipts.get('multi-0')).toBeGreaterThanOrEqual(2)
   expect(receipts.get('multi-1')).toBeGreaterThanOrEqual(2)
@@ -1463,7 +1466,7 @@ it('disable waits for a held receipt, starts no unload, and re-enable performs a
   await disabling
   expect(store.transcriptCacheStats()).toMatchObject({ enabled: false, pressureRunning: false, releasedBodies: 0 })
   store.enableTranscriptCache()
-  await vi.waitFor(() => expect(store.transcriptCacheStats().releasedBodies).toBe(1))
+  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false }))
 })
 
 it('serializes re-enable behind an older held disable drain', async () => {
@@ -1491,7 +1494,7 @@ it('serializes re-enable behind an older held disable drain', async () => {
   expect(pending).toBe(1)
   release({ ...watermark, identity })
   await disabling
-  await vi.waitFor(() => expect(store.transcriptCacheStats().releasedBodies).toBe(1))
+  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false }))
   expect(maximum).toBe(1)
 })
 
@@ -1834,4 +1837,86 @@ it('preserves seat and task error behavior after waiting for a restore', async (
   expect(await restoring).toBe(true)
   await seatRefusal
   expect(await taskRead).toBe('failed')
+})
+
+it('reuses other planning proofs after a contiguous invalidation of a known session', async () => {
+  const runtime = runtimeId('example'), ids = ['first', 'second', 'other'].map(sessionId)
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
+  const body = (id: typeof ids[number]): Session => ({ id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] })
+  const identity = fixtureHash(canonicalTranscriptBody([]).canonical)
+  const store = new AppStore('ws://localhost:0/')
+  await store.disableTranscriptCache()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId: typeof ids[number] }) => {
+    if (method === 'session/cache-snapshot') return { session: body(params.sessionId), watermark, identity }
+    if (method === 'session/prepare-eviction') return { ...watermark, identity }
+    return null
+  }) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  for (const id of ids) handlers.onEvent(runtime, { type: 'session/started', session: body(id!) })
+  expect(await store.prepareTranscriptEviction(runtime, ids[2]!)).toBe(true)
+  const limits = { count: 1, bytes: Number.MAX_SAFE_INTEGER }
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  const before = request.mock.calls.length
+  handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: ids[2]!, watermark: { ...watermark, revision: 2, sequence: 2 } } })
+  handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: ids[2]!, watermark: { ...watermark, revision: 3, sequence: 3 } } })
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  expect(request.mock.calls.length - before).toBe(0)
+})
+
+it.each(['owner', 'draft', 'layout'] as const)('does not revive stale planning proofs after a %s ABA followed by an unrelated invalidation', async cause => {
+  const runtime = runtimeId('example'), ids = ['first', 'second', 'other'].map(sessionId)
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }, identity = fixtureHash(canonicalTranscriptBody([]).canonical)
+  const body = (id: typeof ids[number]): Session => ({ id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] })
+  const store = new AppStore('ws://localhost:0/'); await store.disableTranscriptCache()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId: typeof ids[number] }) => method === 'session/cache-snapshot' ? { session: body(params.sessionId), watermark, identity } : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  for (const id of ids) handlers.onEvent(runtime, { type: 'session/started', session: body(id!) })
+  expect(await store.prepareTranscriptEviction(runtime, ids[2]!)).toBe(true)
+  const limits = { count: 1, bytes: Number.MAX_SAFE_INTEGER }
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  if (cause === 'owner') { const release = store.retainTranscript(runtime, sessionId('another')); release() }
+  else if (cause === 'draft') { const key = sessionKey(runtime, ids[0]!); store.drafts.setLive(key, { text: 'Synthetic', attachments: [] }); store.drafts.setLive(key, { text: '', attachments: [] }) }
+  else { store.toggleWorkRail(); store.toggleWorkRail() }
+  const before = request.mock.calls.length
+  handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: ids[2]!, watermark: { ...watermark, revision: 2, sequence: 2 } } })
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  expect(request.mock.calls.length - before).toBeGreaterThan(0)
+})
+
+it('refuses an actual unload when an unrelated invalidation crosses its fresh Host receipt', async () => {
+  const runtime = runtimeId('example'), id = sessionId('first'), other = sessionId('other'), key = sessionKey(runtime, id)
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }, identity = fixtureHash(canonicalTranscriptBody([]).canonical)
+  const body = (sid: typeof id): Session => ({ id: sid, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] })
+  const store = new AppStore('ws://localhost:0/'); await store.disableTranscriptCache()
+  let finish!: (value: unknown) => void, hold = false
+  const blocked = new Promise(resolve => { finish = resolve })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId: typeof id }) => method === 'session/cache-snapshot' ? { session: body(params.sessionId), watermark, identity } : method === 'session/prepare-eviction' ? hold && params && 'sessionId' in params && params.sessionId === id ? blocked : { ...watermark, identity } : null) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  for (const sid of [id, other]) handlers.onEvent(runtime, { type: 'session/started', session: body(sid) })
+  expect(await store.prepareTranscriptEviction(runtime, other)).toBe(true)
+  hold = true
+  const unloading = store.unloadTranscript(runtime, id)
+  await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('session/prepare-eviction', { runtime, sessionId: id, identity }))
+  handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: other, watermark: { ...watermark, revision: 2, sequence: 2 } } })
+  finish({ ...watermark, identity })
+  expect(await unloading).toBe(false)
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(true)
+})
+
+it.each(['unknown', 'gap', 'wrong-generation', 'malformed'] as const)('keeps the global planning fence for %s invalidation', async cause => {
+  const runtime = runtimeId('example'), ids = ['first', 'second', 'other'].map(sessionId)
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }, identity = fixtureHash(canonicalTranscriptBody([]).canonical)
+  const body = (id: typeof ids[number]): Session => ({ id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] })
+  const store = new AppStore('ws://localhost:0/'); await store.disableTranscriptCache()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId: typeof ids[number] }) => method === 'session/cache-snapshot' ? { session: body(params.sessionId), watermark, identity } : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  for (const id of ids) handlers.onEvent(runtime, { type: 'session/started', session: body(id!) })
+  expect(await store.prepareTranscriptEviction(runtime, ids[2]!)).toBe(true)
+  const limits = { count: 1, bytes: Number.MAX_SAFE_INTEGER }
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  const before = request.mock.calls.length
+  const fence = cause === 'gap' ? { ...watermark, sequence: 4, revision: 4 } : cause === 'wrong-generation' ? { ...watermark, generation: 'other', sequence: 2, revision: 2 } : cause === 'malformed' ? { ...watermark, sequence: -1 } : { ...watermark, sequence: 2, revision: 2 }
+  handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: cause === 'unknown' ? sessionId('unknown') : ids[2]!, watermark: fence } })
+  expect((await store.prepareTranscriptPressure(limits)).length).toBeGreaterThan(0)
+  expect(request.mock.calls.length - before).toBeGreaterThan(0)
 })

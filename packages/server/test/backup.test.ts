@@ -4,6 +4,7 @@ import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, wr
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
 import { SEAT_PREFERENCE_LIMIT, type BackupReport, type EvidenceRecord, type GoalView, type Lane, type MachineSeating, type RuntimeId, type WrapPreview } from '@harnessdesk/protocol'
@@ -19,6 +20,7 @@ import { Host, Logger, StateStore } from '../src/index.js'
 import { migrateDesk } from '../src/goals/migration.js'
 import { GoalStore, restoredLane, type GoalDocument } from '../src/goals/store.js'
 import { TranscriptStore } from '../src/transcripts.js'
+import { DailySessionSnapshots } from '../src/session-snapshots.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { rig as triggerRig } from './fixtures/intake-consent.js'
 import { goal } from './fixtures/goals.js'
@@ -189,7 +191,7 @@ test('what one host exports, a fresh host restores — and can prove it has', as
   // Nothing credential-shaped travels: the file has exactly the stores a backup owns.
   assert.deepEqual(
     Object.keys(backup).sort(),
-    ['agentFolders', 'agents', 'evidence', 'exportedAt', 'goals', 'hostVersion', 'kind', 'memory', 'preferences', 'provenance', 'seating', 'transcripts', 'version'],
+    ['agentFolders', 'agents', 'evidence', 'exportedAt', 'features', 'goals', 'hostVersion', 'kind', 'memory', 'preferences', 'provenance', 'seating', 'transcripts', 'version'],
   )
   assert.deepEqual(backup.goals, { version: 1, documents: [], lanes: [] })
   assert.deepEqual(backup.memory, { version: 1, objects: [], indexes: [], attachments: [] })
@@ -1820,4 +1822,190 @@ test('restore never arms a trigger', async (t) => {
   assert.equal(view?.state, 'off')
   const goals = await b.host.call('goal/list', {})
   assert.equal(goals.filter((one) => one.goal.origin.kind === 'trigger').length, 0, 'no Goal is reserved for it')
+})
+
+
+test('feature backup carries acknowledged partial choices, including explicit false, without lifecycle markers', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-features-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  assert.deepEqual((await host.call('backup/export', {})).features, { version: 1, choices: {} })
+  await host.call('app/features/set', { feature: 'lead', enabled: false })
+  const backup = await host.call('backup/export', {})
+  assert.deepEqual(backup.features, { version: 1, choices: { lead: false } })
+  assert.deepEqual(Object.keys(backup.features!).sort(), ['choices', 'version'])
+  assert.deepEqual(Object.keys(backup.features!.choices), ['lead'])
+})
+
+for (const residue of ['unreadable', 'pending', 'repair'] as const) {
+  test(`feature backup omits ${residue} choices rather than guessing`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-backup-feature-unknown-'))
+    const dispose = disposeHostsThenRemove(t, [dir])
+    await writeFile(join(dir, 'features.json'), residue === 'unreadable' ? '{' : JSON.stringify({ lead: true }))
+    if (residue === 'pending') await writeFile(join(dir, 'features.json.pending'), JSON.stringify({ previous: { lead: false, mobile: false }, choices: {}, feature: 'lead', enabled: true }))
+    if (residue === 'repair') await writeFile(join(dir, 'features.json.repair'), '{}')
+    const { host } = await hostAt(dir); dispose(host)
+    assert.ok((await host.call('app/features/read', {})).problem)
+    assert.equal('features' in await host.call('backup/export', {}), false)
+  })
+}
+
+test('feature restore applies partial choices through the live host and counts acknowledged preferences', async t => {
+  const desk = await startHarness({ catalogRefreshMs: 0, phoneLink: { host: '127.0.0.1' } })
+  t.after(async () => { await halt(desk); await rm(desk.stateDir, { recursive: true, force: true }) })
+  const report = await desk.host.call('backup/import', { backup: {
+    ...backupWith([]), preferences: { theme: 'dark' }, features: { version: 1, choices: { mobile: true, lead: false } },
+  } })
+  assert.equal(report.preferences, 3)
+  assert.deepEqual(await desk.host.call('app/features/read', {}), { lead: false, mobile: true })
+  assert.equal((await desk.host.call('phone/state', {})).enabled, true)
+  assert.deepEqual((await desk.host.call('backup/export', {})).features, { version: 1, choices: { lead: false, mobile: true } })
+  const legacy = await desk.host.call('backup/import', { backup: backupWith([]) })
+  assert.equal(legacy.preferences, 0)
+  assert.deepEqual(await desk.host.call('app/features/read', {}), { lead: false, mobile: true }, 'old backups preserve local choices')
+  const partial = await desk.host.call('backup/import', { backup: { ...backupWith([]), features: { version: 1, choices: { mobile: false } } } })
+  assert.equal(partial.preferences, 1)
+  assert.deepEqual((await desk.host.call('backup/export', {})).features!.choices, { lead: false, mobile: false })
+  assert.equal((await desk.host.call('phone/state', {})).enabled, false)
+})
+
+test('startup snapshot changes the directory without a backup import', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-startup-race-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const fsp = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
+  const originalRead = fsp.readdir
+  const originalRename = fsp.rename
+  let release!: () => void, entered!: () => void, published!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const reading = new Promise<void>(resolve => { entered = resolve })
+  const done = new Promise<void>(resolve => { published = resolve })
+  fsp.readdir = (async (...args: Parameters<typeof originalRead>) => {
+    if (args[0] === dir) { entered(); await gate }
+    return originalRead(...args)
+  }) as typeof originalRead
+  fsp.rename = (async (...args: Parameters<typeof originalRename>) => {
+    await originalRename(...args)
+    if (String(args[1]).startsWith(join(dir, 'sessions-'))) published()
+  }) as typeof originalRename
+  syncBuiltinESMExports()
+  try {
+    const { host } = await hostAt(dir); dispose(host)
+    await reading
+    const before = await originalRead(dir)
+    release()
+    await done
+    assert.notDeepEqual(await originalRead(dir), before)
+  } finally {
+    release()
+    fsp.readdir = originalRead
+    fsp.rename = originalRename
+    syncBuiltinESMExports()
+  }
+})
+
+/** Finish the real startup backup before measuring writes made by an import. */
+const seedStartupSnapshot = async (dir: string) => {
+  const { host } = await hostAt(dir)
+  await host.dispose()
+  const snapshots = new DailySessionSnapshots(join(dir, 'sessions.sqlite'))
+  try { await snapshots.runIfDue() }
+  finally { await snapshots.close() }
+  const day = new Date().toISOString().slice(0, 10)
+  const snapshot = new DatabaseSync(join(dir, `sessions-${day}.sqlite`), { readOnly: true })
+  try { assert.equal(snapshot.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok') }
+  finally { snapshot.close() }
+}
+
+test('a completed startup snapshot leaves the directory unchanged without an import', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-startup-quiet-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  await seedStartupSnapshot(dir)
+  await seedStartupSnapshot(dir)
+  const fsp = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
+  const originalRead = fsp.readdir
+  let entered!: () => void, release!: () => void, checked!: () => void
+  const reading = new Promise<void>(resolve => { entered = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const snapshotChecked = new Promise<void>(resolve => { checked = resolve })
+  fsp.readdir = (async (...args: Parameters<typeof originalRead>) => {
+    if (args[0] === dir) { entered(); await gate }
+    const entries = await originalRead(...args)
+    if (args[0] === dir) checked()
+    return entries
+  }) as typeof originalRead
+  syncBuiltinESMExports()
+  try {
+    const { host } = await hostAt(dir); dispose(host)
+    await reading
+    const before = await originalRead(dir)
+    release()
+    await snapshotChecked
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.deepEqual(await originalRead(dir), before)
+  } finally {
+    release()
+    fsp.readdir = originalRead
+    syncBuiltinESMExports()
+  }
+})
+
+for (const features of [null, [], {}, { version: 2, choices: {} }, { version: 1, choices: null }, { version: 1, choices: [] },
+  { version: 1, choices: { lead: 'false' } }, { version: 1, choices: { mobile: 0 } }, { version: 1, choices: { unknown: true } },
+  { version: 1, choices: { lead: false }, pending: {} }, { version: 1, choices: { repair: true } }]) {
+  test(`malformed feature sidecar is rejected before any writes: ${JSON.stringify(features)}`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-backup-feature-invalid-'))
+    const dispose = disposeHostsThenRemove(t, [dir])
+    await seedStartupSnapshot(dir)
+    const { host, store } = await hostAt(dir); dispose(host)
+    const before = await readdir(dir)
+    await assert.rejects(host.call('backup/import', { backup: { ...backupWith([]),
+      agents: [{ id: 'fixture-agent', name: 'Fixture Agent', command: 'fixture-agent' }], preferences: { theme: 'dark' }, features,
+    } }), /feature backup/i)
+    assert.deepEqual(store.entries(), [])
+    assert.equal((await host.call('app/state/get', {}))['theme'], undefined)
+    assert.deepEqual(await readdir(dir), before)
+  })
+}
+
+test('invalid Goal preflight cannot activate a valid feature sidecar', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-feature-goal-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  await assert.rejects(host.call('backup/import', { backup: { ...backupWith([]),
+    features: { version: 1, choices: { mobile: true } }, goals: { version: 1, documents: 'invalid', lanes: [] },
+  } }), /Goal backup/)
+  assert.deepEqual(await host.call('app/features/read', {}), { lead: false, mobile: false })
+  await assert.rejects(readFile(join(dir, 'features.json')))
+})
+
+test('feature activation failure refuses restoration without a success count or ordinary writes', async t => {
+  const desk = await startHarness({ catalogRefreshMs: 0, phoneLink: { host: '127.0.0.1', port: -1 } })
+  t.after(async () => { await halt(desk); await rm(desk.stateDir, { recursive: true, force: true }) })
+  await assert.rejects(desk.host.call('backup/import', { backup: { ...backupWith([]), preferences: { theme: 'dark' },
+    features: { version: 1, choices: { mobile: true } },
+  } }), /feature change did not finish/i)
+  assert.equal((await desk.host.call('phone/state', {})).enabled, false)
+  assert.equal((await desk.host.call('app/state/get', {}))['theme'], undefined)
+  assert.equal('features' in await desk.host.call('backup/export', {}), false)
+})
+
+
+test('backup omits choices while a live feature activation is waiting', async t => {
+  const { PhoneLinkService } = await import('@harnessdesk/phone-link')
+  const desk = await startHarness({ catalogRefreshMs: 0, phoneLink: { host: '127.0.0.1' } })
+  t.after(async () => { await halt(desk); await rm(desk.stateDir, { recursive: true, force: true }) })
+  await desk.host.call('app/features/set', { feature: 'lead', enabled: false })
+  let entered!: () => void, release!: () => void
+  const waiting = new Promise<void>(resolve => { entered = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const original = PhoneLinkService.start
+  t.mock.method(PhoneLinkService, 'start', async (...args: Parameters<typeof original>) => {
+    entered(); await gate; return original.apply(PhoneLinkService, args)
+  })
+  const changing = desk.host.call('app/features/set', { feature: 'mobile', enabled: true })
+  try {
+    await waiting
+    assert.equal('features' in await desk.host.call('backup/export', {}), false)
+  } finally { release(); await changing }
+  assert.deepEqual((await desk.host.call('backup/export', {})).features!.choices, { lead: false, mobile: true })
 })

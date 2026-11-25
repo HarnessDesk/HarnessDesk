@@ -23,7 +23,7 @@ import { Notices, NoticeStripOutlet, SidebarNotices } from '../components/Notice
 import { Publication } from '../components/Publication'
 import { Deliverables, JobsBar } from '../components/SessionBars'
 import { AddAgents, PlanSection, UsageMeter, UsageSection } from '../components/SettingsAgents'
-import { AsleepAlert, Runway } from '../components/usage/shared'
+import { AsleepAlert, Card, Runway } from '../components/usage/shared'
 import { UncommittedFiles, WorktreeProblem } from '../components/WorktreeAlerts'
 import { Boundary } from './boundary'
 import { Dial, Frame } from './main'
@@ -49,6 +49,15 @@ const coverageStore = previewStore({
     ...active,
     turns: [...active.turns, { status: 'inProgress', items: [{ id: 'coverage-command', type: 'command', status: 'inProgress', command: 'pnpm verify', startedAt: Date.now() - 12_000, actions: [] }] }],
   } as never]]),
+})
+// An agent's own permission request holding a command: the strip says it waits.
+const waitingStore = previewStore({
+  ...base,
+  sessions: new Map([[PREVIEW_SESSION_KEY, {
+    ...active,
+    turns: [...active.turns, { status: 'inProgress', items: [{ id: 'coverage-held', type: 'command', status: 'inProgress', command: 'curl -s https://example.com', startedAt: Date.now() - 8_000, actions: [] }] }],
+  } as never]]),
+  approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
 })
 const noticeBase = store.getSnapshot()
 const noticeWorkbench = (() => {
@@ -299,6 +308,9 @@ export const CoverageFrames = () => {
       <Frame id="coverage-session-background" title="Session — background work and deliverables">
         <StoreProvider store={coverageStore}><div className="p-4"><JobsBar /><Deliverables /></div></StoreProvider>
       </Frame>
+      <Frame id="coverage-session-held" title="Session — a command held by the agent's permission request">
+        <StoreProvider store={waitingStore}><div className="p-4"><JobsBar /></div></StoreProvider>
+      </Frame>
       <Frame id="coverage-row-alerts" title="Rows — usage and worktree alerts">
         <div className="p-4">
           <UsageSection limits={null} name="Preview" />
@@ -310,6 +322,13 @@ export const CoverageFrames = () => {
           <WorktreeProblem>This checkout could not be updated.</WorktreeProblem>
           <TroubleNote message="This checkout needs attention." trouble={null} onAsk={() => {}} />
         </div>
+      </Frame>
+      <Frame id="coverage-usage-history" title="Usage — an earlier unverified reading">
+        <StoreProvider store={coverageStore}>
+          <Card report={{ ...noticeQuota, lanes: [], reached: null, error: { message: 'Refresh failed', needsSignIn: true },
+            historical: { fetchedAt: Date.now() - 3_600_000, lanes: [{ id: 'saved-1', label: 'Window 1', usedPercent: 40, windowMinutes: 300, resetsAt: null }], credits: { remaining: 42, unit: 'USD' } } }}
+            info={null} now={Date.now()} onRefresh={() => {}} onStopTracking={() => {}} />
+        </StoreProvider>
       </Frame>
       <Frame id="coverage-publication" title="Publication — a reviewable pull request">
         <div className="p-4"><Publication root={PREVIEW_ROOT} item={{ reference: { kind: 'pullRequest', repo: 'acme/storefront', number: 42, url: 'https://example.com/acme/storefront/pull/42', state: 'open', title: 'Keep preview coverage honest', author: 'Jane Doe', files: 2, additions: 14, deletions: 3, excerpt: 'Adds coverage fixtures.' } } as never} /></div>

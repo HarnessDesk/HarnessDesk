@@ -13,7 +13,7 @@ test('E9 Changes review content uses the shared page gutter inside its canvas', 
   await openFrame(page, 'frame-wall=changes-review', 'light')
   const canvas = page.locator('[data-page-destination="changes-review"]:visible [data-slot="page"][data-width="canvas"]')
   const canvasBox = (await canvas.boundingBox())!
-  const firstBlock = (await canvas.locator('[data-slot="summary-list"]').boundingBox())!
+  const firstBlock = (await canvas.locator('[data-page-measure="wide"] > *').first().boundingBox())!
   expect(Math.round(firstBlock.x - canvasBox.x)).toBe(FRAME.page.gutter)
 })
 
@@ -149,3 +149,39 @@ test('E8 bracket history crosses destinations and preserves the editor draft',as
   await page.keyboard.press('Meta+]');await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(1)
   await page.keyboard.press('Meta+]');await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(1)
 })
+
+// A file past the fold says so inside its patch card, on the file header's
+// text edge, and every hunk spends its rows on lines, not on an options bar.
+for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720]) {
+  test(`E8 a folded file keeps the patch card's text edge, and diff options sit in the file header, ${theme} ${width}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=changes-review&frame-review-scene=folded', theme, width)
+    const body = page.locator('[data-page-destination="changes-review"]:visible')
+    const folded = body.locator('[data-review-file="package-lock.json"]')
+    const note = folded.locator('[data-slot="note"]')
+    await expect(note).toContainText('450 changed lines, folded.')
+    await expect(note).toHaveAttribute('data-inset', 'patch')
+    const geometry = await folded.evaluate(section => {
+      const card = section.querySelector('article')!.getBoundingClientRect()
+      const name = section.querySelector('[data-slot="patch-header"][data-level="file"] [data-role="row"], [data-slot="patch-header"][data-level="file"] > :first-child')!.getBoundingClientRect()
+      const note = section.querySelector('[data-slot="note"]')!
+      const text = note.querySelector('[data-slot="note-text"]')!
+      const range = document.createRange(); range.selectNodeContents(text)
+      const ink = range.getBoundingClientRect(), box = note.getBoundingClientRect()
+      const action = note.querySelector('[data-slot="note-action"]')!.getBoundingClientRect()
+      return { cardLeft: card.left, cardRight: card.right, cardBottom: card.bottom, nameLeft: name.left, inkLeft: ink.left,
+        noteTop: box.top, noteBottom: box.bottom, inkTop: ink.top, inkBottom: ink.bottom, actionRight: action.right }
+    })
+    expect(Math.abs(geometry.inkLeft - geometry.nameLeft), 'note text starts on the file name’s edge').toBeLessThanOrEqual(1)
+    expect(geometry.inkLeft - geometry.cardLeft, 'note text is inset from the card edge').toBeGreaterThanOrEqual(8)
+    expect(geometry.actionRight, 'Show all stays inside the card').toBeLessThanOrEqual(geometry.cardRight)
+    expect(geometry.inkTop - geometry.noteTop, 'room above the sentence').toBeGreaterThanOrEqual(4)
+    expect(geometry.cardBottom - geometry.inkBottom, 'room below the sentence').toBeGreaterThanOrEqual(4)
+    await expect(folded.getByRole('button', { name: 'Diff view options' })).toHaveCount(0)
+    const shown = body.locator('[data-review-file="NOTE.txt"]')
+    await expect(shown.locator('[data-slot="patch-header"][data-level="file"]').getByRole('button', { name: 'Diff view options' })).toHaveCount(1)
+    await expect(shown.getByRole('button', { name: 'Diff view options' })).toHaveCount(1)
+    await folded.getByRole('button', { name: 'Show all', exact: true }).click()
+    await expect(folded.locator('table')).toHaveCount(1)
+    await expect(folded.locator('[data-slot="patch-header"][data-level="file"]').getByRole('button', { name: 'Diff view options' })).toHaveCount(1)
+  })
+}

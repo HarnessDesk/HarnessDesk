@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -8,13 +9,17 @@ import type { PhoneTriageList, TriggerArmPreview, TriggerDecision, TriggerDecisi
 
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { commitTriggers, intakeDesk, REVIEW_FLOW, until, type IntakeDesk } from './fixtures/intake-host.js'
-import { Clocks, sha } from './fixtures/intake-forge.js'
+import { Clocks, Gate, sha } from './fixtures/intake-forge.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 import { tempDir } from './scratch.js'
 import { writeTriggers } from '../src/authoring/model.js'
 import { Logger } from '../src/log.js'
 import { parseTriggers } from '../src/intake/definition.js'
-import { addressesHandle, asksToStop, parseAssessment, type MentionAssessInput, type MentionAssessor, type WorkItemsPort } from '../src/intake/mentions.js'
+import { addressesHandle, asksToStop, parseAssessment, MentionTriage, type MentionAssessInput, type MentionAssessor, type WorkItemsPort } from '../src/intake/mentions.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
+import { LeadAutomaticGoals } from '../src/lead/automatic-goals.js'
+import { Admission } from '../src/intake/admission.js'
+import { TriggerClosures } from '../src/intake/consent.js'
 
 /*
  * A comment that addresses the desk's handle asks it for work (owner
@@ -57,29 +62,31 @@ class FakeAssessor {
 interface MentionDesk extends IntakeDesk {
   readonly model: FakeAssessor
   readonly links: Map<string, number[]>
+  readonly firingLinks: Map<string, number[]>
 }
 
 /** Noon UTC today: a day's assessment count never rolls over mid-test. */
 const NOON = (() => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12) })()
 const LEDGER = 'triggers-mentions.json'
 
-const desk = async (t: { after(fn: () => Promise<void>): void }, triggers = ASK(), options: { readonly stateDir?: string; readonly repo?: IntakeDesk['repo']; readonly clocks?: Clocks; readonly arm?: boolean; readonly lead?: boolean; readonly workItems?: WorkItemsPort } = {}): Promise<MentionDesk> => {
+const desk = async (t: { after(fn: () => Promise<void>): void }, triggers = ASK(), options: { readonly stateDir?: string; readonly repo?: IntakeDesk['repo']; readonly clocks?: Clocks; readonly arm?: boolean; readonly lead?: boolean; readonly workItems?: WorkItemsPort; readonly forge?: IntakeDesk['forge'] } = {}): Promise<MentionDesk> => {
   const repo = options.repo ?? await makeRepo('hd-intake-mentions-')
   if (!options.repo) await commitTriggers(repo, triggers)
   const model = new FakeAssessor()
   const links = new Map<string, number[]>()
+  const firingLinks = new Map<string, number[]>()
   const d = await intakeDesk({
-    repo, ...(options.stateDir ? { stateDir: options.stateDir } : {}), ...(options.clocks ? { clocks: options.clocks } : {}), ...(options.lead ? { lead: true } : {}),
-    mentions: { assess: model.assess, pullRequests: async (_repository, goals) => goals.flatMap((goal) => links.get(goal) ?? []), ...(options.workItems ? { workItems: options.workItems } : {}) },
+    repo, ...(options.stateDir ? { stateDir: options.stateDir } : {}), ...(options.clocks ? { clocks: options.clocks } : {}), ...(options.lead ? { lead: true } : {}), ...(options.forge ? { forge: options.forge } : {}),
+    mentions: { assess: model.assess, pullRequests: async (_repository, goals, firings) => [...goals.flatMap(goal => links.get(goal) ?? []), ...firings.flatMap(firing => firingLinks.get(firing) ?? [])], ...(options.workItems ? { workItems: options.workItems } : {}) },
   })
   t.after(() => d.stop())
   d.forge.users.set(NAMED.login, { id: NAMED.id })
   d.forge.users.set(BOT.login, { id: BOT.id, type: 'Bot' })
-  if (options.arm === false) return Object.assign(d, { model, links })
+  if (options.arm === false) return Object.assign(d, { model, links, firingLinks })
   const preview = await d.host.call('trigger/preview', { root: repo.dir, id: 'ask' }) as TriggerArmPreview
   assert.deepEqual(preview.problems, [])
   await d.host.call('trigger/arm', { root: repo.dir, id: 'ask', token: preview.token! })
-  return Object.assign(d, { model, links })
+  return Object.assign(d, { model, links, firingLinks })
 }
 
 let nextComment = 9000
@@ -334,14 +341,153 @@ test('a pull request the work opened links to the thread: comments there join it
   assert.equal((await decisions(d)).decisions.length, 2)
 })
 
+for (const kind of ['review', 'inline'] as const) test(`an addressed ${kind} review on a linked pull request resumes the existing thread`, E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const [first] = (await history(d)).items
+  d.links.set(first!.goal!, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  assert.deepEqual((await decisions(d)).threads[0]!.links.pulls, [5])
+  const at = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews = [{ id: 101, commit_id: sha('c'), body: kind === 'review' ? '@dex please add the retry test' : '', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }]
+  if (kind === 'inline') d.forge.pulls[0]!.reviewComments = [{ id: 201, review: 101, body: '@dex please add the retry test', created: at, updated: at, user: ME }]
+  d.forge.pulls[0]!.updated = at
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const page = await decisions(d), rows = (await history(d)).items
+  assert.equal(page.decisions.length, 1, 'linked reviews do not create another triage')
+  assert.equal(page.threads[0]!.resumes, 1)
+  assert.equal(rows.length, 2)
+  assert.ok(rows.every(row => row.goal === first!.goal), 'the review joins the original Goal')
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 1, 'a repeated poll is idempotent')
+})
+
+test('linked reviews retain the comment authorization, address, self-post and closed-thread rules', E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const [first] = (await history(d)).items
+  d.links.set(first!.goal!, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.forge.pulls.push({ number: 6, head: sha('d'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const at = d.clocks.wall + 1000, submitted = new Date(at).toISOString()
+  const review = (id: number, body: string, user: typeof ME) => ({ id, commit_id: sha('c'), body, state: 'COMMENTED', submitted_at: submitted, user })
+  d.forge.pulls[0]!.reviews = [review(101, 'ordinary discussion', ME), review(102, '@dex please fix this', STRANGER),
+    review(103, `${MARKER}\n@dex the desk posted this`, ME), review(104, '@dex posted by the desk', ME), review(105, '@dex add a test', NAMED),
+    review(108, '@dex check the bot change', BOT)]
+  d.forge.pulls[0]!.reviewComments = [
+    { id: 204, review: 104, body: '@dex also the inline note', created: at, updated: at, user: ME },
+    { id: 205, review: 105, body: '@dex another desk post', created: at, updated: at, user: ME },
+  ]
+  d.forge.pulls[1]!.reviews = [review(106, '@dex the wrong pull request', ME)]
+  await d.host.intakePlane.deskPosted({ kind: 'review', action: 'posted', repo: 'acme/widgets', number: 5,
+    url: 'https://github.com/acme/widgets/pull/5#pullrequestreview-104', title: null, state: null, author: null,
+    additions: null, deletions: null, files: null, excerpt: null, via: 'gh', signature: null })
+  await d.host.intakePlane.deskPosted({ kind: 'comment', action: 'posted', repo: 'acme/widgets', number: 5,
+    url: 'https://github.com/acme/widgets/pull/5#discussion_r205', title: null, state: null, author: null,
+    additions: null, deletions: null, files: null, excerpt: null, via: 'gh', signature: null })
+  d.forge.pulls[0]!.updated = at; d.forge.pulls[1]!.updated = at
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 2, 'only the allowed addressed non-desk person and bot reviews resume')
+  assert.equal((await history(d)).items.length, 3)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 2, 'repeated polls do not resume twice')
+  d.forge.pulls[0]!.state = 'closed'; d.forge.pulls[0]!.updated = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews!.push(review(107, '@dex after close', ME))
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 2, 'a review on a closed PR cannot resume work')
+})
+
+test('a draft review is not consumed before it is submitted', E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const [first] = (await history(d)).items; d.links.set(first!.goal!, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const draft = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews = [{ id: 101, commit_id: sha('c'), body: '@dex please add a test', state: 'PENDING', submitted_at: null, user: ME }]
+  d.forge.pulls[0]!.reviewComments = [{ id: 201, review: 101, body: '@dex also check the retry', created: draft, updated: draft, user: ME }]
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 0)
+  const submitted = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews![0] = { ...d.forge.pulls[0]!.reviews![0]!, state: 'COMMENTED', submitted_at: new Date(submitted).toISOString() }
+  d.forge.pulls[0]!.updated = submitted
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 2, 'the submitted review and its drafted inline comment are each delivered')
+})
+
+test('linked review progress survives a Host restart without resuming twice', E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const [first] = (await history(d)).items; d.links.set(first!.goal!, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const at = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews = [{ id: 101, commit_id: sha('c'), body: '@dex please add a test', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }]
+  d.forge.pulls[0]!.updated = at
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.resumes, 1)
+  await d.host.intakePlane.deskPosted({ kind: 'comment', action: 'posted', repo: 'acme/widgets', number: 5,
+    url: 'https://github.com/acme/widgets/pull/5#discussion_r201', title: null, state: null, author: null,
+    additions: null, deletions: null, files: null, excerpt: null, via: 'gh', signature: null })
+  const pulls = structuredClone(d.forge.pulls)
+  await d.stop()
+  const restored = await desk(t, ASK(), { stateDir: d.stateDir, repo: d.repo, clocks: d.clocks, arm: false })
+  restored.forge.pulls = pulls
+  restored.clocks.advance(60_000); await restored.host.intakePlane.tick()
+  assert.equal((await decisions(restored)).threads[0]!.resumes, 1, 'a replayed review does not resume twice')
+  // The fixture's counter restarts at one; a real runtime mints a fresh ID
+  // rather than reusing the prior process's conversation ID.
+  assert.ok(restored.runtime instanceof HoldFake)
+  restored.runtime.reuseId = 'synthetic-restart-session'
+  const selfAt = restored.clocks.wall + 1000
+  restored.forge.pulls[0]!.reviews!.push({ id: 102, commit_id: sha('c'), body: '', state: 'COMMENTED', submitted_at: new Date(selfAt).toISOString(), user: ME })
+  restored.forge.pulls[0]!.reviewComments = [{ id: 201, review: 102, body: '@dex stop', created: selfAt, updated: selfAt, user: ME }]
+  restored.clocks.advance(60_000); await restored.host.intakePlane.tick()
+  assert.equal((await decisions(restored)).threads[0]!.resumes, 1)
+  assert.equal((await decisions(restored)).threads[0]!.state, 'open', 'a remembered desk inline stop cannot stop its own thread after restart')
+  const next = restored.clocks.wall + 1000
+  restored.forge.pulls[0]!.reviews!.push({ id: 103, commit_id: sha('c'), body: '@dex also check the retry', state: 'COMMENTED', submitted_at: new Date(next).toISOString(), user: ME })
+  restored.forge.pulls[0]!.updated = next
+  restored.clocks.advance(60_000); await restored.host.intakePlane.tick()
+  assert.equal((await decisions(restored)).threads[0]!.resumes, 2, 'later reviews still resume after restart')
+  for (const run of new Set((await history(restored)).items.flatMap(item => item.run ? [item.run] : []))) {
+    await restored.host.flowsPlane.stopRun(run, 'The test is finished.')
+  }
+})
+
+for (const kind of ['review', 'inline'] as const) test(`an addressed ${kind} stop closes the linked work with a durable unconfirmed intent`, E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const [first] = (await history(d)).items; d.links.set(first!.goal!, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+  d.forge.issues.push({ number: 5, state: 'open', created: d.clocks.wall, updated: d.clocks.wall, events: [], comments: [], pullRequest: true })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const at = d.clocks.wall + 1000
+  d.forge.pulls[0]!.reviews = [{ id: 101, commit_id: sha('c'), body: kind === 'review' ? '@dex stop' : '', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }]
+  if (kind === 'inline') d.forge.pulls[0]!.reviewComments = [{ id: 201, review: 101, body: '@dex stop', created: at, updated: at, user: ME }]
+  d.forge.pulls[0]!.updated = at
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const page = await decisions(d), stopped = page.unconfirmedStops?.[0]
+  assert.equal(stopped?.state, 'unconfirmed')
+  assert.equal(stopped?.progress.runsMarkedStopped, 1)
+  assert.equal(page.decisions.some(one => one.decision === 'stop'), false)
+  assert.deepEqual([page.threads[0]!.state, page.threads[0]!.closed?.reason], ['closed', 'stopped'])
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).unconfirmedStops?.length, 1, 'redelivery does not repeat the stop')
+})
+
 test('"@dex stop" from someone allowed stops the thread’s work and closes it, by rule', E2E, async (t) => {
   const d = await desk(t)
   await act(d)
   await say(d, 1, '@dex please fix the flaky test')
   await say(d, 1, '@dex stop')
   const page = await decisions(d)
-  const stop = page.decisions.find((one) => one.decision === 'stop')
-  assert.deepEqual([stop?.by, stop?.acted], ['rules', true])
+  const stop = page.unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.runsMarkedStopped, 1)
+  assert.equal(page.decisions.some(one => one.decision === 'stop'), false)
   assert.deepEqual([page.threads[0]!.state, page.threads[0]!.closed?.reason], ['closed', 'stopped'])
   assert.equal(d.model.inputs.length, 1, 'stopping needs no assessment')
 })
@@ -421,8 +567,9 @@ test('"@dex stop" stops the running work through the host, and says so; with not
   assert.ok(flowRuns(d, first!.goal!).some((run) => run.state !== 'stopped'), 'the work is running')
   await say(d, 1, '@dex stop')
   let page = await decisions(d)
-  const stop = page.decisions.find((one) => one.decision === 'stop')!
-  assert.match(stop.reason, /1 run of its work was stopped/)
+  const stop = page.unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.runsMarkedStopped, 1)
   assert.ok(flowRuns(d, first!.goal!).every((run) => run.state === 'stopped'))
   assert.deepEqual([page.threads[0]!.state, page.threads[0]!.closed?.reason], ['closed', 'stopped'])
 
@@ -431,8 +578,9 @@ test('"@dex stop" stops the running work through the host, and says so; with not
   for (const run of flowRuns(d, second.goal!)) await d.host.call('flow/execution/stop', { run: run.id, reason: 'Done by hand.' })
   await say(d, 2, '@dex stop')
   page = await decisions(d)
-  const idle = page.decisions.find((one) => one.decision === 'stop' && one.thread.number === 2)!
-  assert.match(idle.reason, /nothing of its work was running, so nothing was stopped/)
+  const idle = page.unconfirmedStops?.find(one => one.thread.number === 2)
+  assert.equal(idle?.state, 'unconfirmed')
+  assert.equal(idle?.progress.runsMarkedStopped, 0)
   const thread = page.threads.find((one) => one.origin.number === 2)!
   assert.deepEqual([thread.state, thread.closed?.reason], ['closed', 'closed'], 'never recorded as stopped when nothing stopped')
 })
@@ -457,6 +605,8 @@ test('a thread with no pull request closes when its issue closes', E2E, async (t
   d.clocks.advance(10 * 60_000)
   await d.host.intakePlane.tick()
   assert.equal((await decisions(d)).threads[0]!.state, 'open', 'an open issue keeps it open')
+  const goal = (await history(d)).items[0]!.goal!
+  for (const run of flowRuns(d, goal)) await d.host.call('flow/execution/stop', { run: run.id, reason: 'Work finished.' })
   d.forge.issues.find((one) => one.number === 1)!.state = 'closed'
   d.clocks.advance(10 * 60_000)
   await d.host.intakePlane.tick()
@@ -546,7 +696,7 @@ test('a mentions file the desk cannot read is kept as it is, and comments wait u
 // ------------------------------------------------------------ one thread of work
 
 /** The Lead on this desk, journaled in memory: its work ledger is the host's own. No child, model or vendor traffic. */
-const leadOn = async (t: TestContext, d: IntakeDesk): Promise<{ readonly journal: LeadJournal; readonly records: LeadJournalRecord[] }> => {
+const leadOn = async (t: TestContext, d: IntakeDesk, hold?: { resolve(policy: string): void; authorizeStop(): void; requestStop(): void }): Promise<{ readonly journal: LeadJournal; readonly records: LeadJournalRecord[] }> => {
   const records: LeadJournalRecord[] = []
   const journal = await createLeadJournal({ read: async () => [], append: async (record) => { records.push(structuredClone(record)) } })
   await journal.setPolicy({ version: 1, revision: 1, mode: 'manage', rules: [] })
@@ -556,7 +706,8 @@ const leadOn = async (t: TestContext, d: IntakeDesk): Promise<{ readonly journal
   const service = d.host.createLeadService({ journal, project, prices: {},
     resolveTool: async () => ({ project, runId: null, start: null, stepId: null, context: context() }),
     freezePlan: async (proposal) => proposal, readEvidence: async () => { throw new Error('unused') },
-    createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
+    createSupervisor: () => ({ live: !!hold, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {},
+      ...(hold ? { holdMentionExit: () => ({ ...hold, done: Promise.resolve() }) } : {}) }),
   })
   await service.setEnabled(true)
   t.after(() => service.setEnabled(false).catch(() => {}))
@@ -611,7 +762,7 @@ const LEAD_ASK = `- id: ask
 /** The Lead's goal for issue 1, from a comment through a person's approval to a running Team. */
 const leadThread = async (t: TestContext) => {
   const d = await desk(t, LEAD_ASK, { lead: true })
-  const { journal, records } = await leadOn(t, d)
+  const { journal, records } = await leadOn(t, d, { resolve() {}, authorizeStop() {}, requestStop() {} })
   await act(d)
   await say(d, 1, '@dex please fix the flaky test')
   const [thread] = (await decisions(d)).threads
@@ -625,6 +776,565 @@ const leadThread = async (t: TestContext) => {
   assert.equal(d.host.flowsPlane.executionOf(run)?.state, 'running', 'the Lead’s Team is running')
   return { d, journal, records, run, team }
 }
+
+test('#2070: stopping a mention drops its busy queued Lead firing without dropping another thread', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits for the active goal.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await say(d, 2, '@dex please update the documentation')
+  const first = await firingOf(d, 1), other = await firingOf(d, 2)
+  const pending = () => d.host.intakePlane.journal.read().operations.map(one => one.key)
+  assert.ok(pending().includes(first)); assert.ok(pending().includes(other))
+  await say(d, 1, '@dex stop')
+  const page = await decisions(d)
+  assert.equal(page.threads.find(one => one.origin.number === 1)?.state, 'closed')
+  await say(d, 1, '@dex please start fresh on this issue')
+  const ledger = JSON.parse(await readFile(join(d.stateDir, LEDGER), 'utf8')) as { threads: { origin: { number: number }; state: string; firings: string[] }[] }
+  const fresh = ledger.threads.find(one => one.origin.number === 1 && one.state === 'open')?.firings[0]
+  assert.ok(fresh && fresh !== first, 'a new mention has a new firing identity')
+  busy = false
+  await d.host.intakePlane.tick()
+  assert.ok(!pending().includes(first), 'the stopped thread has no queued firing')
+  assert.ok(!delivered.includes(`trigger-${first}`), 'no goal opens for the stopped thread')
+  assert.ok(delivered.includes(`trigger-${other}`), 'another thread may still open its goal')
+  assert.ok(delivered.includes(`trigger-${fresh}`), 'the new lifecycle on the same issue may open its goal')
+  assert.equal(page.unconfirmedStops?.[0]?.progress.queuedCancelled, 1, 'the saved receipt records the dropped firing')
+  const saved = d.host.intakePlane.journal.read().firings[first]!
+  assert.equal(saved.setAside, true, 'the original firing identity is retained as a tombstone')
+  assert.match(saved.attention ?? '', /queued firing was dropped/)
+  await d.host.intakePlane.tick()
+  assert.equal(delivered.filter(key => key === `trigger-${first}`).length, 0, 'recovery does not revive the stopped firing')
+})
+
+test('#2070: a stop waits for an in-flight delivery before stopping the thread', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  const entered = new Gate(), finish = new Gate(), stopping = new Gate()
+  t.after(() => finish.open())
+  let busy = true, deliveries = 0
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    entered.open()
+    await finish.opened
+    deliveries++
+    return { delivered: true as const }
+  })
+  const close = Admission.prototype.closeMentionThread
+  t.mock.method(Admission.prototype, 'closeMentionThread', function (this: Admission, ...args: Parameters<Admission['closeMentionThread']>) {
+    stopping.open()
+    return close.apply(this, args)
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  busy = false
+  const releasing = d.host.intakePlane.tick()
+  await entered.opened
+  const stop = say(d, 1, '@dex stop')
+  await stopping.opened
+  assert.equal(deliveries, 0, 'stop reached the admission barrier before delivery completed')
+  finish.open()
+  await Promise.all([releasing, stop])
+  assert.equal((await decisions(d)).threads[0]?.state, 'closed')
+  await d.host.intakePlane.tick()
+  assert.equal(deliveries, 1, 'no firing is redelivered after the stop')
+})
+
+test('#2070: a queued firing of a thread closed by its issue is refused and logged', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits for the active goal.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]?.state, 'closed')
+  busy = false
+  await d.host.intakePlane.tick()
+  assert.ok(!delivered.includes(`trigger-${firing}`), 'the closed thread does not open a goal')
+  await until(async () => (await decisions(d)).decisions.some(one => /closed.*firing|firing.*closed/i.test(one.reason)) ? true : null, 'the refusal in the thread decision log')
+  const refusal = (await decisions(d)).decisions.find(one => /firing was refused because its mention thread is closed/i.test(one.reason))!
+  await assert.rejects(d.host.call('trigger/decision/reevaluate', { root: d.repo.dir, id: 'ask', decision: refusal.id }), /not a comment to re-evaluate/)
+
+  await until(() => !d.host.intakePlane.journal.read().operations.some(one => one.key === firing) ? true : null, 'the refused firing is cleared')
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).decisions.filter(one => /firing was refused because its mention thread is closed/i.test(one.reason)).length, 1, 'recovery records the refusal once')
+})
+
+test('#2070: a closed queued firing remains refused across a Host restart', E2E, async t => {
+  let blockLog = true
+  const record = MentionTriage.prototype.recordClosedFiring
+  t.mock.method(MentionTriage.prototype, 'recordClosedFiring', function (this: MentionTriage, ...args: Parameters<MentionTriage['recordClosedFiring']>) {
+    if (blockLog) return Promise.reject(new Error('controlled refusal-log failure'))
+    return record.apply(this, args)
+  })
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    delivered.push(input.key)
+    return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]?.state, 'closed')
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === firing), 'the closed firing is still pending on disk')
+  await d.stop()
+  blockLog = false
+  delivered.length = 0
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks })
+  await until(async () => (await decisions(restarted)).decisions.some(one => /firing was refused because its mention thread is closed/i.test(one.reason)) ? true : null, 'the refusal after restart')
+  await until(() => !restarted.host.intakePlane.journal.read().operations.some(one => one.key === firing) ? true : null, 'the restarted firing is cleared')
+  assert.deepEqual(delivered, [], 'the closed firing never reaches the Lead')
+})
+
+for (const closedBy of ['issue', 'linked pull request'] as const) test(`#2070 R1: evicted pending work follows its ${closedBy} across restart`, E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  if (closedBy === 'linked pull request') {
+    const goal = (await decisions(d)).threads[0]!.links.goals[0]!
+    d.links.set(goal, [5])
+    d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: d.clocks.wall, updated: d.clocks.wall })
+    d.forge.issues.push({ number: 5, state: 'open', created: d.clocks.wall, updated: d.clocks.wall, events: [], comments: [], pullRequest: true })
+    d.clocks.advance(6 * 60_000)
+    await d.host.intakePlane.tick()
+    assert.deepEqual((await decisions(d)).threads[0]!.links.pulls, [5], 'the pending thread discovered its linked pull request')
+  }
+  await d.stop()
+  // Preserve the actual queued operation, then populate a full bounded history
+  // of other open threads as it could exist on a long-running desk.
+  const file = join(d.stateDir, LEDGER)
+  const ledger = JSON.parse(await readFile(file, 'utf8')) as { threads: any[]; pendingThreads?: unknown }
+  const first = ledger.threads[0]!
+  if (closedBy === 'issue') delete ledger.pendingThreads // legacy file, with the association still visible
+  for (let number = 2; number <= 256; number++) {
+    ledger.threads.push({ ...structuredClone(first), id: `w-${number.toString(16).padStart(20, '0')}`,
+      origin: { kind: 'issue', number }, links: { issues: [number], pulls: [], goals: [] },
+      firings: [number.toString(16).padStart(64, '0')], seen: [String(50000 + number)] })
+    if (!d.forge.issues.some(issue => issue.number === number)) d.forge.issues.push({ number, state: 'open', created: d.clocks.wall, updated: d.clocks.wall, events: [], comments: [] })
+  }
+  assert.equal(ledger.threads.length, 256)
+  await writeFile(file, JSON.stringify(ledger))
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await leadOn(t, restarted)
+  assert.ok(restarted.host.intakePlane.journal.read().operations.some(one => one.key === firing), 'the real firing is still queued after restart')
+  await say(restarted, 257, '@dex please look at this other issue')
+  const after = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[]; pendingThreads: { firings: string[] }[] }
+  assert.equal(after.threads.length, 256, 'the history remains bounded')
+  assert.ok(!after.threads.some(one => one.firings.includes(firing)), 'normal history trimming evicted the old open thread')
+  assert.ok(after.pendingThreads.some(one => one.firings.includes(firing)), 'only pending authority retains the evicted firing')
+  let linkedFirings: string[] = []
+  if (closedBy === 'linked pull request') {
+    const at = restarted.clocks.wall + 1000
+    restarted.forge.pulls[0]!.reviews = [{ id: 9901, commit_id: sha('c'), body: '@dex please add a regression', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }]
+    restarted.clocks.advance(60_000)
+    await restarted.host.intakePlane.tick()
+    const updated = await until(async () => {
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[]; pendingThreads: { firings: string[]; resumes: number }[] }
+      return saved.pendingThreads.some(one => one.firings.includes(firing) && one.resumes === 1) ? saved : null
+    }, 'the pending-only review admission is recorded')
+    const anchor = updated.pendingThreads.find(one => one.firings.includes(firing))!
+    assert.ok(anchor.firings.length >= 2, 'the new firing is associated with the retained lifetime')
+    assert.ok(!updated.threads.some(one => one.firings.includes(firing)), 'review discovery does not restore an evicted visible row')
+    const collision = updated.threads.find((one: any) => one.origin?.kind === 'issue' && one.origin.number === 5) as any
+    assert.equal(collision?.resumes, 0, 'the issue with the same number was not resumed by the PR review')
+    await say(restarted, 5, '@dex also check the pull request discussion', ME, true)
+    const discussion = await until(async () => {
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { pendingThreads: { firings: string[]; resumes: number }[] }
+      return saved.pendingThreads.find(one => one.firings.includes(firing) && one.resumes === 2) ?? null
+    }, 'a pull request conversation comment joins the same pending thread')
+    assert.ok(discussion.firings.length >= 3)
+    linkedFirings = discussion.firings
+  }
+  if (closedBy === 'issue') {
+    // Drop the original decision as if 500 newer ones had filled its public
+    // history. The retained thread's own seen IDs still dedupe redelivery.
+    const snapshot = JSON.parse(await readFile(file, 'utf8')) as any
+    const operation = restarted.host.intakePlane.journal.read().operations.find(one => one.key === firing)!
+    const fact = operation.payload!.fact
+    const prior = snapshot.decisions.find((one: any) => one.work === first.id)!
+    snapshot.decisions = Array.from({ length: 500 }, (_, n) => ({ ...prior, id: `d-churn-${n}`, comment: { ...prior.comment, id: String(80000 + n) } }))
+    const isolated = tempDir('hd-intake-pending-seen-')
+    await writeFile(join(isolated, LEDGER), JSON.stringify(snapshot))
+    const mode = Object.values(snapshot.modes)[0] as { armedAt: number }
+    let admissions = 0
+    const triage = new MentionTriage({ home: isolated, forge: {}, assess: null, leadName: () => 'dex',
+      pendingFirings: () => [firing], knowsFirings: () => true, observationWindowMs: 300_000,
+      now: () => restarted.clocks.wall, signal: new AbortController().signal, changed() {}, log() {},
+    } as any)
+    await triage.judge({ project: operation.project, id: operation.trigger, definition: operation.payload!.definition,
+      binding: operation.payload!.binding, baseline: 0, armedAt: mode.armedAt }, fact, async () => {
+      admissions++
+      throw new Error('duplicate must not be admitted')
+    })
+    assert.equal(admissions, 0, 'thread seen IDs still reject a replay after decision history churn')
+  }
+  if (closedBy === 'issue') restarted.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  else restarted.forge.pulls[0] = { ...restarted.forge.pulls[0]!, state: 'closed', merged: true, updated: restarted.clocks.wall }
+  if (closedBy !== 'issue') assert.equal(restarted.forge.issues.find(one => one.number === 1)!.state, 'open', 'the linked pull closes while its origin issue stays open')
+  restarted.clocks.advance(6 * 60_000)
+  await restarted.host.intakePlane.tick()
+  busy = false
+  await restarted.host.intakePlane.tick()
+  assert.ok(!delivered.includes(`trigger-${firing}`), 'the evicted closed thread must not open a goal')
+  for (const key of linkedFirings) assert.ok(!delivered.includes(`trigger-${key}`), 'closure also fences the review and discussion firings')
+  await until(async () => (await decisions(restarted)).decisions.some(one => /firing was refused.*closed/i.test(one.reason)) ? true : null, 'the refusal is recorded')
+  await until(async () => {
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { pendingThreads: { firings: string[] }[] }
+    return saved.pendingThreads.some(one => one.firings.includes(firing)) ? null : true
+  }, 'the terminal firing anchor is removed')
+})
+
+test('#2070 R1: an evicted pending thread discovers a late pull from its earlier delivered firing', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = false
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const first = await firingOf(d, 1)
+  await until(() => delivered.includes(`trigger-${first}`) ? true : null, 'first firing delivered')
+  busy = true
+  await say(d, 1, '@dex please also add a test')
+  const file = join(d.stateDir, LEDGER)
+  const before = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[] }
+  const second = before.threads[0]!.firings.at(-1)!
+  assert.notEqual(second, first)
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === second), 'the later firing waits')
+  await d.stop()
+  const ledger = JSON.parse(await readFile(file, 'utf8')) as { threads: any[] }
+  const original = ledger.threads[0]!
+  for (let number = 2; number <= 256; number++) {
+    ledger.threads.push({ ...structuredClone(original), id: `w-${number.toString(16).padStart(20, '0')}`,
+      origin: { kind: 'issue', number }, links: { issues: [number], pulls: [], goals: [] },
+      firings: [number.toString(16).padStart(64, '0')], seen: [String(50000 + number)] })
+    d.forge.issues.push({ number, state: 'open', created: d.clocks.wall, updated: d.clocks.wall, events: [], comments: [] })
+  }
+  await writeFile(file, JSON.stringify(ledger))
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await leadOn(t, restarted)
+  await say(restarted, 257, '@dex please look at this other issue')
+  const evicted = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[] }
+  assert.ok(!evicted.threads.some(one => one.firings.includes(second)), 'the visible thread was evicted')
+  restarted.firingLinks.set(first, [258])
+  restarted.forge.pulls.push({ number: 258, head: sha('c'), state: 'open', created: restarted.clocks.wall, updated: restarted.clocks.wall })
+  restarted.clocks.advance(6 * 60_000)
+  await restarted.host.intakePlane.tick()
+  const withPull = JSON.parse(await readFile(file, 'utf8')) as { pendingThreads: { firings: string[]; links: { pulls: number[] } }[] }
+  assert.ok(withPull.pendingThreads.some(one => one.firings.includes(second) && one.links.pulls.includes(258)), 'the earlier delivered firing discovers the late linked pull')
+  restarted.forge.pulls[0] = { ...restarted.forge.pulls[0]!, state: 'closed', merged: true, updated: restarted.clocks.wall }
+  assert.equal(restarted.forge.issues.find(one => one.number === 1)!.state, 'open')
+  restarted.clocks.advance(6 * 60_000)
+  await restarted.host.intakePlane.tick()
+  busy = false
+  await restarted.host.intakePlane.tick()
+  assert.ok(!delivered.includes(`trigger-${second}`), 'the later firing never opens after its linked pull closes')
+  await until(async () => (await decisions(restarted)).decisions.some(one => /firing was refused.*closed/i.test(one.reason)) ? true : null, 'the refusal is recorded')
+})
+
+test('#2070 R1: an evicted legacy firing stays unknown without blocking a new request', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const old = await firingOf(d, 1)
+  await d.stop()
+  const file = join(d.stateDir, LEDGER)
+  const legacy = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[]; pendingThreads?: unknown }
+  legacy.threads = legacy.threads.filter(one => !one.firings.includes(old))
+  delete legacy.pendingThreads
+  await writeFile(file, JSON.stringify(legacy))
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await leadOn(t, restarted)
+  busy = false
+  await say(restarted, 2, '@dex please update the documentation')
+  const fresh = await firingOf(restarted, 2)
+  await until(() => delivered.includes(`trigger-${fresh}`) ? true : null, 'the new request opens')
+  assert.ok(!delivered.includes(`trigger-${old}`), 'an unknown legacy association is never treated as open')
+  assert.ok(restarted.host.intakePlane.journal.read().operations.some(one => one.key === old), 'the unknown firing is held, not silently discarded')
+})
+
+test('#2070 R1: malformed pending authority is kept unreadable and cannot authorize delivery', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let delivered = false
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => {
+    delivered = true
+    return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  await d.stop()
+  const file = join(d.stateDir, LEDGER)
+  const ledger = JSON.parse(await readFile(file, 'utf8')) as { pendingThreads: { links: unknown }[] }
+  assert.ok(ledger.pendingThreads.length)
+  ledger.pendingThreads[0]!.links = {}
+  const corrupt = JSON.stringify(ledger)
+  await writeFile(file, corrupt)
+  delivered = false
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await leadOn(t, restarted)
+  await restarted.host.intakePlane.tick()
+  await assert.rejects(decisions(restarted), /could not be read/)
+  assert.ok(restarted.host.intakePlane.journal.read().operations.some(one => one.key === firing))
+  assert.equal(delivered, false)
+  assert.equal(await readFile(file, 'utf8'), corrupt, 'the unreadable authority is never rewritten')
+})
+
+test('#2070 R1: a shared pending anchor drops only the firing that completed', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let allowed = ''
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) =>
+    input.key === `trigger-${allowed}` ? { delivered: true as const } : { delivered: false as const, reason: 'Lead is busy; this firing waits.' })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const first = await firingOf(d, 1)
+  await say(d, 1, '@dex please also add a test')
+  const file = join(d.stateDir, LEDGER)
+  const state = async () => JSON.parse(await readFile(file, 'utf8')) as { pendingThreads: { firings: string[]; pendingFirings: string[] }[] }
+  const both = (await state()).pendingThreads.find(one => one.pendingFirings.includes(first))!
+  const second = both.pendingFirings.find(key => key !== first)!
+  assert.ok(second, 'both firings were associated with the same lifetime')
+  allowed = first
+  await d.host.intakePlane.tick()
+  const retained = await until(async () => {
+    const anchor = (await state()).pendingThreads.find(one => one.pendingFirings.includes(second))
+    return anchor && !anchor.pendingFirings.includes(first) ? anchor : null
+  }, 'the completed key to be pruned from the shared anchor')
+  assert.ok(retained.firings.includes(first), 'the earlier firing remains available for later publication discovery')
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === second), 'the other firing remains queued')
+})
+
+test('#2070 R1: an expired or failed thread read holds the firing until the next successful sweep', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  d.forge.fail = path => path === 'repos/acme/widgets/issues/1' ? 'malformed' : null
+  d.clocks.advance(6 * 60_000)
+  busy = false
+  await d.host.intakePlane.tick()
+  assert.ok(!delivered.includes(`trigger-${firing}`), 'an expired or failed observation is never authority')
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === firing))
+  d.forge.fail = null
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  await until(() => delivered.includes(`trigger-${firing}`) ? true : null, 'a fresh successful read permits the waiting firing')
+})
+
+test('#2070: resumed work on an evicted pending thread attaches its new goal and stays deduplicated after restart', async () => {
+  const home = tempDir('hd-intake-pending-resume-')
+  const first = 'a'.repeat(64), resumed = 'b'.repeat(64)
+  const thread = { id: 'w-pending', trigger: 'ask', project: '/fixture', repository: 'acme/widgets',
+    origin: { kind: 'issue' as const, number: 1 }, links: { issues: [1], pulls: [5], goals: ['goal-first'] }, state: 'open', closed: null,
+    resumes: 0, observations: 0, openedAt: 0, firings: [first], pendingFirings: [first], seen: [], workItem: 'work-fixture' }
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [], pendingThreads: [thread], modes: {}, assessed: { day: '', count: 0 } }))
+  const pending = new Set([first]), attachments: string[][] = []
+  const port = { home, forge: {}, assess: null, leadName: () => 'dex', pendingFirings: () => [...pending], knowsFirings: () => true,
+    observationWindowMs: 300_000, now: () => 1000, signal: new AbortController().signal, changed() {}, log() {},
+    workItems: { attach: async (_origin: unknown, links: { goals: readonly string[] }) => { attachments.push([...links.goals]); return 'work-fixture' } },
+  } as any
+  const arm = { project: '/fixture', id: 'ask', definition: parseTriggers(ASK()).definitions[0]!, baseline: 0, armedAt: 0,
+    binding: { project: '/fixture', incarnation: 'fixture', source: 'fixture', closure: 'fixture', account: '7', repository: 'acme/widgets' } }
+  const fact = { source: 'mention' as const, project: '/fixture', repository: 'acme/widgets', subject: '1', event: 'commented', action: 'commented' as const,
+    head: null, fork: false, title: 'Fixture', trigger: null,
+    at: 1000, author: '7', login: 'jane-doe', body: '@dex please fix the docs too', url: 'https://github.com/acme/widgets/issues/1#issuecomment-9001' }
+  const triage = new MentionTriage(port)
+  await triage.setMode(arm, 'act')
+  await triage.judge(arm, { ...fact, subject: '5', thread: 'pull-request', at: 0,
+    url: 'https://github.com/acme/widgets/pull/5#pullrequestreview-50' }, async () => {
+    assert.fail('a review at or before this thread opened cannot authorize its work')
+  })
+  await triage.judge(arm, fact, async () => { pending.add(resumed); return { outcome: 'fired', firing: resumed, goal: 'goal-resumed', reason: null } })
+  const saved = JSON.parse(await readFile(join(home, LEDGER), 'utf8'))
+  assert.deepEqual(saved.threads, [], 'resuming does not restore evicted display history')
+  assert.deepEqual(saved.pendingThreads[0].links.goals, ['goal-first', 'goal-resumed'], 'the new goal is durable')
+  assert.deepEqual(attachments, [['goal-first', 'goal-resumed']], 'the existing work item receives the resumed goal immediately')
+  const restarted = new MentionTriage(port)
+  await restarted.judge(arm, fact, async () => { throw new Error('a seen comment must not be readmitted') })
+  assert.equal(attachments.length, 1, 'replay neither admits nor attaches duplicate work')
+})
+
+test('#2070 R1: the bounded sweep rotates pending authority and expires deferred observations', async t => {
+  const home = tempDir('hd-intake-pending-rotation-')
+  const keys = Array.from({ length: 257 }, (_, i) => (i + 1).toString(16).padStart(64, '0'))
+  const pendingThreads = keys.map((key, i) => ({ id: `w-${i}`, trigger: 'ask', project: '/fixture', repository: 'acme/widgets',
+    origin: { kind: 'issue', number: i + 1 }, links: { issues: [i + 1], pulls: [], goals: [] }, state: 'open', closed: null,
+    resumes: 0, observations: 0, openedAt: 0, firings: [key], pendingFirings: [key], seen: [], workItem: 'work-fixture' }))
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [], pendingThreads, modes: {}, assessed: { day: '', count: 0 } }))
+  let now = 1000
+  const observed: number[] = []
+  const triage = new MentionTriage({ home, forge: { thread: async (_project: string, _repo: string, number: number) => {
+    observed.push(number); return { number, pull: false, state: 'open', labels: [], title: 'Fixture' }
+  } }, assess: null, leadName: () => 'dex', pendingFirings: () => keys, knowsFirings: () => true,
+    observationWindowMs: 300_000, pullRequests: async () => [], now: () => now, signal: new AbortController().signal, changed() {}, log() {},
+  } as any)
+  await triage.sweep()
+  assert.equal(observed.length, 256, 'the original sweep bound is retained')
+  assert.equal(await triage.closedFiring(keys[0]!), 'open')
+  assert.equal(await triage.closedFiring(keys[256]!), 'unverified', 'the deferred anchor is not silently open')
+  now += 300_000
+  assert.equal(await triage.closedFiring(keys[0]!), 'unverified', 'a prior observation expires at the existing sweep interval')
+  observed.length = 0
+  await triage.sweep()
+  assert.equal(observed.length, 256)
+  assert.ok(observed.includes(257), 'rotation checks the deferred pending anchor')
+  assert.equal(await triage.closedFiring(keys[256]!), 'open')
+})
+
+test('#2070 R1: missing lifetime firing proof cannot authorize a pending retry', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = await firingOf(d, 1)
+  await d.stop()
+  const file = join(d.stateDir, LEDGER)
+  const ledger = JSON.parse(await readFile(file, 'utf8')) as { threads: { firings: string[] }[]; pendingThreads: { firings: string[] }[] }
+  const unknown = 'f'.repeat(64)
+  assert.equal(d.host.intakePlane.journal.read().firings[unknown], undefined)
+  ledger.threads[0]!.firings.push(unknown)
+  ledger.pendingThreads[0]!.firings.push(unknown)
+  await writeFile(file, JSON.stringify(ledger))
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await leadOn(t, restarted)
+  busy = false
+  restarted.clocks.advance(6 * 60_000)
+  await restarted.host.intakePlane.tick()
+  assert.ok(!delivered.includes(`trigger-${firing}`), 'a missing prior firing is unknown, not open')
+  assert.ok(restarted.host.intakePlane.journal.read().operations.some(one => one.key === firing), 'the pending firing stays held')
+})
+
+test('#2070 R1: a historical thread with no pending firing keeps its existing follow behavior', async () => {
+  const home = tempDir('hd-intake-historical-follow-')
+  const key = 'a'.repeat(64)
+  const thread = { id: 'w-historical', trigger: 'ask', project: '/fixture', repository: 'acme/widgets',
+    origin: { kind: 'issue', number: 1 }, links: { issues: [1], pulls: [], goals: [] }, state: 'open', closed: null,
+    resumes: 0, observations: 0, openedAt: 0, firings: [key], seen: [], workItem: 'work-fixture' }
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [thread], modes: {}, assessed: { day: '', count: 0 } }))
+  const triage = new MentionTriage({ home, forge: { thread: async () => ({ number: 1, pull: false, state: 'closed', labels: [], title: 'Fixture' }) },
+    assess: null, leadName: () => 'dex', pendingFirings: () => [], knowsFirings: () => false, activeWork: () => false,
+    observationWindowMs: 300_000, pullRequests: async () => [], closeThread: (close: () => Promise<void>) => close(),
+    now: () => 1000, signal: new AbortController().signal, changed() {}, log() {},
+  } as any)
+  await triage.sweep()
+  assert.equal((await triage.page('/fixture', 'ask', null)).threads[0]?.state, 'closed', 'an unrelated historical thread is still followed')
+})
+
+test('#2070: disarming finalizes an unverified pending firing and releases its reservation', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => ({ delivered: false as const, reason: 'Lead is busy; this firing waits.' }))
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const key = await firingOf(d, 1)
+  const operation = await until(() => {
+    const one = d.host.intakePlane.journal.read().operations.find(item => item.key === key)
+    return one && /busy/i.test(one.attention ?? '') ? one : null
+  }, 'the firing waits on the busy Lead')
+  assert.equal(d.host.intakePlane.journal.read().groups[operation.group]?.open, true, 'the pending firing holds its group')
+  d.forge.fail = path => path === 'repos/acme/widgets/issues/1' ? 'malformed' : null
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === key), 'the still-armed firing waits when its observation cannot be checked')
+  await d.host.call('trigger/disarm', { root: d.repo.dir, id: 'ask' })
+  await d.host.intakePlane.tick()
+  const snapshot = d.host.intakePlane.journal.read()
+  assert.ok(!snapshot.operations.some(one => one.key === key), 'disarm finalizes the pending operation')
+  assert.equal(snapshot.firings[key]?.setAside, true, 'the refusal is recorded against the original firing')
+  assert.match(snapshot.firings[key]?.attention ?? '', /trigger changed since it was armed/i)
+  assert.equal(snapshot.groups[operation.group]?.open, false, 'the reserved group is released')
+})
+
+test('#2070: disarm during the mention check is rechecked before Lead delivery', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let busy = true, hold = false, delivered = false
+  const entered = new Gate(), release = new Gate()
+  t.after(() => release.open())
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => {
+    if (busy) return { delivered: false as const, reason: 'Lead is busy; this firing waits.' }
+    delivered = true
+    return { delivered: true as const }
+  })
+  const check = MentionTriage.prototype.closedFiring
+  t.mock.method(MentionTriage.prototype, 'closedFiring', async function (this: MentionTriage, key: string) {
+    if (hold) { entered.open(); await release.opened }
+    return check.call(this, key)
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const key = await firingOf(d, 1)
+  await until(() => d.host.intakePlane.journal.read().operations.find(one => one.key === key && /busy/i.test(one.attention ?? '')), 'the firing waits on the busy Lead')
+  busy = false; hold = true
+  const retry = d.host.intakePlane.tick()
+  await entered.opened
+  await d.host.call('trigger/disarm', { root: d.repo.dir, id: 'ask' })
+  release.open()
+  await retry
+  const snapshot = d.host.intakePlane.journal.read()
+  assert.equal(delivered, false, 'a disarmed firing never reaches the Lead')
+  assert.ok(!snapshot.operations.some(one => one.key === key), 'the invalidated operation is finalized')
+  assert.equal(snapshot.firings[key]?.setAside, true)
+})
 
 test('an accepted mention is one work item: the thread it came from, and the work it opened', E2E, async (t) => {
   const d = await desk(t, ASK(), { lead: true })
@@ -647,24 +1357,26 @@ test('an accepted mention is one work item: the thread it came from, and the wor
   assert.deepEqual(after.items.map((one) => one.id), [item!.id])
 })
 
-test('"@dex stop" stops the Lead’s goal the thread opened as the person’s Stop does, and says what it stopped', E2E, async (t) => {
+test('"@dex stop" records the Lead plan and leaves an unproven run untouched', E2E, async (t) => {
   const { d, journal, records, run } = await leadThread(t)
 
   await say(d, 1, '@dex stop')
   const page = await decisions(d)
-  const stop = page.decisions.find((one) => one.decision === 'stop')!
-  assert.match(stop.reason, /1 run the Lead started for it and the Lead’s plan for it were stopped, and the thread is closed\.$/)
-  assert.equal(d.host.flowsPlane.executionOf(run)?.state, 'stopped', 'the Lead’s run is stopped through the host')
+  const stop = page.unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.leadPlanStopped, true)
+  assert.equal(stop?.progress.leadRunsMarkedStopped, 0, 'the fake Lead view is not stored ownership')
+  assert.notEqual(d.host.flowsPlane.executionOf(run)?.state, 'stopped', 'a person-started run is not stopped from a fake ownership view')
   assert.equal(journal.state.phase, 'stopped', 'the plan is stopped, so the Lead starts nothing more for it')
-  const stops = records.filter((one) => one.type === 'stop')
+  const stops = records.filter((one) => one.type === 'mention-stop-once')
   assert.equal(stops.length, 1, 'one stop, journaled')
-  assert.deepEqual((stops[0] as { from?: unknown }).from, { kind: 'mention', comment: stop.comment.url }, 'as a stop from the comment that asked')
+  assert.deepEqual((stops[0] as { from?: unknown }).from, { kind: 'mention', comment: stop?.url }, 'as a stop from the comment that asked')
   assert.deepEqual([page.threads[0]!.state, page.threads[0]!.closed?.reason], ['closed', 'stopped'])
 })
 
 test('"@dex stop" before the Lead’s plan is approved stops the plan, so it never starts', E2E, async (t) => {
   const d = await desk(t, LEAD_ASK, { lead: true })
-  const { journal } = await leadOn(t, d)
+  const { journal } = await leadOn(t, d, { resolve() {}, authorizeStop() {}, requestStop() {} })
   await act(d)
   await say(d, 1, '@dex please fix the flaky test')
   // The Lead is drafting the plan this thread's firing asked for; nothing of it runs yet.
@@ -672,8 +1384,9 @@ test('"@dex stop" before the Lead’s plan is approved stops the plan, so it nev
 
   await say(d, 1, '@dex stop')
   const page = await decisions(d)
-  const stop = page.decisions.find((one) => one.decision === 'stop')!
-  assert.match(stop.reason, /the Lead’s plan for it was stopped, and the thread is closed\.$/)
+  const stop = page.unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.leadPlanStopped, true)
   assert.equal(journal.state.phase, 'stopped')
   assert.deepEqual([page.threads[0]!.state, page.threads[0]!.closed?.reason], ['closed', 'stopped'])
 })
@@ -683,14 +1396,16 @@ test('"@dex stop" never stops a run a person started, even on a Team the Lead st
   // A person stopped the Lead's run, which ends the Lead's goal too, and then ran the Team again by hand.
   await d.host.call('flow/execution/stop', { run, reason: 'Looked enough' })
   assert.equal(journal.state.phase, 'stopped')
-  const again = await d.host.call('flow/preview', { root: d.repo.dir, source: REVIEW_FLOW, continues: run })
+  const canonicalRoot = await realpath(d.repo.dir)
+  const again = await d.host.call('flow/preview', { root: canonicalRoot, source: REVIEW_FLOW, continues: run })
   assert.ok(again.token, JSON.stringify(again.problems))
-  const person = await d.host.call('flow/start-goal', { root: d.repo.dir, source: REVIEW_FLOW, sentence: 'Fix the flaky test', token: again.token!, continues: run })
+  const person = await d.host.call('flow/start-goal', { root: canonicalRoot, source: REVIEW_FLOW, sentence: 'Fix the flaky test', token: again.token!, continues: run })
   assert.equal(person.goal, team, 'the person’s run is on the Lead’s Team')
 
   await say(d, 1, '@dex stop')
-  const stop = (await decisions(d)).decisions.find((one) => one.decision === 'stop')!
-  assert.match(stop.reason, /nothing of its work was running, so nothing was stopped; the thread is closed\.$/, 'nothing of the Lead’s was going, and the person’s run is not its')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.leadRunsMarkedStopped, 0, 'the person’s run is not the Lead’s')
   assert.notEqual(d.host.flowsPlane.executionOf(person.id)?.state, 'stopped', 'the person’s run goes on')
 })
 
@@ -724,8 +1439,9 @@ test('a stop on one trigger’s thread leaves another trigger’s work on the sa
 
   await say(d, 1, '@triager stop')
   const page = await d.host.call('trigger/decisions', { root: d.repo.dir, id: 'triage' }) as TriggerDecisionsPage
-  const stop = page.decisions.find((one) => one.decision === 'stop')!
-  assert.match(stop.reason, /1 run of its work was stopped, and the thread is closed\.$/)
+  const stop = page.unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.runsMarkedStopped, 1)
   assert.ok(flowRuns(d, triage).every((one) => one.state === 'stopped'), 'its own work is stopped')
   assert.ok(flowRuns(d, fix).some((one) => one.state !== 'stopped'), 'the other trigger’s work goes on')
 })
@@ -746,4 +1462,641 @@ test('a thread the work ledger cannot take is said once, and tried again after a
   await d.host.intakePlane.tick()
   assert.equal(tries, 2, 'tried again once an hour has passed')
   assert.equal(warned.mock.calls.filter((call) => call.arguments[0] === 'a mention thread could not be attached to the work ledger').length, 1, 'and said once')
+})
+
+test('#2065: a closed issue keeps its thread open while its own run is active', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const goal = (await history(d)).items[0]!.goal!
+  assert.ok(flowRuns(d, goal).some(run => run.intake && (run.state === 'running' || run.state === 'stalled')))
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(10 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.state, 'open', 'active own work keeps the issue thread available')
+  await say(d, 1, '@dex stop')
+  assert.ok(flowRuns(d, goal).every(run => run.state === 'stopped'))
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.state, 'unconfirmed')
+})
+
+test('#2065: reevaluation refreshes an earlier denied collaborator permission', E2E, async t => {
+  const triggers = ASK().replace('  people: [a-teammate]\n', '  from: collaborators\n')
+  const d = await desk(t, triggers)
+  await act(d)
+  await say(d, 1, '@dex please fix the build', STRANGER)
+  const [denied] = (await decisions(d)).decisions
+  assert.equal(denied!.decision, 'ignore')
+  d.forge.permissions.set(STRANGER.login, { id: STRANGER.id, permission: 'write' })
+  const checked = await d.host.call('trigger/decision/reevaluate', { root: d.repo.dir, id: 'ask', decision: denied!.id }) as TriggerDecision
+  assert.deepEqual([checked.decision, checked.acted, checked.evaluations], ['accept', true, 1])
+})
+
+test('#2065: an uncertain stop is visible separately and the comment is never attempted twice', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  let attempts = 0
+  t.mock.method(d.host.flowsPlane, 'markMentionRun', async () => { attempts++; throw new Error('synthetic run mark failure') })
+  await say(d, 1, '@dex stop')
+  const page = await decisions(d) as TriggerDecisionsPage & { unconfirmedStops?: readonly { state: string }[] }
+  assert.equal(page.decisions.some(one => one.decision === 'stop'), false, 'uncertainty is never an ordinary stop decision')
+  assert.equal(page.unconfirmedStops?.[0]?.state, 'unconfirmed')
+  assert.equal(attempts, 1, 'the failed effect was attempted exactly once')
+  const first = attempts
+  for (let n = 0; n < 3; n++) { d.clocks.advance(60_000); await d.host.intakePlane.tick() }
+  assert.equal(attempts, first, 'polling must not repeat the stop')
+})
+
+test('#2065: an owned run mark is saved while an unproven turn remains untouched', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const firing = (await history(d)).items[0]!
+  const run = flowRuns(d, firing.goal!)[0]!
+  const record = await until(() => d.host.registry.all().find(one => one.live && one.running.size > 0) ?? null, 'the firing has a live turn')
+  const live = record.live!, interrupt = live.interrupt.bind(live)
+  let requests = 0
+  live.interrupt = async () => { requests++; await interrupt() }
+  t.after(() => { live.interrupt = interrupt; return Promise.resolve() })
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.runsMarkedStopped, 1)
+  assert.equal(stop?.progress.interruptRequestsIssued, 0)
+  assert.equal(d.host.flowsPlane.executionOf(run.id)?.state, 'stopped')
+  assert.equal(d.host.flowsPlane.protectedMentionStop(run.id), true)
+  assert.equal(requests, 0, 'a current Seat turn without original-run ownership is not interrupted')
+  for (let n = 0; n < 3; n++) { d.clocks.advance(60_000); await d.host.intakePlane.tick() }
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.progress.runsMarkedStopped, 1)
+  assert.equal(requests, 0, 'polling never repeats the one-shot effect')
+})
+
+test('#2065: a one-shot run mark excludes another trigger on the same issue', E2E, async t => {
+  const d = await desk(t, TWO)
+  await act(d)
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'triage' }) as TriggerArmPreview
+  await d.host.call('trigger/arm', { root: d.repo.dir, id: 'triage', token: preview.token! })
+  await d.host.call('trigger/mode', { root: d.repo.dir, id: 'triage', mode: 'act' })
+  await say(d, 1, '@fixer please fix the flaky test')
+  await say(d, 1, '@triager please sort the failing logs')
+  const fix = (await history(d)).items[0]!.goal!
+  const other = ((await d.host.call('trigger/history', { root: d.repo.dir, id: 'triage' })) as TriggerHistoryPage).items[0]!.goal!
+  await say(d, 1, '@fixer stop')
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.progress.runsMarkedStopped, 1)
+  assert.ok(flowRuns(d, fix).every(run => run.state === 'stopped'))
+  assert.ok(flowRuns(d, other).some(run => run.state !== 'stopped'), 'the other trigger retains its work')
+})
+
+test('#2065: a frozen queued Lead firing is cancelled once and recorded as partial progress', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let deliveries = 0
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => {
+    deliveries++
+    return { delivered: false as const, reason: 'Synthetic busy Lead.' }
+  })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const pending = await until(() => d.host.intakePlane.journal.read().operations.find(one => !one.dispatched) ?? null, 'the Lead firing to wait')
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.queuedCancelled, 1)
+  assert.equal(d.host.intakePlane.journal.read().firings[pending.key]?.setAside, true)
+  const before = deliveries
+  for (let n = 0; n < 3; n++) { d.clocks.advance(60_000); await d.host.intakePlane.tick() }
+  assert.equal(deliveries, before, 'the cancelled firing is never delivered on polling')
+})
+
+test('#2065: failed queued cancellation stays held through review and polling', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  await leadOn(t, d)
+  let deliveries = 0, attempts = 0
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => {
+    deliveries++
+    return { delivered: false as const, reason: 'Synthetic busy Lead.' }
+  })
+  t.mock.method(Admission.prototype, 'cancelMentionFiringOnce', async () => { attempts++; throw new Error('Synthetic cancellation failure') })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const pending = await until(() => d.host.intakePlane.journal.read().operations.find(one => !one.dispatched) ?? null, 'the Lead firing to wait')
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.queuedCancelled, 0)
+  assert.equal(attempts, 1)
+  await d.host.call('trigger/stop-unconfirmed/review', { root: d.repo.dir, id: 'ask', stop: stop!.id })
+  const before = deliveries
+  for (let n = 0; n < 3; n++) { d.clocks.advance(60_000); await d.host.intakePlane.tick() }
+  assert.equal(attempts, 1, 'review and polling never repeat cancellation')
+  assert.equal(deliveries, before, 'the protected firing is not delivered')
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === pending.key), 'failed cancellation remains held')
+  await d.stop()
+  const restarted = await desk(t, LEAD_ASK, { lead: true, arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  await restarted.host.intakePlane.tick()
+  assert.equal((await decisions(restarted)).unconfirmedStops?.[0]?.state, 'reviewed')
+  assert.ok(restarted.host.intakePlane.journal.read().operations.some(one => one.key === pending.key), 'restart retains the protected firing')
+  assert.equal(attempts, 1, 'restart never repeats cancellation')
+  assert.equal(deliveries, before, 'restart does not deliver the protected firing')
+})
+
+test('#2065: a matching Lead marker is receipted before one shutdown request', E2E, async t => {
+  const events: string[] = []
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  const { journal } = await leadOn(t, d, { resolve: policy => { events.push(`resolve:${policy}`) },
+    authorizeStop: () => { events.push('authorize') }, requestStop: () => {
+      const disk = JSON.parse(readFileSync(join(d.stateDir, LEDGER), 'utf8'))
+      assert.equal(disk.stopIntents[0].receipts.leadPlan, true, 'the Lead marker receipt precedes shutdown')
+      events.push('shutdown')
+    } })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await journal.setOrigin({ source: 'issue', event: 'commented', subject: 'acme/widgets#1', url: 'https://example.invalid/issue/1' }, `trigger-${await firingOf(d, 1)}`)
+  assert.ok(journal.state.originKey?.startsWith('trigger-'), 'the Lead goal belongs to the firing')
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.leadPlanStopped, true)
+  assert.equal(journal.state.mentionStopOneShot, true)
+  assert.deepEqual(events, ['resolve:one-shot', 'authorize', 'shutdown'])
+})
+
+test('#2065: a new Lead goal after the saved marker never receives the old child shutdown', E2E, async t => {
+  const events: string[] = []
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  const { journal } = await leadOn(t, d, { resolve: policy => { events.push(`resolve:${policy}`) },
+    authorizeStop: () => { events.push('authorize') }, requestStop: () => { events.push('shutdown') } })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await journal.setOrigin({ source: 'issue', event: 'commented', subject: 'acme/widgets#1', url: 'https://example.invalid/issue/1' }, `trigger-${await firingOf(d, 1)}`)
+  const stop = journal.stopMentionOnce.bind(journal)
+  t.mock.method(journal, 'stopMentionOnce', async (...args: Parameters<typeof stop>) => {
+    const saved = await stop(...args)
+    if (saved) await journal.beginGoal('new-person-goal', Date.now())
+    return saved
+  })
+  await say(d, 1, '@dex stop')
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.progress.leadPlanStopped, true)
+  assert.equal(journal.state.budget?.logicalGoalId, 'new-person-goal')
+  assert.deepEqual(events, ['resolve:one-shot'], 'the captured old child never receives a shutdown for the new goal')
+})
+
+test('#2065: a Lead goal replaced before the marker releases its hold without taking ownership', E2E, async t => {
+  const events: string[] = []
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  const { journal } = await leadOn(t, d, { resolve: policy => { events.push(`resolve:${policy}`) },
+    authorizeStop: () => { events.push('authorize') }, requestStop: () => { events.push('shutdown') } })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await journal.setOrigin({ source: 'issue', event: 'commented', subject: 'acme/widgets#1', url: 'https://example.invalid/issue/1' }, `trigger-${await firingOf(d, 1)}`)
+  const mark = journal.stopMentionOnce.bind(journal)
+  t.mock.method(journal, 'stopMentionOnce', async (...args: Parameters<typeof mark>) => {
+    await journal.stop(async () => {})
+    await journal.beginGoal('new-person-goal', Date.now())
+    return mark(...args)
+  })
+  await say(d, 1, '@dex stop')
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.progress.leadPlanStopped, false)
+  assert.equal(journal.state.budget?.logicalGoalId, 'new-person-goal')
+  assert.deepEqual(events, ['resolve:ordinary'], 'a definitive no-append leaves the new goal’s ordinary cleanup intact')
+})
+
+test('#2065: an ambiguous Lead marker does not signal or start later effects', E2E, async t => {
+  const events: string[] = []
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  const { journal } = await leadOn(t, d, { resolve: policy => { events.push(`resolve:${policy}`) },
+    authorizeStop: () => { events.push('authorize') }, requestStop: () => { events.push('shutdown') } })
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await journal.setOrigin({ source: 'issue', event: 'commented', subject: 'acme/widgets#1', url: 'https://example.invalid/issue/1' }, `trigger-${await firingOf(d, 1)}`)
+  const mark = journal.stopMentionOnce.bind(journal)
+  t.mock.method(journal, 'stopMentionOnce', async (...args: Parameters<typeof mark>) => {
+    assert.equal(await mark(...args), true)
+    throw new Error('Synthetic ambiguous append')
+  })
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.equal(stop?.state, 'unconfirmed')
+  assert.equal(stop?.progress.leadPlanStopped, false, 'only the saved receipt can claim progress')
+  assert.equal(journal.state.mentionStopOneShot, true, 'the marker may have committed')
+  assert.deepEqual(events, ['resolve:one-shot'])
+  for (let n = 0; n < 3; n++) { d.clocks.advance(60_000); await d.host.intakePlane.tick() }
+  assert.deepEqual(events, ['resolve:one-shot'], 'polling does not repeat the ambiguous attempt')
+})
+
+test('#2065: protected run leaves a parked firing until the person explicitly stops', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const goal = (await history(d)).items[0]!.goal!
+  const run = flowRuns(d, goal)[0]!
+  const freeze = TriggerClosures.prototype.freeze
+  t.mock.method(TriggerClosures.prototype, 'freeze', async function (this: TriggerClosures, ...args: Parameters<TriggerClosures['freeze']>) {
+    const closure = await freeze.apply(this, args)
+    return { ...closure, availability: [{ at: 'seats', text: 'Synthetic temporary seat hold', fix: 'Wait for the seat.' }] }
+  })
+  await say(d, 1, '@dex also inspect the docs')
+  const pending = await until(() => d.host.intakePlane.journal.read().operations.find(one => one.run === run.id && !one.dispatched) ?? null,
+    'the follow-up firing to remain parked on this run')
+  await say(d, 1, '@dex stop')
+  assert.equal(d.host.flowsPlane.protectedMentionStop(run.id), true)
+  await d.host.intakePlane.tick()
+  assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === pending.key),
+    `one-shot notification does not settle the parked firing: ${JSON.stringify(d.host.intakePlane.journal.read().firings[pending.key])}`)
+  await d.host.call('flow/execution/stop', { run: run.id, reason: 'Person explicitly stopped the work' })
+  await until(() => !d.host.intakePlane.journal.read().operations.some(one => one.key === pending.key) ? true : null,
+    'the explicit person stop to reconcile the parked firing')
+  assert.equal(d.host.flowsPlane.protectedMentionStop(run.id), false)
+})
+
+test('#2065: a saved stop holds non-Lead firing recovery while its run mark waits', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const goal = (await history(d)).items[0]!.goal!, run = flowRuns(d, goal)[0]!
+  let holdSeats = true
+  const freeze = TriggerClosures.prototype.freeze
+  t.mock.method(TriggerClosures.prototype, 'freeze', async function (this: TriggerClosures, ...args: Parameters<TriggerClosures['freeze']>) {
+    const closure = await freeze.apply(this, args)
+    return holdSeats ? { ...closure, availability: [{ at: 'seats', text: 'Synthetic temporary seat hold', fix: 'Wait for the seat.' }] } : closure
+  })
+  await say(d, 1, '@dex also inspect the docs')
+  const pending = await until(() => d.host.intakePlane.journal.read().operations.find(one => one.run === run.id && !one.dispatched) ?? null,
+    'the follow-up firing to remain parked')
+  const entered = new Gate(), release = new Gate()
+  t.after(() => { release.open(); return Promise.resolve() })
+  let admission: Admission | null = null, resumes = 0
+  const close = Admission.prototype.closeMentionThread
+  t.mock.method(Admission.prototype, 'closeMentionThread', function (this: Admission, ...args: Parameters<Admission['closeMentionThread']>) {
+    admission = this
+    return close.apply(this, args)
+  })
+  const mark = d.host.flowsPlane.markMentionRun.bind(d.host.flowsPlane)
+  t.mock.method(d.host.flowsPlane, 'markMentionRun', async (...args: Parameters<typeof mark>) => {
+    entered.open()
+    await release.opened
+    return mark(...args)
+  })
+  const resume = d.host.flowsPlane.resumeTriggered.bind(d.host.flowsPlane)
+  t.mock.method(d.host.flowsPlane, 'resumeTriggered', async (...args: Parameters<typeof resume>) => { resumes++; return resume(...args) })
+  const stopping = say(d, 1, '@dex stop')
+  try {
+    await entered.opened
+    holdSeats = false
+    assert.ok(admission)
+    await (admission as Admission).recover()
+    assert.ok(d.host.intakePlane.journal.read().operations.some(one => one.key === pending.key), 'the saved intent holds the old firing')
+    assert.equal(resumes, 0, 'recovery does not resume work outside the frozen stop scope')
+  } finally { release.open(); await stopping }
+})
+
+test('#2065: retained stop history stays readable and reviewable after disarm and deletion', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await say(d, 1, '@dex stop')
+  const stop = (await decisions(d)).unconfirmedStops?.[0]
+  assert.ok(stop)
+  await d.host.call('trigger/disarm', { root: d.repo.dir, id: 'ask' })
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.id, stop.id)
+  await assert.rejects(d.host.call('trigger/stop-unconfirmed/review', { root: d.repo.dir, id: 'other', stop: stop.id }))
+  await assert.rejects(d.host.call('trigger/stop-unconfirmed/review', { root: '/not-an-authorized-project', id: 'ask', stop: stop.id }))
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'ask' }) as TriggerArmPreview
+  await d.host.call('trigger/arm', { root: d.repo.dir, id: 'ask', token: preview.token! })
+  assert.equal((await decisions(d)).unconfirmedStops?.[0]?.id, stop.id, 'rearming does not replace the old record')
+  await d.host.call('trigger/disarm', { root: d.repo.dir, id: 'ask' })
+  await d.stop()
+  await commitTriggers(d.repo, '- id: ask\n  on: pull-request\n  opens: { flow: review-pr }\n  again: { role: reviewer }\n')
+  const restarted = await desk(t, ASK(), { arm: false, repo: d.repo, stateDir: d.stateDir, clocks: d.clocks, forge: d.forge })
+  const changed = await restarted.host.call('trigger/list', { root: d.repo.dir })
+  assert.equal(changed.triggers.find(one => one.id === 'ask')?.armed, false)
+  assert.equal(changed.retainedStopTriggers?.find(one => one.id === 'ask')?.unconfirmedStops[0]?.id, stop.id)
+  // Existing trigger/list resolves the account while inspecting a declaration.
+  // Measure the stored-history reads below independently of that existing work.
+  const forgeReads = d.forge.calls.length
+  const independent = await restarted.host.call('trigger/stop-unconfirmed/list', { root: d.repo.dir })
+  assert.equal(independent.retainedStopTriggers?.find(one => one.id === 'ask')?.unconfirmedStops[0]?.id, stop.id)
+  await assert.rejects(restarted.host.call('trigger/stop-unconfirmed/list', { root: '/not-an-authorized-project' }))
+  await commitTriggers(d.repo, '')
+  const list = await restarted.host.call('trigger/list', { root: d.repo.dir })
+  const retained = list.retainedStopTriggers?.find(one => one.id === 'ask')
+  assert.equal(retained?.unconfirmedStops[0]?.id, stop.id)
+  const reviewed = await restarted.host.call('trigger/stop-unconfirmed/review', { root: d.repo.dir, id: 'ask', stop: stop.id })
+  assert.equal(reviewed.state, 'reviewed')
+  assert.equal((await decisions(restarted)).unconfirmedStops?.[0]?.state, 'reviewed')
+  assert.equal((await restarted.host.call('trigger/list', { root: d.repo.dir })).retainedStopTriggers?.[0]?.unconfirmedStops[0]?.state, 'reviewed')
+  assert.equal(d.forge.calls.length, forgeReads, `history and acknowledgement do not read the forge: ${d.forge.calls.slice(forgeReads).join(', ')}`)
+})
+
+test('#2065: a closed issue fences queued work while its active Lead run remains followable', E2E, async t => {
+  const { d, run } = await leadThread(t)
+  let busy = true
+  const delivered: string[] = []
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async (input: Parameters<LeadAutomaticGoals['offerTrigger']>[0]) => {
+    if (busy) return { delivered: false as const, reason: 'Lead busy' }
+    delivered.push(input.key)
+    return { delivered: true as const }
+  })
+  await say(d, 1, '@dex also check the docs')
+  const pending = d.host.intakePlane.journal.read().operations.map(one => one.key)
+  assert.ok(pending.length > 0, 'the follow-up is queued')
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal(d.host.flowsPlane.executionOf(run)?.state, 'running')
+  assert.equal((await decisions(d)).threads[0]?.state, 'open', 'the running work remains followable')
+  busy = false
+  await d.host.intakePlane.tick()
+  for (const key of pending) assert.ok(!delivered.includes(`trigger-${key}`), 'closed issue refuses queued firing')
+})
+
+test('#2065: a late open pull request restores admission on its still-active closed-issue thread', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  const goal = (await history(d)).items[0]!.goal!
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.state, 'open')
+  d.links.set(goal, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', merged: false, created: d.clocks.wall, updated: d.clocks.wall })
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  const [thread] = (await decisions(d)).threads
+  assert.deepEqual([thread!.state, thread!.links.pulls], ['open', [5]])
+  const saved = JSON.parse(await readFile(join(d.stateDir, LEDGER), 'utf8')) as { threads: { issueClosed?: boolean }[] }
+  assert.equal(saved.threads[0]!.issueClosed, false, 'an open linked pull clears the issue-only fence')
+})
+
+
+test('#2065: an unavailable Lead journal keeps delivered work unknown on issue closure', E2E, async t => {
+  const d = await desk(t, LEAD_ASK, { lead: true })
+  t.mock.method(LeadAutomaticGoals.prototype, 'offerTrigger', async () => ({ delivered: true as const }))
+  await act(d)
+  await say(d, 1, '@dex please fix the build')
+  const firing = await firingOf(d, 1)
+  assert.ok(!d.host.intakePlane.journal.read().operations.some(one => one.key === firing), 'the firing is delivered')
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.state, 'open', 'unknown Lead activity does not close the thread')
+})
+
+test('#2065: reevaluation still reuses a positive collaborator permission within its TTL', E2E, async t => {
+  const triggers = ASK().replace('  people: [a-teammate]\n', '  from: collaborators\n')
+  const d = await desk(t, triggers)
+  d.forge.permissions.set(STRANGER.login, { id: STRANGER.id, permission: 'write' })
+  await say(d, 1, '@dex please fix the build', STRANGER)
+  const [allowed] = (await decisions(d)).decisions
+  assert.equal(allowed!.decision, 'accept')
+  d.forge.permissions.delete(STRANGER.login)
+  const checked = await d.host.call('trigger/decision/reevaluate', { root: d.repo.dir, id: 'ask', decision: allowed!.id }) as TriggerDecision
+  assert.equal(checked.decision, 'accept')
+})
+
+test('#2065: a closed issue does not admit a new flow firing while active work remains followable', E2E, async t => {
+  const d = await desk(t)
+  await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  assert.equal((await history(d)).items.length, 1)
+  d.forge.issues.find(one => one.number === 1)!.state = 'closed'
+  d.clocks.advance(6 * 60_000)
+  await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads[0]!.state, 'open')
+  await say(d, 1, '@dex also update the docs')
+  assert.equal((await history(d)).items.length, 1, 'closed issue cannot start another firing')
+})
+
+test('#2065: unknown work activity never closes the issue thread', async () => {
+  const home = tempDir('hd-mention-unknown-activity-')
+  const thread = { id: 'w-unknown', trigger: 'ask', project: '/fixture', repository: 'acme/widgets', origin: { kind: 'issue', number: 1 }, links: { issues: [1], pulls: [], goals: [] }, state: 'open', closed: null, resumes: 0, observations: 0, openedAt: 0, firings: ['a'.repeat(64)], seen: [] }
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [thread], modes: {}, assessed: { day: '', count: 0 } }))
+  const triage = new MentionTriage({ home, forge: { thread: async () => ({ number: 1, pull: false, state: 'closed', labels: [], title: 'Fixture' }) }, pendingFirings: () => [], knowsFirings: () => true,
+    pullRequests: async () => [], closeThread: (close: () => Promise<void>) => close(), now: () => 1000, signal: new AbortController().signal, changed() {}, log() {} } as never)
+  await triage.sweep()
+  assert.equal((await triage.page('/fixture', 'ask', null)).threads[0]!.state, 'open')
+})
+
+test('baseline comment progress survives a Host restart without leaking cleanup', E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex please fix the flaky test')
+  await say(d, 1, '@dex please add a test')
+  assert.equal((await decisions(d)).threads[0]!.resumes, 1)
+  const pulls = structuredClone(d.forge.pulls), issues = structuredClone(d.forge.issues)
+  await d.stop()
+  const restored = await desk(t, ASK(), { stateDir: d.stateDir, repo: d.repo, clocks: d.clocks, arm: false })
+  restored.forge.pulls = pulls; restored.forge.issues = issues
+  restored.clocks.advance(60_000); await restored.host.intakePlane.tick()
+  assert.equal((await decisions(restored)).threads[0]!.resumes, 1)
+  assert.ok(restored.runtime instanceof HoldFake)
+  restored.runtime.reuseId = 'synthetic-restart-session'
+  await say(restored, 1, '@dex also check the retry')
+  assert.equal((await decisions(restored)).threads[0]!.resumes, 2)
+  for (const run of new Set((await history(restored)).items.flatMap(item => item.run ? [item.run] : []))) {
+    await restored.host.flowsPlane.stopRun(run, 'The test is finished.')
+  }
+})
+
+test('a review between two linked thread openings resumes the eligible older thread', async () => {
+  const home = tempDir('hd-mention-review-open-order-')
+  const first = 'a'.repeat(64), second = 'b'.repeat(64), resumed = 'c'.repeat(64)
+  const thread = (id: string, openedAt: number, firing: string, issue: number) => ({ id, trigger: 'ask', project: '/fixture', repository: 'acme/widgets',
+    origin: { kind: 'issue' as const, number: issue }, links: { issues: [issue], pulls: [5], goals: [] }, state: 'open', closed: null,
+    resumes: 0, observations: 0, openedAt, firings: [firing], seen: [] })
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [thread('newer', 3000, first, 1), thread('older', 1000, second, 2)], pendingThreads: [], modes: {}, assessed: { day: '', count: 0 } }))
+  const pending = new Set([first, second])
+  const port = { home, forge: {}, assess: null, leadName: () => 'dex', pendingFirings: () => [...pending], knowsFirings: () => true,
+    observationWindowMs: 300_000, now: () => 4000, signal: new AbortController().signal, changed() {}, log() {} } as any
+  const arm = { project: '/fixture', id: 'ask', definition: parseTriggers(ASK()).definitions[0]!, baseline: 0, armedAt: 0,
+    binding: { project: '/fixture', incarnation: 'fixture', source: 'fixture', closure: 'fixture', account: '7', repository: 'acme/widgets' } }
+  const fact = { source: 'mention' as const, project: '/fixture', repository: 'acme/widgets', subject: '5', event: 'review', action: 'commented' as const,
+    thread: 'pull-request' as const, head: null, fork: false, title: '', trigger: null, at: 2000, author: '7', login: 'jane-doe',
+    body: '@dex please add a test', url: 'https://github.com/acme/widgets/pull/5#pullrequestreview-55' }
+  const triage = new MentionTriage(port)
+  await triage.setMode(arm, 'act')
+  let subject = ''
+  await triage.judge(arm, fact, async (_arm, input) => { subject = input.subject; pending.add(resumed); return { outcome: 'fired', firing: resumed, goal: null, reason: null } })
+  const saved = JSON.parse(await readFile(join(home, LEDGER), 'utf8')) as { threads: { id: string; resumes: number }[] }
+  assert.equal(subject, '2', 'the eligible older origin receives the review')
+  assert.equal(saved.threads.find(one => one.id === 'newer')?.resumes, 0)
+  assert.equal(saved.threads.find(one => one.id === 'older')?.resumes, 1)
+})
+
+for (const kind of ['review', 'inline'] as const) test(`a late-linked older Host thread receives its earlier ${kind} without replaying the newer thread`, E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex work on the older issue')
+  const olderGoal = (await history(d)).items.find(one => one.subject === '1')?.goal ?? (await history(d)).items[0]!.goal!
+  const oldAt = d.clocks.wall + 1000
+  await say(d, 2, '@dex work on the newer issue')
+  const page = await decisions(d), older = page.threads.find(one => one.origin.number === 1)!, newer = page.threads.find(one => one.origin.number === 2)!
+  const newerGoal = newer.links.goals[0]!
+  assert.ok(oldAt > older.openedAt && oldAt <= newer.openedAt, 'review lies between the thread openings')
+  const recentAt = d.clocks.wall + 1000
+  d.links.set(newerGoal, [5])
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: oldAt, updated: recentAt,
+    reviews: [
+      { id: 101, commit_id: sha('c'), body: kind === 'review' ? '@dex older request' : '', state: 'COMMENTED', submitted_at: new Date(oldAt).toISOString(), user: ME },
+      { id: 102, commit_id: sha('c'), body: '@dex newer request', state: 'COMMENTED', submitted_at: new Date(recentAt).toISOString(), user: ME },
+    ], reviewComments: kind === 'inline' ? [{ id: 201, review: 101, body: '@dex older inline', created: oldAt - 100, updated: oldAt - 100, user: ME }] : [] })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const before = await decisions(d)
+  assert.equal(before.threads.find(one => one.id === newer.id)?.resumes, 1, 'newer thread takes its own later review')
+  assert.equal(before.threads.find(one => one.id === older.id)?.resumes, 0)
+  d.links.set(olderGoal, [5])
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const after = await decisions(d)
+  assert.equal(after.threads.find(one => one.id === older.id)?.resumes, 1, 'older linked thread receives its missed review')
+  assert.equal(after.threads.find(one => one.id === newer.id)?.resumes, 1, 'newer review does not replay')
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const repeat = await decisions(d)
+  assert.equal(repeat.threads.find(one => one.id === older.id)?.resumes, 1)
+  assert.equal(repeat.threads.find(one => one.id === newer.id)?.resumes, 1)
+})
+
+for (const kind of ['review', 'inline'] as const) test(`a later-linked trigger receives its addressed ${kind} even when another thread already follows the pull`, E2E, async t => {
+  const d = await desk(t, TWO)
+  await act(d)
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'triage' }) as TriggerArmPreview
+  await d.host.call('trigger/arm', { root: d.repo.dir, id: 'triage', token: preview.token! })
+  await d.host.call('trigger/mode', { root: d.repo.dir, id: 'triage', mode: 'act' })
+  await say(d, 1, '@fixer fix this')
+  const a = (await decisions(d)).threads[0]!
+  await say(d, 2, '@triager investigate this')
+  const getB = async () => (await d.host.call('trigger/decisions', { root: d.repo.dir, id: 'triage' }) as TriggerDecisionsPage).threads[0]!
+  const b = await getB()
+  d.links.set(a.links.goals[0]!, [5])
+  const at = d.clocks.wall + 1000
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: at, updated: at,
+    reviews: [{ id: 801, commit_id: sha('c'), body: kind === 'review' ? '@triager please follow up' : '', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }],
+    reviewComments: kind === 'inline' ? [{ id: 802, review: 801, body: '@triager please follow up', created: at - 100, updated: at - 100, user: ME }] : [] })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await getB()).resumes, 0)
+  const aBefore = (await decisions(d)).threads.find(one => one.id === a.id)!
+  d.links.set(b.links.goals[0]!, [5])
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await getB()).resumes, 1, 'new subscriber receives its missed addressed fact')
+  const aAfter = (await decisions(d)).threads.find(one => one.id === a.id)!
+  assert.equal(aAfter.resumes, aBefore.resumes)
+  assert.equal(aAfter.observations, aBefore.observations, 'existing subscriber is not re-offered historical fact')
+})
+
+test('a later-linked second thread of the same trigger does not duplicate an already handled review', E2E, async t => {
+  const d = await desk(t); await act(d)
+  await say(d, 1, '@dex work on the first issue')
+  await say(d, 2, '@dex work on the second issue')
+  const page = await decisions(d)
+  const a = page.threads.find(one => one.origin.number === 1)!, b = page.threads.find(one => one.origin.number === 2)!
+  d.links.set(a.links.goals[0]!, [5])
+  const at = d.clocks.wall + 1000
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: at, updated: at,
+    reviews: [{ id: 811, commit_id: sha('c'), body: '@dex follow up', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }], reviewComments: [] })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const before = (await decisions(d)).threads.find(one => one.id === a.id)!
+  assert.equal(before.resumes, 1)
+  d.links.set(b.links.goals[0]!, [5])
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const after = await decisions(d)
+  assert.equal(after.threads.find(one => one.id === b.id)?.resumes, 0)
+  assert.equal(after.threads.find(one => one.id === a.id)?.resumes, 1)
+})
+
+test('a late-linked trigger handles an addressed review stop once without stopping the other trigger', E2E, async t => {
+  const d = await desk(t, TWO, { lead: true }); await leadOn(t, d); await act(d)
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'triage' }) as TriggerArmPreview
+  await d.host.call('trigger/arm', { root: d.repo.dir, id: 'triage', token: preview.token! })
+  await d.host.call('trigger/mode', { root: d.repo.dir, id: 'triage', mode: 'act' })
+  await say(d, 1, '@fixer fix the issue')
+  await say(d, 2, '@triager investigate the issue')
+  const a = (await decisions(d)).threads[0]!
+  const getB = async () => await d.host.call('trigger/decisions', { root: d.repo.dir, id: 'triage' }) as TriggerDecisionsPage
+  const b = (await getB()).threads[0]!
+  d.links.set(a.links.goals[0]!, [5])
+  const at = d.clocks.wall + 1000
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: at, updated: at,
+    reviews: [{ id: 821, commit_id: sha('c'), body: '@triager stop', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }], reviewComments: [] })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  d.links.set(b.links.goals[0]!, [5])
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const stopped = await getB()
+  assert.equal(stopped.threads.find(one => one.id === b.id)?.state, 'closed')
+  assert.equal((await decisions(d)).threads.find(one => one.id === a.id)?.state, 'open')
+  const stopCount = (page: TriggerDecisionsPage) => page.decisions.filter(one => one.decision === 'stop').length + (page.unconfirmedStops?.length ?? 0)
+  assert.equal(stopCount(stopped), 1)
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal(stopCount(await getB()), 1)
+})
+
+test('a corrupt intake cursor preserves its bytes while the Host remains usable', E2E, async t => {
+  const stateDir = tempDir('hd-intake-cursor-corrupt-host-'), file = join(stateDir, 'triggers-cursors.json'), corrupt = '{broken'
+  await writeFile(file, corrupt)
+  const d = await desk(t, ASK(), { stateDir, arm: false })
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'ask' }) as TriggerArmPreview
+  assert.ok(preview.token, 'workspace and trigger preview remain usable')
+  await assert.rejects(d.host.call('trigger/arm', { root: d.repo.dir, id: 'ask', token: preview.token! }))
+  assert.equal(await readFile(file, 'utf8'), corrupt)
+  await d.stop()
+  assert.equal(await readFile(file, 'utf8'), corrupt, 'shutdown does not overwrite unreadable coverage')
+})
+
+test('a historical route cannot attach to a replacement thread incarnation', async () => {
+  const home = tempDir('hd-mention-route-generation-'), firing = 'a'.repeat(64)
+  const incarnation = '22222222-2222-2222-2222-222222222222'
+  const thread = { id: 'w-same', incarnation, trigger: 'ask', project: '/fixture', repository: 'acme/widgets',
+    origin: { kind: 'issue' as const, number: 1 }, links: { issues: [1], pulls: [5], goals: [] }, state: 'open', closed: null,
+    resumes: 0, observations: 0, openedAt: 1000, firings: [firing], seen: [] }
+  await writeFile(join(home, LEDGER), JSON.stringify({ version: 1, decisions: [], threads: [thread], pendingThreads: [], modes: {}, assessed: { day: '', count: 0 } }))
+  const triage = new MentionTriage({ home, forge: {}, assess: null, leadName: () => 'dex', pendingFirings: () => [firing], knowsFirings: () => true,
+    observationWindowMs: 300_000, now: () => 4000, signal: new AbortController().signal, changed() {}, log() {} } as never)
+  const arm = { project: '/fixture', id: 'ask', definition: parseTriggers(ASK()).definitions[0]!, baseline: 0, armedAt: 0,
+    binding: { project: '/fixture', incarnation: 'fixture', source: 'fixture', closure: 'fixture', account: '7', repository: 'acme/widgets' } }
+  const fact = { source: 'mention' as const, project: '/fixture', repository: 'acme/widgets', subject: '5', event: 'review', action: 'commented' as const,
+    thread: 'pull-request' as const, head: null, fork: false, title: '', trigger: null, at: 2000, author: '7', login: 'jane-doe',
+    body: '@dex please add a test', url: 'https://github.com/acme/widgets/pull/5#pullrequestreview-55' }
+  await triage.setMode(arm, 'act')
+  let offered = 0
+  const admit = async () => { offered++; return { outcome: 'fired' as const, firing: 'c'.repeat(64), goal: null, reason: null } }
+  await assert.rejects(triage.judge(arm, fact, admit, { id: 'w-same', trigger: 'ask', since: 1000, incarnation: '11111111-1111-1111-1111-111111111111' }), /thread changed/ )
+  assert.equal(offered, 0, 'a late route cannot authorize a replacement with the same ID and opening time')
+  await triage.judge(arm, fact, admit, { id: 'w-same', trigger: 'ask', since: 1000, incarnation })
+  assert.equal(offered, 1)
+  assert.equal('incarnation' in (await triage.page('/fixture', 'ask', null)).threads[0]!, false, 'internal incarnation stays out of the public thread')
+})
+
+test('a same-trigger thread linked after an unobserved interval receives that review', E2E, async t => {
+  const d = await desk(t, TWO.replace('handle: fixer\n', 'handle: fixer\n  concurrency: 4\n')); await act(d)
+  const preview = await d.host.call('trigger/preview', { root: d.repo.dir, id: 'triage' }) as TriggerArmPreview
+  await d.host.call('trigger/arm', { root: d.repo.dir, id: 'triage', token: preview.token! })
+  await d.host.call('trigger/mode', { root: d.repo.dir, id: 'triage', mode: 'act' })
+  await say(d, 1, '@fixer fix the first')
+  await say(d, 2, '@fixer fix the second')
+  await say(d, 3, '@triager investigate')
+  const page = await decisions(d), a = page.threads.find(one => one.origin.number === 1)!, b = page.threads.find(one => one.origin.number === 2)!
+  const c = (await d.host.call('trigger/decisions', { root: d.repo.dir, id: 'triage' }) as TriggerDecisionsPage).threads[0]!
+  d.links.set(a.links.goals[0]!, [5]); d.links.set(c.links.goals[0]!, [5])
+  const initialAt = d.clocks.wall + 1000
+  d.forge.pulls.push({ number: 5, head: sha('c'), state: 'open', created: initialAt, updated: initialAt, reviews: [], reviewComments: [] })
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  await say(d, 1, '@fixer stop')
+  assert.equal((await decisions(d)).threads.find(one => one.id === a.id)?.state, 'closed')
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  const at = d.clocks.wall + 1000, pull = d.forge.pulls[0]!
+  pull.updated = at
+  pull.reviews = [{ id: 911, commit_id: sha('c'), body: '@fixer please follow up', state: 'COMMENTED', submitted_at: new Date(at).toISOString(), user: ME }]
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  assert.equal((await decisions(d)).threads.find(one => one.id === a.id)?.resumes, 0)
+  d.links.set(b.links.goals[0]!, [5])
+  d.clocks.advance(10 * 60_000); await d.host.intakePlane.tick()
+  d.clocks.advance(60_000); await d.host.intakePlane.tick()
+  const after = await decisions(d)
+  assert.equal(after.threads.find(one => one.id === b.id)?.resumes, 1)
+  assert.equal(after.threads.find(one => one.id === a.id)?.resumes, 0)
 })

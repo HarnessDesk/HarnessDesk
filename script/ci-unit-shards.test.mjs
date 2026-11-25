@@ -325,18 +325,20 @@ test('changes computes one unit plan and supplies every shard the same mode, fil
   assert.doesNotMatch(units, /vitest related|UNIT_FILES/, 'CI runs the dealt suite, not a related selection')
   assert.match(units, /timeout-minutes: 15/)
   const once = job('ui-typecheck')
-  // It waits only for the runner pick, never for the change plan.
-  assert.match(once, /^    needs: runners$/m)
-  assert.doesNotMatch(once, /needs: (?!runners$)|if:|matrix:/m)
-  for (const command of ['pnpm --filter @harnessdesk/ui run typecheck', 'pnpm --filter @harnessdesk/desktop run test']) {
-    assert.ok(once.includes(command))
-    assert.equal(workflow.split(command).length - 1, 1)
+  // The runner pick shares selection; no second prerequisite job queues.
+  assert.match(once, /^    needs: changes$/m)
+  assert.doesNotMatch(once, /needs: (?!changes$)|if:|matrix:/m)
+  for (const command of ['pnpm --filter @harnessdesk/ui run typecheck', 'pnpm --filter @harnessdesk/desktop run test',
+    'xvfb-run -a pnpm --filter @harnessdesk/desktop run test:cookie']) {
+    const line = `run: ${command}`
+    assert.equal(once.split('\n').filter(one => one.trim() === line).length, 1, command)
+    assert.equal(workflow.split('\n').filter(one => one.trim() === line).length, 1, command)
   }
   assert.match(once, /timeout-minutes: 15/)
 })
 
 test('the change job produces the planner matrix for all and related, and a safe skipped matrix for none', () => {
-  const block = job('changes').match(/          node script\/ci-unit-tests\.mjs[^]*/)?.[0]
+  const block = job('changes').match(/          node script\/ci-unit-tests\.mjs[^]*/)?.[0].split('      - name: Pick the Linux runner')[0]
   assert.ok(block)
   const dir = mkdtempSync(join(tmpdir(), 'ci-unit-matrix-'))
   try {
@@ -385,7 +387,7 @@ test('UI tests stays the aggregate and only accepts the exact requested result t
   const aggregate = job('ui-tests')
   assert.match(aggregate, /^    name: UI tests$/m)
   assert.match(aggregate, /^    needs: \[changes, ui-typecheck, ui-unit-tests\]$/m)
-  assert.match(aggregate, /^    if: always\(\)$/m)
+  assert.match(aggregate, /^    if: always\(\) && \(github\.event_name != 'pull_request' \|\| github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'full-ci'\)$/m)
   for (const line of ['CHANGES_RESULT: ${{ needs.changes.result }}', 'UNIT_MODE: ${{ needs.changes.outputs.unit_mode }}',
     'TYPECHECK_RESULT: ${{ needs.ui-typecheck.result }}', 'SHARDS_RESULT: ${{ needs.ui-unit-tests.result }}']) assert.ok(aggregate.includes(line), line)
   const shell = aggregate.match(/        run: \|\n([^]*)/)[1]

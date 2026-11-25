@@ -6,6 +6,7 @@ import { runtimeId, sessionKey, type CarryOnIncidentView, type TeamEntry } from 
 import { AuthorDialog } from '../components/LibraryActions'
 import { BrowserPane } from '../components/BrowserPane'
 import { ChannelStream } from '../components/Channel'
+import { SeatCarryOnNotices } from '../components/SeatCarryOnNotices'
 import { FilePane } from '../components/FilePane'
 import { GitPane } from '../components/GitPane'
 import { GoalHeader } from '../components/GoalHeader'
@@ -35,16 +36,24 @@ const repeatedRecipientEntries: readonly TeamEntry[] = [1, 2].map(index => ({
 }))
 
 /*
- * A seat out of its usage limit while the desk is set to ask (carry-on §9.1):
- * the member's own `limit` notice carries the answer. The skipped candidate's
- * reason is the note, and the reset is known, so Wait is offered.
+ * A seat out of its usage limit while the desk is set to ask: the question
+ * is on the Team's Work page, over the Agents table. The skipped candidate's
+ * reason is the note, and the reset is known, so Wait is offered. A second
+ * seat already moved, and says where to.
  */
-const carryOnNotice: TeamEntry = {
-  kind: 'notice', id: 'carry-on-limit', at: Date.now() - 2 * 60_000, cause: 'limit',
-  about: { kind: 'agent', runtime: runtimeId('codex'), sessionId: 'c1', title: 'API migration' },
-  text: "You've hit your usage limit. It resets at 5:10 PM.",
-}
+const CARRY_ON_SEATS = [
+  { key: sessionKey(runtimeId('codex'), 'c1'), name: 'Builder' },
+  { key: sessionKey(runtimeId('codex'), 'c2'), name: 'Reviewer' },
+]
+const CARRY_ON_MOVED = {
+  incidentId: 'preview-carry-on-moved', runtime: runtimeId('codex'), sessionId: 'c2', owner: 'seat', state: 'moved', cause: 'limit',
+  from: { name: 'Alpha', account: 'account 2' }, to: { name: 'Beta', account: 'account 1' }, mode: 'handoff',
+  link: { runtime: runtimeId('claude'), sessionId: 'k9' }, openedAt: Date.now() - 9 * 60_000,
+  choices: { wait: false }, others: [], alwaysScope: 'desk',
+} as unknown as CarryOnIncidentView
 const carryOnStore = previewStore({
+  // The host has let the moved incident go; the window keeps the move for its notice.
+  seatMoves: new Map([[CARRY_ON_MOVED.incidentId, { seat: sessionKey(runtimeId('codex'), 'c2'), incident: CARRY_ON_MOVED }]]),
   seatCarryOn: new Map([[sessionKey(runtimeId('codex'), 'c1'), {
     incidentId: 'preview-carry-on', runtime: runtimeId('codex'), sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'limit',
     from: { name: 'Alpha', account: 'account 1' }, openedAt: Date.now() - 2 * 60_000, resetsAt: Date.now() + 70 * 60_000,
@@ -202,10 +211,10 @@ export const PanelFrames = () => {
           <ChannelStream entries={new URLSearchParams(location.search).get('channel-case') === 'repeated-recipient' ? repeatedRecipientEntries : TEAM.channel} room={TEAM.id} onTrouble={() => {}} />
         </div>
       </Frame>
-      <Frame id="room-channel-carry-on" title="Team — a seat's usage limit asks what to do">
-        <div className="max-h-[420px] overflow-y-auto p-4">
+      <Frame id="team-work-carry-on" title="Team — a stopped seat asks where its work goes">
+        <div className="max-w-[720px] p-4">
           <StoreProvider store={carryOnStore}>
-            <ChannelStream entries={[...TEAM.channel.slice(0, 3), carryOnNotice]} room={TEAM.id} onTrouble={() => {}} />
+            <SeatCarryOnNotices seats={CARRY_ON_SEATS} onOpen={() => {}} />
           </StoreProvider>
         </div>
       </Frame>

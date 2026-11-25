@@ -118,17 +118,56 @@ it; `check-layering.mjs` only forbids it above.
 
 | Tier | Mechanism | Covers | Cost |
 | --- | --- | --- | --- |
-| 1 | Runtime adapter queries | Codex, live, already wired | free |
+| 1 | Runtime adapter queries | Codex; Claude Code's existing query through the negotiated `accountUsage` ACP control, with `skipBehaviors` | no model request or new process; quota reads are budgeted |
 | 2 | A declared local file the agent already writes | Claude Code: `~/.claude.json → cachedUsageUtilization` — session, weekly, model-scoped lanes, plan, identity, `severity` | free, and watched on disk |
 | 3 | A declared credential plus one HTTP call | Cursor (`state.vscdb` → `cursor.com/api/usage-summary`, plus `api/auth/me` and the legacy `api/usage` on a request-based plan only), Gemini (`~/.gemini/oauth_creds.json` → Cloud Code quota API), Copilot (device token in `~/.config/github-copilot/` → `copilot_internal/user`), Cline (`~/.cline/data/settings/providers.json` → `api.cline.bot` balance), DeepSeek Harness (`DEEPSEEK_API_KEY`, in the row's own environment or `${DSH_HOME:-~/.dsh}/.credentials.yaml` → `api.deepseek.com/user/balance`), OpenRouter (`OPENROUTER_API_KEY` in any agent's own environment → `openrouter.ai/api/v1/key` and `/credits`) | one request, cached (two more for a request-based Cursor plan; two for OpenRouter's pair of endpoints) |
 | 3′ | The agent vendor's own CLI, asked for its own report | Antigravity (`agy --print /usage --output-format json` → Google's `retrieveUserQuotaSummary`, a weekly limit per group of models), Amp (`amp usage` → the credit balance) | one process start and one request, at most once a minute (Amp: every five) |
 | 4 | The local ledger — the agent's own records | tokens and cost per day, model and project: `~/.codex/sessions/**.jsonl`, `~/.claude/projects/**.jsonl`, Gemini CLI's `~/.gemini/tmp/*/chats/*.jsonl`, Qwen Code's `~/.qwen/projects/*/chats/*.jsonl` (list price); OpenCode's `opencode.db` and Cline's `sessions.db` (the cost the agent recorded) | one incremental scan |
 
-Tier 2 is the discovery that makes this cheap. Claude Code caches its full
-utilization payload — every lane, the reset times, the plan, the account, and
-its own severity — in a plain JSON file it rewrites as it runs. No keychain
-prompt, no token, no network, and HarnessDesk *runs Claude Code*, so the cache
-stays warm on its own. A file watch is the whole implementation.
+Tier 2 is a fallback observation, not a refresh mechanism. Claude Code can leave
+its utilization cache unchanged for days. Re-reading it cannot make it current.
+The bridge asks the existing SDK query for structured `/usage`, skipping the
+transcript scan. That experimental control is feature-checked and bounded; no
+query means no runtime reading, so a newer file can still answer. Only queries
+whose stream is still open are eligible. Initialization metadata has a
+short shared deadline, independently of the usage-control deadline.
+The SDK can silently return cached figures on failure, so a successful control reply alone
+does not date them: the bridge checks the live query's account against the
+CLI-owned cache, matches the figures and reset times, and preserves its
+`fetchedAtMs`. Missing or mismatched evidence yields unknown age.
+The CLI may omit modern rows in a seeded reply. When its complete legacy
+projection matches the same cache, the bridge retains the cache's richer
+rows and stable IDs with that original time; mismatched projections stay undated.
+API-key and other provider sessions never borrow a global OAuth allowance. Extra usage
+keeps its monetary amount and billing kind through the live path.
+
+Source age and retry time are independent. Concurrent reads share one request;
+automatic reads have a one-minute floor and failed reads back off with jitter
+to at most fifteen minutes. File changes and completed turns coalesce into a
+trailing read; a local cache change ingests the observation without calling
+its producer again, so an SDK cache write cannot create a refresh loop.
+An identical file-only observation does not push another report.
+Credential-file changes for HTTP/CLI meters still use the network/process
+floor. A changed credential after a sign-in failure shortens the escalated
+backoff to that one-minute floor; repeated writes cannot bypass it.
+Activity arriving during an in-flight read stays dirty until
+that read finishes and the budget permits another. Directory watches survive
+atomic file replacement. Menus and the dashboard ask only while visible, and
+focus asks again through the cache. No new perpetual host poller is added.
+
+The shared compact projection refuses expired observations and windows whose
+reset passed. Details keep their historical figures with an explicit stale
+message. No reading, an undated reading, and an inactive model allowance are
+never interpreted as a fresh zero-percent-used allowance.
+The legacy footer and composer use the same source clock and account-wide
+binding lane. Accepted same-account usage reports also update their timestamped
+limits directly, without another request. Older runtime replies cannot roll
+that reading back. The Lead says `read time unknown` and returns a null minute age
+when a source supplies no valid observation time.
+
+The metered capability also lets the Team overview show known monetary usage
+instead of turns. List-price amounts remain labelled estimates; having plan
+windows does not make those amounts vendor-reported spend.
 
 Tier 4 is where money comes from, and both corpora carry what is needed: a
 Codex rollout records `token_count` events with input, cached, output and
@@ -358,7 +397,12 @@ milliseconds, clamped to the target month's last day rather than rolled into
 the one after when the start day does not exist there (the 31st into
 September). On-demand spend, when this account has it, draws as its own
 `layer: 'overage'` lane beside the request quota rather than folding into
-`credits` — the two would say the same thing twice. On-demand spend, whichever
+`credits` — the two would say the same thing twice. Past the included
+requests, an on-demand budget with room is what the next turn is billed to,
+so a spent request counter with on-demand room is not `reached`, and the
+on-demand lane is the headline (`overageCovering`): 503 of 500 requests with
+$0.56 of $10 on-demand spent still takes turns, and the card says so rather
+than "0% left". On-demand spend, whichever
 branch reports it, is also restated as `billing.overage.spent` — the one Paid
 figure a metered Cursor plan owes (below).
 
@@ -534,16 +578,15 @@ fill — and OpenCode's Go tier has no reader yet (`bootstrap.ts`'s
 the field comments in `usage.ts` for exactly what each kind may never be
 collapsed with.
 
-`SpendCoverage.earliestDay` is the other new field here, and it is not one of
-the five shapes — it is what makes **Tokens** honest on a calendar. It is the
-earliest day the ledger has *any* row for, unwindowed — not a scan horizon,
-since the scan reads every file each time: a day before `earliestDay` simply
-has no record and draws as "no record yet," while a day at or after it with
-no row had no recorded use (for session-total runtimes — OpenCode, Cline —
-whose whole session lands on the day it was last touched, a gap is not proof
-the agent was idle throughout). `daysCovered` answers "how much of the window
-I asked for came back"; `earliestDay` answers "how far back does this
-agent's history go at all," and the two are read for different questions.
+`SpendCoverage.earliestDay` is not one of the five shapes. It is the earliest
+day the ledger has *any* row for, unwindowed — a row horizon, not a scan
+horizon. `daysCovered` counts dates with recorded rows in the requested
+window. Neither proves that a rowless date was scanned or idle. The current
+heatmap does not consume `coverage.earliestDay`: it uses the first **loaded**
+daily row as its heuristic boundary and treats later rowless dates as zero.
+Spend instead treats every rowless day as unknown, regardless of that boundary.
+For session-total runtimes — OpenCode, Cline — the whole session lands on the
+day it was last touched; its gaps cannot establish when the agent was idle.
 
 ## Turns
 
@@ -1081,11 +1124,25 @@ too. The window's own total is the headline above them and is never repeated
 as a third tile.
 
 **Every “Last N days” figure includes today.** The shorter figures and the
-selected range sum the same local-day buckets. They carry **so far** because
-the last day is still running, and those partial tiles have no comparison
-percentage. The selected range can still name its separate previous-period
-comparison. Missing scan dates are gaps in both chart modes; an explicitly
-recorded zero remains zero. Partial scan coverage is stated beside the figure.
+selected range sum the same local-day buckets. When every day has an available
+value for the selected metric, the shorter figures carry **so far** because
+the last day is still running. A partial period with only rowless gaps names
+its **days with history**; a period with no rows says **No record yet**. A
+recorded day whose runtimes supply no turn counts is also unknown in Turns,
+but says **Turns unavailable** in the chart's tooltip and accessible readings.
+An entirely unknown period containing such a day says **Turns unavailable**;
+a partly available one says **N of M days with turn counts**, counting days
+with an available selected-metric value. A mixed-runtime day's number can still
+be only the known share; the existing runtime coverage sentence explains the
+rest. If the whole window has no positive known turn count and no positive
+prior total, the existing empty chart stays empty and names unavailable turn
+counts when present, rather than claiming no turns occurred.
+These rolling tiles have no comparison percentage. The selected range can
+still name its separate previous-period comparison. Both rowless and
+turn-unavailable days are gaps in both chart modes; an explicitly recorded
+zero remains numeric zero when the selected metric is available. Cost and
+Tokens retain their existing availability rules. Row dates and metric
+availability do not establish scan coverage.
 
 **Days are stepped by the calendar, never by 86,400,000 ms.** The host buckets
 by *local* midnight, and local midnights are 23 or 25 hours apart across a
@@ -1145,22 +1202,22 @@ empty, and the one unusual day is still the top of the scale, without erasing
 the six.
 
 **Three kinds of nothing, because a blank cell answers a different question
-each time.** A **zero** is a scanned day the ledger genuinely has nothing
-for — a weekend, a day off — and draws as an empty cell, level 0. **No
-record yet** is a day before the ledger holds any row at all, which is not
-"nothing happened" but "this screen cannot say" — the fixed ledger shape
-(`LedgerDay`) carries no per-day scanned flag, so it is derived the same way
-the money band's own coverage line is: the earliest day with any row at all
-is treated as where scanning starts, and everything before it is hatched
-rather than left blank. The label says "no record yet" rather than "not
-scanned" for exactly that reason — the host has no scan-horizon field of its
-own yet (`coverage.earliestDay` is a data-side follow-up), so this screen is
-honest about a guess rather than claiming a fact it cannot back. And with
+each time.** In the current heatmap heuristic, a **zero** is a day at or after
+the first loaded daily row whose selected quantity totals zero, and draws as
+an empty cell, level 0. This includes rowless dates and does not prove that
+the day was scanned or idle. **No record yet** is a day
+before that loaded-row boundary, which is not "nothing happened" but "this
+screen cannot say". The fixed ledger shape (`LedgerDay`) carries no per-day
+scanned flag, so everything before that boundary is hatched rather than left
+blank. `coverage.earliestDay` already exists as an unwindowed row horizon but
+is not consumed by this heatmap; it is not a positive scan calendar. That
+calendar remains a separate follow-up under #1580. And with
 **Cost** selected, a day whose tokens were spent but whose cost reads as
 nothing is marked the same hatched way rather than as `$0` — real usage the
 ledger cannot price is not a free day, and `LedgerDay` has no per-day price
-flag to say otherwise, so `tokens > 0` with `cost <= 0` on an
-otherwise-scanned day is read as unpriced rather than free. The same honesty
+flag to say otherwise, so `tokens > 0` with `cost <= 0` on a
+day within the heuristic boundary is read as unpriced rather than free. The
+same honesty
 applies to the facts card and the tooltip footer: a scope nothing in it can
 be priced reads "unpriced", never `$0`.
 
@@ -1596,9 +1653,15 @@ has no window to run out of, so it belongs in `credits`, and the card says
 
 ## Opening project usage
 
-The host caches parsed Insight observations and each source's size, modification
-and change times, file identity, parser context and byte cursor for its lifetime.
-Repeat opens and timed refreshes read no unchanged transcript bytes. JSONL
+The host keeps a disposable local index of parsed Insight observations and each
+source's size, modification and change times, file identity, parser context and
+byte cursor. Admitted unchanged sources can be reused after a restart, as well
+as on repeat opens and timed refreshes, without rereading transcript bytes. The
+index contains usage measurements and source metadata, including project paths,
+session and actual provider request IDs; it does not store a serialized-record
+fallback identity. That internal fallback is represented by the observation's
+stable digest. The index is separate from the aggregate ledger and can be
+discarded and rebuilt from the agent-owned sources. JSONL
 sources resume at their cursor when appended; a shrink, replacement or same-size
 rewrite resets the source. Rewritten chat snapshots and databases (including
 write-ahead-log changes) are read whole when changed. Files last modified before
@@ -1614,4 +1677,20 @@ later reads can continue. An oversized whole-file source stays partial. The
 Insight response qualifies totals and carries `scan: 'partial'` when a scan
 limit was reached; Projects shows **Partial** in a chip. Missing measurements
 and unreadable-source warnings retain their own qualification. The cache is
-local to the running host and does not write transcripts or receipt evidence.
+local and does not write transcripts or receipt evidence. Its 128 MiB total
+admission target is a logical budget, not a hard filesystem quota; a source may
+use the available total budget. A replacement may temporarily coexist with its
+previous published generation for readers; the next successful publication
+removes it once unpinned. Other generations still count against the budget. A miss, eviction,
+busy cache or oversized entry falls back to the source reader and can use the host-lifetime in-memory
+cache. Goal reports visit the project's observations for attribution and consult reconciliation while holding
+only requested Teams' observations and the necessary consult state in the normal
+indexed path. The largest source and the requested results still cost memory. Goal reports
+use the index snapshot's validation time as each selected source's checked
+time; direct Ledger reads continue to report their own source-read times.
+
+If the index becomes unreadable after source bytes were spent and a Goal report
+cannot recover the needed observations, that report fails with a temporary cache
+error instead of returning an empty or complete result. A later retry is a new
+read with its own source-data budget. This availability tradeoff does not turn
+unknown spend into zero or authorize settlement.

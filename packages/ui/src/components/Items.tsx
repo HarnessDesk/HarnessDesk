@@ -1,5 +1,6 @@
 import { carryOnMarker, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
+import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
   Fragment,
   createContext,
@@ -302,15 +303,18 @@ const Row = ({
   bareBody?: boolean
   children?: ReactNode
 }) => {
-  const [open, setOpen] = useState(defaultOpen)
+  const [opened, setOpen] = useState(defaultOpen)
   const register = useContext(ItemRegister)
   const collapsible = Boolean(children)
+  // A find in the conversation opens the row holding its match.
+  const revealed = useContext(FindRevealContext)
+  const open = opened || (collapsible && revealed)
 
   const inner = (
     <>
       <Button
         type="button" variant="quiet" size="row" className={styles.rowHeader}
-        onClick={() => collapsible && setOpen((value) => !value)}
+        onClick={() => collapsible && setOpen(!open)}
         aria-expanded={collapsible ? open : undefined}
         cursor={collapsible ? 'pointer' : 'default'}
         title={hoverTitle}
@@ -471,7 +475,9 @@ const linkedText = (text: string): ReactNode[] => {
 /** Literal message text, folded only when its rendered box exceeds twelve lines. */
 const UserText = ({ text }: { text: string }) => {
   const body = useRef<HTMLDivElement>(null)
-  const [expanded, setExpanded] = useState(false)
+  const revealed = useContext(FindRevealContext)
+  const [opened, setExpanded] = useState(false)
+  const expanded = opened || revealed
   const [overflowed, setOverflowed] = useState(false)
 
   useLayoutEffect(() => {
@@ -495,7 +501,7 @@ const UserText = ({ text }: { text: string }) => {
           variant="quiet" size="sm"
           className={styles.bubbleToggle}
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() => setExpanded(!expanded)}
         >
           {expanded ? 'Show less' : 'Show all'}
         </Button>
@@ -661,7 +667,9 @@ const ContextInjection = ({
   text: string
   origin?: 'app' | 'agent'
 }) => {
-  const [open, setOpen] = useState(false)
+  const revealed = useContext(FindRevealContext)
+  const [opened, setOpen] = useState(false)
+  const open = opened || revealed
   const snapshot = useSnapshot()
   // A third origin: another conversation's message, routed by the host. It
   // must never read as the user's words — the row says who sent it before it
@@ -689,7 +697,7 @@ const ContextInjection = ({
       {...(open ? { 'data-open': '' } : {})}
       {...(fromAgent ? { 'data-peer': '' } : {})}
     >
-      <Button type="button" variant="row" size="row" className={styles.injection} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <Button type="button" variant="row" size="row" className={styles.injection} aria-expanded={open} onClick={() => setOpen(!open)}>
         <DisclosureChevron open={open} size="xs" />
         {fromAgent ? <TeamIcon size={12} /> : <FileIcon size={12} />}
         {fromAgent ? (
@@ -857,6 +865,10 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
 
 const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => {
   const labels = useContext(StepPathLabels)
+  const snapshot = useSnapshot()
+  const key = useSessionKey()
+  // A write the person has not answered yet is a proposal, not a change (#2355).
+  const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const totals = item.changes.reduce(
     (accumulator, change) => {
       const counts = countFileChange(change)
@@ -873,18 +885,20 @@ const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => 
     ? fileLabel(only.path, root, labels)
     : `${item.changes.length} files`
 
+  const said = toolSentence(created ? 'write' : 'edit', EMPTY_SENTENCES, {
+    kind: created ? 'write' : 'edit',
+    target,
+  })
+  const action = `${created ? 'create' : 'edit'} ${target}`
   return (
     <Row
       icon={<DiffIcon size={14} />}
-      title={toolSentence(created ? 'write' : 'edit', EMPTY_SENTENCES, {
-        kind: created ? 'write' : 'edit',
-        target,
-      })}
+      title={waiting ? `Wants to ${action}` : item.status === 'declined' ? `Declined to ${action}` : said}
       hoverTitle={only ? relativeTo(only.path, root) : undefined}
       meta={
-        <ChangeStats added={totals.added} removed={totals.removed} />
+        waiting || item.status === 'declined' ? undefined : <ChangeStats added={totals.added} removed={totals.removed} />
       }
-      status={item.status}
+      status={waiting ? undefined : item.status}
       defaultOpen={item.changes.length === 1}
       bareBody
     >
@@ -917,7 +931,9 @@ const FileEntry = ({
      drawn above the first (`ChangesReview`'s own file list keeps the rule). */
   divider: boolean
 }) => {
-  const [open, setOpen] = useState(false)
+  const revealed = useContext(FindRevealContext)
+  const [opened, setOpen] = useState(false)
+  const open = opened || revealed
   // The rule the view below draws by — the whole file, added or removed, unless
   // the payload is a diff — so the badge is what is drawn. See `countFileChange`.
   const counts = countFileChange(change)
@@ -926,7 +942,7 @@ const FileEntry = ({
   return (
     <section>
       {divider && <Separator />}
-      <Button type="button" variant="quiet" size="content" className={styles.fileHeader} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <Button type="button" variant="quiet" size="content" className={styles.fileHeader} aria-expanded={open} onClick={() => setOpen(!open)}>
         <DisclosureChevron open={open} size="sm" />
         <Text role="muted" className={styles.filePath} title={change.path}>
           <MiddleTruncate>{relativeTo(change.path, root)}</MiddleTruncate>
@@ -1448,25 +1464,17 @@ const WebSearch = ({ item }: { item: WebSearchItem }) => (
   />
 )
 
-const Plan = ({ item }: { item: PlanItem }) => {
-  const steps = item.text
-    .split('\n')
-    .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s*/, '').trim())
-    .filter(Boolean)
-
-  return (
-    <Row icon={<PlanIcon size={14} />} title="Plan" defaultOpen>
-      {/* The same list as a tool's todo list, every step still to do. */}
-      <Checklist ordered>
-        {steps.map((step, index) => (
-          <ChecklistItem key={index} state="pending">
-            {step}
-          </ChecklistItem>
-        ))}
-      </Checklist>
-    </Row>
-  )
-}
+/**
+ * An agent's proposed plan. It arrives as the agent's own Markdown — a title,
+ * headed sections, lists, code — so it is drawn as Markdown, not split into
+ * lines and dressed as a to-do list: a heading read as a step still to do is
+ * neither a heading nor a step.
+ */
+const Plan = ({ item }: { item: PlanItem }) => (
+  <Row icon={<PlanIcon size={14} />} title="Plan" defaultOpen>
+    <Markdown text={item.text} />
+  </Row>
+)
 
 /**
  * A line across the column with a word in it: where a conversation was
@@ -1538,7 +1546,9 @@ const Compaction = (_: { item: CompactionItem }) => (
  */
 const Notice = ({ item }: { item: NoticeItem }) => {
   const snapshot = useSnapshot()
-  const [expanded, setExpanded] = useState(false)
+  const revealed = useContext(FindRevealContext)
+  const [opened, setExpanded] = useState(false)
+  const expanded = opened || revealed
   const detailsId = useId()
   if (item.kind === 'agentBrief') return (
     <Row icon={<InfoIcon size={14} />} title="Agent brief">
@@ -1560,7 +1570,7 @@ const Notice = ({ item }: { item: NoticeItem }) => {
     const firstLine = text.split('\n')[0]?.trim()
     const summary = firstLine && firstLine.length <= 180 ? firstLine : null
     return <>
-      <Note tone="warn" icon={<AlertIcon size={14} />} action={<Button variant="link" size="inline-link" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>{expanded ? 'Hide details' : 'Show details'}</Button>}>
+      <Note tone="warn" icon={<AlertIcon size={14} />} action={<Button variant="link" size="inline-link" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide details' : 'Show details'}</Button>}>
         Runtime warning{summary ? `: ${summary}` : ''}{count}
       </Note>
       {expanded && <Note id={detailsId} tone="warn">{text}</Note>}
@@ -1603,6 +1613,7 @@ export const ItemView = ({
   register?: 'light'
 }) => {
   const readOnly = useContext(ReadOnlyTranscriptContext)
+  const reveal = useFindReveal(useMemo(() => [item], [item]))
   const body = ((): ReactNode => {
     switch (item.type) {
       case 'userMessage':
@@ -1643,7 +1654,9 @@ export const ItemView = ({
   if (body === null) return null
   return (
     <ItemRegister.Provider value={register}>
-      <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+      <FindRevealContext.Provider value={reveal}>
+        <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+      </FindRevealContext.Provider>
     </ItemRegister.Provider>
   )
 }

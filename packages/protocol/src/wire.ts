@@ -1,3 +1,4 @@
+import type { DeskFeatureState } from './features.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -128,7 +129,7 @@ import type {
   SessionSummary,
 } from './session.js'
 import type { Intent, PersonNotice, Plan, TeamInbound, TeamPeerInfo, TeamState } from './team.js'
-import type { TriggerDecision, TriggerDecisionsPage, TriggerMode } from './intake.js'
+import type { TriggerDecision, TriggerDecisionsPage, TriggerMode, TriggerUnconfirmedStop } from './intake.js'
 import type { PhoneTriageList } from './phone.js'
 import type {
   LedgerQuery,
@@ -200,6 +201,8 @@ export interface BackupFile {
   readonly hostVersion: string
   readonly agents: readonly Readonly<Record<string, unknown>>[]
   readonly preferences: Readonly<Record<string, unknown>>
+  /** Explicit acknowledged choices only; no launch defaults, transition intents or repair markers. */
+  readonly features?: { readonly version: 1; readonly choices: { readonly lead?: boolean; readonly mobile?: boolean } }
   readonly transcripts: readonly {
     readonly runtime: string
     readonly id: string
@@ -294,6 +297,7 @@ export interface MemoryBackupReport {
  */
 export interface BackupReport {
   readonly agents: { readonly restored: number; readonly skipped: number }
+  /** Ordinary preferences plus acknowledged feature choices that match after restoration. */
   readonly preferences: number
   readonly transcripts: { readonly restored: number; readonly skipped: number }
   readonly agentFolders: { readonly restored: number; readonly skipped: number }
@@ -336,6 +340,11 @@ export interface GitFileStatus {
   readonly path: string
   readonly status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
   readonly staged: boolean
+  /**
+   * A working-tree entry that is a submodule (a gitlink, mode 160000): its own repository, so a
+   * "modified" one is dirty inside, which restoring it from here does not touch. Absent otherwise.
+   */
+  readonly submodule?: true
 }
 
 /** An operation a commit concludes, rather than one a commit begins. */
@@ -436,6 +445,18 @@ export interface GitMergeOutcome {
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
   readonly merged?: { readonly branch: string; readonly commit: string }
+  /**
+   * A merge that stopped on its conflicts, as it stopped: the branch it was
+   * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
+   * abort a newer merge. Absent for a revert, a cherry-pick or a stash apply.
+   */
+  readonly stopped?: GitStoppedMerge
+}
+
+/** One merge underway, told apart from any other: its branch and `MERGE_HEAD`. */
+export interface GitStoppedMerge {
+  readonly branch: string | null
+  readonly mergeHead: string
 }
 
 /** How far `git/reset` unwinds: keep the work staged, keep it, or erase it. */
@@ -604,6 +625,50 @@ export interface WorktreeChanges {
   readonly ignoredCount: number
 }
 
+/**
+ * Where a worktree's work stands against the branch the main checkout is
+ * on, which is where merging it back takes it. Read by the conversation's
+ * merge-back card each time a turn ends.
+ */
+export interface WorktreeMergeState {
+  /** The main checkout's branch, which the work merges into; null when it is detached. */
+  readonly base: string | null
+  /** The worktree's own branch; null when it is detached. */
+  readonly branch: string | null
+  /** Commits on the worktree's branch that `base` does not have. */
+  readonly ahead: number
+  /** Commits on `base` that the worktree's branch does not have. */
+  readonly behind: number
+  /** Files git would report as changed or new in the worktree, conflicted ones included. */
+  readonly uncommitted: readonly string[]
+  /** A merge is underway in the worktree — `base` brought in — and a commit concludes it. */
+  readonly merging: boolean
+  /** That merge's `MERGE_HEAD`, which an abort names; null when none is underway. */
+  readonly mergeHead: string | null
+  /** The files that merge left in conflict; empty once they are all resolved. */
+  readonly conflicts: readonly string[]
+}
+
+/**
+ * What merging a worktree back did. `merged`: `base` in the main checkout
+ * now has the work, as `commit`. `conflicts`: the two would not merge
+ * cleanly, so the main checkout was left as it was and `base` was merged into
+ * the worktree instead, where the conversation that made the work can resolve
+ * it; the conflicted files are in the worktree, not the main checkout.
+ */
+export type WorktreeMergeBack =
+  | {
+      readonly kind: 'merged'
+      readonly base: string
+      readonly commit: string
+      /** The main checkout. */
+      readonly root: string
+      /** Nothing was merged: `base` already had every commit. */
+      readonly upToDate: boolean
+      readonly summary: string
+    }
+  | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
+
 export interface WorkspaceEntry {
   readonly path: string
   readonly name: string
@@ -766,7 +831,7 @@ export interface HarnessDeskPhone {
 }
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
-  readonly account?: { readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
+  readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
   readonly desk: { readonly name: string; readonly reachable: boolean }
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number }
   readonly phones: readonly HarnessDeskPhone[]
@@ -781,6 +846,11 @@ export interface TranscriptWatermark {
   readonly sequence: number
 }
 
+export interface ProjectCommands {
+  readonly setup: string | null
+  readonly run: string | null
+}
+
 export interface HostMethods {
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -789,6 +859,7 @@ export interface HostMethods {
   'account/delete': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signOut': { params: { readonly localOnly?: boolean }; result: HarnessDeskAccountStatus }
   'account/unlinkPhone': { params: { readonly deviceId: string }; result: HarnessDeskAccountStatus }
+  'account/updateProfile': { params: { readonly nickname: string | null }; result: HarnessDeskAccountStatus }
   'account/renameDesk': { params: { readonly name: string }; result: HarnessDeskAccountStatus }
   'account/setReachable': { params: { readonly reachable: boolean }; result: HarnessDeskAccountStatus }
 
@@ -817,6 +888,7 @@ export interface HostMethods {
   }
   /** Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. */
   'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' }; result: { readonly id: string; readonly problem?: string } }
+  'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string }; result: { readonly queued?: boolean } }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
@@ -1031,18 +1103,25 @@ export interface HostMethods {
   'trigger/goal': { params: { readonly goal: GoalId }; result: TriggerGoalStatus | null }
   /** A mention trigger's triage decisions, newest first, its mode on this machine, and its threads of work. */
   'trigger/decisions': { params: { readonly root: string; readonly id: string }; result: TriggerDecisionsPage }
+  /** Stored stop history for a project, independent of its current trigger definitions. */
+  'trigger/stop-unconfirmed/list': { params: { readonly root: string }; result: Pick<TriggerProjectView, 'retainedStopTriggers' | 'stopHistoryFull'> }
   /** Judges one decision again, on the comment as the forge holds it now. */
   'trigger/decision/reevaluate': { params: { readonly root: string; readonly id: string; readonly decision: string }; result: TriggerDecision }
+  /** Acknowledge an uncertain stop on this desktop without retrying or deleting its identity. */
+  'trigger/stop-unconfirmed/review': { params: { readonly root: string; readonly id: string; readonly stop: string }; result: TriggerUnconfirmedStop }
   /** Switches an armed mention trigger between observing and acting, on this machine, until it is armed again. */
   'trigger/mode': { params: { readonly root: string; readonly id: string; readonly mode: TriggerMode }; result: TriggerDecisionsPage }
+
+  /** Current Host wall time and an epoch stable for this Host lifetime. */
+  'host/clock': { params: Record<string, never>; result: { readonly hostNowMs: number; readonly clockEpoch: string } }
 
   'host/hello': {
     params: { readonly clientVersion: string }
     result: {
       readonly protocolVersion: number
       readonly hostVersion: string
-      /** Optional host-owned destinations, absent until explicitly enabled at startup. */
-      readonly capabilities?: { readonly lead?: true; readonly phone?: true }
+      /** Optional host capabilities; destinations remain absent until enabled. */
+      readonly capabilities?: { readonly lead?: true; readonly phone?: true; readonly hostClock?: true }
       readonly runtimes: readonly RuntimeInfo[]
       /**
        * How this host protects a secret it is given, in words a person can
@@ -1203,6 +1282,12 @@ export interface HostMethods {
        * (a model narrowing its reasoning levels) narrows it here too.
        */
       readonly values?: Readonly<Record<string, OptionValue>>
+      /**
+       * Read the project's new-session defaults without the shared draft's
+       * sticky picks (a Composer or Settings choice already applied). For a
+       * display of what a session started with no picks would begin with.
+       */
+      readonly fresh?: boolean
     }
     result: readonly ConfigOption[]
   }
@@ -1875,6 +1960,8 @@ export interface HostMethods {
   }
 
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
+  'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
+  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
@@ -1973,8 +2060,8 @@ export interface HostMethods {
       readonly size: TerminalSize
       /** Run under this conversation's permissions. */
       readonly sessionId?: SessionId
-      /** A one-off command instead of a shell; the terminal ends when it exits. */
-      readonly command?: readonly string[]
+      /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
+      readonly command?: string | readonly string[]
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */
@@ -1992,6 +2079,7 @@ export interface HostMethods {
   }
   'terminal/write': { params: { readonly terminalId: string; readonly data: string }; result: null }
   'terminal/resize': { params: { readonly terminalId: string; readonly size: TerminalSize }; result: null }
+  'terminal/stop': { params: { readonly terminalId: string }; result: null }
   'terminal/close': { params: { readonly terminalId: string }; result: null }
 
   // -- worktrees: one checkout per conversation that asks for one
@@ -2034,6 +2122,25 @@ export interface HostMethods {
     params: { readonly path: string }
     result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
   }
+  /** Where the worktree's work stands against the main checkout's branch. Only for a worktree HarnessDesk made. */
+  'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }
+  /**
+   * Merges the worktree's branch into the branch the main checkout is on,
+   * in the main checkout. Only for a worktree HarnessDesk made, of a
+   * repository opened here, and not while a conversation in it is working.
+   * Refused while the worktree has uncommitted work (the same list
+   * `worktree/remove` refuses with), while a merge is underway in either
+   * checkout, and when the main checkout is detached. Git's own refusal —
+   * the main checkout's own edits in the way — changes nothing.
+   *
+   * The merge is tried before it is made (`git merge-tree`, git 2.38 or
+   * newer). When it would conflict the main checkout is left alone and the
+   * main checkout's branch is merged into the worktree instead, leaving the
+   * conflicts there: the worktree is where the agent that made the work runs,
+   * and where `git/mergeAbort` puts things back.
+   */
+  /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
+  'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
 
   // -- the team: one board and one channel per workspace, host-owned.
   // Agents reach the same state through plugin tools; these methods are the
@@ -2226,6 +2333,13 @@ export interface HostMethods {
       readonly source: string
       readonly vars?: Readonly<Record<string, string>>
       readonly retry?: { readonly run: string; readonly card: number }
+      /**
+       * Sent by a client with a person there to answer: the dry run then asks
+       * once, as an error carrying `confirm`, when a role's independence cannot
+       * be read. Lists the roles the person confirmed; the token carries them to
+       * the run. Absent, nobody is asked and the step decides, as before.
+       */
+      readonly independent?: readonly string[]
     }
     result: FlowPreview
   }
@@ -2263,6 +2377,12 @@ export interface HostMethods {
    * `merge` performs the selected merge on the host before verifying and recording `merged`.
    */
   'flow/review/decide': { params: { readonly run: string; readonly card: number; readonly candidate: string; readonly verdict: string; readonly expectedBranch?: string; readonly merge?: boolean }; result: FlowExecution }
+  /**
+   * Sends a `review: true` person card back for another agent review, because the branch moved after the review that
+   * approved it (`ReviewCandidate.unreviewed`). The card is set aside and a reviewer round opens on the moved head; it
+   * counts against the run's round budget. Refused while nothing moved.
+   */
+  'flow/review/again': { params: { readonly run: string; readonly card: number }; result: FlowExecution }
   /** What updating this project flow to the Agent format would write, previewed before anything is touched. */
   'flow/update/preview': { params: { readonly root: string; readonly id: string }; result: FlowUpdatePreview }
   /** Applies a previously previewed update, exactly as shown. */
@@ -2710,6 +2830,20 @@ export interface HostMethods {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
     result: { readonly sha: string }
   }
+  /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
+  'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /** Takes the named files out of the index; their work stays in the tree. A staged rename comes back whole. */
+  'git/unstage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
+  /**
+   * Puts the named files' working tree back to what is staged. A change cannot
+   * be recovered afterwards from the desk, except for a new file, which goes to
+   * the Trash. A conflicted file and a folder are refused; a file with nothing
+   * to discard is left alone.
+   */
+  'git/discard': {
+    params: { readonly root: string; readonly paths: readonly string[] }
+    result: { readonly restored: readonly string[]; readonly trashed: readonly string[] }
+  }
   /**
    * Pulls the current branch from what it tracks. A conflicted merge stays
    * in the working tree with its files named; resolve and commit concludes
@@ -2717,7 +2851,8 @@ export interface HostMethods {
    */
   'git/pull': { params: { readonly root: string }; result: GitMergeOutcome }
   /** Pushes the current branch; a first push sets upstream on origin itself. */
-  'git/push': { params: { readonly root: string }; result: { readonly summary: string } }
+  /** `branch` is the branch the person was offered to push; a checkout on another branch now is refused. */
+  'git/push': { params: { readonly root: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
   'git/fetch': { params: { readonly root: string }; result: { readonly summary: string } }
   /** Merges a revision into the current branch; conflicts stay, named. */
@@ -2725,6 +2860,12 @@ export interface HostMethods {
     params: { readonly root: string; readonly ref: string; readonly expectedBranch?: string }
     result: GitMergeOutcome
   }
+  /**
+   * Abandons a merge underway (`git merge --abort`). Names the merge it was
+   * shown — its `MERGE_HEAD`, and its branch when it had one — and is refused
+   * when none is underway or the one underway is another.
+   */
+  'git/mergeAbort': { params: { readonly root: string; readonly mergeHead: string; readonly branch?: string }; result: { readonly summary: string } }
   /** Rebases the current branch onto a revision; a conflict aborts it whole. */
   'git/rebase': {
     params: { readonly root: string; readonly onto: string }
@@ -2956,6 +3097,9 @@ export interface HostMethods {
     result: null
   }
 
+  'app/features/repair': { params: Record<string, never>; result: DeskFeatureState }
+  'app/features/read': { params: Record<string, never>; result: DeskFeatureState }
+  'app/features/set': { params: { feature: 'lead' | 'mobile'; enabled: boolean }; result: DeskFeatureState }
   'app/state/get': { params: Record<string, never>; result: Readonly<Record<string, unknown>> }
   /** Merge one quiet message with the host's current read, clear and mute memory. */
   'app/inbox/keepInfo': { params: { readonly entry: RuntimeInboxEntry }; result: Readonly<Record<string, unknown>> }
@@ -3085,6 +3229,7 @@ export interface ChatRootsSnapshot {
 }
 
 export type WireNotification =
+  | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
   | { readonly method: 'chats/rootsChanged'; readonly params: ChatRootsSnapshot }
   | {
       /** The window's current Lead chat holders, verification keys and control-read problem. */

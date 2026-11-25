@@ -629,7 +629,7 @@ it('a fan-out to many names three and counts the rest', () => {
   )
 })
 
-it('draws you in the face the seat wears — the one you chose, or the house mark', async () => {
+it('keeps historical users neutral despite legacy local artwork', async () => {
   const you = (profile: AppSnapshot['profile']): AppStore => {
     const snapshot = { ...emptySnapshot(), status: 'open', profile } as AppSnapshot
     return { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
@@ -644,14 +644,16 @@ it('draws you in the face the seat wears — the one you chose, or the house mar
   expect(own.querySelector('[data-slot="message"]')?.getAttribute('data-align')).toBe('end')
   expect(own.querySelector('[data-slot="bubble"]')?.getAttribute('data-variant')).toBe('secondary')
   const face = container.querySelector('[data-channel="message"] [data-slot="icon-tile"]')
-  expect(face?.querySelector('img')?.getAttribute('src')).toMatch(/\/astronaut\.png$/)
+  expect(face?.querySelector('img')).toBeNull()
+  expect(face?.querySelector('.brand-harnessdesk')).toBeNull()
   // Still "You" for assistive readers; alignment and your face carry it visually.
   expect(container.textContent).toContain('You')
 
   await render(you({}), said)
   const mark = container.querySelector('[data-channel="message"] [data-slot="icon-tile"]')
   expect(mark?.querySelector('img')).toBeNull()
-  expect(mark?.querySelector('.brand-harnessdesk')).not.toBeNull()
+  expect(mark?.querySelector('.brand-harnessdesk')).toBeNull()
+  expect(mark?.querySelector('svg')).not.toBeNull()
 })
 
 it('uses actor ownership for direction while preserving safe rich content and quiet activity', async () => {
@@ -715,7 +717,7 @@ it('draws your face at the cost of anyone else’s row — no subscription of it
       reason: null,
     })) as unknown as TeamEntry[]
     await render(store, said)
-    if (from === 'user') expect(container.querySelectorAll('[data-channel="message"] [data-slot="icon-tile"] img')).toHaveLength(3)
+    if (from === 'user') expect(container.querySelectorAll('[data-channel="message"] [data-slot="icon-tile"] img')).toHaveLength(0)
     act(() => root.unmount())
     root = createRoot(container)
     return subscribe.mock.calls.length
@@ -821,71 +823,49 @@ it.each(['user', 'agent'] as const)('keeps one recipient named when repeated %s 
 })
 
 /*
- * A seat's carry-on question (design §9.1): never a card over a composer, but
- * the Team's own `limit` notice gaining the answer — on the latest notice for
- * that member only, and gone once the incident stops asking.
+ * A seat's carry-on question is asked on its Team's Work page
+ * (`SeatCarryOnNotices`); the Team's `limit` notice stays the record of the
+ * stop and offers no answers, even while the move is asked.
  */
 const limitNotice = (id: string, at: number): TeamEntry => ({
   id, at, kind: 'notice', cause: 'limit',
   about: { kind: 'agent', runtime: runtimeId('codex'), sessionId: 'c1', title: 'API migration' },
   text: "You've hit your usage limit.",
 })
-const seatIncident = (over: Partial<CarryOnIncidentView> = {}): CarryOnIncidentView => ({
-  incidentId: 'incident-1', runtime: runtimeId('codex'), sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'limit',
-  from: { runtime: runtimeId('codex'), name: 'Builder', account: 'account 1' }, openedAt: 1, resetsAt: Date.UTC(2026, 10, 11, 17, 10),
-  choices: { target: { runtime: runtimeId('claude'), name: 'Checker', mode: 'handoff', tier: 0 }, wait: true },
-  others: [], alwaysScope: 'desk', note: 'Skipped Builder · account 2: it shares a provider with the work this seat must be independent of',
-  ...over,
-} as CarryOnIncidentView)
 
-it('offers a seat’s carry-on answers on its latest limit notice and sends the one picked', async () => {
+it('keeps a seat’s limit notice a record while its move is asked on Work', async () => {
   const { store } = rig()
-  const decide = vi.fn().mockResolvedValue(undefined)
-  ;(store as unknown as { seatCarryOn: { decide: typeof decide } }).seatCarryOn = { decide }
-  ;(store.getSnapshot() as { seatCarryOn: ReadonlyMap<string, CarryOnIncidentView> }).seatCarryOn = new Map([[sessionKey('codex', 'c1'), seatIncident()]])
-  await render(store, [limitNotice('earlier', 100), limitNotice('latest', 200)])
-  const notices = [...container.querySelectorAll('[data-channel="notice"]')]
-  expect(notices).toHaveLength(2)
-  expect(notices[0]!.querySelector('[data-slot="channel-notice-choices"]')).toBeNull()
-  const choices = notices[1]!.querySelector('[data-slot="channel-notice-choices"]')!
-  expect([...choices.querySelectorAll('button')].map((one) => one.textContent)).toEqual(['Continue in Checker', 'Wait until reset', 'Stop'])
-  expect(notices[1]!.textContent).toContain('Skipped Builder · account 2')
-  await act(async () => { button('Continue in Checker').click() })
-  // The runtime the button named goes with the answer, so the host switches to the one the person saw.
-  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', target: 'claude', always: false })
+  ;(store.getSnapshot() as { seatCarryOn: ReadonlyMap<string, CarryOnIncidentView> }).seatCarryOn = new Map([[sessionKey('codex', 'c1'), {
+    incidentId: 'incident-1', runtime: runtimeId('codex'), sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'limit',
+    from: { name: 'Builder' }, openedAt: 1, choices: { wait: false }, others: [], alwaysScope: 'desk',
+  } as unknown as CarryOnIncidentView]])
+  await render(store, [limitNotice('latest', 200)])
+  const notice = container.querySelector('[data-channel="notice"]')!
+  expect(notice.textContent).toContain("You've hit your usage limit.")
+  expect(notice.querySelector('[data-slot="channel-notice-choices"]')).toBeNull()
+  expect(notice.querySelector('button')).toBeNull()
 })
 
-it('a seat’s notice can make its answer the rule: the box says where it lands, and the answer carries it', async () => {
-  const { store } = rig()
-  const decide = vi.fn().mockResolvedValue(undefined)
-  ;(store as unknown as { seatCarryOn: { decide: typeof decide } }).seatCarryOn = { decide }
-  const snapshot = store.getSnapshot() as { seatCarryOn: ReadonlyMap<string, CarryOnIncidentView> }
-  snapshot.seatCarryOn = new Map([[sessionKey('codex', 'c1'), seatIncident()]])
-  await render(store, [limitNotice('latest', 200)])
-  const box = container.querySelector<HTMLElement>('[data-channel="notice"] [role="checkbox"]')!
-  expect(box.closest('label')?.textContent).toBe('Always do this')
-  expect(box.getAttribute('aria-checked')).toBe('false')
-  await act(async () => { box.click() })
-  expect(box.getAttribute('aria-checked')).toBe('true')
-  await act(async () => { button('Stop').click() })
-  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'stop', always: true })
 
-  snapshot.seatCarryOn = new Map([[sessionKey('codex', 'c1'), seatIncident({ alwaysScope: 'agent' })]])
-  await render(store, [limitNotice('again', 300)])
-  expect(container.querySelector('[data-channel="notice"] [role="checkbox"]')!.closest('label')?.textContent).toBe('Always do this for Builder')
-})
-
-it('shows no answers once a seat’s incident stops asking, and refuses wait when no reset is known', async () => {
-  const { store } = rig()
-  ;(store as unknown as { seatCarryOn: { decide: () => Promise<void> } }).seatCarryOn = { decide: async () => {} }
-  const snapshot = store.getSnapshot() as { seatCarryOn: ReadonlyMap<string, CarryOnIncidentView> }
-  snapshot.seatCarryOn = new Map([[sessionKey('codex', 'c1'), seatIncident({ state: 'sending' })]])
-  await render(store, [limitNotice('latest', 200)])
-  expect(container.querySelector('[data-slot="channel-notice-choices"]')).toBeNull()
-
-  snapshot.seatCarryOn = new Map([[sessionKey('codex', 'c1'), seatIncident({ choices: { wait: false } })]])
-  await render(store, [limitNotice('again', 300)])
-  expect([...container.querySelectorAll('[data-slot="channel-notice-choices"] button')].map((one) => one.textContent)).toEqual(['Wait until reset', 'Stop'])
-  expect(button('Wait until reset').disabled).toBe(true)
-  expect(button('Wait until reset').title).toBe('No reset time')
+it('uses only matching recorded account photos and keeps different user authors separate', async () => {
+ const current = { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null, pictureDataUrl: 'data:image/png;base64,AAAA' }
+ const said = [
+  { kind: 'user' }, { kind: 'user', accountId: 'jane', name: 'Jane at work' }, { kind: 'user', accountId: 'other', name: 'Demo Person' },
+ ].map((from, index) => ({ id: `author-${index}`, at: 20 + index, kind: 'message', from, text: `line ${index}`, state: 'delivered', reason: null })) as TeamEntry[]
+ const draw = async (account = current) => {
+  const snapshot = { ...emptySnapshot(), harnessDeskAccount: { status: 'signedIn', account, desk: { name: 'Work Mac', reachable: false }, phones: [] }, profile: { avatar: 'wizard' } } as AppSnapshot
+  await render({getSnapshot: () => snapshot, subscribe: () => () => {}} as unknown as AppStore, said)
+ }
+ await draw()
+ const rows = [...container.querySelectorAll('[data-channel="message"]')]
+ expect(rows[0]?.querySelector('img')).toBeNull()
+ expect(rows[1]?.querySelector('img')?.getAttribute('src')).toBe(current.pictureDataUrl)
+ expect(rows[2]?.querySelector('img')).toBeNull()
+ expect(rows.every(row => !row.hasAttribute('data-grouped'))).toBe(true)
+ expect(container.textContent).toContain('Jane at work'); expect(container.textContent).toContain('Demo Person')
+ await draw({ ...current, id: 'other', nickname: 'Demo Person' })
+ const switched = [...container.querySelectorAll('[data-channel="message"]')]
+ expect(switched[1]?.querySelector('img')).toBeNull(); expect(switched[2]?.querySelector('img')).not.toBeNull()
+ await draw({ ...current, id: undefined } as unknown as typeof current)
+ expect(container.querySelector('[data-channel="message"] img')).toBeNull()
 })

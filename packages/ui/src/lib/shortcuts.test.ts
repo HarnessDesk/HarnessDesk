@@ -50,7 +50,15 @@ describe('the shortcut table', () => {
   it('opens New Team with Shift while the plain chord still starts a session', () => {
     expect(shortcutFor({ ...chord('N'), shiftKey: true })?.action).toBe('new-team')
     expect(shortcutFor(chord('n'))?.action).toBe('new-session')
-    expect(appSource).toMatch(/case 'new-team':[\s\S]*?projectRootOf\(snapshot.workspace\)/)
+    expect(appSource).toMatch(/case 'new-team':[\s\S]*?projectRootOf\((?:snapshot\.)?workspace\)/)
+  })
+  it('finds in the conversation on ⌘F, and yields to a surface that has its own find', () => {
+    expect(shortcutFor(chord('f'))?.action).toBe('find')
+    expect(chordOf(row('find'))).toBe('⌘F')
+    // The browser pane takes ⌘F in the capture phase and the editor marks it handled.
+    expect(shortcutFor({ ...chord('f'), defaultPrevented: true })).toBeNull()
+    expect(shortcutFor({ ...chord('f'), shiftKey: true })).toBeNull()
+    expect(appSource).toMatch(/case 'find':[\s\S]*?dispatchEvent\(new CustomEvent\(FIND_EVENT\)\)/)
   })
   it('carries Back and Forward on ⌘[ and ⌘]', () => {
     expect(row('nav-back').key).toBe('[')
@@ -82,7 +90,8 @@ describe('the shortcut table', () => {
     const base = { metaKey: true, ctrlKey: false, shiftKey: false }
     expect(shortcutFor({ ...base, key: '1', altKey: true, code: 'Digit1' })?.action).toBe('tile-1')
     expect(shortcutFor({ ...base, key: '¡', altKey: true, code: 'Digit1' })?.action).toBe('tile-1')
-    expect(shortcutFor({ ...base, key: '1', altKey: false, code: 'Digit1' })).toBeNull()
+    // Without Option the same key is the nth conversation, not a tile.
+    expect(shortcutFor({ ...base, key: '1', altKey: false, code: 'Digit1' })?.action).toBe('conversation-1')
     expect(shortcutFor({ ...base, key: 'k', altKey: true, code: 'KeyK' })).toBeNull()
     expect(shortcutFor({ ...base, key: 'Enter', altKey: true, code: 'Enter' })?.action).toBe('tile-expand')
   })
@@ -95,9 +104,49 @@ describe('the shortcut table', () => {
   })
 })
 
+describe('moving between conversations (#2352)', () => {
+  const arrow = (key: 'ArrowUp' | 'ArrowDown', altKey = true) =>
+    ({ key, code: key, metaKey: true, ctrlKey: false, shiftKey: false, altKey })
+
+  it('steps to the previous and next conversation on ⌥⌘↑ and ⌥⌘↓', () => {
+    expect(shortcutFor(arrow('ArrowUp'))?.action).toBe('conversation-previous')
+    expect(shortcutFor(arrow('ArrowDown'))?.action).toBe('conversation-next')
+    expect(chordOf(row('conversation-previous'))).toBe('⌥⌘↑')
+    expect(chordOf(row('conversation-next'))).toBe('⌥⌘↓')
+    // Without Option the arrows are the text field's (⌘↑ is the top of a document).
+    expect(shortcutFor(arrow('ArrowUp', false))).toBeNull()
+  })
+
+  it('jumps to the nth conversation on ⌘1 to ⌘9, apart from ⌥⌘1 to ⌥⌘4 which focus a tile', () => {
+    for (let n = 1; n <= 9; n += 1) {
+      expect(shortcutFor(chord(String(n)))?.action).toBe(`conversation-${n}`)
+      expect(chordOf(row(`conversation-${n}`))).toBe(`⌘${n}`)
+    }
+    expect(shortcutFor({ ...chord('1'), altKey: true, code: 'Digit1' })?.action).toBe('tile-1')
+    expect(shortcutFor({ ...chord('1'), metaKey: false })).toBeNull()
+    expect(shortcutFor({ ...chord('1'), shiftKey: true })).toBeNull()
+  })
+
+  it('claims no chord a second row already holds', () => {
+    const seen = new Map<string, string>()
+    for (const one of SHORTCUTS) {
+      const chordKey = JSON.stringify([one.controlOnly ?? false, one.shift ?? false, one.alt ?? false, one.alt ? one.code : one.key])
+      expect(seen.get(chordKey), `${one.action} and ${seen.get(chordKey)} are the same chord`).toBeUndefined()
+      seen.set(chordKey, one.action)
+    }
+  })
+
+  it('is dispatched to the sidebar order, not to whatever happens to be on screen', () => {
+    expect(appSource).toMatch(/case 'conversation-previous':\s*\n\s*openConversation\(stepConversation\(order, [^\n]*, -1\)\)/)
+    expect(appSource).toMatch(/case 'conversation-next':\s*\n\s*openConversation\(stepConversation\(order, [^\n]*, 1\)\)/)
+    expect(appSource).toMatch(/conversationAt\(order, Number/)
+  })
+})
+
 describe('the handler behind the table', () => {
   it('answers every action the table declares', () => {
-    const unanswered = SHORTCUTS.filter((one) => !one.action.startsWith('tile-') && !appSource.includes(`case '${one.action}':`))
+    // The rows that come in a run — tiles, the nth conversation — are answered by one prefix check, not a `case` each.
+    const unanswered = SHORTCUTS.filter((one) => !/^(?:tile-|conversation-\d$)/.test(one.action) && !appSource.includes(`case '${one.action}':`))
     expect(
       unanswered.map((one) => one.action),
       'these chords are printed on the shortcuts page and dispatched by nothing',
@@ -110,8 +159,8 @@ describe('the handler behind the table', () => {
   it('and the two new ones reach the store verbs they exist for', () => {
     // A `case` alone would pass the check above while calling nothing, which
     // is exactly the dead command #254 warns about.
-    expect(appSource).toMatch(/case 'nav-back':\s*\n\s*if \(snapshot\.workbench\.navigation\.current\.kind === 'settings'\) void store\.leaveSettings\(\)/)
-    expect(appSource).toMatch(/case 'nav-forward':\s*\n\s*if \(snapshot\.workbench\.navigation\.current\.kind !== 'settings'\) void store\.navigateForward\(\)/)
+    expect(appSource).toMatch(/case 'nav-back':\s*\n\s*if \((?:snapshot\.)?workbench\.navigation\.current\.kind === 'settings'\) void store\.leaveSettings\(\)/)
+    expect(appSource).toMatch(/case 'nav-forward':\s*\n\s*if \((?:snapshot\.)?workbench\.navigation\.current\.kind !== 'settings'\) void store\.navigateForward\(\)/)
     // Controls: the source really was loaded, and the matcher can tell the
     // two verbs apart rather than passing on any `case` it finds.
     expect(appSource).toContain("case 'toggle-sidebar':")

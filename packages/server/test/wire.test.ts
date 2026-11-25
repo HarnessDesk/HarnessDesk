@@ -1038,6 +1038,22 @@ test('the next session\'s options are served before any session exists', async (
   )
 })
 
+test('a fresh session-defaults read reaches the runtime as a fresh request, and an ordinary one does not', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const asked: (boolean | undefined)[] = []
+  const runtime = harness.runtime
+  const defaults = runtime.defaultSessionOptions.bind(runtime)
+  Object.assign(runtime, {
+    defaultSessionOptions: (cwd?: string, values?: Record<string, never>, request?: { fresh: boolean }) => { asked.push(request?.fresh); return defaults(cwd, values) },
+  })
+  await client.call('runtime/sessionDefaults', { runtime: FAKE_RUNTIME_ID })
+  await client.call('runtime/sessionDefaults', { runtime: FAKE_RUNTIME_ID, fresh: true })
+  assert.deepEqual(asked, [undefined, true])
+})
+
 test('routes: credentials stay one-way, compatibility greys with a reason, and create resolves a gateway', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))
@@ -1830,7 +1846,7 @@ test('a completed desk scan pushes the fresh turn count through the host', async
       },
     },
   })
-  const initial = (await client.call('usage/reports', {})) as { turns?: { count: number } }[]
+  const initial = (await client.call('usage/reports', {})) as { fetchedAt: number; turns?: { count: number } }[]
   assert.equal(initial[0]?.turns, undefined)
 
   const session = (await client.call('session/create', {
@@ -1838,21 +1854,21 @@ test('a completed desk scan pushes the fresh turn count through the host', async
   })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'hello' }] })
   const live = harness.runtime.sessions.get(session.id) as FakeSession
-  const updatesBeforeTurn = client.notifications.length
   live.finish()
   await client.until(() => client.events.some((event) => event.type === 'turn/completed'))
   await client.until(() => readStored(harness.stateDir, FAKE_RUNTIME_ID, String(session.id))?.turns.some(turn => turn.status === 'completed') ?? false,
     5_000, 'the completed synthetic transcript')
   // The fake omits clocks; place its stored turn in today's ledger window.
   editStoredTurn(harness.stateDir, FAKE_RUNTIME_ID, String(session.id), turn => { turn.startedAt = Date.now() })
-  await client.until(() => client.notifications.slice(updatesBeforeTurn).some((message) =>
-    'method' in message && message.method === 'usage/updated' && message.params.report.runtime === FAKE_RUNTIME_ID && !message.params.report.turns,
-  ), 5_000, 'the turn-completion meter refresh')
+  // Turn completion queues its source read within the cooldown. A local scan
+  // can settle the ledger without waiting for, or forcing, another meter read.
+  assert.equal(reads, 1)
   const readsBeforeScan = reads
   const before = client.notifications.length
   await client.call('usage/scan', {})
   await client.until(() => client.notifications.slice(before).some((message) =>
-    'method' in message && message.method === 'usage/updated' && message.params.report.runtime === FAKE_RUNTIME_ID && message.params.report.turns?.count === 1,
+    'method' in message && message.method === 'usage/updated' && message.params.report.runtime === FAKE_RUNTIME_ID &&
+      message.params.report.turns?.count === 1 && message.params.report.fetchedAt === initial[0]?.fetchedAt,
   ), 5_000, 'the host-pushed desk turn')
   assert.equal(reads, readsBeforeScan, 'the scan settlement reuses the cached meter reading')
 })
@@ -1947,10 +1963,14 @@ const RELATIVE_ROOT_ASKS: {
   'git/commitDiff': { sha: 'deadbeef', path: 'a.txt' },
   'git/createBranch': { name: 'made-relative', at: 'deadbeef' },
   'git/commitAll': { message: 'made relative' },
+  'git/stage': { paths: ['a.txt'] },
+  'git/unstage': { paths: ['a.txt'] },
+  'git/discard': { paths: ['a.txt'] },
   'git/pull': {},
   'git/push': {},
   'git/fetch': {},
   'git/merge': { ref: 'not-a-branch' },
+  'git/mergeAbort': { mergeHead: 'deadbeef' },
   'git/rebase': { onto: 'not-a-branch' },
   'git/checkoutCommit': { sha: 'deadbeef' },
   'git/renameBranch': { from: 'not-a-branch', to: 'renamed' },
@@ -2038,6 +2058,8 @@ const RELATIVE_WORKTREE_ASKS: {
   'worktree/changes': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/remove': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/bringHome': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/mergeState': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/mergeBack': { names: 'worktree', ask: (path) => ({ path }) },
 }
 
 test('worktree RPCs refuse a relative path, even one that leads into an open repository', async (t) => {
@@ -2656,6 +2678,8 @@ test('a folder whose .git file names a repository elsewhere is refused by the wo
     'worktree/changes': () => client.call('worktree/changes', { path: folder }),
     'worktree/remove': () => client.call('worktree/remove', { path: folder }),
     'worktree/bringHome': () => client.call('worktree/bringHome', { path: folder }),
+    'worktree/mergeState': () => client.call('worktree/mergeState', { path: folder }),
+    'worktree/mergeBack': () => client.call('worktree/mergeBack', { path: folder }),
   }
   // What the repository it names holds, read before any answer so a call that
   // got through fails on what it did there.
@@ -2697,7 +2721,7 @@ test('a folder whose .git file names a repository elsewhere is refused by the wo
       ],
     )
     // The service still finds no worktree at the folder, so nothing is removed through it.
-    for (const verb of ['worktree/remove', 'worktree/bringHome'] as const) {
+    for (const verb of ['worktree/remove', 'worktree/bringHome', 'worktree/mergeState', 'worktree/mergeBack'] as const) {
       await assert.rejects(() => client.call(verb, { path: folder }), /is not a worktree of/, verb)
     }
   })

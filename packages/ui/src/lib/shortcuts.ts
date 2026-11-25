@@ -49,6 +49,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'new-session', label: 'New session', key: 'n', group: 'Sessions' },
   { action: 'open-folder', label: 'Open folder…', key: 'o', group: 'Sessions' },
   { action: 'close-pane', label: 'Close the focused pane', key: 'w', group: 'Sessions' },
+  /* Walk the sidebar's order from the keyboard (#2352): ⌥⌘↑ and ⌥⌘↓ for the
+     conversation before and after, ⌘1–⌘9 for the nth. The arrows carry Option
+     because ⌘↑ and ⌘↓ already move a text field's caret to either end of what
+     it holds. The digits are plain ⌘, a browser's own "nth tab" chord, and sit
+     beside the ⌥⌘1–4 tile focus rows without sharing a chord with them. */
+  { action: 'conversation-previous', label: 'Previous conversation', key: 'arrowup', code: 'ArrowUp', alt: true, group: 'Sessions' },
+  { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), group: 'Sessions' })),
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   { action: 'ask-in-chat', label: 'Ask in chat', key: 'l', group: 'Window' },
   { action: 'toggle-editor-mode', label: 'Switch Conversation and Editor mode', key: 'g', group: 'Window' },
@@ -70,6 +78,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'settings', label: 'Settings', key: ',', group: 'Window' },
   { action: 'usage', label: 'Dashboard', key: 'u', group: 'Window' },
   { action: 'palette', label: 'Command palette', key: 'k', group: 'Finding things' },
+  { action: 'find', label: 'Find in conversation', key: 'f', group: 'Finding things' },
   { action: 'go-to-file', label: 'Go to file in Editor mode', key: 'p', group: 'Finding things' },
 ]
 
@@ -118,9 +127,9 @@ export const shortcutFor = (event: {
 
 /** One part per keycap: modifier glyphs and a whole named key. */
 export const chordParts = (shortcut: Shortcut): readonly string[] => {
-  const key = shortcut.key === 'enter' ? '↵'
-    : shortcut.key.length === 1 ? shortcut.key.toUpperCase()
-      : shortcut.key.charAt(0).toUpperCase() + shortcut.key.slice(1).toLowerCase()
+  const named: Readonly<Record<string, string>> = { enter: '↵', arrowup: '↑', arrowdown: '↓' }
+  const key = named[shortcut.key]
+    ?? (shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key.charAt(0).toUpperCase() + shortcut.key.slice(1).toLowerCase())
   return [...(shortcut.alt ? ['⌥'] : []), ...(shortcut.shift ? ['⇧'] : []), shortcut.controlOnly ? '⌃' : '⌘', key]
 }
 

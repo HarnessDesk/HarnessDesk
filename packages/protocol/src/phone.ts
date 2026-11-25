@@ -1,3 +1,4 @@
+import type { TriggerUnconfirmedStop } from './intake.js'
 import type { LeadStage } from './lead-stage.js'
 import type { UsageStandingStatus } from './usage.js'
 
@@ -65,6 +66,7 @@ export type PhoneSessionState = 'running' | 'needs-you' | 'done' | 'archived'
 export type PhoneStartedBy = 'you' | 'lead' | 'team'
 
 export interface PhoneSessionRow {
+  readonly unread?: boolean
   /** This agent moves deleted conversations to the Trash. */
   readonly canDelete: boolean
   /** Opaque and stable: "<agent>:<session>". It carries no path. */
@@ -252,6 +254,8 @@ export interface PhoneWorkTeam {
 }
 
 export interface PhoneWorkItem {
+  /** Shared desk unread state for a session; absent on older desks and Teams. */
+  readonly unread?: boolean
   /** Present for sessions; Teams cannot be deleted here. */
   readonly canDelete?: boolean
   /** A session is "<agent>:<session>", a Team its own id. */
@@ -652,9 +656,17 @@ export interface PhoneTriageTrigger {
 /** At most this many triggers are listed. */
 export const PHONE_TRIAGE_TRIGGERS_MAX = 50
 
+/** Read-only stop uncertainty; project is its folder name, never a local path. */
+export interface PhoneUnconfirmedStop extends Omit<TriggerUnconfirmedStop, 'project'> {
+  readonly project: string
+}
+
 export interface PhoneTriageList {
   /** Newest first, across every project on this desk, at most `limit` (default 50, at most 100). */
   readonly rows: readonly PhoneTriageRow[]
+  /** Separate from ordinary triage; absent on older desks. */
+  readonly unconfirmedStops?: readonly PhoneUnconfirmedStop[]
+  readonly unconfirmedStopsMore?: number
   /** The armed mention triggers on this desk, by project then id; empty when none is armed. Absent from an older desk. */
   readonly triggers?: readonly PhoneTriageTrigger[]
 }

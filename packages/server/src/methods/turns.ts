@@ -4,6 +4,25 @@ import { recordDeskInput, approvalId as makeApprovalId, sessionId as makeSession
 import type { AgentSession, HostParams, HostResult } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
 
+/**
+ * A typed answer names a question of the pending card that takes one. The
+ * wire checks the text itself; only the host holds the question, so only it
+ * can refuse an answer typed for a question that never asked for one, or
+ * for none at all. An approval it does not hold is left to the paths below,
+ * which say so.
+ */
+const typedAnswersFit = (ctx: HostContext, params: HostParams<'approval/respond'>): void => {
+  const decision = params.decision
+  if (decision.type !== 'answers' || !decision.text) return
+  const approval = ctx.registry.get(params.runtime, params.sessionId)?.approvals.get(String(params.approvalId))
+  if (!approval) return
+  for (const id of Object.keys(decision.text)) {
+    if (approval.type !== 'userInput' || !approval.questions.some((question) => question.id === id && question.text)) {
+      throw new Error(`Question ${id} does not take a typed answer.`)
+    }
+  }
+}
+
 /** Host callers may scope the actual handle after dispatch reopens it. */
 export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>,
   admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: () => void): Promise<HostResult<'turn/send'>> {
@@ -173,6 +192,7 @@ export const turnMethods = {
     let delivering = false
     const delivery = () => { delivering = true }
     try {
+      typedAnswersFit(ctx, params)
       if (ctx.ceilings.answerHeld(params.runtime, params.sessionId, params.approvalId, params.decision, delivery)) return null
       if (await ctx.questions.answerStopped(params.runtime, params.sessionId, params.approvalId, params.decision, delivery)) return null
     } catch (error) {

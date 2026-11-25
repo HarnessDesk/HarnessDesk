@@ -203,8 +203,10 @@ export const TOKENLESS_BRIDGE_NOTICE =
   'and the board refuses them.'
 
 export interface BootstrapOptions {
-  /** Parsed once by the desktop shell; absent is disabled. */
+  /** Launch defaults from the shell; saved feature choices override these. */
   readonly leadEnabled?: boolean
+  readonly mobileEnabled?: boolean
+  readonly phoneLink?: HostOptions['phoneLink']
   /** Test seam: a scripted provider for the Lead's model requests. */
   readonly leadMessagesTransport?: HostOptions['leadMessagesTransport']
   /** The desktop shell's candidates for the Lead's child, in order; absent is this host's own runtime. */
@@ -216,6 +218,7 @@ export interface BootstrapOptions {
   readonly credentialCipher?: HostOptions['credentialCipher']
   readonly accountOpenExternal?: HostOptions['accountOpenExternal']
   readonly accountCloudUrl?: HostOptions['accountCloudUrl']
+  readonly deskName?: HostOptions['deskName']
   readonly stateDir?: string
   readonly codexBinaryPath?: string | null
   readonly codexHome?: string | null
@@ -462,6 +465,18 @@ export const createDefaultHost = (
       if (slot?.gateway) return null // Its key is the broker's, not a home's.
       return accountIdentity(slot?.home ?? codexHome)
     },
+    ownsSlot: (runtime) => {
+      if (!host.ownsRuntime(runtime)) return false
+      if (runtime.info.id === CODEX_RUNTIME_ID) return true
+      const owned = codexSlots.get(runtime.info.id)
+      return owned?.runtime === runtime && slots.find(runtime.info.id) === owned.slot
+    },
+    identityOrder: (info) => {
+      const slot = codexSlotOf(info)
+      if (!slot) return null
+      const index = slots.of(slot.agent).findIndex(other => other === slot)
+      return index < 0 ? null : index
+    },
     // The host has resolved the credential and started the loopback gateway;
     // all that is left is telling this account's Codex to use it, which is a
     // file in a home only this module knows the shape of.
@@ -674,6 +689,8 @@ export const createDefaultHost = (
 
   const host: Host = new Host({
     leadEnabled: options.leadEnabled === true,
+    mobileEnabled: options.mobileEnabled === true,
+    ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
     ...(options.leadMessagesTransport ? { leadMessagesTransport: options.leadMessagesTransport } : {}),
     ...(options.leadRuntimes ? { leadRuntimes: options.leadRuntimes } : {}),
     logger,
@@ -694,6 +711,7 @@ export const createDefaultHost = (
     ...(options.credentialCipher ? { credentialCipher: options.credentialCipher } : {}),
     ...(options.accountOpenExternal ? { accountOpenExternal: options.accountOpenExternal } : {}),
     ...(options.accountCloudUrl ? { accountCloudUrl: options.accountCloudUrl } : {}),
+    ...(options.deskName ? { deskName: options.deskName } : {}),
     ...(options.pickDirectory ? { pickDirectory: options.pickDirectory } : {}),
     ...(options.revealPath ? { revealPath: options.revealPath } : {}),
     ...(options.trashPath ? { trashPath: options.trashPath } : {}),
@@ -879,7 +897,7 @@ export const localUsageFor = (
   const base = ((): { meter?: UsageMeter; corpus?: CorpusKind; root?: string; remote?: RemoteEventsSource; deskTurns?: boolean } => {
   switch (named ? commandName(named) : null) {
     case 'claude':
-      return { meter: new ClaudeFileMeter(), corpus: 'claude' }
+      return { meter: new ClaudeFileMeter(join(env['CLAUDE_CONFIG_DIR']?.trim() || home, '.claude.json')), ...records('claude') }
     case 'cursor-agent':
       // Cursor keeps no local transcript (rule 3): its tokens, requests and
       // Value come from its own account-wide usage events, not a corpus. Its

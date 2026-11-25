@@ -1,5 +1,25 @@
 import { expect, test } from '@playwright/test'
 
+for (const theme of ['light', 'dark']) test(`a moved attempt offers another review and names both short commits in ${theme}`, async ({ page }) => {
+  await page.goto('/preview.html?comparison-verdict=review-again')
+  await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
+  const frame = page.locator('[data-frame-id="comparison-review-again"]')
+  await frame.getByRole('button', { name: 'Pick an attempt…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pick the better attempt' })
+  await dialog.getByRole('radio').filter({ hasText: 'Attempt A' }).click()
+  await expect(dialog.getByRole('button', { name: 'Review again', exact: true })).toHaveCount(0)
+  await dialog.getByRole('radio').filter({ hasText: 'Attempt B' }).click()
+  await expect(dialog).toContainText('The review approved ccccccc, but attempt-2 has moved to bbbbbbb since.')
+  await dialog.getByRole('radio', { name: 'merged', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'I merged it', exact: true })).toBeVisible()
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await page.screenshot({ path: `output/task-2320/review-again-${theme}.png`, animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await dialog.getByRole('button', { name: 'Review again', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`the decision scrolls long recorded text above the shared composer in ${theme}`, async ({ page }) => {
     await page.goto('/preview.html?comparison-verdict=long-reason')

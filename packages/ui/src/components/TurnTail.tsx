@@ -6,12 +6,12 @@ import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
 import { delegatedIn } from '../lib/turn-summary'
-import { promptOf, turnErrorAction } from '../lib/turn-error'
+import { promptOf, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isRecordConversation } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
 import { ActionError, Alert, AlertContent, AlertDescription, Text, Tooltip, TooltipContent, TooltipTrigger } from '../design'
-import { AlertIcon } from './Icons'
+import { AlertIcon, InfoIcon } from './Icons'
 import { MessageActions } from './MessageActions'
 import styles from './Conversation.module.css'
 
@@ -97,12 +97,16 @@ export const TurnTail = ({
   const store = useStore()
   const snapshot = useSnapshot()
   const failure = turn.status === 'failed' && turn.error ? turn.error : null
+  // A turn that was stopped, not one that went wrong: a quit or a dead
+  // process ended it. It says so in a neutral tone and offers no retry —
+  // the next message is the way on.
+  const stopped = failure !== null && failure.code === 'interrupted'
   // Another try is the turn's own prompt queued again — only for the last
   // turn, which is the one a second try would follow, and only where the
   // conversation can still take a message (the answer row's retry refuses
   // the same two cases).
   const remedy = useMemo(() => {
-    if (!failure) return null
+    if (!failure || stopped) return null
     const key = sessionKey(session.runtime, session.id)
     const prompt = promptOf(turn)
     const last = session.turns[session.turns.length - 1]?.id === turn.id
@@ -117,8 +121,9 @@ export const TurnTail = ({
         ? () => store.askSeatFix(action.fix)
         : () => void store.queue(prompt, key),
     }
-  }, [failure, turn, session, snapshot, store])
+  }, [failure, stopped, turn, session, snapshot, store])
 
+  const resetLine = failure && !stopped ? turnErrorResetLine(failure) : null
   const actions = answer.trim().length > 0 && turn.status === 'completed'
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
@@ -142,9 +147,18 @@ export const TurnTail = ({
       )}
       {/* A failed turn says why, in the transcript, where the reader is —
           not only as a toast that has already faded by the time they look. */}
-      {failure && (
+      {failure && stopped && (
+        <Alert tone="neutral" role="status" className={styles.turnError} data-turn-stopped>
+          <InfoIcon />
+          <AlertContent>
+            <AlertDescription>{failure.message}</AlertDescription>
+          </AlertContent>
+        </Alert>
+      )}
+      {failure && !stopped && (
         <ActionError className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
           {failure.message}
+          {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying ? ' Retrying…' : ''}
         </ActionError>
       )}

@@ -2,7 +2,7 @@ import { LEAD_STAGES } from './lead-stage.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
-import type { ApprovalDecision } from './approval.js'
+import { TYPED_ANSWER_MAX, TYPED_ANSWERS_MAX, type ApprovalDecision } from './approval.js'
 import type { FindingDecisionAction, FindingPublishAction } from './findings.js'
 import { lanePreferences } from './goal.js'
 import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
@@ -56,6 +56,12 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  * The host trusts nothing off the socket: even though the renderer is our own
  * code, the socket is a loopback port that other local processes can reach.
  */
+
+const projectCommand: Validator<string | null> = (value, path = '') => {
+  const command = nullableString(value, path)
+  if (command !== null && (command.length > 16_384 || command.includes('\0'))) throw new ValidationError(path, 'a command of at most 16384 characters without NUL')
+  return command
+}
 
 const storageAge: Validator<30 | 60 | 90> = (value, path = '') => {
   if (value === 30 || value === 60 || value === 90) return value
@@ -152,6 +158,27 @@ const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
         throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
       })()
 
+/**
+ * Typed answers, keyed by question id: strings only, each within
+ * `TYPED_ANSWER_MAX`, and at most `TYPED_ANSWERS_MAX` of them. A blank one is
+ * no answer and is dropped, so an adapter never hands an agent an empty
+ * string as if it had been typed. Whether each id names a question that takes
+ * a typed answer is the host's to check, against the question it holds.
+ */
+const typedAnswers: Validator<Record<string, string>> = (value, path = '') => {
+  const source = isObject(value, path)
+  const entries = Object.entries(source)
+  if (entries.length > TYPED_ANSWERS_MAX) throw new ValidationError(path, `expected at most ${TYPED_ANSWERS_MAX} typed answers, got ${entries.length}`)
+  const out: Record<string, string> = {}
+  for (const [key, entry] of entries) {
+    if (key === '') throw new ValidationError(path, 'expected a question id')
+    const text = isString(entry, `${path}.${key}`)
+    if (text.length > TYPED_ANSWER_MAX) throw new ValidationError(`${path}.${key}`, `expected at most ${TYPED_ANSWER_MAX} characters, got ${text.length}`)
+    if (text.trim() !== '') out[key] = text
+  }
+  return out
+}
+
 export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnion('type', {
   option: shape({ type: literalUnion('option'), optionId: isString }) as Validator<ApprovalDecision>,
   answers: shape({
@@ -164,6 +191,7 @@ export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnio
       }
       return out
     }) as Validator<Record<string, string[]>>,
+    text: optional(typedAnswers),
   }) as Validator<ApprovalDecision>,
   content: shape({
     type: literalUnion('content'),
@@ -207,6 +235,11 @@ const noColonRuntime: Validator<string> = (value, path = '') => {
   return text
 }
 const planRuntime = atMost(200, noColonRuntime)
+/** Role ids a person confirmed as independent at start: a handful of short names. */
+const confirmedRoles: Validator<readonly string[]> = (value, path = '') => {
+  if (Array.isArray(value) && value.length > 64) throw new ValidationError(path, `must name at most 64 roles, got ${value.length}`)
+  return arrayOf(atMost(200, isFilled))(value, path)
+}
 const planAccount = atMost(256, isFilled)
 
 /**
@@ -563,6 +596,11 @@ const triggerDecisionId: Validator<string> = (value, path = '') => {
   if (!/^d-[0-9a-f]{20}$/.test(text)) throw new ValidationError(path, 'expected a triage decision id')
   return text
 }
+const triggerStopId: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!/^u-[0-9a-f]{64}$/.test(text)) throw new ValidationError(path, 'expected an unconfirmed stop id')
+  return text
+}
 const triggerValidators = {
   'trigger/list': goalShape({ root: triggerRoot }),
   'trigger/preview': goalShape({ root: triggerRoot, id: triggerId }),
@@ -575,6 +613,8 @@ const triggerValidators = {
   'trigger/goal': goalShape({ goal: triggerGoal }),
   'trigger/decisions': goalShape({ root: triggerRoot, id: triggerId }),
   'trigger/decision/reevaluate': goalShape({ root: triggerRoot, id: triggerId, decision: triggerDecisionId }),
+  'trigger/stop-unconfirmed/review': goalShape({ root: triggerRoot, id: triggerId, stop: triggerStopId }),
+  'trigger/stop-unconfirmed/list': goalShape({ root: triggerRoot }),
   'trigger/mode': goalShape({ root: triggerRoot, id: triggerId, mode: literalUnion('observe', 'act') }),
 }
 
@@ -746,6 +786,11 @@ const flowPolicyRoleValidator: Validator<FlowPolicyRole> = (value, path = '') =>
   }
   throw new ValidationError(`${path}.kind`, 'expected agent, check or person')
 }
+/** A rule guard on the findings the round left: `open` is the only value a policy may name. */
+const flowFindingsGuardValidator: Validator<'open'> = (value, path = '') => {
+  if (value !== 'open') throw new ValidationError(path, 'expected "open"')
+  return value
+}
 const flowPolicyRuleValidator: Validator<FlowPolicyRule> = goalShape({
   id: flowRoleId,
   on: flowRoleId,
@@ -753,6 +798,7 @@ const flowPolicyRuleValidator: Validator<FlowPolicyRule> = goalShape({
     every: optional(flowWordList(64, atMost(200, isFilled))),
     any: optional(flowWordList(64, atMost(200, isFilled))),
     evidence: optional(flowWordList(32, flowEvidenceGuardValidator)),
+    findings: optional(flowFindingsGuardValidator),
   })),
   then: flowThenValidator,
 }) as Validator<FlowPolicyRule>
@@ -927,7 +973,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal) }),
+  'authoring/start/preview': goalShape({ context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
@@ -1070,6 +1116,15 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(id)) throw new ValidationError(path, 'expected a device id')
     return id
   } }),
+  'account/updateProfile': (value, path = '') => {
+    const source = isObject(value, path)
+    if (Object.keys(source).some(key => key !== 'nickname')) throw new ValidationError(path, 'expected only nickname')
+    const nickname = source['nickname']
+    if (nickname === null) return { nickname: null }
+    const name = isString(nickname, path + '.nickname').trim()
+    if (!name || name.length > 80) throw new ValidationError(path, 'expected a name of 1 to 80 characters')
+    return { nickname: name }
+  },
   'account/renameDesk': shape({ name: (value, path = '') => {
     const name = isString(value, path).trim()
     if (!name || name.length > 80) throw new ValidationError(path, 'expected a name of 1 to 80 characters')
@@ -1095,6 +1150,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
   'workspace/thread/read': shape({ id: isString }),
+  'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),
   'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')) }),
   'lead/usage/summary': phoneShape({}),
@@ -1173,6 +1229,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   ...authoringValidators,
   ...insightValidators,
   'host/hello': shape({ clientVersion: isString }),
+  'host/clock': (value, path = '') => {
+    const input = isObject(value, path)
+    if (Object.keys(input).length !== 0) throw new ValidationError(path, 'expected empty parameters')
+    return {}
+  },
 
   'runtime/resources': shape({}),
   'runtime/recycle': shape({ runtime: isString }),
@@ -1210,6 +1271,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     runtime: isString,
     cwd: optional(isString),
     values: optional(recordOf(optionValueValidator)),
+    fresh: optional(isBoolean),
   }),
   'runtime/options/set': shape({ runtime: isString, optionId: isString, value: optionValueValidator }),
   'runtime/skills': shape({ runtime: isString, cwd: optional(isString) }),
@@ -1392,6 +1454,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'acp/update': shape({ runtime: isString }),
 
   'workspace/recent': isObject,
+  'workspace/commands/read': shape({ root: isString }),
+  'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
   'workspace/open': shape({ path: isString }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
@@ -1444,11 +1508,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     cwd: isString,
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
-    command: optional(arrayOf(isString)),
+    command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
   }),
   'terminal/attach': shape({ terminalId: isString }),
   'terminal/write': shape({ terminalId: isString, data: isString }),
   'terminal/resize': shape({ terminalId: isString, size: shape({ rows: isNumber, cols: isNumber }) }),
+  'terminal/stop': shape({ terminalId: isString }),
   'terminal/close': shape({ terminalId: isString }),
 
   'worktree/list': shape({ root: isString }),
@@ -1456,6 +1521,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/changes': shape({ path: isString }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),
+  'worktree/mergeState': shape({ path: isString }),
+  'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
 
   'team/state': shape({ room: isString }),
   'team/add': shape({
@@ -1535,6 +1602,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     source: atMost(256 * 1024),
     vars: optional(recordOf(isString)),
     retry: optional(shape({ run: isFilled, card: goalInteger(1) })),
+    independent: optional(confirmedRoles),
   }),
   'flow/start-goal': goalShape({
     seats: optional(flowSeatOverrides),
@@ -1558,6 +1626,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/answer/continue': goalShape({ run: isFilled }),
   'flow/review/candidates': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/review/decide': goalShape({ run: isFilled, card: goalInteger(1), candidate: isFilled, verdict: isFilled, expectedBranch: optional(isFilled), merge: optional(isBoolean) }),
+  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/update/preview': goalShape({ root: isString, id: isFilled }),
   'flow/update/apply': goalShape({ root: isString, token: isFilled }),
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),
@@ -1690,10 +1759,14 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/commitDiff': shape({ root: isString, sha: isString, path: isString }),
   'git/createBranch': shape({ root: isString, name: isString, at: isString, checkout: optional(isBoolean) }),
   'git/commitAll': shape({ root: isString, message: isString, paths: optional(arrayOf(isString)) }),
+  'git/stage': shape({ root: isString, paths: arrayOf(isString) }),
+  'git/unstage': shape({ root: isString, paths: arrayOf(isString) }),
+  'git/discard': shape({ root: isString, paths: arrayOf(isString) }),
   'git/pull': shape({ root: isString }),
-  'git/push': shape({ root: isString }),
+  'git/push': shape({ root: isString, branch: optional(isString) }),
   'git/fetch': shape({ root: isString }),
   'git/merge': shape({ root: isString, ref: isString, expectedBranch: optional(isString) }),
+  'git/mergeAbort': shape({ root: isString, mergeHead: isString, branch: optional(isString) }),
   'git/rebase': shape({ root: isString, onto: isString }),
   'git/checkoutCommit': shape({ root: isString, sha: isString }),
   'git/renameBranch': shape({ root: isString, from: isString, to: isString }),
@@ -1776,6 +1849,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'runtime/imports/detect': shape({ runtime: isString, cwd: optional(isString) }),
   'runtime/imports/apply': shape({ runtime: isString, items: arrayOf(isUnknown) }),
 
+  'app/features/repair': isObject,
+  'app/features/read': isObject,
+  'app/features/set': shape({ feature: literalUnion('lead', 'mobile'), enabled: isBoolean }),
   'app/state/get': isObject,
   'app/inbox/keepInfo': shape({
     entry: shape({

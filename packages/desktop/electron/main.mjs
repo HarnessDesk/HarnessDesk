@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, startPhoneLink } from '@harnessdesk/server'
+import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -14,6 +14,7 @@ import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
+import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
 import { createPromptLinkInbox } from './prompt-link.mjs'
 import { MENU_LABEL, createCommandLineTool, targetOf } from './cli-install.mjs'
@@ -22,11 +23,13 @@ import { createIntakeNotifier } from './intake-notifications.mjs'
 import { createDockIconSetter, defaultIconPath } from './dock-icon.mjs'
 import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } from './menu-bar-policy.mjs'
 import { trayMenuTemplate } from './tray-menu.mjs'
+import { systemDeskName } from './desk-name.mjs'
 import { leadEnabled } from './lead-feature.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { isAppNavigation } from './navigation.mjs'
+import { helpLinks } from './help-links.mjs'
 
 /**
  * The macOS shell.
@@ -108,12 +111,17 @@ let aboutWindow = null
 let tray = null
 let running = null
 let clientDoor = null
-let phoneLink = null
 let host = null
 let logger = null
 let extensions = null
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
 let updateMenuItem = null
+let repairMode = false
+let repairStopping = false
+let repairActive = false
+let repairResume = false
+let repairCheckStatus = null
+let appUpdates = null
 const appUpdateBridge = attachAppUpdateBridge({ ipcMain, currentWindow: () => mainWindow, currentMenu: () => updateMenuItem })
 
 /** A prompt link waits here until the app window's renderer takes it, once. */
@@ -553,6 +561,20 @@ const buildMenu = () => {
       role: 'help',
       submenu: [
         {
+          label: 'Documentation',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).documentation),
+        },
+        { label: 'Keyboard Shortcuts', click: () => void showMainWindow().then(() => sendShortcut('shortcuts')) },
+        {
+          label: "What's New",
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).whatsNew),
+        },
+        {
+          label: 'Report an Issue…',
+          click: () => void shell.openExternal(helpLinks({ version: app.getVersion(), packaged: app.isPackaged }).reportIssue),
+        },
+        { type: 'separator' },
+        {
           label: 'Open Diagnostics Folder',
           click: () => void shell.openPath(join(stateDir, 'logs')),
         },
@@ -646,9 +668,76 @@ const watchDownloads = (guestSession, profile) => {
   })
 }
 
+/** Set up the same updater in ordinary and missing-interface startup, once. */
+const startAppUpdates = () => {
+  if (appUpdates) return appUpdates
+  // The app keeping itself current: a check soon after launch and every few
+  // hours, speaking through one menu item unless the person asked. All the
+  // rules live in `app-updates.mjs`; this block only lends it the menu, the
+  // dialog box and the log. electron-updater's own logger is ours too, so
+  // its complaints land in the same NDJSON file the diagnostics bundle ships.
+  electronUpdater.autoUpdater.logger = {
+    info: (message) => logger?.debug('app updater', { message: String(message) }),
+    warn: (message) => logger?.warn('app updater', { message: String(message) }),
+    error: (message) => logger?.warn('app updater', { message: String(message) }),
+    debug: (message) => logger?.debug('app updater', { message: String(message) }),
+  }
+  appUpdates = attachAppUpdates({
+    updater: electronUpdater.autoUpdater,
+    env: process.env,
+    packaged: app.isPackaged,
+    version: app.getVersion(),
+    onMenu: (item) => {
+      updateMenuItem = item
+      if (!repairMode) { buildMenu(); appUpdateBridge.publish() }
+    },
+    showDialog: showMessage,
+    onCheckResult: status => { if (repairMode) repairCheckStatus = status },
+    onInstallFailed: () => { if (repairMode && !repairStopping) { repairResume = true; if (!repairActive) resumeInstallationRepair() } },
+    log: (message, data) => logger?.info(message, data),
+  })
+
+  return appUpdates
+}
+
+/** The repair dialog owns its lifetime; install failure returns here only after the error is answered. */
+const openInstallationRepair = async () => {
+  if (repairStopping || repairActive) return
+  repairMode = true
+  repairActive = true
+  repairResume = false
+  let completed = false
+  try {
+    const updates = startAppUpdates()
+    await repairMissingInterface({ updates, showDialog: showMessage, openExternal: url => shell.openExternal(url),
+      quit: () => { repairStopping = true; app.quit() }, stopped: () => repairStopping,
+      status: () => repairCheckStatus, onCheck: () => { repairCheckStatus = null } })
+    completed = true
+  } finally {
+    repairActive = false
+    if (completed && repairResume && !repairStopping) resumeInstallationRepair()
+  }
+}
+
+// Resumes outlive the original startup promise, so own their failures here.
+const resumeInstallationRepair = () => {
+  void openInstallationRepair().catch(error => {
+    if (repairStopping) return
+    repairStopping = true
+    try { logger?.error('Installation repair dialog failed', { error: String(error?.stack ?? error) }) } catch { /* Still quit if logging fails. */ }
+    app.quit()
+  })
+}
+
 const start = async () => {
+  if (app.isPackaged && !existsSync(uiRoot)) {
+    await openInstallationRepair()
+    return
+  }
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
+    mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
+    phoneLink: { port: Number(process.env['HARNESSDESK_PHONE_PORT'] ?? 0), includeLoopback: process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
     // This app's runtime first, then the bundled or fetched Node; the Lead probes each candidate.
     leadRuntimes: leadRuntimes({ execPath: process.execPath, versions: process.versions, resourcesPath: process.resourcesPath, packaged: app.isPackaged, arch: process.arch }),
     stateDir,
@@ -658,6 +747,7 @@ const start = async () => {
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
+    deskName: systemDeskName(),
     // At-rest protection for stored credentials comes from the OS —
     // safeStorage keys live in the macOS Keychain. This is the only file in
     // the repository allowed to touch a keystore API; CI enforces that.
@@ -698,12 +788,6 @@ const start = async () => {
 
   running = await serve({ host, logger, uiRoot, port: 0 })
   clientDoor = await openClientDoor({ host, logger, home: stateDir, hostVersion: app.getVersion() })
-  // Opt-in while the phone link is tested on this machine: the LAN listener and
-  // the pairing page exist only when the desk is started with it.
-  if (process.env['HARNESSDESK_PHONE_LINK'] === '1') {
-    phoneLink = await startPhoneLink(host, logger, { home: stateDir, port: Number(process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
-      includeLoopback: process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1', account: host.phoneRelayAccount() })
-  }
   logger.info('desktop shell ready', { url: running.url })
 
   // macOS notifications for the moments worth leaving another app for: a
@@ -786,30 +870,7 @@ const start = async () => {
   buildMenu()
   createTray()
 
-  // The app keeping itself current: a check soon after launch and every few
-  // hours, speaking through one menu item unless the person asked. All the
-  // rules live in `app-updates.mjs`; this block only lends it the menu, the
-  // dialog box and the log. electron-updater's own logger is ours too, so
-  // its complaints land in the same NDJSON file the diagnostics bundle ships.
-  electronUpdater.autoUpdater.logger = {
-    info: (message) => logger?.debug('app updater', { message: String(message) }),
-    warn: (message) => logger?.warn('app updater', { message: String(message) }),
-    error: (message) => logger?.warn('app updater', { message: String(message) }),
-    debug: (message) => logger?.debug('app updater', { message: String(message) }),
-  }
-  attachAppUpdates({
-    updater: electronUpdater.autoUpdater,
-    env: process.env,
-    packaged: app.isPackaged,
-    version: app.getVersion(),
-    onMenu: (item) => {
-      updateMenuItem = item
-      buildMenu()
-      appUpdateBridge.publish()
-    },
-    showDialog: showMessage,
-    log: (message, data) => logger?.info(message, data),
-  })
+  startAppUpdates()
 
   await createWindow(sessionUrl())
   // Native UI-system verification opens the real auxiliary window without
@@ -943,12 +1004,11 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', async (event) => {
+  repairStopping = true
   if (!running && !host) return
   event.preventDefault()
   const closingDoor = clientDoor
   clientDoor = null
-  const closingPhone = phoneLink
-  phoneLink = null
   const closing = running
   const closingHost = host
   const closingExtensions = extensions
@@ -964,7 +1024,6 @@ app.on('before-quit', async (event) => {
     }
   }
   await step('client door', () => closingDoor?.close())
-  await step('phone link', () => closingPhone?.close())
   await step('server', () => closing?.close())
   await step('host', () => closingHost?.dispose())
   await step('extensions', () => closingExtensions?.dispose())

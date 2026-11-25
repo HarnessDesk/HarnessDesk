@@ -19,6 +19,9 @@ The first-run offer composes `InlineParts`, meta `Text` and small outline
 second line or explanatory paragraph. The group wraps with the system's chip
 gap when needed. The preview specimen is `packages/ui/src/preview/first-run.tsx`, exercised
 through `preview.html` by `e2e/ui-system/first-run.spec.ts` in both themes.
+On a desk that has not finished a turn yet the offers are rows of the
+first-run welcome instead (First-run composition), each with the runtime's
+face and one small Add button.
 
 ## The typographic scale
 
@@ -549,6 +552,10 @@ design system usually gives it.
 output: Markdown code spans and blocks, diffs, the terminal, log lines, tokens
 counted in a monospace column.
 
+A background task’s running and finished output use the same `CodeBlock`
+plate. Log snapshots refresh its text without adding a second surface or
+changing the task’s state.
+
 It is **not** for names that merely came from a machine. A branch, a folder, a
 file in a list of files is a name, and names are set in the interface's own font.
 A menu that mixes the two faces reads as two menus.
@@ -601,8 +608,12 @@ button to open an empty menu. The shell derives this from the current slots, so
 navigating to a page with actions restores the button.
 
 Second lines still have to earn their height under [The second line](#the-second-line):
-in Permissions, only **Full access** and **Never ask** keep the
-risky-choice explanation visible; other choice descriptions go in `title`.
+in Permissions, a choice marked high risk (**Full access**, **Never ask**,
+**Bypass permissions**) keeps its explanation visible, and so does every level
+of a mode-shaped list (one the adapter splits into Permissions and Collaboration
+mode) whose levels each carry a distinct sentence, because names such as **Auto**
+and **Accept edits** do not say what they let the agent do. Other choice
+descriptions go in `title`.
 An identical sentence belongs once in a `MenuNote`. A menu holds rows, not
 panels: the model's update advisory is one **Update <agent> to <version>** row,
 with the install command in its title or a copy action, rather than prose and
@@ -1014,10 +1025,13 @@ file, ceiling, skills, servers and brief.
 **A rail's facts can be icon rows.** `SummaryList keys="icon"` draws each key
 as its `SummaryItem icon` in a 16px column, the name kept for a screen reader
 and on hover, so a rail reads as a column of values: the session rail's agent,
-ceiling, folder, branch and context, and a Team's Run. A value that cannot be
-read without its name says what it is missing ("Time not recorded", not "Not
-recorded"), and a fact that needs its name at all ("Requested ceiling", "No
-progress") stays in a keyed list — the Run's record details keep their keys.
+ceiling, folder and branch, and a Team's Run. A fact the card's head already
+says (a conversation's context fill, a Run's state) is no row, and a fact
+nothing measured (a Run's elapsed time, its seat cost) is no row either —
+never a guess and never "Not recorded" in a value column; a Run's timeline
+still says "Time not recorded" for a step it did not time. A fact that needs
+its name at all ("Requested ceiling", "No progress") stays in a keyed list —
+the Run's record details keep their keys.
 
 **A page earns the rail by registering one.** A destination page has no work
 subject, so the shell draws a rail column for it only when the page registers
@@ -1114,6 +1128,13 @@ parameter show either.
 
 A rail section head puts its chevron after the label, in fact ink. Open has no
 fill; only hover fills the head.
+The hover plate of a rail head, a card's own fold ("Details") and a small
+list row in a card (`ListRows surface="panel"`) spans the whole row and
+stands 4px inside the card's border, so the words keep 8px of air on both
+sides and stay on the 12px row edge: lighting a row never moves it, never
+paints the card's edge, and is never shorter than the row. A trailing icon
+button there (`edge="end"`, `triggerEdge="end"`) pulls its glyph onto the
+same edge as the words, so the plate's air is even at both ends.
 
 ## The rules
 
@@ -2304,7 +2325,7 @@ The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
 uses one 24px inset: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
-**Sessions**, **Teams**, **Agents** and **Commands**; **Include tool output**
+**Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before
 **Actions**. A session result leads with its title in primary ink and puts its
 agent and project at the right edge in secondary ink. The footer shows the
@@ -2346,10 +2367,23 @@ what was typed.
 The empty pane has one heading and one line of task guidance. Installed
 agents follow in a compact, vertically centred row of names and small
 secondary Add buttons beside **Installed on this Mac**. Neither the pane nor
-the sidebar explains other clients' history. The sidebar has no global empty-state text. Projects retains its heading and
+the sidebar explains other clients' history.
+
+Until the desk has finished a turn, a new draft's empty pane is the
+**welcome** instead (`FirstRunWelcome`): a page-role title, one prose line
+of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
+measure with one `Row` per runtime (face, readiness `Chip` beside the name,
+one small secondary control: Sign in, Use or Add), the folder as a meta line
+with a **Change** link or one outline **Choose folder…** button, and three
+small secondary example buttons under a meta label. Only the draft's runtime
+earns a second line (**Runs your tasks.**, naming any runtime out of quota),
+as do a broken runtime's error and an offer's **Installed on this Mac.** While
+nothing can run, the folder and examples give way to one meta line naming the
+moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
+reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
-with a full-path title, **No usage yet**, a known branch, and a plan only when
-one exists. Unknown permission and branch prose earns no row in a draft.
+with a full-path title, a known branch, and a plan only when one exists; no
+context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.
 
 ## Composer selected values
 
@@ -2583,3 +2617,8 @@ is a small linked From line on the goal. Settings Triggers has independent
 Checks failed and Review comment switches under Follow my pull requests, on by
 default. Open a goal when lists only project Lead targets using their preview
 summary; a row opens the returned project trigger file. It cannot edit or arm.
+
+
+## Local server links in a conversation
+
+A transcript's localhost or loopback URL uses the existing link presentation and opens that conversation's Browser pane on an ordinary click. There is no extra row or control: the destination is the design call. The frame-wall conversation's `frame-local-server` specimen exercises the link and pane in both themes.

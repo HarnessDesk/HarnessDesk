@@ -521,6 +521,12 @@ export class Flows implements TeamFlows {
     return this.#executions.retryCheck(run, card, approved)
   }
 
+  /** Sends a person review card whose branch moved after its approving review back for another agent review. */
+  reviewAgain(run: string, card: number): Promise<FlowExecution> {
+    if (!this.#executions) throw new Error(`There is no flow run ${run}.`)
+    return this.#executions.reviewAgain(run, card)
+  }
+
   /** Resends a question answer kept after its already-closed hand-back failed. */
   continueAnswer(run: string): Promise<FlowExecution> {
     if (!this.#executions) throw new Error(`There is no flow run ${run}.`)
@@ -544,6 +550,23 @@ export class Flows implements TeamFlows {
     const stopped = await this.#executions.stop(id, why, by)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
+  }
+
+  freezeMentionRun(id: string): string | null {
+    return this.#executions?.freezeMentionRun(id) ?? null
+  }
+
+  async markMentionRun(target: string, why: string, stop: string, afterMark: () => Promise<void>): Promise<void> {
+    if (!this.#executions) throw new Error('Runs on Goals are not available on this desk.')
+    await this.#executions.markMentionRun(target, why, stop, afterMark)
+  }
+  protectedMentionStop(id: string): boolean { return this.#executions?.protectedMentionStop(id) ?? false }
+  freezeLeadRun(id: string, logicalGoalId: string, team: string, correlation: string): string | null {
+    return this.#executions?.freezeLeadRun(id, logicalGoalId, team, correlation) ?? null
+  }
+  async markLeadRun(target: string, why: string, stop: string, guard: () => boolean, afterMark: () => Promise<void>): Promise<void> {
+    if (!this.#executions) throw new Error('Lead runs are unavailable.')
+    await this.#executions.markLeadRun(target, why, stop, guard, afterMark)
   }
 
   /**
@@ -1235,8 +1258,8 @@ export class Flows implements TeamFlows {
   }
 
   /** A replacement Seat for the card this conversation holds, on `target`. */
-  replaceSeat(runtime: string, sessionId: string, target: { readonly runtime: string; readonly mode: 'sameThread' | 'handoff'; readonly model?: string }): Promise<SeatRecord | { readonly refused: string }> {
-    return this.#executions?.replaceSeat(runtime, sessionId, target) ?? Promise.resolve({ refused: 'This seat no longer belongs to a running run.' })
+  replaceSeat(runtime: string, sessionId: string, target: { readonly runtime: string; readonly mode: 'sameThread' | 'handoff'; readonly model?: string }): Promise<SeatRecord | { readonly refused: string; readonly beforeEffect?: true }> {
+    return this.#executions?.replaceSeat(runtime, sessionId, target) ?? Promise.resolve({ refused: 'This seat no longer belongs to a running run.', beforeEffect: true })
   }
 
   /**

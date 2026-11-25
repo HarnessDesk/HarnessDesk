@@ -90,6 +90,36 @@ export const isWorktreeSession = (summary: SessionSummary): boolean =>
 export const folderName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
 
 /**
+ * The project a conversation belongs to, named the way a row beside other
+ * projects needs it: the checkout git named (a worktree's main checkout), or
+ * the checkout a worktree kept inside its repository hangs off, and only then
+ * the folder it ran in. A worktree's own folder (`session-…`) names nothing a
+ * person chose (#2357); it belongs on the row's hover.
+ */
+export const projectNameOf = (summary: Pick<SessionSummary, 'cwd' | 'repo'>): string =>
+  folderName(summary.repo?.root ?? checkoutOf(summary.cwd) ?? summary.cwd)
+
+/**
+ * `projectNameOf` for a list of conversations: each is named after the project
+ * the sidebar groups it under, so a worktree of a same-origin clone, or a
+ * search hit that carries no repository of its own but ran in a folder another
+ * row has placed, shows the project's name, not the clone's or the worktree's.
+ * Anything the grouping cannot place falls back to `projectNameOf`.
+ */
+export const projectNamer = (
+  history: readonly SessionSummary[],
+  workspaces: readonly (string | WorkspaceEntry)[],
+  current: WorkspaceEntry | null = null,
+  options: Parameters<typeof groupByProject>[3] = {},
+): ((summary: Pick<SessionSummary, 'cwd' | 'repo'> & Partial<Pick<SessionSummary, 'runtime' | 'id'>>) => string) => {
+  const names = new Map<string, string>()
+  for (const group of groupByProject(history, workspaces, current, options)) {
+    for (const summary of group.sessions) names.set(String(sessionKey(summary.runtime, summary.id)), group.name)
+  }
+  return (summary) => (summary.runtime && summary.id ? names.get(String(sessionKey(summary.runtime, summary.id))) : undefined) ?? projectNameOf(summary)
+}
+
+/**
  * A folder, the way a person reads one beside the work it holds: the project's
  * own short name when it is the project (`widgets`), that name plus the way
  * down when it is inside it (`widgets/packages/ui`), and otherwise a
@@ -192,6 +222,19 @@ const homeOf = (
   const plain = candidates.filter(([cwd]) => !isWorktreePath(cwd))
   return best(plain.length > 0 ? plain : candidates) ?? ''
 }
+
+/**
+ * The project each managed Team Seat belongs to, by conversation: a seat's
+ * generated checkout names nothing a person chose, so every list that names a
+ * project passes this to `groupByProject`, the sidebar and the search alike.
+ */
+export const seatProjectsOf = (
+  goals: ReadonlyMap<unknown, { readonly members: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[]; readonly pastMembers?: readonly { readonly session: { readonly runtime: string; readonly sessionId: string }; readonly checkout?: { readonly project?: string | null } | null }[] }>,
+): ReadonlyMap<SessionKey, string> =>
+  // A released or wrapped Seat moves to `pastMembers`; its conversation stays
+  // searchable, so its recorded project must stay known too.
+  new Map([...goals.values()].flatMap((goal) => [...goal.members, ...(goal.pastMembers ?? [])].flatMap((seat) =>
+    seat.checkout?.project ? [[sessionKey(seat.session.runtime, seat.session.sessionId), seat.checkout.project] as const] : [])))
 
 export const groupByProject = (
   history: readonly SessionSummary[],

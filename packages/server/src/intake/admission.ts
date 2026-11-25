@@ -156,11 +156,13 @@ export interface AdmissionEffects {
   setAside?(operation: IntakeOperation, reason: string, stop: boolean): Promise<void>
   /** Whether the run an applied firing waits to release has ended (stopped by a person or a budget): nothing will let it go now. */
   ended?(operation: IntakeOperation): boolean
+  /** A one-shot stop owns this firing; generic recovery must not replay it. */
+  oneShotHeld?(operation: IntakeOperation): Promise<boolean>
   /** Lets go of runs a pause or the cap held, once their gate allows it again (`IntakeTargets.releaseHeld`). */
   releaseHeld?(): Promise<void>
 }
 
-export type AdmissionStep = 'prepared' | 'applied' | 'dispatched'
+export type AdmissionStep = 'prepared' | 'applied' | 'dispatched' | 'set-aside'
 
 export interface AdmissionOptions {
   /** Told after each journaled step is durable: for the host's log, and for crash tests to stop the process there. */
@@ -318,9 +320,69 @@ export class Admission {
     return this.#serial.run(async () => {
       if (this.#store.problem) return
       for (const pending of this.#store.read().operations) {
+        if (await this.#effects.oneShotHeld?.(pending)) continue
         if (pending.state === 'applied' && !pending.dispatched && this.#effects.ended?.(pending)) await this.#setAside(pending, RUN_ENDED, false)
       }
     })
+  }
+
+  /** Set aside only this thread's pending Lead firings, behind any release already in flight. */
+  cancelMentionFirings(firings: readonly string[], reason: string): Promise<number> {
+    return this.#serial.run(async () => {
+      const keys = new Set(firings)
+      let cancelled = 0
+      for (const operation of this.#store.read().operations) {
+        if (keys.has(operation.key) && !operation.dispatched && operation.payload && 'lead' in operation.payload.definition.opens) {
+          await this.#setAside(operation, reason, true)
+          cancelled++
+        }
+      }
+      // A replay of the same stop after a crash still reports what it
+      // already removed, without granting a new firing the old identity.
+      return Math.max(cancelled, firings.filter(key => {
+        const firing = this.#store.read().firings[key]
+        return firing?.setAside === true && firing.attention === reason
+      }).length)
+    })
+  }
+
+  /** Capture only this thread's currently parked Lead firings while admission is held. */
+  freezeMentionFirings(firings: readonly string[]): readonly string[] {
+    const keys = new Set(firings)
+    return this.#store.read().operations.filter(one => keys.has(one.key) && !one.dispatched && one.payload &&
+      'lead' in one.payload.definition.opens).map(one => this.#mentionFiringTarget(one))
+  }
+
+  #mentionFiringTarget(one: IntakeOperation): string {
+    return JSON.stringify([one.key, one.generation, one.project, one.trigger, one.goal, one.run, one.mode, one.preparedAt])
+  }
+
+  /** Remove one frozen queued firing, then persist its receipt before any later stop effect. */
+  cancelMentionFiringOnce(target: string, reason: string, receipt: () => Promise<void>): Promise<void> {
+    return this.#serial.run(async () => {
+      const snapshot = this.#store.read()
+      const operation = snapshot.operations.find(one => !one.dispatched && one.payload &&
+        'lead' in one.payload.definition.opens && this.#mentionFiringTarget(one) === target)
+      if (!operation) throw new Error('The frozen queued firing changed.')
+      const firing = snapshot.firings[operation.key]
+      if (!firing) throw new Error('The frozen queued firing has no authority.')
+      let next: IntakeSnapshot = { ...snapshot, operations: snapshot.operations.filter(one => one.key !== operation.key),
+        firings: { ...snapshot.firings, [operation.key]: { ...firing, attention: reason, setAside: true } } }
+      // Only an absent Goal proves there is no work spending the reservation.
+      if (operation.mode === 'start' && this.#port.lifecycle(operation.goal) === 'missing') {
+        next = settleDaily(next, operation.goal, 0, this.#port.now()) ?? next
+        const group = next.groups[operation.group]
+        if (group && group.goal === operation.goal && group.open) next = { ...next, groups: { ...next.groups, [operation.group]: { ...group, open: false } } }
+      }
+      await this.#store.commit(next)
+      await receipt()
+      this.#options.onStep?.('set-aside', operation)
+    })
+  }
+
+  /** A thread closes between complete deliveries, never through one. */
+  closeMentionThread(close: () => Promise<void>): Promise<void> {
+    return this.#serial.run(close)
   }
 
   /**
@@ -445,6 +507,15 @@ export class Admission {
     return this.#serial.run(() => this.#recover())
   }
 
+  /** Retry only applied mention releases after their thread authority changes, without retrying project faults. */
+  releaseMentionFirings(firings: readonly string[]): Promise<void> {
+    return this.#serial.run(async () => {
+      if (this.#store.problem) throw new Error(this.#store.problem)
+      const keys = new Set(firings)
+      await this.#finish(false, keys)
+    })
+  }
+
   async #recover(): Promise<void> {
     if (this.#store.problem) throw new Error(this.#store.problem)
     // Recovery is what tries a failed firing again; an offer never does.
@@ -460,10 +531,13 @@ export class Admission {
    * tries a failed one again, and sets it aside for the person once it has
    * failed `FAULT_ATTEMPTS` times.
    */
-  async #finish(retry = false): Promise<void> {
+  async #finish(retry = false, mentions?: ReadonlySet<string>): Promise<void> {
     const held = new Set<string>()
     for (const pending of this.#store.read().operations) {
       if (pending.dispatched || held.has(pending.project)) continue
+      if (await this.#effects.oneShotHeld?.(pending)) continue
+      if (mentions && (!mentions.has(pending.key) || pending.state !== 'applied' || !pending.payload ||
+        pending.payload.fact.source !== 'mention' || !('lead' in pending.payload.definition.opens))) continue
       if (!retry && this.#faults.has(pending.project)) {
         held.add(pending.project)
         continue
@@ -567,6 +641,7 @@ export class Admission {
       if (group && group.goal === operation.goal && group.open) next = { ...next, groups: { ...next.groups, [operation.group]: { ...group, open: false } } }
     }
     await this.#store.commit(next)
+    this.#options.onStep?.('set-aside', operation)
     snapshot = next
     // Given back its slot and reservation: its run is stopped, so nothing can spend under them. Otherwise it waits on the person.
     if (!noGoal) await this.#effects.setAside?.(operation, reason, release).catch(() => {})

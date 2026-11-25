@@ -121,7 +121,7 @@ test('parent status reads child changes without running child filters', async (t
   assert.equal(await f.marker(), '')
 
   await writeFile(join(child, 'page.txt'), 'changed child content\n')
-  const modified = [{ path: 'child', status: 'modified', staged: false }]
+  const modified = [{ path: 'child', status: 'modified', staged: false, submodule: true }]
   assert.deepEqual((await status(f.root))?.files, modified, 'child content changes stay visible')
   await childGit('-c', 'filter.child.clean=cat', 'commit', '-qam', 'Change child content')
   assert.deepEqual((await status(f.root))?.files, modified, 'child commit changes stay visible')
@@ -1133,4 +1133,41 @@ test('a filter the person defines that no longer works does not keep a lane from
   await assert.rejects(remove(tree, { stateDir }), WorktreeDirtyError)
   await remove(tree, { stateDir, force: true })
   await assert.rejects(stat(tree), { code: 'ENOENT' })
+})
+
+test('diff includes an untracked text file as an added one, and leaves binaries and the staged view alone', async (t) => {
+  const { root } = await fixture(t)
+  await writeFile(join(root, 'fresh.txt'), 'one\ntwo\n')
+  await writeFile(join(root, 'blob.bin'), Buffer.from([1, 0, 2]))
+  const whole = await diff(root)
+  assert.match(whole, /^diff --git a\/fresh\.txt b\/fresh\.txt\nnew file mode 100644\n--- \/dev\/null\n\+\+\+ b\/fresh\.txt\n@@ -0,0 \+1,2 @@\n\+one\n\+two\n/m)
+  assert.match(whole, /diff --git a\/blob\.bin b\/blob\.bin\nnew file mode 100644\n--- \/dev\/null\n\+\+\+ b\/blob\.bin\ndiff --git /)
+  assert.equal(await diff(root, { staged: true }), '')
+  assert.match(await diff(root, { path: 'fresh.txt' }), /\+two/)
+  assert.equal(await diff(root, { path: 'page.txt' }), '')
+})
+
+test('diff reads only so many untracked files, and names tricky paths the way git does', async (t) => {
+  const { root } = await fixture(t)
+  for (let i = 0; i < 205; i++) await writeFile(join(root, `gen-${String(i).padStart(3, '0')}.txt`), `line ${i}\n`)
+  await writeFile(join(root, 'my file.txt'), 'a\n')
+  await writeFile(join(root, 'café.txt'), 'b\n')
+  const whole = await diff(root)
+  assert.equal((whole.match(/^@@ /gm) ?? []).length, 200)
+  assert.equal((whole.match(/^diff --git /gm) ?? []).length, 207)
+  assert.match(whole, /^\+\+\+ b\/my file\.txt\t$/m)
+  assert.match(whole, /^diff --git "a\/caf\\303\\251\.txt" "b\/caf\\303\\251\.txt"$/m)
+  const { stdout } = await run('git', ['-C', root, 'status', '--porcelain=v1', '-z'])
+  assert.ok(stdout.includes('my file.txt'))
+})
+
+test('status lists the files of a new folder, the same paths diff builds a patch for', async (t) => {
+  const { root } = await fixture(t)
+  await mkdir(join(root, 'newdir'))
+  await writeFile(join(root, 'newdir', 'a.txt'), 'a\n')
+  await writeFile(join(root, 'newdir', 'b.txt'), 'b\n')
+  const listed = (await status(root))?.files.filter((file) => file.status === 'untracked').map((file) => file.path).sort()
+  assert.deepEqual(listed, ['newdir/a.txt', 'newdir/b.txt'])
+  const patched = [...(await diff(root)).matchAll(/^diff --git a\/(\S+) b\//gm)].map((match) => match[1]).sort()
+  assert.deepEqual(patched, listed)
 })

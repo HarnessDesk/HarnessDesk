@@ -1,4 +1,4 @@
-import type { AccountStatus, RuntimeHealth } from '@harnessdesk/protocol'
+import { hasReading, isNoticeTurn, usageIsFresh, type AccountStatus, type RuntimeHealth, type RuntimeId, type RuntimeInfo, type Session, type SessionKey } from '@harnessdesk/protocol'
 import type { UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked, workingAccount } from './usage'
@@ -85,7 +85,75 @@ export interface ReadinessInput {
    * decides is `workingAccount`'s question, not the caller's.
    */
   readonly usage?: readonly UsageReport[]
+  /**
+   * Whether this agent has completed a turn here. A reply came back, so it
+   * started, was signed in and accepted a request: that is the proof a
+   * question about who is signed in could only guess at. It stands in for an
+   * account answer that has not arrived (`unknown` becomes `ready`), and a
+   * reading of the plan window that is too old to trust no longer takes the
+   * agent back to `unknown` (`staleReading`). It never outranks what the
+   * agent reports now: a dead host, a spent window or a signed-out answer
+   * still say so.
+   */
+  readonly completedTurn?: boolean
+  /**
+   * When a limit a failed turn stated resets, while it holds
+   * (`statedLimitUntil`). It reads `limit` only when no usage report decides:
+   * a runtime that reports its usage is read from that report instead.
+   */
+  readonly statedLimitUntil?: number | null
 }
+
+/**
+ * Whether an agent has completed a turn, from the conversations held. Only a
+ * finished turn counts: one that failed or was interrupted proves nothing, and
+ * neither does the desk's own notice turn.
+ *
+ * The proof is any finished turn on this runtime, and the conversation records
+ * no account identity, so it cannot say which account answered. It therefore
+ * stands for the runtime only when the runtime has one account (`accounts`
+ * is how many it exposes): with several, a turn proves that some account works,
+ * never that a given one does, and each keeps its own state. It only stands in
+ * while the account read is unanswered or its usage reading is old; a
+ * signed-out or spent answer the agent gives now still outranks it.
+ */
+export const hasCompletedTurn = (
+  sessions: ReadonlyMap<SessionKey, Session> | undefined,
+  runtime: RuntimeId,
+  accounts: number,
+): boolean => {
+  if (!sessions || accounts > 1) return false
+  for (const session of sessions.values()) {
+    if (session.runtime !== runtime) continue
+    if (session.turns.some((turn) => turn.status === 'completed' && !isNoticeTurn(turn))) return true
+  }
+  return false
+}
+
+/**
+ * How many accounts a runtime exposes, for `hasCompletedTurn`: the larger of
+ * the accounts it lists and the distinct identities its usage reports name, so
+ * a runtime that reports two identities is never taken for a single one.
+ */
+export const accountsOnRuntime = (
+  status: Pick<AccountStatus, 'accounts'> | null | undefined,
+  usage: readonly Pick<UsageReport, 'runtime' | 'account'>[],
+  runtime: RuntimeId,
+): number => {
+  const named = new Set<string>()
+  for (const report of usage) if (report.runtime === runtime && report.account?.trim()) named.add(report.account.trim())
+  return Math.max(status?.accounts.length ?? 0, named.size)
+}
+
+/**
+ * What an agent reads as when its plan window was last read too long ago to
+ * trust. The age of a reading says nothing about whether the agent works, so
+ * an agent that has completed a turn stays `ready`. A limit read from it is
+ * the other way round: nothing proves it is current, so it is never drawn as
+ * one, proven or not.
+ */
+export const staleReading = (state: Readiness, stale: boolean, completedTurn: boolean): Readiness =>
+  stale && (state === 'limit' || state === 'ready' && !completedTurn) ? 'unknown' : state
 
 /**
  * Whether a turn sent to this agent right now would start.
@@ -93,9 +161,12 @@ export interface ReadinessInput {
  * The order of the checks is the order of what stops a session: an agent the
  * host cannot launch is broken whatever its credential says, an agent with no
  * credential cannot sign a request, and a spent plan window is the last thing
- * between a request and a reply. Nothing here is inferred from a failed
- * request — `limit` is the agent's own report, because a 429 from a proxy is
- * not the same fact as a plan window that is over.
+ * between a request and a reply. A limit is not inferred from a failed request
+ * alone — `limit` is the agent's own report, because a 429 from a proxy is
+ * not the same fact as a plan window that is over. The one failed request that
+ * counts is one that said when its limit resets, from an agent with no usage
+ * reading to ask instead (`statedLimitUntil`): it reads `limit` until that
+ * time and clears on its own after it (#2317).
  *
  * The credential check itself has two outcomes, not one: `input.account` null
  * or undefined is *no answer yet* — `unknown` — while an account that has
@@ -116,18 +187,59 @@ export const readinessOf = (input: ReadinessInput): Readiness => {
   if (input.health?.state === 'unavailable') return 'broken'
   if (input.health?.state === 'starting') return 'starting'
   if (input.accounts !== false) {
-    if (!input.account) return 'unknown'
+    // A reply that came back is the answer a missing account read cannot give.
+    if (!input.account && !input.completedTurn) return 'unknown'
     // An agent nobody has asked yet has not said it is signed out, and the
     // only thing that asks it is a session (#1759). So it reads as an agent
     // with no account surface always has — on to the plan window below, and
     // ready if nothing else stands in the way; the agent itself says if it
     // needs a sign-in. Not `unknown`, which waits for an answer that here
     // never comes without a session.
-    if (input.account.accounts.length === 0 && !input.account.unchecked) return 'signin'
+    if (input.account && input.account.accounts.length === 0 && !input.account.unchecked) return 'signin'
   }
   const decided = workingAccount(input.usage ?? [])
   if (decided !== null && isBlocked(decided)) return 'limit'
+  if ((decided === null || !hasReading(decided)) && input.statedLimitUntil != null) return 'limit'
   return 'ready'
+}
+
+/** The failures that say a usage limit was reached, and may say when it resets. */
+const LIMIT_CODES: ReadonlySet<string> = new Set(['credits', 'rateLimit'])
+
+/**
+ * Until when a failed turn on this runtime said its usage limit holds, or null.
+ *
+ * Only for a runtime with no usage reading: one that reports its usage is read
+ * from that report, which knows better than one refusal did. Only a stated
+ * time counts — a failure that named no reset leaves the runtime as it was,
+ * because a refusal with nothing more to it is not proof of a spent window
+ * (`readinessOf`). And only while it is the runtime's latest word: a turn that
+ * finished after it, in any conversation, says the runtime works again. Past
+ * the stated time it is null, so the reading clears without anyone asking;
+ * a surface that stays open re-reads it on its own clock (Settings › Runtimes
+ * on its 30-second one).
+ */
+export const statedLimitUntil = (
+  sessions: ReadonlyMap<SessionKey, Session> | undefined,
+  runtime: RuntimeId,
+  usage: readonly UsageReport[],
+  now: number = Date.now(),
+): number | null => {
+  if (!sessions) return null
+  const selected = workingAccount(usage.filter((report) => report.runtime === runtime))
+  if (selected !== null && hasReading(selected)) return null
+  let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
+  for (const session of sessions.values()) {
+    if (session.runtime !== runtime) continue
+    for (const turn of session.turns) {
+      if ((turn.status !== 'completed' && turn.status !== 'failed') || isNoticeTurn(turn)) continue
+      const at = turn.completedAt ?? turn.startedAt ?? 0
+      if (!latest || at >= latest.at) latest = { at, turn }
+    }
+  }
+  const error = latest?.turn.status === 'failed' ? latest.turn.error : null
+  if (!error?.code || !LIMIT_CODES.has(error.code) || error.resetsAt === undefined) return null
+  return error.resetsAt > now ? error.resetsAt : null
 }
 
 /**
@@ -163,3 +275,46 @@ const BLOCKING: Readonly<Record<Readiness, boolean>> = {
  * and `unknown` has not said there is a problem at all.
  */
 export const isBlocking = (state: Readiness): boolean => BLOCKING[state]
+
+/** What a window's snapshot holds for `readinessOfRuntime`: the same fields its other callers assemble by hand. */
+export interface RuntimeReadinessView {
+  readonly healthByRuntime: Readonly<Record<string, RuntimeHealth | null | undefined>>
+  readonly accountsByRuntime: Readonly<Partial<Record<RuntimeId, AccountStatus>>>
+  readonly usage: readonly UsageReport[]
+  readonly sessions?: ReadonlyMap<SessionKey, Session>
+}
+
+/** `readinessOf` for one registered runtime, read from a window's snapshot. */
+export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'>, view: RuntimeReadinessView, now = Date.now()): Readiness => {
+  const account = view.accountsByRuntime[info.id] ?? null
+  const usage = view.usage.filter((report) => report.runtime === info.id)
+  const completedTurn = hasCompletedTurn(view.sessions, info.id, accountsOnRuntime(account, usage, info.id))
+  const selected = workingAccount(usage)
+  return staleReading(readinessOf({
+    registered: true,
+    health: view.healthByRuntime[info.id] ?? null,
+    account,
+    accounts: info.capabilities.account,
+    usage,
+    completedTurn,
+  }), selected !== null && !usageIsFresh(selected, now), completedTurn)
+}
+
+/**
+ * The runtime a new draft should run on instead of `active`, or null to keep
+ * it (#2333). Only a runtime that cannot run now — out of its window, signed
+ * out, or broken (`isBlocking`) — is stepped away from, and only to one that
+ * reads `ready`, in the roster's own order. One still being answered for
+ * (`unknown`, `starting`) is neither left nor taken: it has not said it
+ * cannot run, nor that it can.
+ */
+export const readyInsteadOf = (
+  active: RuntimeId | null,
+  runtimes: readonly Pick<RuntimeInfo, 'id' | 'capabilities'>[],
+  view: RuntimeReadinessView,
+  now = Date.now(),
+): RuntimeId | null => {
+  const current = runtimes.find((entry) => entry.id === active)
+  if (!current || !isBlocking(readinessOfRuntime(current, view, now))) return null
+  return runtimes.find((entry) => entry.id !== active && readinessOfRuntime(entry, view, now) === 'ready')?.id ?? null
+}

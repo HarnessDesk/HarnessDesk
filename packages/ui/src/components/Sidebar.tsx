@@ -10,7 +10,7 @@ import { sidebarPlacement } from '../state/workbench'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import { SidebarNotices, useAccountQuotaWarning, useInboxMessages } from './Notices'
-import type { Account, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
+import { type Account, type RuntimeId, type RuntimeInfo, type UsageReport } from '@harnessdesk/protocol'
 import { useActiveSession, useRuntime, useRuntimeHealth, useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 import { AgentIcon, BranchIcon, CaretIcon, CrossIcon, FolderOpenIcon, PlusIcon, SearchIcon, SettingsIcon, SignInIcon, SignOutIcon, TeamIcon, UsageIcon, UserIcon } from './Icons'
@@ -18,7 +18,7 @@ import { FrontDoor } from './FrontDoor'
 import { SessionListControls, SessionTree } from './SessionTree'
 import {
   AccountMark,
-  Face,
+  PersonFace, AppIcon,
   Banner,
   MenuFacts,
   Submenu,
@@ -46,14 +46,13 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { profileName } from '../lib/profile'
-import { READINESS_LABEL, readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { HarnessMark, RuntimeMark } from './BrandIcons'
-import { ProfileFace } from './ProfileFace'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
-import { describeReport, describeLane, formatAge, formatMoney, reportNeedsYou, workingAccount } from '../lib/usage'
+import { describeHostReport, formatMoney, reportNeedsYou, workingAccount } from '../lib/usage'
 import { usageReadingTone } from '../lib/limits'
 import { usageAccount } from '../lib/usage-alerts'
 import { useInboxWaiting } from './use-inbox-waiting'
@@ -111,6 +110,7 @@ export const Sidebar = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const { historyCursor, historyLoading, workspace } = snapshot
   const inbox = useInboxMessages(), waiting = useInboxWaiting()
   const destination = snapshot.workbench.navigation.current
   const explorerSession = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor' && destination.kind === 'work' && destination.view.kind === 'conversation' ? destination.view.session : null
@@ -127,8 +127,9 @@ export const Sidebar = ({
   const [starting, setStarting] = useState<boolean>(false)
   const listRef = useRef<HTMLDivElement>(null)
   const now = Date.now()
-  // Only accounts the person has to act on; low and short are notes the Dashboard shows, not needs.
-  const lowAgents = snapshot.usage.filter((report) => reportNeedsYou(report, now)).length
+  const hostTime = store.hostTime?.() ?? null
+  // Only verified current readings can claim that an account needs attention.
+  const lowAgents = snapshot.usage.filter(report => report.error?.needsSignIn === true || (hostTime !== null && !describeHostReport(report, hostTime).stale && reportNeedsYou(report, hostTime.lowerMs) && reportNeedsYou(report, hostTime.upperMs))).length
 
   // Debounced so typing does not fire a search per keystroke against the runtime.
   useEffect(() => {
@@ -138,8 +139,8 @@ export const Sidebar = ({
   }, [query, store, sessionsOwner])
 
   const onScroll = useMemo(
-    () => historyScrollAction(store, listRef, snapshot.historyCursor, snapshot.historyLoading),
-    [snapshot.historyCursor, snapshot.historyLoading, store],
+    () => historyScrollAction(store, listRef, historyCursor, historyLoading),
+    [historyCursor, historyLoading, store],
   )
 
   const health = useRuntimeHealth()
@@ -172,7 +173,7 @@ export const Sidebar = ({
     <LeftColumnNavigation>
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
         disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newDraft()}
-        menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (snapshot.workspace) void store.refreshWorkspaceGit(snapshot.workspace.path) } },
+        menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
           content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={() => { store.returnToWork(); setStarting(true) }} /> }} />
       <LeftColumnGroup label="Main sections" heading={false}>
         {snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} />}
@@ -209,9 +210,7 @@ export const Sidebar = ({
   return <>
     {starting && projectRootOf(snapshot.workspace) && <FrontDoor context={{ kind: 'project', root: projectRootOf(snapshot.workspace)! }} onClose={() => setStarting(false)} onStarted={execution => { store.openGoal(execution.goal); setStarting(false) }} />}
   <LeftColumn active={active} top={<>{top}{brand}</>} head={<LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>}
-    body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}<LeftColumnBody hidden={!settings}>
-      {settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}
-    </LeftColumnBody></>}
+    body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
     footer={<><Slot name="sidebar.panel" />{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs}
       onOpen={id => store.markInboxRead(id)} onMarkAllRead={() => store.markInboxRead(null)}
       onClear={() => store.clearInbox()} />}
@@ -396,6 +395,7 @@ export const AccountFooter = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const now = useStatedLimitClock(snapshot)
   // Outside every pane, so this is the default agent — the one ⌘N starts —
   // and not the focused conversation's.
   const runtime = useRuntime()
@@ -407,10 +407,13 @@ export const AccountFooter = ({
   const deskSignedIn = deskAccount?.status === 'signedIn'
   const hide = snapshot.hideAccountAddresses
 
+  const hostTime = store.hostTime?.() ?? null
   const seats: Seat[] = snapshot.runtimes.flatMap((info): Seat[] => {
     const status = snapshot.accountsByRuntime[info.id] ?? null
     const usage = snapshot.usage.filter((report) => report.runtime === info.id)
-    const state = readinessOf({
+    const completedTurn = hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(status, usage, info.id))
+    const stated = statedLimitUntil(snapshot.sessions, info.id, usage, now)
+    const rawState = readinessOf({
       registered: true,
       // Every seat's own health: a dead agent used to sit here looking
       // normal unless it happened to be the active one.
@@ -418,7 +421,12 @@ export const AccountFooter = ({
       account: status,
       accounts: info.capabilities.account,
       usage,
+      completedTurn,
+      statedLimitUntil: stated,
     })
+    const selected = workingAccount(usage)
+    // An empty report's age cannot qualify a limit taken from the latest turn.
+    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === snapshot.activeRuntime
     const answered = status !== null
@@ -440,11 +448,11 @@ export const AccountFooter = ({
           answered,
           figure: usage[0]
             ? (() => {
-                const lane = describeReport(usage[0] as UsageReport, { now: Date.now(), maxLanes: 1 }).hero
-                return lane?.known && lane.remainingPercent !== null ? `${lane.remainingPercent}%` : null
+                const lane = describeHostReport(usage[0] as UsageReport, hostTime, { maxLanes: 1 }).hero
+                return !describeHostReport(usage[0] as UsageReport, hostTime).stale && lane?.known && lane.remainingPercent !== null ? `${lane.remainingPercent}%` : null
               })()
             : null,
-          tone: usage[0] ? describeReport(usage[0], { now: Date.now(), maxLanes: 1 }).tone : 'good',
+          tone: usage[0] ? describeHostReport(usage[0], hostTime, { maxLanes: 1 }).tone : 'good',
           current,
           report: usage[0] ?? null,
           preference: undefined,
@@ -457,7 +465,7 @@ export const AccountFooter = ({
         usage.find((entry) => usageAccount(entry) === account.label.trim()) ??
         (accounts.length === 1 ? usage[0] : null)
       const preference = snapshot.accountPrefs[key]
-      const view = report ? describeReport(report, { now: Date.now(), maxLanes: 1, preference }) : null
+      const view = report ? describeHostReport(report, hostTime, { maxLanes: 1, preference }) : null
       const lane = view?.hero ?? null
       return {
         key,
@@ -468,7 +476,7 @@ export const AccountFooter = ({
         sub: (hide ? accountName(account, snapshot.accountPrefs[key], info.presentation.name, snapshot.hideAccountAddresses) : accountIdentity(account)) || info.presentation.name,
         state,
         answered: true,
-        figure: lane?.known && lane.remainingPercent !== null ? `${lane.remainingPercent}%` : null,
+        figure: view && !view.stale && lane?.known && lane.remainingPercent !== null ? `${lane.remainingPercent}%` : null,
         tone: view?.blocked ? ('bad' as const) : (lane?.tone ?? ('good' as const)),
         current,
         report: report ?? null,
@@ -486,7 +494,7 @@ export const AccountFooter = ({
   const agentName = brandOf(runtime.presentation.name)
   const nextAs = here?.account ? `${agentName} · ${here.name}` : agentName
   // You: the profile's name, which is HarnessDesk until you choose one.
-  const yourName = deskSignedIn ? shownDeskName(deskAccount.account, hide) || 'HarnessDesk' : profileName(snapshot.profile)
+  const yourName = deskSignedIn ? shownDeskName(deskAccount.account, hide) || 'HarnessDesk' : deskAccount?.desk.name || 'HarnessDesk'
   // The chairs you can sit in. An agent that is waiting for a sign-in is not
   // one — choosing it would start nothing — so it waits behind "Add an
   // account…", whose chooser is where signing in happens. The default stays
@@ -539,7 +547,7 @@ export const AccountFooter = ({
 
   const accountTrigger = (
     <>
-      {deskSignedIn ? <Face pictureDataUrl={deskAccount.account?.pictureDataUrl} size={24} /> : <ProfileFace size={24} />}
+      {deskSignedIn ? <PersonFace pictureDataUrl={deskAccount.account?.pictureDataUrl} size={24} /> : <AppIcon avatar={snapshot.appIcon} size={24} />}
       <Text role="subject" className={styles.accountName}>
         <Clipped truncate className={styles.accountLabel}>{yourName}</Clipped>
       </Text>
@@ -573,7 +581,7 @@ export const AccountFooter = ({
               accountRef.current?.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]')?.focus()
             }}
           >
-          {deskSignedIn ? <Submenu icon={<Face pictureDataUrl={deskAccount.account?.pictureDataUrl} size={16} />} label={yourName} hint={hide ? undefined : deskAccount.account?.email ?? undefined} icons="all">
+          {deskSignedIn ? <Submenu icon={<PersonFace pictureDataUrl={deskAccount.account?.pictureDataUrl} size={16} />} label={yourName} hint={hide ? undefined : deskAccount.account?.email ?? undefined} icons="all">
             <MenuLabel>HarnessDesk account</MenuLabel>
             <MenuItem icon={<UserIcon size={16} />} label="Linked phones" value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
             <MenuItem icon={<SettingsIcon size={16} />} label="Account settings" onSelect={() => onOpenSettings('profile')} />
@@ -640,10 +648,22 @@ export const AccountFooter = ({
 
 /** Usage has its own level; roster growth never adds rows to the root menu. */
 const SeatPlanUsage = ({ onOpen, onSignIn }: { onOpen: (runtime?: RuntimeId) => void; onSignIn: (runtime: RuntimeId) => void }) => {
+  const store = useStore()
   const snapshot = useSnapshot()
+  const [usageOpen, setUsageOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
+  useEffect(() => setNow(Date.now()), [snapshot.usage])
+  useEffect(() => {
+    if (!usageOpen) return
+    const read = () => { if (document.visibilityState !== 'hidden') void store.loadUsage() }
+    read()
+    const timer = window.setInterval(read, 60_000)
+    window.addEventListener('focus', read)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', read) }
+  }, [usageOpen, store])
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer) }, [])
-  const view = describeStrip({ runtimes: snapshot.runtimes, usage: snapshot.usage, accountsByRuntime: snapshot.accountsByRuntime,
+  const hostTime = store.hostTime?.() ?? null
+  const view = describeStrip({ hostTime, runtimes: snapshot.runtimes, usage: snapshot.usage, accountsByRuntime: snapshot.accountsByRuntime,
     accountPrefs: snapshot.accountPrefs, health: snapshot.health, activeRuntime: snapshot.activeRuntime, sessionRuntime: null, now,
     hideAddresses: snapshot.hideAccountAddresses })
   const current = view.anchor?.kind === 'meter' ? view.anchor.meter : null
@@ -660,9 +680,9 @@ const SeatPlanUsage = ({ onOpen, onSignIn }: { onOpen: (runtime?: RuntimeId) => 
     const collision = others.some(other => other !== meter && other.name === meter.name && shortAccountName(other) === short)
     return collision ? meter.account ?? short : short
   }
-  return <Submenu icon={<UsageIcon size={16} />} label="Usage" icons="all"
+  return <Submenu icon={<UsageIcon size={16} />} label="Usage" icons="all" onOpenChange={setUsageOpen}
     value={current ? <Text role="muted" tone={usageReadingTone(current.tone)} numeric>{current.figure.endsWith('%') ? `${current.figure} left` : current.figure}</Text> : undefined}>
-    {current ? <SeatUsageFacts meter={current} now={now} account={current.report.account && shownAccountLabel(current.runtime, current.report.account, snapshot)} /> : <MenuNote>No usage reported for this account.</MenuNote>}
+    {current ? <SeatUsageFacts meter={current} now={now} hostTime={hostTime} account={current.report.account && shownAccountLabel(current.runtime, current.report.account, snapshot)} /> : <MenuNote>No usage reported for this account.</MenuNote>}
     {view.anchor?.kind === 'signIn' && <MenuItem icon={<RuntimeMark runtime={view.anchor.info} size={16} />}
       label={`Sign in to ${view.anchor.info.presentation.name}`}
       onSelect={() => { if (view.anchor?.kind === 'signIn') onSignIn(view.anchor.info.id) }} />}
@@ -682,16 +702,18 @@ const SeatPlanUsage = ({ onOpen, onSignIn }: { onOpen: (runtime?: RuntimeId) => 
   </Submenu>
 }
 
-const SeatUsageFacts = ({ meter, now, account }: { meter: StripMeter; now: number; account: string | null }) => <div data-usage-details>
-  <MenuLabel size="compact">{meter.name}{meter.report.plan ? ` · ${meter.report.plan}` : ''}</MenuLabel>
+const SeatUsageFacts = ({ meter, now, hostTime, account }: { meter: StripMeter; now: number; hostTime: import('../lib/host-clock').HostTimeInterval | null; account: string | null }) => <div data-usage-details>
+  <MenuLabel size="compact">{meter.name}{meter.report.planLabel ?? meter.report.plan ? ` · ${meter.report.planLabel ?? meter.report.plan}` : ''}</MenuLabel>
   {account && <MenuNote><Text as="div" role="meta" truncate title={account}>{account}</Text></MenuNote>}
+  {(describeHostReport(meter.report, hostTime).stale || meter.report.error) && <MenuNote>{meter.report.error ? "Couldn't refresh · last known values" : 'Usage not current · last known values'}</MenuNote>}
   <MenuFacts rows={meter.report.lanes.map(raw => {
-    const lane = describeLane(raw, now, meter.report.lanes)
+    const lane = describeHostReport(meter.report, hostTime, { maxLanes: meter.report.lanes.length }).all.find(item => item.id === raw.id)
+    if (!lane) return { id: raw.id, name: raw.label, percent: null, countdown: '—', tone: 'neutral' as const, barless: true }
     return { id: lane.id, name: lane.title, percent: lane.remainingPercent,
       countdown: lane.gatedUntil === null ? lane.resetCountdown : `blocked ${lane.gatedFor ?? '—'}`,
       countdownTitle: lane.gatedUntil !== null ? `blocked until ${lane.gatedClock}` : lane.resetClock ? `resets ${lane.resetClock}` : undefined,
       tone: lane.tone === 'bad' ? 'danger' as const : lane.tone === 'warn' ? 'warning' as const : 'neutral' as const, barless: true }
   })} />
   <MenuNote>{[meter.report.spend?.todayCost != null ? `${formatMoney(meter.report.spend.todayCost, meter.report.spend.currency)} today` : null,
-    meter.report.source.label, formatAge(meter.report.fetchedAt, now)].filter(Boolean).join(' · ')}</MenuNote>
+    meter.report.source.label, describeHostReport(meter.report, hostTime).age].filter(Boolean).join(' · ')}</MenuNote>
 </div>

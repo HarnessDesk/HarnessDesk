@@ -51,7 +51,11 @@ type ListRowProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   subtitle?: React.ReactNode
   /** An earned sentence wraps whole; names, paths and compact facts truncate. */
   wrapSubtitle?: boolean
-  /** Below the heading and controls, using the row's whole reading width. */
+  /** Below the heading and controls, using the row's whole reading width.
+   * In below layout the trail precedes the description and metadata in DOM,
+   * reading and keyboard order. Use a div row for focusable slot controls;
+   * a button row must not contain another interactive control.
+   */
   subtitleLayout?: 'column' | 'below'
   /** The reading: a figure, a chip, a `Delta`, a menu. */
   trail?: React.ReactNode
@@ -309,6 +313,8 @@ const ListRow = ({
     {trail != null && (
       <div
         data-slot="list-row-trail"
+        /* Unpainted: a trailing icon button may pull its glyph onto the row's content edge. */
+        data-edge-pull-slot=""
         className={cn(
           'flex shrink-0 items-center tabular-nums',
           size === 'sm' ? 'gap-2' : 'gap-(--hd-table-end-gap)',
@@ -368,7 +374,7 @@ const ListRows = ({
     className={cn(
       'flex flex-col',
       size === 'sm' || surface === 'panel' ? 'gap-0.5' : 'divide-y divide-(--hd-card-divider,var(--hd-border))',
-      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:px-(--hd-inset-row) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
+      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:mx-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]]:px-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
       className,
     )}
     {...props}

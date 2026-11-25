@@ -330,7 +330,8 @@ export const TEAM_START_POLICIES = {
         "outcomes": [
           "merged",
           "dropped"
-        ]
+        ],
+        "review": true
       }
     ],
     "rules": [
@@ -363,6 +364,21 @@ export const TEAM_START_POLICIES = {
         }
       },
       {
+        "id": "fix-open-findings",
+        "on": "reviewer",
+        "when": {
+          "every": [
+            "approve"
+          ],
+          "findings": "open"
+        },
+        "then": {
+          "role": "fixer",
+          "title": "Answer the open findings",
+          "detail": "The reviewer approved but left findings open. Read every open finding with list_findings (each has its full body, file and line), repair each one with repair_finding and commit the repair on the same branch for another review."
+        }
+      },
+      {
         "id": "hand-to-the-person",
         "on": "reviewer",
         "when": {
@@ -378,7 +394,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "referee",
           "title": "Approve publishing the reviewed change",
-          "detail": "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge."
+          "detail": "Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
         }
       }
     ],
@@ -583,8 +599,8 @@ export const TEAM_START_POLICIES = {
   "mechanical-contest": {
     "version": 2,
     "name": "Mechanical contest",
-    "description": "Two attempts, and a script decides between them by its exit status alone — never an agent's own prose.",
-    "summary": "Two attempts; a script's exit status decides.",
+    "description": "Two isolated attempts, optional project checks, then a person chooses and merges one.",
+    "summary": "Two attempts; optional project checks, then you choose.",
     "inputs": [
       {
         "id": "task",
@@ -605,21 +621,6 @@ export const TEAM_START_POLICIES = {
         "independentOf": []
       },
       {
-        "id": "decide",
-        "kind": "check",
-        "check": {
-          "run": "script/flow-contest.sh",
-          "cwd": ".",
-          "timeout": 300,
-          "exits": {
-            "0": "first",
-            "1": "second",
-            "2": "draw"
-          },
-          "otherwise": "no-contest"
-        }
-      },
-      {
         "id": "referee",
         "kind": "person",
         "outcomes": [
@@ -630,53 +631,20 @@ export const TEAM_START_POLICIES = {
     ],
     "rules": [
       {
-        "id": "to-decide",
+        "id": "to-person",
         "on": "competitor",
         "then": {
-          "role": "decide",
-          "title": "Decide between the two attempts"
-        }
-      },
-      {
-        "id": "first-wins",
-        "on": "decide",
-        "when": {
-          "every": [
-            "first"
-          ]
-        },
-        "then": {
           "role": "referee",
-          "title": "Merge the first attempt"
-        }
-      },
-      {
-        "id": "second-wins",
-        "on": "decide",
-        "when": {
-          "every": [
-            "second"
-          ]
-        },
-        "then": {
-          "role": "referee",
-          "title": "Merge the second attempt"
-        }
-      },
-      {
-        "id": "drawn",
-        "on": "decide",
-        "when": {
-          "every": [
-            "draw"
-          ]
-        },
-        "then": {
-          "role": "referee",
-          "title": "Pick between two equally scoring attempts"
+          "title": "Choose and merge an attempt"
         }
       }
     ],
+    "complete": {
+      "referee": [
+        "merged",
+        "dropped"
+      ]
+    },
     "seed": {
       "role": "competitor",
       "title": "{{task}}"
@@ -807,6 +775,12 @@ export const TEAM_START_POLICIES = {
         }
       }
     ],
+    "complete": {
+      "referee": [
+        "merged",
+        "dropped"
+      ]
+    },
     "seed": {
       "role": "fixer",
       "title": "{{task}}",

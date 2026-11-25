@@ -1,3 +1,4 @@
+import type { OpenAuthority } from '../open-coordinator.js'
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
@@ -108,6 +109,7 @@ import type { AttachmentResolution, ResolvedAttachment } from '../attachments/ca
  * is a handler nobody can test alone.
  */
 export interface HostContext {
+  readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   readonly options: HostOptions
   readonly registry: SessionRegistry
@@ -149,17 +151,20 @@ export interface HostContext {
     clearCached(): Promise<HostResult<'history/clearCached'>>
   }
   readonly names: SessionNames
+  /** The model and effort each conversation last ran a turn on, read back after a restart. */
+  readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
+  readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
   readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'sessionStart' | 'sessionSend' | 'stop' | 'threadRead' | 'approvalDecide' | 'teamWrap'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>
@@ -183,6 +188,7 @@ export interface HostContext {
   readonly carryOn: {
     list(): readonly import('@harnessdesk/protocol').CarryOnIncidentView[]
     decide(input: import('@harnessdesk/protocol').CarryOnDecision): Promise<import('@harnessdesk/protocol').CarryOnIncidentView>
+    historyChanged(runtime: string, sessionId: string): void
   }
   /** Seen marks, the away digest, the morning brief and the state of each ask; refuses while no Lead runs here. */
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
@@ -362,7 +368,7 @@ export interface HostContext {
    * and the person's own controls. The only way a handler reaches triggers;
    * every mutation here is a person's, and none is ever an Agent's tool.
    */
-  readonly intake: Pick<IntakePlane, 'list' | 'preview' | 'arm' | 'disarm' | 'rebaseline' | 'preferences' | 'setPreferences' | 'history' | 'goal' | 'decisions' | 'reevaluate' | 'setMode' | 'triage' | 'triageTriggers'>
+  readonly intake: Pick<IntakePlane, 'list' | 'preview' | 'arm' | 'disarm' | 'rebaseline' | 'preferences' | 'setPreferences' | 'history' | 'goal' | 'decisions' | 'reevaluate' | 'reviewUnconfirmedStop' | 'unconfirmedStops' | 'setMode' | 'triage' | 'triageStops' | 'triageTriggers'>
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
@@ -400,6 +406,8 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    coordinatedResume<U>(runtime: AgentRuntime, id: SessionId, options: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
+      complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U>
     /** Refuse new work in a conversation retained by a wrapped Team. */
     assertDispatchable(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void
     /** Hold new work against Wrap through reopening and runtime acceptance. */
@@ -594,8 +602,8 @@ export interface HostContext {
     fileRoots(mode: 'read' | 'write'): Promise<string[]>
     /** A repository root the renderer named, confined and made real. A relative one is refused. */
     confineGitRoot(root: string): Promise<string>
-    /** The canonical project of an open linked checkout, confined for provenance controls. */
-    confineProvenanceRoot(root: string): Promise<string>
+    /** The canonical project of an open linked checkout, confined for project preferences and provenance controls. */
+    confineProjectRoot(root: string): Promise<string>
     /**
      * The top of the checkout a folder is in — a linked worktree's own — or
      * null outside git. `signal`, when given, kills the underlying `git`

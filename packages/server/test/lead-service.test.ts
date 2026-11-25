@@ -10,7 +10,7 @@ import { LeadBudgets } from '../src/lead/budgets.js'
 
 const key = 'sk-test-not-real-0000'
 const input = { messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect the plan' }] }], maxTokens: 32 } as const
-const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { onManagementStopped?: (reason: string) => void; probeRuntime?: (runtime: any) => Promise<any>; onRuntimeUnavailable?: (reason: string) => void; resolveTool?: () => Promise<any>; stopOwned?: () => Promise<void>; messagesTransport?: any; seats?: unknown; onFailure?: (failure: unknown) => void } = {}) => {
+const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { available?: () => boolean; onManagementStopped?: (reason: string) => void; probeRuntime?: (runtime: any) => Promise<any>; onRuntimeUnavailable?: (reason: string) => void; resolveTool?: () => Promise<any>; stopOwned?: () => Promise<void>; messagesTransport?: any; seats?: unknown; onFailure?: (failure: unknown) => void } = {}) => {
   const home = await mkdtemp('/tmp/hd-ls-')
   t.after(() => rm(home, { recursive: true, force: true }))
   const records: LeadJournalRecord[] = []
@@ -27,7 +27,7 @@ const rig = async (t: { after(fn: () => Promise<void>): void }, hooks: { onManag
     async storeLead() { events.push('store'); configured = true }, async deleteLead() { events.push('delete'); configured = false } }
   const modulePath = new URL('../src/lead/service.js', import.meta.url).href
   const { LeadService } = await import(modulePath)
-  const service = new LeadService({ journal, project: { id: 'synthetic', path: home }, broker, model: 'synthetic-model', prices: {},
+  const service = new LeadService({ ...(hooks.available ? { available: hooks.available } : {}), journal, project: { id: 'synthetic', path: home }, broker, model: 'synthetic-model', prices: {},
     ...(hooks.probeRuntime === undefined ? {} : { probeRuntime: hooks.probeRuntime, runtimes: [{ binary: '/demo/electron', version: '24.19.0', electron: true, label: "this app's runtime" }] }),
     ...(hooks.onRuntimeUnavailable === undefined ? {} : { onRuntimeUnavailable: hooks.onRuntimeUnavailable }),
     ...(hooks.onFailure === undefined ? {} : { onFailure: hooks.onFailure }),
@@ -72,6 +72,21 @@ test('a runtime that fails the probe reports unavailable, with its reason, witho
   await s.service.setEnabled(false)
   assert.equal((await s.service.status('anthropic')).unavailable, undefined)
   await assert.rejects(s.service.send(input), /lead-disabled/)
+})
+
+test('a captured one-shot child exit does not run dynamic goal cleanup', async t => {
+  const s = await rig(t, { probeRuntime: async () => ({ supported: true }) })
+  await s.journal.setOrigin({ source: 'issue', event: 'mentioned', subject: 'acme/widgets#7', url: 'https://example.invalid/issue/7' }, 'trigger-firing-1')
+  await s.service.setEnabled(true)
+  await s.service.send(input)
+  assert.equal(await s.journal.stopMentionOnce({ kind: 'mention', comment: 'https://example.invalid/issue#issuecomment-1' },
+    { originKey: 'trigger-firing-1', goalStartedSeq: s.journal.state.goalStartedSeq }), true)
+  await s.journal.beginGoal('new-person-goal', 101)
+  const before = s.journal.state
+  s.process().live = false
+  await s.options().onExit('lead-child-exited', 'one-shot')
+  assert.equal(s.stopped(), 0, 'the old child must not stop whatever the journal names now')
+  assert.equal(s.journal.state.seq, before.seq, 'the old child must not latch or recover the current goal')
 })
 
 // #2085: every Resume started a child that stopped at the same step, and the Lead went back and forth between a Resume
@@ -587,6 +602,18 @@ for (const failure of [false, true]) test(`real Messages reservation round-trip 
     assert.equal(s.journal.state.budget?.reservedUsdMicros, 0)
     assert.equal(s.replies[2]?.ok, true, 'settlement crossed budget IPC')
   }
+})
+
+test('a stale person Stop cannot release the captured child hold', async t => {
+  const s = await providerRig(t, async () => ({ status: 200, body: '{}' }))
+  const hold = s.service.holdMentionExit()
+  assert.ok(hold)
+  try {
+    await assert.rejects(s.service.stopGoalForPerson(() => false), /lead-person-stop-goal-changed/)
+    assert.equal(s.supervisor.live, true)
+    assert.equal(s.killed(), false)
+    assert.equal(s.supervisor.holdMentionExit(), null, 'the original hold remains in place')
+  } finally { hold.resolve('one-shot') }
 })
 
 test('killing a child aborts its held provider send before exit arrives', async t => {
@@ -1488,4 +1515,71 @@ test('the host refusing the conversation by its credential check is held, not bl
   const result = await childMessages(s, () => {}).request({ messages: history as any, maxTokens: 32 }, new AbortController().signal)
   assert.deepEqual(result, { status: 'failed', reason: 'lead-messages-held' })
   assert.equal(s.journal.state.budget?.requests.length, 0)
+})
+
+test('disabling settles owned work even when the child is already absent', async t => {
+  const s = await rig(t)
+  await s.service.setEnabled(true)
+  await s.service.setEnabled(false)
+  assert.equal(s.stopped(), 1, 'owned reviewed work must stop without relying on a child exit callback')
+})
+
+test('a failed disable retries owned cleanup before reporting success', async t => {
+  let attempts = 0
+  const s = await rig(t, { stopOwned: async () => { if (++attempts === 1) throw new Error('synthetic cleanup pending') } })
+  await s.service.setEnabled(true)
+  await assert.rejects(s.service.setEnabled(false), /synthetic cleanup pending/)
+  await s.service.setEnabled(false)
+  assert.equal(attempts, 2)
+})
+
+test('a failed close remains failed on retry until child termination succeeds', async t => {
+  const s = await rig(t)
+  await s.service.setEnabled(true)
+  await s.service.send(input)
+  const stop = s.process().stop.bind(s.process())
+  let attempts = 0
+  s.process().stop = async (reason: string) => { if (++attempts <= 2) throw Error('synthetic child still live'); await stop(reason) }
+  await assert.rejects(s.service.close(), /synthetic child still live/)
+  await assert.rejects(s.service.close(), /synthetic child still live/)
+  await s.service.close()
+  assert.equal(s.process().live, false)
+})
+
+
+test('a latched host feature problem refuses the existing child service before another send', async t => {
+  let available = true
+  const s = await rig(t, { available: () => available })
+  await s.service.setEnabled(true); await s.service.send(input)
+  available = false
+  await assert.rejects(s.service.send(input), /lead-disabled/)
+  assert.equal(s.service.managementAvailable, false)
+})
+
+test('an unlisted Lead tool replaces stale activity words with a neutral step', async t => {
+  const s = await rig(t)
+  await s.service.setEnabled(true); await s.service.send(input)
+  const { LeadControls } = await import('../src/lead/controls.js')
+  const controls = new LeadControls({ journal: s.journal, service: s.service, project: { id: 'synthetic', path: s.home }, model: 'synthetic-model',
+    now: () => 100, nextId: () => 'card', push() {}, decidePerson: async () => {}, decideResult: async () => {},
+    readRequestInFlight: () => s.service.requestInFlight, readActiveTool: () => s.service.activeTool, readActiveStep: () => s.service.step })
+  t.after(() => controls.close())
+  const supervisor = s.options()
+  supervisor.onActivity(true)
+  const finishKnown = supervisor.onToolActivity('lead/work/list')
+  assert.equal((await controls.readThread()).activity?.step, 'Reading your work')
+  finishKnown()
+  const finishUnknown = supervisor.onToolActivity('lead/future/tool')
+  assert.equal((await controls.readThread()).activity?.step, 'Working')
+  finishUnknown()
+  assert.equal((await controls.readThread()).activity?.step, 'Working')
+  const finishSet = supervisor.onToolActivity('lead/reminder/set')
+  assert.equal((await controls.readThread()).activity?.step, 'Setting a reminder')
+  finishSet()
+  const finishCancel = supervisor.onToolActivity('lead/reminder/cancel')
+  assert.equal((await controls.readThread()).activity?.step, 'Canceling a reminder')
+  finishCancel()
+  supervisor.onReplying()
+  assert.equal((await controls.readThread()).activity?.step, 'Writing the reply')
+  supervisor.onActivity(false)
 })

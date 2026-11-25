@@ -26,6 +26,8 @@ export interface LeadPresencePorts {
   readonly messages: () => readonly { readonly id: string; readonly role: string; readonly text: string; readonly ask?: LeadAsk; readonly proactive?: LeadProactive; readonly source?: 'person' | 'automatic' | 'schedule'; readonly wake?: unknown }[]
   /** The desk's own Teams and chats, as the desk summary reads them: the ones that need the person, and the newest. */
   readonly desk?: () => Promise<LeadDeskSummary | null>
+  /** A chat whose latest retained or live turn was stopped; unknown is false. */
+  readonly stoppedChat?: (id: string) => boolean
   /** The notes in the Lead's memory, Core and Archive. */
   readonly memory?: () => Promise<readonly LeadMemoryEntry[]>
   /** The settings the person changed: autonomy modes and rule sections, with when. */
@@ -62,7 +64,7 @@ interface Mark {
  */
 interface Seen { from: number; at: number; revision: number; spent: number }
 interface Plan { replaces?: string; baseline?: { from: number; spent: number; revision: number }; end?: { revision: number; spent: number }; kind: LeadDigestKind; from: number; to: number; items: LeadDigestItem[]; more: number; spent: number }
-interface AskRecord { seenAt: number; expiresAt?: number; answer?: { option: string; by: string; at: number } }
+interface AskRecord { seenAt: number; expiresAt?: number; answer?: { option: string; by: string; at: number }; retryAnswerMessageId?: string }
 interface Stored {
   version: 1
   devices: Record<string, Mark>
@@ -184,47 +186,84 @@ const unreadable = () => Object.assign(new Error('The Lead presence file could n
  */
 /** Polite words and fillers that do not make a request new: said with or without them, it is the same request. */
 const POLITE = /\b(?:please|pls|plz|kindly|(?:can|could|would) you|just|again|once more|thanks?|thank you)\b|请|麻烦|再|帮我|帮忙|一下|一次|一遍|吧|好吗|谢谢/gu
-/** Words that turn a request around. One the earlier request did not carry makes the later one never the request said
- * again; the same words with the same negation are. "停" alone is not one: 停车场 is a car park. */
-const NEGATION = /\b(?:don['\u2019]?t|do not|stop|never|cancel|not)\b|别|不要|不用|不必|停下|停掉|停止|取消|算了/gu
-const negations = (text: string): Map<string, number> => {
-  const counts = new Map<string, number>()
-  for (const [word] of text.normalize('NFKC').toLowerCase().replaceAll('\u2019', "'").matchAll(NEGATION)) counts.set(word, (counts.get(word) ?? 0) + 1)
-  return counts
-}
 const CJK_CHAR = /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/gu
 /** Words with each Chinese, Japanese or Korean character a word of its own, since those carry no spaces. */
 const charWords = (words: readonly string[]): string[] => words.join(' ').replace(CJK_CHAR, ' $1 ').split(/\s+/u).filter(Boolean)
-/** Whether the two say the same words with one of them moved ("修停车场的 bug", "停车场的 bug 修"). */
-const oneMoved = (a: readonly string[], b: readonly string[]): boolean => {
-  if (a.length !== b.length || a.length < 3 || a.join(' ') === b.join(' ')) return false
-  return a.some((word, i) => b.some((other, j) => other === word &&
-    a.filter((_, index) => index !== i).join(' ') === b.filter((_, index) => index !== j).join(' ')))
-}
 /** The words of a request, folded for comparison: compatibility forms, case, polite words, punctuation and symbols. */
 const requestWords = (text: string): string[] =>
   text.normalize('NFKC').toLowerCase().replace(POLITE, ' ').split(/[\p{P}\p{S}\s]+/u).filter(Boolean)
-/** The shorter of two folded requests must hold this much of the longer one's characters for containment to be a repeat. */
-const CONTAINED = 0.8
+/** A comparison is deliberately bounded; overlong requests are never truncated into equality. */
+const REPEAT_MAX_CHARS = 2_048
+const REPEAT_MAX_CLAUSES = 16
 
-/**
- * Whether `later` only says `earlier` again. Punctuation, symbols, spacing and polite words never make it new, nor
- * does an address or a word more or less around the same request: one contains the other and is at least four fifths
- * of it, they differ by one word, or one word moved. A negation the request did not carry ("don't", "stop", "别…了",
- * "不要") is never a repeat; the same words again, negation and all, are. Anything else is the person moving on.
- */
-export const leadRepeatsRequest = (earlier: string, later: string): boolean => {
-  const before = negations(earlier)
-  for (const [word, count] of negations(later)) if (count > (before.get(word) ?? 0)) return false
-  const a = requestWords(earlier), b = requestWords(later)
-  const joinedA = a.join(''), joinedB = b.join('')
-  if (joinedA === joinedB) return true
-  const [short, long] = joinedA.length <= joinedB.length ? [joinedA, joinedB] : [joinedB, joinedA]
-  if (short.length >= 4 && long.includes(short) && short.length >= CONTAINED * long.length) return true
-  if (oneMoved(charWords(a), charWords(b))) return true
-  const [fewer, more] = a.length <= b.length ? [a, b] : [b, a]
-  if (more.length - fewer.length !== 1 || fewer.length < 2) return false
-  return more.some((_, skip) => more.filter((__, index) => index !== skip).join(' ') === fewer.join(' '))
+/** Remove a configured vocative and the recognized request wrappers at the edges. */
+const repeatText = (text: string, name?: string): string => {
+  let value = text.normalize('NFKC').toLowerCase().replaceAll('’', "'").trim()
+  const address = name?.normalize('NFKC').toLowerCase().trim()
+  if (address && value.startsWith(address)) {
+    const rest = value.slice(address.length)
+    if (/^\s*,/u.test(rest)) value = rest.replace(/^\s*,\s*/u, '')
+  }
+  // These wrappers apply at the edge, never to an action, quantity or later clause.
+  value = value.replace(/^(?:(?:(?:please|pls|plz|kindly|(?:can|could|would) you|again|once more)\b|请|麻烦|再|帮我|帮忙)\s*)+/u, '')
+  value = value.replace(/(?:吧|好吗|谢谢)\s*[\p{P}\p{S}]*\s*$/u, '')
+  value = value.replace(/^修一下(?=\s|$|[\p{P}\p{S}])/u, '修')
+  value = value.replace(/\bopen\s+a\s+chat\b/gu, 'open chat')
+  value = value.replace(/[!?！。．]+\s*come on[.!?！。]*\s*$/u, '')
+  return value.trim()
+}
+
+/** Preserve recognized identifiers, numeric forms, flags and path prefixes in the comparison. */
+const repeatTokens = (text: string): string[] => text.split(/[\p{P}\p{S}\s]+/u).filter(Boolean)
+const protectedIdentifiers = (text: string): string[] =>
+  [...text.matchAll(/(?:~\/|\.{1,2}\/|\/)[\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*\/?|--?[\p{L}_][\p{L}\p{N}_-]*|[+-]?(?:\d+(?:\.\d+)?|\.\d+)|!={1,2}|[=+*%<>]+|[@#]?[\p{L}_][\p{L}\p{N}_]*(?:[-.\/:'][\p{L}\p{N}_]+)*|[@#]\d+/gu)]
+    .map(match => match[0]).filter(token => token !== 'build-a-game' && /[@#\p{N}_./:'=+*%<>!~\-]/u.test(token))
+
+/** Whether later repeats the earlier request while the Lead's question remains unanswered.
+ * This is deliberately conservative: no substring, arbitrary word deletion or broad CJK edit distance. */
+export const leadRepeatsRequest = (earlier: string, later: string, name?: string): boolean => {
+  if (earlier.length > REPEAT_MAX_CHARS || later.length > REPEAT_MAX_CHARS) return false
+  let a = repeatText(earlier, name), b = repeatText(later, name)
+  if (a.length > REPEAT_MAX_CHARS || b.length > REPEAT_MAX_CHARS) return false
+  // This exact status complaint adds no instruction when followed by the same fix request.
+  if (/^fix\b/u.test(a)) b = b.replace(/^why is it not fixed\s*,\s*(?=fix\b)/u, '')
+  if (/^fix\b/u.test(b)) a = a.replace(/^why is it not fixed\s*,\s*(?=fix\b)/u, '')
+  // Leading 现在 is a discourse wrapper only on the simple Chinese fix formulation.
+  const simpleFix = /^修\s+[a-z]+[\p{P}\p{S}]*$/u
+  if (simpleFix.test(a) && b.startsWith('现在修')) b = b.slice(2)
+  if (simpleFix.test(b) && a.startsWith('现在修')) a = a.slice(2)
+
+  // The issue's singular chat re-request: 一遍 means repeating the same request here, not a general count deletion.
+  const singularChat = (one: string, other: string): boolean => {
+    if (!one.startsWith('开一个修') || !other.startsWith('开一遍修')) return false
+    const rest = one.slice('开一个修'.length)
+    return rest === other.slice('开一遍修'.length) && /(?:^|\s)chat[\p{P}\p{S}]*$/u.test(rest)
+  }
+  if (singularChat(a, b) || singularChat(b, a)) return true
+
+  // Preserve the existing narrow Chinese moved-修 formulation, without moving arbitrary words or negation.
+  const movedFix = (one: string, other: string): boolean => {
+    const match = /^([\p{Script=Han}]+的\s+[a-z]+)\s*再修一次$/u.exec(other)
+    return !!match && !/(?:别|不要|不用|不必|停下|停掉|停止|取消|先|再)/u.test(match[1]!) && one === `修${match[1]}`
+  }
+  if (movedFix(a, b) || movedFix(b, a)) return true
+
+  const clauses = (text: string): string[] => text.split(/[,，]/u).flatMap(clause => {
+    const tokens = repeatTokens(clause).join(' ')
+    return tokens ? [JSON.stringify([tokens, protectedIdentifiers(clause)])] : []
+  })
+  const left = clauses(a), right = clauses(b)
+  if (!left.length || !right.length || left.length > REPEAT_MAX_CLAUSES || right.length > REPEAT_MAX_CLAUSES) return false
+  if (left.join('\n') === right.join('\n')) return true
+  if (left.length !== 2 || right.length !== 2) return false
+  // Only a negative directive and a separate affirmative one commute. Two affirmative actions may imply order.
+  if (/\b(?:then|before|after|first|next)\b|先|然后|之后|再/u.test(`${a} ${b}`)) return false
+  const raw = a.split(/[,，]/u).map(clause => clause.trim()).filter(Boolean)
+  const negative = /^(?:don't\b|do not\b|never\b|不要|别|不用|不必)/u
+  const anyNegation = /\b(?:don't|do not|not|never|stop|cancel)\b|不要|别|不用|不必|停下|停掉|停止|取消/u
+  if (raw.length !== 2 || raw.filter(clause => negative.test(clause)).length !== 1 ||
+      raw.filter(clause => !negative.test(clause)).some(clause => anyNegation.test(clause))) return false
+  return [...left].sort().join('\n') === [...right].sort().join('\n')
 }
 
 /** Words around a choice that do not change which option it names: "the", "I pick", "选". */
@@ -251,6 +290,9 @@ export const leadAskOption = <T extends { readonly label: string }>(options: rea
 export const LEAD_LATE_TAP_MS = 10 * 60_000
 interface ExpiryNote { readonly text: string; readonly after: string | undefined; readonly note: string; messageId?: string }
 export class LeadPresenceStore {
+  /** Called after admissions and background producers have stopped, before releasing the owner. */
+  async idle(): Promise<void> { await this.#tail }
+  readonly #retryCommits = new Set<string>()
   #tail: Promise<unknown> = Promise.resolve()
   #stored: Stored = fresh()
   #loaded = false
@@ -436,7 +478,11 @@ export class LeadPresenceStore {
     const entry = (item: LeadDeskSummary['recent'][number], kind: LeadDigestItem['kind']): LeadDigestItem => ({ kind, id: itemId(item.kind, item.id),
       title: clip(item.title, LEAD_PRESENCE_LIMITS.titleChars) || (item.kind === 'team' ? 'Untitled Team' : 'Untitled chat'), ref: { kind: item.kind, id: item.id }, at: item.updatedAt })
     for (const item of desk?.needsYou ?? []) if (own(item)) waiting.push(entry(item, 'waiting'))
-    const finished = (desk?.recent ?? []).filter(item => item.state === 'idle' && own(item)).map(item => entry(item, 'done'))
+    const idle = (desk?.recent ?? []).filter(item => item.state === 'idle' && own(item))
+    const stoppedChats = idle.filter(item => item.kind === 'chat' && this.ports.stoppedChat?.(item.id) === true)
+    stopped.push(...stoppedChats.map(item => entry(item, 'stopped')))
+    const stoppedIds = new Set(stoppedChats.map(item => item.id))
+    const finished = idle.filter(item => !stoppedIds.has(item.id)).map(item => entry(item, 'done'))
     // The person's reminders that fired. One about a work item opens that item, as the item's own row does; any other
     // opens the reminder on the Work list.
     const cards = new Map((board?.items ?? []).map(card => [card.id, card]))
@@ -732,8 +778,25 @@ export class LeadPresenceStore {
     const person = (one: (typeof messages)[number]) => one.role === 'user' && (one.source === undefined || one.source === 'person')
     const asked = messages.slice(0, at).findLast(person)
     const since = messages.slice(at + 1).filter(person)
-    if (since.some(one => !asked || !leadRepeatsRequest(asked.text, one.text))) return null
+    if (since.some(one => !asked || !leadRepeatsRequest(asked.text, one.text, this.ports.name()))) return null
     return { id: message.id, question: ask.question, options: ask.options.map(option => option.label) }
+  }
+
+  /** An exact, answered retry proposal. A reference or a later unrelated message is never consent. */
+  approvedRetry(item: string, attempt: string, question: string): string | null {
+    const messages = this.ports.messages()
+    const message = messages.findLast(one => one.role === 'assistant' && askOf(one) !== undefined)
+    const ask = message?.ask
+    if (!message || !ask?.startsMarked || ask.question !== question || ask.recommended !== 'later' || ask.retryOf?.item !== item || ask.retryOf.attempt !== attempt ||
+      ask.options.length !== 2 || !ask.options.some(one => one.id === 'start' && one.label === 'Start another chat' && one.starts === true) ||
+      !ask.options.some(one => one.id === 'later' && one.label === 'Not now' && !one.starts)) return null
+    const answer = this.#stored.asks[message.id]?.answer
+    if (!answer || this.#retryCommits.has(message.id) || !this.#stored.asks[message.id]?.retryAnswerMessageId) return null
+    const option = answer && ask.options.find(one => one.label === answer.option)
+    if (!option?.starts || option.label !== 'Start another chat') return null
+    const after = messages.slice(messages.indexOf(message) + 1).findLast(one => one.role === 'user' && !one.wake && (one.source === undefined || one.source === 'person'))
+    if (!after || after.id !== this.#stored.asks[message.id]?.retryAnswerMessageId || leadAskOption(ask.options, after.text)?.id !== option.id) return null
+    return message.id
   }
   /** Notes for the model about messages the person sent after a question ran out; each belongs to one message. */
   #notes: ExpiryNote[] = []
@@ -826,8 +889,21 @@ export class LeadPresenceStore {
       const claim = { option: option.label, by, at: now }
       if (record) record.answer = claim
       // A send that did not go through gives the answer back, so the question stays open for another try.
-      return async (sent: boolean) => {
+      return async (sent: boolean, messageId?: string) => {
         if (!sent) await this.#write(() => { if (record && this.#stored.asks[target.id]?.answer?.at === claim.at && this.#stored.asks[target.id]?.answer?.by === by) delete this.#stored.asks[target.id]!.answer }).catch(() => {})
+        else if (target.ask.retryOf && messageId) {
+          this.#retryCommits.add(target.id)
+          try {
+            await this.#write(() => {
+              if (record && this.#stored.asks[target.id]?.answer?.at === claim.at && this.#stored.asks[target.id]?.answer?.by === by) record.retryAnswerMessageId = messageId
+            })
+          } catch (error) {
+            if (record) delete record.retryAnswerMessageId
+            throw error
+          } finally {
+            this.#retryCommits.delete(target.id)
+          }
+        }
         this.ports.changed?.()
       }
     })
@@ -836,7 +912,7 @@ export class LeadPresenceStore {
   #repeatsAskedRequest(id: string, text: string): boolean {
     const messages = this.ports.messages(), at = messages.findIndex(message => message.id === id)
     const asked = messages.slice(0, Math.max(at, 0)).findLast(one => one.role === 'user' && (one.source === undefined || one.source === 'person'))
-    return asked !== undefined && leadRepeatsRequest(asked.text, text)
+    return asked !== undefined && leadRepeatsRequest(asked.text, text, this.ports.name())
   }
   #askById(id: string): { id: string; ask: LeadAsk } | undefined {
     const message = this.ports.messages().find(candidate => candidate.id === id), ask = message ? askOf(message) : undefined
@@ -858,23 +934,25 @@ export class LeadPresenceStore {
    * On the host's minute timer. At the chosen time, once a day, unless quiet hours hold it (it then goes out when they
    * end, the same day). The brief is a digest every device shows at the top of the conversation, plus one push.
    */
-  async tick(): Promise<boolean> {
+  async tick(available: () => boolean = () => true): Promise<boolean> {
     const step = await this.#write(async () => {
       const { enabled, at } = this.#stored.brief, now = this.ports.now()
-      if (!enabled) return null
+      if (!enabled || !available()) return null
       const today = dayOf(now), date = new Date(now)
       const [hour, minute] = at.split(':').map(Number) as [number, number]
       if (this.#stored.briefDay === today || date.getHours() * 60 + date.getMinutes() < hour * 60 + minute) return null
-      if (await this.ports.quiet()) return null
-      if ((await this.ports.briefGate?.() ?? 'act') !== 'act') { this.#stored.briefDay = today; return null }
+      if (await this.ports.quiet() || !available()) return null
+      const gate = await this.ports.briefGate?.() ?? 'act'
+      if (!available()) return null
+      if (gate !== 'act') { this.#stored.briefDay = today; return null }
       const previous = this.#stored.briefDigest, origin = this.#stored.origin ?? { at: now, spent: this.ports.spent() }
       const from = Math.min(previous?.to ?? Math.max(origin.at, now - LEAD_PRESENCE_LIMITS.recapMs), now)
       return { today, plan: await this.#plan('brief', from, { spent: previous ? this.#briefSpent() : origin.spent, revision: previous ? this.#briefRevision() : 0 }) }
     })
-    if (!step) return false
+    if (!step || !available()) return false
     const result = await this.#paragraph(step.plan)
     return this.#write(() => {
-      if (this.#stored.briefDay === step.today) return false
+      if (!available() || this.#stored.briefDay === step.today) return false
       const digest = this.#finish(step.plan, result)
       this.#stored.briefDigest = digest
       this.#stored.briefSpent = this.ports.spent()

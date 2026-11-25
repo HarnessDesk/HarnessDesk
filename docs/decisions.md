@@ -7,6 +7,86 @@ the rule is the last line of its section.
 
 ---
 
+## A running background task reads the log it will keep — 2026-11-22
+
+A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.
+
+A running snapshot never counts as the final read. Completion reads again, with the existing bounded retries if the file is absent. A running task never exhausts those retries or says its output was never found: it can still print later. With no running or pending output left, the timer ends; deleting the conversation cancels it. Rejected: a second log surface, a renderer file watcher and taking ownership of the agent's process. Output remains plain text in the existing code plate.
+
+**Rule:** a running task's log is the same read-only output as a finished task's, refreshed by the bridge that already reads it; a partial snapshot must never prevent the final read.
+## A stopped seat's question is asked on Work, and the channel keeps the record — 2026-11-22
+
+The 2026-11-11 entry below put a seat's carry-on question on the Team's own `usage limit` notice. That put the one decision that stops a Run inside the chat scrollback, while the person watching a Run is on Work, where the Agents table only said the seat was idle. Now the question is a card at the top of Work (above the Flow while a Run draws one), built from the same `DecisionNotice` a conversation's own carry-on card uses, with the seat's name in front: the top candidate as the primary answer, Wait until reset, Stop, the other candidates behind one link, and "Always do this". The seat's Agents row reads Needs you with the same reason and is not listed a second time under Needs you. After a move, a success notice names where the seat went and opens the conversation it continued in; the old seat's row, closed with `limit`, folds under done as Moved. The channel's notice stays, as the record of the stop, with no answers on it.
+
+Nothing about the move itself changed: the same `carryOn/decide`, the same replacement seat, the same independence check.
+
+Rejected:
+
+- **Answers on both the notice and Work.** Two places to answer one question is how a second answer gets refused; the record and the question are different jobs.
+- **A dialog from the seat's menu as the only way.** The person would have to notice the stop before being asked about it; the card asks where they already look.
+
+**Rule:** a stopped seat's question is asked on its Team's Work page; the channel notice only records the stop.
+
+## A quota observation and a retry have separate clocks — 2026-11-14
+
+A ten-day-old Claude Code cache said 0% used, and the compact menu presented 100% left. Re-reading that file
+does not refresh its contents. Compact usage now requires an unexpired source observation and an unpassed
+reset; details retain old figures with an explicit historical label. Missing timestamps remain unknown.
+
+The bridge negotiates one generic ACP control backed by the existing query's structured `/usage`, with no
+model prompt or transcript scan. The SDK control is experimental and can silently seed its reply from a
+cache on failure. A successful call therefore never establishes freshness by itself: query identity, cache
+identity, figures and resets must match before the CLI-owned clock can date it. A matching seeded legacy
+projection retains the same cache's modern rows and stable IDs with its original clock. With no live query, file
+fallback remains reachable. A different effective credential cannot inherit the global sign-in's quota.
+
+Concurrent calls share a request. Automatic reads have a one-minute floor; failures back off with jitter,
+capped at fifteen minutes. Activity queues a trailing read and stays dirty through an in-flight read.
+Directory watches survive atomic replacement and ingest local observations without calling their producer
+again; credential-file changes still obey the one-minute network floor, but new sign-in evidence can shorten
+an authentication failure's longer backoff. Accepted reports keep same-account timestamped legacy limits
+synchronized without another request. Visible surfaces request through the cache, and no permanent
+host poller is added. Rejected: faster file polling (it still reads old contents), direct OAuth credential
+copying (the existing process already owns authentication), and stamping a successful SDK reply as fresh.
+
+## Complete affected coverage can land a low-risk change — 2026-11-14
+
+Core-only PR CI followed by mandatory full CI made even an isolated test repair
+wait for two runs. The owner approved scoped landing proof: Markdown, test files
+and local component/panel source are eligible through an explicit allowlist;
+shared UI, auth/approvals, renderer state, host/adapters, protocol, persistence,
+lifecycle, build/CI and unknown inputs require full validation on the first run.
+The importer graph constrains local UI to TSX and module stylesheets with one
+production component/panel consumer at most. A barrel is not proof of locality,
+and a stylesheet inherits its owner's classification, so a shared glyph or
+Markdown's CSS cannot look local merely because it has one direct importer.
+The shared local/development planner keeps its budget. CI requests a complete
+selection instead: every reached/edited spec runs, no spec is deferred to meet
+a time budget, and missing/stale/unresolvable evidence falls back to full.
+The required checks and core tests are unchanged. Scoped runs skip native smoke;
+full runs retain every browser spec and native smoke. Main and nightly recording
+remain unchanged, and only full proof can publish the exact-tree artifact.
+
+Landing accepts a scoped/full marker only with successful selection and all
+required checks in that same suite at the reviewed head. Bounded samples cannot
+authorize landing; releases and other targets still require full. Newer attempts,
+head movement and base movement retain their existing refusal rules.
+
+The full-ci label now admits the PR event directly instead of dispatching a
+workflow on a mutable branch. Label/synchronize events for the same labelled
+head share a full concurrency group, separate from ordinary PR events. Other
+labels skip under distinct `Label ignored: …` names, so no queued, cancelled or
+failed no-op can shadow a required check, selection or tier marker. Landing needs
+no exception for skipped suites. Main cancellation protection and development's
+per-push range groups remain intact.
+
+This supersedes the ordinary-PR core-only/full-before-every-landing rule and
+the label-dispatch admission described below. Speed is measured separately from
+coverage: removing a second full run reduces repeated work, but local planner
+estimates are not evidence of GitHub wall-clock savings.
+
+---
+
 ## The Lead names chats by short handles, never given twice, resolved before any check — 2026-11-12
 
 A chat id is `runtime:session`, forty-odd characters the model copies from a list into its next call. It mistypes them, and every list and notice pays for them in tokens. The host now gives each chat it shows the Lead a handle, from the project folder and the chat's model, or its agent when the desk does not know the model: `web-opus`, then `web-opus-2` for the next chat on the same base (`packages/lead/src/chat-handles.ts`).
@@ -65,7 +145,7 @@ While an incident is live, the seat's own recovery (re-arming the card, retrying
 Rejected:
 
 - **Changing the seat's conversation in place.** The run's journal, its evidence and the `#sameSeat` check all rely on a seat keeping its conversation; a moved seat would read as one that silently changed agents.
-- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice.
+- **A carry-on card in the Team view.** The notice already says the member stopped; a second surface would say it twice. (Reversed 2026-11-22: the card is on Work and the notice became the record only.)
 - **Letting the seat's recovery run beside the question.** Both would hand the card out, once to the stuck account and once to the replacement.
 
 **Rule:** a seat is carried on by a replacement for the same card that passes the run's independence check; the old seat stays in the round, closed with `limit`; and nothing hands the card back while the question is open.
@@ -104,6 +184,17 @@ Rejected:
 - **Requiring a letter or a digit in a value.** It let a password in another script, or made of symbols, through the request check, the journal mask and public projections alike.
 
 **Rule:** a piece the host would refuse is withheld before the body is built and counted in the log; a request refused before sending is settled at zero and says it was not sent, and why.
+
+Stored pieces that now fail that screen, including its host-only check against
+the configured provider key, are also replaced in the host's context file.
+Only a credential refusal authorizes replacement; an unavailable protection
+service stops the operation before the replacement is committed. The replacement uses the existing epoch swap: a new file is written,
+then a journal record advances the epoch and adds one content-free thread
+notice, then the file is installed. Restart uses the journal to choose the
+committed file. Tool calls and results keep their correlation; an active tool
+loop keeps its own signed reasoning. Newly submitted messages still pass their
+existing admission check. This avoids re-withholding the same stored piece on
+every later request without changing the credential screen.
 
 ## Review threads are settled by outcome — 2026-11-10
 
@@ -2252,11 +2343,25 @@ restart, when its conversation is already open and while a read is still
 loading it. An idle handle opened without a native read guard is reloaded
 with the ceiling; a running turn refuses that resume until it finishes.
 A peer holding read natively has already checked each call with its
-pre-tool guard; its permission requests retain their ordinary approval path.
+pre-tool guard, and a request the guard admitted is answered by the host with
+the request's allow-once option: the seat's grant is the approval, and a read
+seat no longer asks the person once per read. Always-allow is never chosen, a
+question is still the person's, and a call the guard did not admit (a fetch,
+for one) keeps its ordinary approval path. The admission cannot be read off the
+request, because the bundled bridge's compact requests carry no kind. The bridge
+records it itself: its PreToolUse hook notes each call it admits by tool use
+id, the permission callback for that same pending call reads the note back, and
+the bridge puts `readGuardAdmitted` in the request's metadata after removing
+any such claim the request arrived with. The host believes the marker only from
+a bridge it ships (`trustsBridgeProvenance` comes from the host's own template,
+and a user-supplied registry entry cannot set it) that also declared the native
+guard; any other peer's marker, or kind, earns no automatic answer. For such a
+peer the host answers only a desk read tool named by a shipped bridge's
+structured provenance.
 For asked ACP read seats, the host refuses write-kind, execution, mode-change
 and unknown-kind permission requests before they reach a person or an
-automatic approval policy. Read, search and think requests retain their
-ordinary approval path; fetch requests are refused because read does not
+automatic approval policy. Read, search and think requests from such a peer
+retain their ordinary approval path; fetch requests are refused because read does not
 grant network access. Trusted provenance from shipped bridges uses the shared
 desk-tool ceiling table rather than the generic ACP tool kind. A
 question-shaped request follows the same kind rule: edit, delete, move,
@@ -3117,7 +3222,11 @@ not retained; an unobserved page is read afresh through the host barrier.
 Both existing intervals stay ten minutes: a finished Seat first releases
 its handle after its quiet interval, then a wholly unused runtime stops after
 its idle interval. A Seat that never held work, or one still holding unfinished
-work, keeps its handle. That first change still left a continuously working
+work, keeps its handle. An abandoned card is finished work, as the flow engine
+reads it. A closed Seat (released, stopped with its Run, or switched away from)
+is no Seat any more, so its conversation rests by the rule any quiet
+conversation does; before #2321 neither reaper looked at it, and its agent's
+process stayed up until the desk restarted. That first change still left a continuously working
 shared runtime retaining finished threads' children until a quiet opportunity
 arrived. It chose the measured release boundary without interrupting work or
 changing any configured server.
@@ -5659,7 +5768,10 @@ Review round, same day:
   between people on a followed thread is counted, not acted on; the desk's
   own posts never resume it, whether told apart by marker or by the
   desk-posts record. A review on a linked pull request does not resume it
-  yet: the mention source reads comments only.
+  yet: the mention source reads comments only. Superseded: submitted reviews
+  and inline review comments on open linked pull requests now use this same
+  addressed, allowed-author and desk-post check; they do not create new work
+  on an unrelated pull request.
 - **A stop says what it stopped.** `@dex stop` stops running intake runs and
   live Seat turns on the thread's Goals through the host's stop path and
   records how many runs stopped; when nothing was running it says so, and the
@@ -5830,7 +5942,7 @@ The desktop's bell listed the notices it kept in preferences, and the phone buil
 - **Needs-you is read from stages the host already sets.** The Lead's window `stage` and the desk summary's needs-you work, never re-derived from cards or prose; a stopped or failed state reaches the inbox only through the stage the host gives it.
 - **A notice is kept to read, not counted.** It never adds to `needsYou`, and a notice about work already listed is not listed twice.
 - **The Lead's row counts what it waits on.** Three approvals are three, by the same rule as the Lead's header word (`leadPersonNeeds`), so the header and the bell show one number. When the desk waits on more than the Lead does, a waiting Team say, the header shows the desk's number. Rejected: the bell counting rows (one row for three approvals read "1 needs you" beside a header that said 3).
-- **An open question holds the Lead's chats.** While the Lead's last question waits for an answer, `lead/chat/start` and `lead/chat/send` refuse with `leadAskOpen`, whatever woke the Lead: the question closes the moment the person writes anything, so a person-caused start under an open question is the Lead acting on a repeat of what it asked about. Only the person's own messages close it; a schedule, trigger or reminder message does not, and neither does the person saying the request again: punctuation, symbols, spacing, polite words (please, 请, 麻烦, 再, 帮我), an address, one word more or less, one word moved, or the request inside a line at most a fifth longer all read as a repeat (`leadRepeatsRequest`); a longer line says more, and a negation the request did not carry (don't, do not, stop, 别…了, 不要, 停下) is never a repeat, while the same words again, negation and all, are. Typed words answer the question as a tap would only when the whole message folds down to one option's label with nothing left but choosing words ("game", "Game.", "the game", "选 Game", "I pick game"; `leadAskOption`), and never when they repeat the request the question was asked about. A message that only mentions an option answers nothing: short labels (A, Yes, 2, 是, team) turn up in ordinary sentences, and a repeat sent from the phone once recorded an answer nobody gave, which then refused the person's own tap. After an answer or an expiry the option itself still counts as a late tap. A question with no expiry held the chats for a day at most until 2026-11-11; it now holds until it is answered or replaced ([why](#an-ask-holds-until-it-is-answered-or-replaced--2026-11-11)). Rejected: letting person-caused starts through (it is the case the sitting caught), and letting any message close the question.
+- **An open question holds the Lead's chats.** While the newest question waits for an answer, ordinary `lead/chat/start` and `lead/chat/send` hold work if the person has said nothing new, including when they repeat the request the question was asked about. The question itself remains open if the person writes about something else, even though that new request releases the chat-start hold. Automatic, scheduled and reminder messages do not release it. `leadRepeatsRequest` compares bounded, whole tokens and clauses; recognized identifier, numeric, flag and path forms, timing words, action words and clause-local negation are retained. A negative directive and a separate affirmative clause can reorder when neither carries sequence words; two affirmative actions retain their order. It recognizes the configured Lead name as an address and a small set of request wrappers and tested Chinese formulations, but does not use substring containment, arbitrary word insertion or removal, unrestricted word movement, or character edit distance. These conservative rules can classify some reworded repeats as new, releasing the work hold; they do not prove intent. Typed words answer an option only when the whole message folds to its label and does not repeat the request. A tap naming its question remains an explicit answer; answer receipts, expiry and replacement keep their existing rules.
 
 ## The away digest links, and its dismissal is the desk's — 2026-11-10
 
@@ -5846,7 +5958,7 @@ A worker chat the Lead had started showed "[Request interrupted by user]" and th
 
 - **One copy of a reopened chat's history, and it is the richer one.** The upstream loader replays a conversation's history while it loads, and the bridge then replayed it again from the stored file; together they doubled the history and merged the stop marker into the next message. The upstream replay stays: it carries thoughts, tool kinds, diffs and locations, which the bridge's own replay does not. The bridge re-reads only its user messages through the same classifier it uses for its own replay (a stop marker is an Interrupted notice; plumbing the person never typed is dropped; what Claude Code added, looked up in the stored file, is named), and replays the stored `.jsonl` itself only when the loader sent no part of the history — no message, thought or tool call — as for a transcript without a parent chain; a replay of only assistant and tool parts still counts, so it is not written twice. A stored added entry names one replayed message, once: the person's later message in the same words stays theirs. Rejected: muting the upstream replay while it loads (a first version of this change; it lost thoughts and diffs, and a muted category would also drop an update that is live during the load), de-duplicating the two streams by content (two equal messages in a row are real), and keeping both. The upstream replay leaves out entries Claude Code added (`isMeta`), so a reopened chat no longer shows those notices when it replays.
 - **A lone stop marker is not the person's words.** When a message has no desk records, `splitContextContent` drops a part that is only the stop marker, or a marker line directly before the envelope in the same part, before it peels the envelope, so a merged replay from any runtime still reads as the Lead's. A message that is only the marker, or text that mentions it, stays as it came. The window and the phone verify the Lead block whether it came merged or was peeled into the item's `context`. Rejected: stripping the marker from the text (it would hide words a person did type) and a per-runtime fix in each adapter (the protocol owns the envelope, so it owns reading it).
-- **The host names the step, in plain words, once.** The step comes from the desk call in flight through one table in `packages/protocol` (`leadStepWords`) and reaches both surfaces as `activity.step` on the Lead status. It stays on the last call's words between calls, so the line does not flick back to "Thinking" between two calls of one turn, and becomes "Writing the reply" when the child hands the reply over. Rejected: each surface mapping `activity.method` to words (the desktop and the phone already said different things), a separate phone-only field (the phone reads the same projection on its `lead` topic), and streaming the reply's text to show progress (the Lead's provider calls are not streamed, and a step is what the person asked to see).
+- **The host names the step, in plain words, once.** The step comes from the desk call in flight through one table in `packages/protocol` (`leadStepWords`) and reaches both surfaces as `activity.step` on the Lead status. A call without an entry says "Working" instead of retaining another call's words; a test requires every Lead tool to have its own entry. It stays on the last call's words between calls, so the line does not flick back to "Thinking" between two calls of one turn, and becomes "Writing the reply" when the child hands the reply over. Rejected: each surface mapping `activity.method` to words (the desktop and the phone already said different things), a separate phone-only field (the phone reads the same projection on its `lead` topic), and streaming the reply's text to show progress (the Lead's provider calls are not streamed, and a step is what the person asked to see).
 - **The composer's draft lives in the store.** The Lead composer keeps its words in the draft store under a key of its own, and an empty box is saved as no draft, so clearing it and coming back shows it empty. Rejected: keeping the draft in the page's own state (it is lost when the page is not kept) and skipping an empty write (the old words would come back).
 
 ## A failed usage refresh keeps the last good reading — 2026-11-10
@@ -5870,7 +5982,7 @@ A refresh that failed after a good reading used to turn the account Unknown ever
 
 Sittings saw the Lead start a second chat for work it already had open (the first try had stopped, or the new title said "retry"), and a refused start parked the Lead in a state that only Resume cleared. They also saw the Lead say "I'll remind you" with nothing set, and a digest report a reminder as arrived before its time.
 
-- **A matching start returns the item.** The guard compares titles in one project: open items, and items whose chat was stopped within a day when a person's message woke the turn, with attempt words (and a bracket of nothing but them) set aside. It refuses with the item's id so the Lead can offer to continue there. A second attempt is the Lead asking first and passing `ledgerItem`, within the same day. Rejected: refusing only on exact open titles (the sittings' duplicates all slipped past it), letting the model decide alone (the host is the one that knows what is open), and counting finished work (a recurring task would be refused every day after its first run).
+- **A matching start returns the item.** The guard compares titles in one project: open items, and items whose chat was stopped within a day when a person's message woke the turn, with attempt words (and a bracket of nothing but them) set aside. It refuses with the item's id so the Lead can offer to continue there. A second attempt is the Lead asking first and passing `ledgerItem`, within the same day. When a start names an open item or an item stopped by the person or an unknown actor that already has a chat, the item identifies the work: changing the title or project does not let another attempt skip that question. Rejected: refusing only on exact open titles (the sittings' duplicates all slipped past it), letting the model decide alone (the host is the one that knows what is open), and counting finished work (a recurring task would be refused every day after its first run).
 - **A newer attempt decides how the item ends.** Chats already on an item are marked superseded when another joins, so a stopped first try no longer closes a retry that finished. Rejected: dropping the old chat from the item (its history and its link would go with it).
 - **A refusal is an answer, not a stop.** The refused tool call goes back to the model in the same turn. Rejected: parking it as refused for Resume (the person had to press Resume to hear the Lead say it already had the work).
 - **A stopped Lead chat is ordinary.** The item reads as stopped and the Lead sees that on its next turn; nothing waits on the person. Who stopped it is recorded where stops are attributed (the digest's `stopping(chat, by)`), not guessed here. Rejected: a refused or waiting state after a stop (it asked the person to confirm what they had just done).
@@ -6197,3 +6309,510 @@ Every runtime reports delegation as `subagent` items, and the transcript drew ea
 - **Settled means ended.** Codex reports nothing more about a child no call addresses. Once a conversation is not busy and the adapter has not said a sub-agent outlived the turn (`subagentsRunning`), a child last called working is shown as Ended, not as working for ever. The same holds per turn: while a later turn runs, a child last named in an earlier one is Ended too, unless the adapter said sub-agents outlived the turn. The exception is a child whose own item is still open: the ACP agents keep one item per child and close it when the child ends, so an open one is the agent's live word, and a background child (Claude Code's) stays Working past a settled turn — `subagentsRunning` cannot carry that, because it also offers Stop, which only an agent whose cancel leaves its children can honour. Only the item that started a child can be its record — a call that addressed an earlier child (a wait) still settles if it never closed. An item a turn left open when it was cut short (interrupted, failed, recovered after a restart) is nobody's live word and settles; so does every item in a read-only copy. The ACP adapter closes such a row itself (member `notFound`, an end nobody can name) once nothing is left that could report on the child — the agent exited, the handle was released, or history was replayed into a fresh one — and the next live list reopens it if the child does still run. The fold is cached per conversation and redone only when a sub-agent item changed, so a streaming reply does not refold every child on each delta. DeepSeek's cancel marks the item failed and the member stopped; the member's word wins, so it reads Stopped.
 - **Four surfaces, one row.** The transcript card (`AgentFlowCard`, placed at the first call of each run of sub-agent calls — a reply from the agent ends a run, so a second batch gets its own card — reading the whole conversation so it keeps up with later waits), the strip over the composer, nested sidebar rows for children still working, and the Agents panel's groups and lanes (`AgentLanes`). The sidebar shows only working children so a finished delegation costs no height.
 - **Rejected:** a node graph of parent and children (delegation here is one level of fan-out and fan-in; a graph would spend a pane on a shape a list already says, and Flows already own the graph idiom); one card per call (the noise this replaces); a new wire method for child state (the items carry it, and a second source would disagree with the transcript).
+
+
+## Optional features belong in Settings — 2026-11-14
+
+Lead and Mobile stay discoverable under Agents and Access while off. Each page
+owns its enable control, and all windows read the host's acknowledged state.
+Explicit partial choices override launch defaults and apply live through one
+serialized lifecycle. A failed or interrupted change fences the feature until
+an explicit repair preserves the artifacts and stops both features. Off keeps
+Lead history and phone pairings. The account service has its own lifetime:
+signing in or out does not toggle either feature, and Mobile does not grant
+account relay access. Account and the existing local profile retain their
+separate identity controls; no new identity unification is part of this change.
+
+Backups carry only acknowledged explicit choices, including false, via an
+optional versioned sidecar. Unknown and live transition state are omitted.
+Import validates before mutation and uses the same lifecycle, surfacing failure
+without a success report; acknowledged matches count as preferences. An absent
+choice stays absent, and old backups leave choices alone. Rejected: backing up
+the raw feature file or its pending/repair state (machine-local uncertainty is
+not portable), folding features into ordinary renderer preferences (that skips
+service admission and shutdown), and another restore-only lifecycle.
+
+Navigation reads Preferences, Agents, Conversations, Access. Lead and Mobile
+stay reachable through older routes. Every Settings glyph uses the shared
+hover motion and reduced-motion policy rather than a page-specific
+animation. The screenshot rig clears feature preferences, preserved repair
+artifacts and feature-owned Lead/phone state only after its existing isolated
+home, ownership and symlink guards pass.
+
+## Full CI spends its browsers on the specimen under test — 2026-11-14
+
+A focused browser contract was opening the complete preview catalogue on each
+navigation, mounting unrelated conversations, settings, graphs and their effects
+before it could measure one fixture. Focused contracts now opt into `isolate`
+for a supported fixture family, or an explicit `frames` list for catalogue
+specimens. The complete catalogue remains the default. The component coverage
+census, whole-page audits and behavior journeys keep their original scope.
+Theme and interface controls remain available on isolated families. Their store
+subscription lives in a small controls component, with a separate theme effect
+that remains mounted for focused early-return routes too: changing appearance
+must update those controls and the body theme without recommitting the entire
+catalogue parent. A commit-count regression guards this; each specimen retains
+its own store subscription.
+
+The two geometry loops in `flow-graph.spec.ts` and the receipt-title loop in
+`team-record.spec.ts` only read separate drawings/stores. Their 42 duplicate
+page startups are replaced by named scene steps: every original scene, theme
+and assertion still runs. Keyboard, approval, navigation, persistence, process
+cleanup and permission tests are not removed. Two new browser contracts check
+that fixture isolation actually omits unrelated specimens and keeps controls.
+
+Built pages on a four-core CI runner can use three browser workers because
+they do not compile source; the dev server keeps two. Built-page runs keep all
+specs but deal at most twelve balanced shards, all eligible together, so one PR cannot occupy sixteen of
+the twenty hosted slots with browsers. Recording runs retain their existing
+seventeen-slot ceiling. The PR table is refreshed from the successful run and
+normalizes each group's measured test seconds to two-worker equivalents, so a
+three-worker static group and a two-worker dev group can be balanced together.
+PR selections target 600 equivalent seconds per shard; a complete suite carries
+more when it reaches the twelve-shard ceiling. Baseline recording stays
+serial, retries stay zero, and test deadlines do not change. The full tier still
+runs every browser spec, both theme matrices where required, and native smoke.
+
+CPU profiling of the long context test found repeated credential scans: the
+outbound check screened an entire subtree, then repeated that work at each
+child. The outbound short-key rule now participates in the shared traversal.
+All journal credential-name, canary, encoded-JSON and outbound rules remain a
+union. A traversal-count regression and an oracle using the former composition
+check this, alongside the existing security and conversation tests. The 400-turn
+conversation and forty-question workload retain their inputs and deadlines.
+
+Runner selection shares the input-selection job, preserving its existing
+fork/token/online/scheduled-stop fallback rules while removing another hosted
+queue and prerequisite. Node test jobs build their workspace packages and
+fixtures; Gates and native smoke retain the full application build. All required
+check names, tier admission and tree-proof requirements remain in place.
+
+**Rule:** measure execution separately from runner wait. Remove repeated setup
+or computation only when the same failure remains detectable; a smaller count
+of test invocations is not itself a reason to remove an assertion.
+
+
+## Account identity, this desk and application artwork have separate owners
+
+The signed-in HarnessDesk account represents a person. A nullable nickname is
+an account preference, independent of the provider name and login email; explicit
+Save/Cancel makes a network write and a failed draft visible. Closing a stale
+account editor on account change keeps another person's state out of that edit.
+The renderer uses the host account wire and bounded host-fetched raster policy.
+
+The desk's name is a local discovery label, so General offers Rename while signed
+out. Appearance owns application artwork in a compact row and canonical dialog;
+its existing radio grid applies choices immediately. A legacy custom avatar can
+supply the initial app icon, while legacy personal names remain compatibility
+data. A saved future icon is retained until an explicit choice, including null
+for Restore default. PersonFace uses a neutral person fallback; AppIcon uses a
+thing's tile. Neither account saves nor sign-out can change the application icon.
+
+A room actor records only a host-known account id and safe name. The current
+account can lend a picture only to a matching recorded id; old anonymous entries
+remain You. User message grouping includes recorded identity so a new person is
+introduced with their own header. No image, email or credential enters an actor.
+
+
+## A runtime that has completed a turn is proven ready — 2026-11-21
+
+A first-run sitting added Claude Code, sent one task and got a 105-second answer, and Settings › Runtimes still filed it under "Not checked yet" with its account "Unverified" (#2336). Both words came from reads that had not answered, or from a plan reading too old to trust, while a reply had plainly come back.
+
+- **One vocabulary, one more fact.** `readinessOf` takes `completedTurn`, read by `hasCompletedTurn` from the conversations the desk holds: a finished turn, not a failed or interrupted one and not the desk's own notice turn. It stands in for an account read that has not answered (`unknown` becomes `ready`). It never outranks what the agent says now: a dead host, a signed-out answer and a spent window still win.
+- **An old reading does not undo it.** `staleReading` is the one place the age of a plan reading changes a state. A proven agent stays `ready`; a `limit` taken from an old reading is `unknown` whether or not the agent is proven, because nothing says it is current. The Settings list, the agent's page and the account menu all go through it, where the account menu had its own copy.
+- **The account says what is not verified.** An account that has completed a turn is not "Unverified"; when its usage figures are old the row says "Usage not current", and still shows no reset or limit from them. An agent with no plan answer yet says Ready with a line that its plan shows once it answers.
+- **Only for one account (#2490).** No turn records which account answered, so the proof stands for a runtime only when it exposes one account, counting the identities its usage reports as well as those it lists. With several, a turn proves that some account works and every account keeps its own state, "Not checked yet" when its report is stale.
+- **Not done here.** Reading a runtime's account when it is added, the way OpenCode did, is a separate change: it is about the first read, not about what a finished turn proves.
+
+## A long finished turn of described steps folds to its count — 2026-11-21
+
+A finished turn's work folded only when every step was templated; one step
+the agent described in its own words (a shell call's `description`) kept the
+whole turn standing, one line per sentence. On a build-and-debug turn that is
+twelve to thirty lines of "Run the tests", "Check the cart module", "Run the
+tests again" between the question and the answer, and a side-by-side reading
+found the transcript busier than one folded to a single line.
+
+- **Folding by information still holds, past a few sentences too.** A finished
+  turn with more than `GROUP_THRESHOLD` (three) described steps folds, as a
+  templated turn does. One to three still stand: there the sentences are the
+  record and read at a glance. Past that a list of sentences is scrolled past
+  rather than read, which is the reason templated labels fold. The number is
+  the transcript's existing one, read one step later, not a second constant.
+- **The folded receipt is the count of everything.** "edited 2 files, ran 7
+  commands, read 2 files", described steps counted by what they did. Failed and
+  declined counts stay on the line as before. Leading with the turn's last
+  sentence was tried on frames and dropped: the last step is usually
+  housekeeping ("Review the change") and read as a headline the answer below
+  already gives.
+- **A watched turn folds when it finishes.** A running turn shows its live
+  steps whatever their number. One the person never touched takes the posture
+  its steps earn the moment it ends, so a long one folds under the person's
+  eyes — as a templated turn always has, because the answer arriving below it
+  is what they were waiting for. One they opened by hand while it ran stays
+  open: the open or closed choice is remembered, as before.
+- **Trouble does not hold a long turn open.** A failed or stopped turn with more
+  than three described steps folds too. Its warning ink, chevron and "1 failed"
+  or "1 declined" stay on the folded line, and each failed step keeps its
+  output behind its own row, as before.
+- **"Ran" means started.** The count no longer includes a declined step, in the
+  turn's receipt or a group's line: it never ran, and its own "declined" count
+  says it (a group, which has no count beside its line, says "1 declined" on
+  it). A failed step did start, so it stays in "ran 7 commands" and is said
+  again as "1 failed".
+- **A plan write is not a step toward the limit.** A task-list call the agent
+  titled does not count toward the three; the list is drawn as a list, and
+  three sentences beside it still read at a glance.
+- **Otherwise unchanged.** Opened, the steps draw exactly as a standing turn
+  draws them, templated runs between sentences still grouped. A turn with its
+  own plan still opens for the plan. A turn closed by hand while standing still
+  reads its sentences back as its receipt.
+- **Rejected:** keeping every described turn standing (the busy column this
+  replaces); folding every described turn (a two-step answer loses the
+  sentences that are its whole record); joining all sentences into the
+  receipt (twelve sentences on one line are the same list, cut at the edge).
+
+## A review quote returns the keyboard with the conversation
+
+"Revise this hunk…" on the review page hands the quoted hunk to the conversation's message box, and that box takes a hand-over only while its own pane holds the window's focus. A review opened from the Changes panel leaves that docked panel holding the focus, so going back to the conversation put the words nowhere and the notice said the box had not taken them, every time. The revise action now hands the focus back to the main area after selecting the work, as a click in the conversation does; selecting work stays free of that side effect. **Rule:** a path that sends words to the message box must leave that box as the focused pane before it asks.
+
+## A seat's compact spec reads an effort only from the last slash, and only a known level
+
+Every OpenCode model id is `provider/model`, so the first-slash reading made
+`opencode=opencode-go/kimi-k3.1-pro` a model `opencode-go` at effort
+`kimi-k3.1-pro`, and no such model could be seated from a command line or a
+seating file. The effort is now what follows the last `/`, and only when it is
+one of the levels `effortWord` names (`none` through `ultra`) or `default`,
+the runtime's own default that seats already name (`claude-code=opus/default`)
+— a spec with no
+`=MODEL` has nothing to disambiguate, so `claude-code/default` still takes any
+effort word the runtime offers; anything else
+stays part of the model, so both `opencode=opencode-go/kimi-k3.1-pro` and
+`…/kimi-k3.1-pro/high` read as intended. A vendor level the table does not
+know cannot be told from the end of a model id, so a seat that needs one is
+written as a map, and a model whose id ends in a known level is written as a
+map too: `seatWritesCompactly` re-reads every spec it writes, so neither can
+read back as a different seat.
+
+## An ACP agent asks through a form, drawn as the question card — 2026-11-21
+
+ACP's way for an agent to ask the person something is `elicitation/create` in
+form mode: a flat schema whose fields are the questions. The client has to
+advertise `elicitation.form` first. Without it, OpenCode's question tool
+answers its own questions and the Claude bridge disables `AskUserQuestion`,
+so an ACP agent here could never ask. The client now advertises form mode.
+
+A field with choices (a titled `oneOf`, an `enum`, or an array of choices for
+several answers) becomes one question on the card every runtime's questions
+already use; a yes-or-no field becomes a question with those two answers. The
+answers go back as the form's content.
+
+Typed answers. Both agents follow a choice field with an optional free-text
+field (the "Other"). The card pairs the two into one question, with a field
+for an answer of the person's own under its choices, and the typed text goes
+back in the free-text field. The pairing rule: an optional choice field, then
+right after it an optional free-text field whose key or title reads as an
+"other" (other, custom, own, specify), or after choices one of which is an
+"Other". That is an assumption about how agents build forms, read from the
+forms they send, not something the schema says. Any text field that does not
+fit it is a question of its own, with its own title and description, answered
+only by typing: a comment beside a severity is not the severity's "Other". A
+required choice field is never paired, because a typed answer alone would
+leave its key out of the content and break the agent's own schema; its
+"Other" becomes a question of its own. A required free-text field is never
+paired either, since pairing would let the person leave it empty. A secret
+field (`format: "password"` or `writeOnly`) is never asked on the card, whose
+field shows what is typed and whose answer is written to the transcript:
+optional, it is left out; required, the form is withdrawn.
+
+Codex marks the "Other" as `isOther`, and its typed answer goes after the
+chosen labels; a secret question stays option-only for the same reason. The
+protocol carries this as `text: true` on the question and a `text` map beside
+`answers` on the decision. The host checks typed text against the question it
+stored before any path takes the answer, the held and stopped ones included,
+and refuses text for a question that takes none, so a wrong answer stays
+undelivered rather than half-sent. On the card, for a question with one
+answer, typing clears the choice and choosing clears the typing, so it never
+sends both. Number keys never answer from inside a field. Enter in the field
+sends a card of one question once something is typed; with several questions
+it does nothing, since it would send the others unanswered. Escape in a field
+with words in it only leaves the field, so a slip of the key never throws the
+words away; the next Escape dismisses. A schema's `maxLength`, `pattern` or
+`format` is not enforced on the card. One decision carries at most 64 typed answers
+(`TYPED_ANSWERS_MAX`), and what is asked is bounded to match, so a card shown
+as answerable is never refused on send: a form with more questions taking a
+typed answer is withdrawn like any form the card cannot fill, and past that
+many a Codex question keeps its choices only.
+
+An array bounded tighter than the card can keep is a field the card cannot
+fill: the card lets the person pick any number of answers, so a `minItems`
+above one or a `maxItems` below the number of choices would let it send
+content the agent's own schema refuses.
+
+A form with a required field the card cannot fill (a number, say) is
+withdrawn whole (a cancel), with a notice in the transcript: nobody was shown
+it, so nobody declined it. An optional one is left out. A question that came
+as a permission request rather than a form keeps its options only. Sending
+the card with nothing chosen is a decline, "no answer". Every other way a
+question ends is a cancel: dismissing the card, as Esc does in the agent's own
+terminal; a stop or interrupt; a question answered in words instead; and an
+unattended Seat's question past its wait, where the host stops the run and
+never answers on anyone's behalf. A decline there would let the agent read
+"skipped" and carry on. A stop tells the agent at once, on every way a stop is
+sent, so a prompt that waits on the form ends; the card stays the desk's, as
+a stopped turn's question does, so a late answer to an unattended Seat is
+still heard in a turn of its own.
+
+A request-scoped form, one an agent sends while signing in or being set up
+with a `requestId` in place of a session, has no conversation to put its card
+on, and no other surface here asks the person a question. It is declined
+rather than cancelled, so the agent is told plainly that no answer was given
+instead of waiting or retrying, and the Inbox gets a warning naming the agent,
+so the person knows why whatever asked went on without them.
+
+Rejected: drawing the schema as a generic form (the `elicitation` approval).
+It shows the schema rather than the question, and both agents send one
+question per field, which the card already draws well. URL mode, which sends
+the person to a page, is not offered.
+
+## A process that died or was cut off is not a conversation that ended — 2026-11-21
+
+Two ways a turn ends without the agent finishing it were both read as the end of
+the conversation. Killing Claude Code's process mid-turn left the bridge's session
+evicted, so Try again and every later message failed with `Resource not found`;
+and a turn cut off by quitting came back as an unexplained "1 failed".
+
+The conversation's history is on disk, so neither is final. The Claude bridge
+(`packages/claude-acp`) notices on the next prompt that its session or process is
+gone and resumes a fresh process from the saved history before sending, with the
+controls the conversation had; the dying turn says "Claude Code stopped
+unexpectedly… Send a message to continue" instead of the underlying agent's
+"Internal error… start a new session", and the dead turn's Background tasks list
+is cleared. The shared ACP adapter marks a replayed history whose last item is a step
+with no result, and nothing after it, as a cut-off turn (`error.code:
+'interrupted'`, "Stopped before it finished. Send a message to continue."), but
+only for an agent whose config sets `replayShowsCutOff` — the Claude bridge
+replays its whole record in order; an agent with a lossy or reordered replay
+could end on a step that did finish, so it is never called cut off. The
+transcript heads such a turn "Stopped after …" without counting the pending step
+as a failure, and draws its reason as a neutral notice, not the red failure
+card. A resume puts back the model and permission mode the person had chosen
+(through one helper shared with a reconfigure), and sends that arrive while a
+resume runs wait on that one resume. A person never makes a new chat to recover. Orphaned child shells of a
+killed process are not reaped here: nothing names their pids once the process is
+gone.
+
+## Changes follow the working tree on focus and a slow interval, not a host watch
+
+Changes and the review page re-read git only when an agent turn ended, so an edit in the person's own editor, a `git restore` or a `git add` in a terminal never showed until the window was reloaded (#2338). The host has no watch of the working tree: it watches agent rosters and git metadata for its own planes, and the other git screens (History, the Explorer, the turn card) already re-read on window focus. A recursive watch over a worktree that holds its dependencies is the expensive kind, and it would need a wire notification, a subscription lifecycle per open root and a limit, for a screen that is read a few times an hour. So the two screens share one hook, `useWorkingTree`, built on `useTreeRefresh`: a look on window focus and on `visibilitychange` to visible, and every ten seconds only while the page is visible and the window has focus, covering a git command in the app's own terminal, where focus never leaves. Each look reads `git/status` first, and the whole-tree diffs are refetched only when the status changed, a turn ended or the view changed, the window just came back, or on every third poll (an edit to a file that was already modified moves the diff and not the status, so a return always re-reads it, and a formatter or `sed` run in the app's own terminal, where the window never leaves the front, shows within thirty seconds). A poll that finds nothing new costs one status read, and every third one a diff read as well. Nothing polls during a running turn, because its end already re-reads. A failed read after a good one keeps what was shown; only a first read or a new root clears it. The review page reads only while it is the page in view, and a page that becomes active again re-reads its diff, since the tree may have moved while it was away; an unchanged status keeps its object so a quiet tree does not redraw. **Rule:** a screen that shows the working tree refreshes through `useWorkingTree`; a host watch is the answer only if a second consumer needs changes while the window is in the background.
+
+## A restart reopens a conversation on the model it last ran on — 2026-11-21
+
+A conversation the person never gave a model still runs on one, and the agent hands back its own current default when a conversation is reopened. After a restart a chat that ran on Sonnet came back on Opus at its highest effort, and the next reply ran there, so a cheap chat turned expensive with nothing said (#2349). The picks a quiet release holds lived in memory and went with the process, which is exactly the case they were made for.
+
+- **The host writes down what each turn started on.** The model and the thought-level choices the conversation showed when a turn began go to `session-picks.json` in the state directory, one entry per conversation, beside `names.json`. It is the same exception the transcript, the archive and names earned: the desk keeps what the agent does not and never shadows what it does. Rejected: pinning only what the person picked (the case in the report is the one nobody picked), and asking the agent to remember (it does not; that is the bug).
+- **A pick made in this process still wins.** What a quiet release held is put back first; the file is read only when nothing is held, which is the reopen after a restart. A forgotten conversation forgets its entry.
+- **A preference, not an order.** A value the agent now refuses or no longer lists is not forced. For the model, the conversation gets a warning notice that names the model it last ran on and the one it is on now, instead of switching without a word. Effort is dropped quietly, because it follows the model.
+- **Said once, and never over a configured model.** After the warning the entry is rewritten to the model the conversation is on, so a reopen does not repeat it. A model the reopen itself names (its options, its route, a seat's or role's configured model) is skipped when the stored picks go back, so a configuration is not undone by a remembered pick. The entry is forgotten on every delete path and pruned at startup when the desk knows the conversation is gone; archiving keeps it.
+- **Recorded at a turn, not at a click.** A model chosen and never used is not what the conversation ran on, and a reopen between two events would otherwise overwrite the record with the agent's default. Rejected: writing on every options event.
+
+## A security or regression finding waits for a person, blocking or not — 2026-11-21
+
+*Issue #2313.* A reviewer approved a change while listing a security finding it had marked `blocking: false`. The first review freezes only the blocking set, and only a later *blocking* regression or security claim waited for a person, so the finding was advisory and the run reached the person card as if it had never been raised.
+
+A regression or security finding the review series does not already hold as a blocker now waits for a person on any review, first or later, whatever its `blocking` flag says. The run stops with "Review the new regression or security finding before continuing", and the person admits it as a blocker or declines it in Findings. An ordinary finding stays advisory, and a blocking one on the first review stays in the baseline rather than also waiting.
+
+Rejected: forcing such a finding to `blocking: true` when it is raised (it would change what the reviewer's flag means and leave a blocker no rule routes to the writer), and leaving the category to the reviewer's judgement (the reviewer's own flag is what dropped it).
+
+## An approve with open findings goes back to the writer once — 2026-11-21
+
+*Issue #2313.* The built-in Write and review Flow routed `approve` straight to the person, so findings a reviewer raised and left open were never read by the writer; a person had to relay them by hand.
+
+The rule language gained `findings: open`, and the Flow has a rule before the handoff: an approve whose review raised findings that are still open and not declined opens one more writer round (its brief tells the writer to read them with `list_findings`), then the re-review, then the handoff. That repair counts against the run's round budget, which must hold the repair, its re-review and the handoff, or the run goes to the handoff directly. The rule fires once per run. The handoff card says how many findings are still open (`{{findings.open}}`), so a spent budget or a second approve hands over a counted list, never a silent one.
+
+A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
+
+Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
+
+## An approval over a conversation leaves the conversation readable, under the menus — 2026-11-21
+
+*Issue #2358.* A request for approval drew a full-pane scrim with a 2px blur and caught every pointer, so the person could not scroll back to see what the agent was doing, which is what they decide from; and its layer sat above the menus, so the Inbox, the other way into approvals, opened behind it.
+
+The overlay placement in `ApprovalDialog` now tints without blurring, takes no pointer on the scrim or its viewport (a wheel and a click reach the conversation), and keeps the surface alone solid to the pointer, aligned to the pane's bottom edge. Its scope sits at `--hd-z-drawer`, under `--hd-z-popover`, so any menu opened while a request waits is drawn over it. The pane-local portal, the keys (digits, Escape in the focused pane) and the docked placement are unchanged.
+
+Rejected: moving every session approval to the docked card (every caller, spec and key rule would change, and the docked card's keys answer only from inside it); the fix is in the shared pattern and the layer token, not in a screen.
+
+## A failed read of an agent's start values is told once, and a refused effort is not a failure — 2026-11-21
+
+*Issue #2332.* The new-session defaults are re-read whenever an agent's health, the folder, the settings or its catalogue change, and each failed read raised the same window-wide toast, over whichever conversation was open and again after it was dismissed. One of its causes, an agent that would not accept its own recommended Effort, told the person to visit Settings, where there was nothing to choose.
+
+`loadDraftOptions` now remembers the failure it last told per agent and says a failure once; a successful read clears it, so a new failure is told again. An effort (`thought_level`) the agent does not take as recommended falls back to the value it holds, which is a valid start; other controls (permissions, model) still refuse, because a start on a value the person did not choose would change what the agent may do.
+
+Not done: telling the failure only on the composer's agent or model picker. The notice is still a toast, once; moving it into the picker is a design change for the composer.
+
+## The details rail floats below 1100px — 2026-11-22
+
+*Issue #2353.* At about 900px the Conversation details rail kept a column of 288px, so the transcript got roughly half the window. The rail's old line was only the reading minimum beside it (480px plus the rail), which a 900px window cleared.
+
+The owner's rule: below `FRAME.fold.railFloats` (1100px) the rail takes no column. It floats over the conversation, opened from its existing button, and the transcript keeps the width. From 1100px up it docks as before. `railFloatsBeside(windowWidth, column)` is the one line for a page's rail and a work pane's, and it still floats a rail whose column cannot hold the reading minimum. The 1000px sidebar and panel lines (`panelFloats`, `sidebarFloats`) are unchanged.
+
+Not done: the composer's chips and "Jump to latest" (the permission chip's wording is #2335).
+
+## A permission level that runs without asking says so on its row — 2026-11-22
+
+*Issue #2335.* In a Claude Code composer the Permissions menu listed Manual, Accept edits, Auto and Bypass permissions with no visible line; what each allows was a hover `title`, so a new person could not see what the default lets the agent do to their files without asking. Only two rows, matched by the labels Full access and Never ask, ever showed their sentence.
+
+- **Risk, not a label, earns the line.** Any permission choice the adapter marks high risk shows its sentence, so Bypass permissions does too; the match on two English labels is gone.
+- **A mode-shaped list describes every level.** When the adapter splits a list into Permissions and Collaboration mode (`collaboration` on the option) and every level carries a distinct sentence, each row shows its own, because Auto and Accept edits are names that do not carry their consequence (AGENTS.md rule 9). A flat list such as Codex's keeps its words-only rows and the two high-risk lines it had.
+- **Act and Plan carry no sentence.** The collaboration control's two rows were copies of permission levels and inherited their descriptions; they are stripped, since Act is not what Accept edits says.
+- **The chip is unchanged.** It already names the selected level in words, Auto included; it folds to the shield only at the narrowest toolbar widths, by design (Composer selected values), where the title and accessible name still say the level.
+
+Rejected: showing the line only on the selected row (a line that moves with the selection is a ragged edge), and marking Auto as elevated risk (that would change the chip's tone, which is a permission-presentation change this issue did not ask for).
+
+## The Help menu opens the project's own pages and the shortcuts page — 2026-11-22
+
+*Issue #2345.* The macOS Help menu held only Open Diagnostics Folder, so a person who could not find something had nowhere to look but Settings.
+
+- **Four items above the diagnostics folder.** **Documentation**, **Keyboard Shortcuts**, **What's New** and **Report an Issue…**, then a separator, then Open Diagnostics Folder. Keyboard Shortcuts goes through the same `harnessdesk:shortcut` channel as every other menu item (`shortcuts`, handled beside `settings`), so the renderer still owns one way into Settings.
+- **Links go to the project's own pages and nowhere else.** `packages/desktop/electron/help-links.mjs` is the whole list, held to `github.com/HarnessDesk/HarnessDesk` by its test. The menu hands a URL to the OS browser and makes no request of its own, so the data-boundaries inventory gains a mention and no row.
+- **What's New is the running version's release page for a packaged build.** A build run from a checkout has no release of its own, so it opens the changelog on `main`.
+- **Report an Issue opens the blank form.** Nothing is attached to it: no log, path, account or version, since the form is public.
+
+Rejected: a setup tour reopened from Help (a new surface, the issue names it as a later step), and a **What's New** dialog inside the app (a second copy of the changelog to keep in step).
+
+## The Agents page points at Add a runtime — 2026-11-22
+
+*Issue #2334.* A new person who wanted to add OpenCode clicked **Agents** in the sidebar, found roles ("Reusable roles for your Teams"), and had to go on to the gear, Runtimes and Add a runtime.
+
+- **The page stays roles; the sentence gains a link.** Under the title the page now reads "Reusable roles for your Teams. **Add a runtime** to run them on another program.", the link opening Settings › Runtimes through the shell's existing `openRuntimes`. That is the one-line pointer the issue names first, and it adds no new button or row.
+- **The sidebar label is not renamed.** "Agent is a role; Runtime runs the conversation" is the owner's call from #1675 D1 (see its entry above), and **Agents** keeps that meaning in the sidebar, Teams and Seats. A rename would reopen that decision.
+- **Not done here.** The composer's runtime menu does not gain an "Add a runtime…" row, and the list a person lands on is unchanged; runtimes found on this Mac coming before the registry is #2301.
+
+Rejected: an **Add a runtime** button beside **New Agent…** (two adds in one bar, where the whole confusion is which of the two a person wants), and a banner on the page (a notice for a thing that is not wrong).
+## A start asks once when a reviewer's independence cannot be read — 2026-11-22
+
+*Issue #2316. Owner decision: 2026-11-22.* A Write and review start with a writer whose provider could not be read either refused at the dry run or, warned, let the writer work for ten minutes and then stalled at the review, which could never start. The only way through was to copy the Flow and drop `independentOf`, which gives up the guarantee for every later run.
+
+The rule stays: an unknown provider is never independent on its own. What changes is who may vouch for it. A person's dry run (New Team, Run again) now turns the unreadable case into one question per role, an error that stops the start, with **Treat {role} as independent** beside it. Confirming re-runs the dry run with the role confirmed; the preview token carries the answer to `flow/start-goal`, and the run records it in `FlowExecution.independent`, so the step seats the reviewer, a restart does not ask again, and the record says who decided. A provider the writer is known to share is still refused, answered or not. The answer travels with the token, never with the start request, so it can only be for the exact plan the person saw.
+
+Asking is the caller's to opt into: the dialogs send `independent` on every dry run, and a call without it (a Lead's plan, a trigger, the command line) keeps the warning and the step's own check, unchanged, so no client that cannot show the question is left with a start it cannot answer.
+
+Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
+
+
+## Transcript loopback links open the conversation's Browser pane — 2026-11-22
+
+A local server URL in an answer went to the system browser, leaving the person and agent looking at different pages (#2325). An ordinary click on an HTTP or HTTPS link to localhost, IPv4 loopback or IPv6 loopback now opens the existing Browser pane under the answer's conversation profile. Modified clicks keep their normal navigation. The URL is parsed before its host is matched, so a host prefix cannot redirect this choice. Other hosts keep their existing destination; the pane's Open in default browser remains the explicit way out. The browser tool description names the shared visible pane, local dev servers and console inspection, while respecting the person's Pages open setting. Rejected: intercepting shell commands, guessing which network hosts are development servers, or creating a second browser surface.
+
+
+## A conversation lists only the servers its agent owns — 2026-11-22
+
+The Servers section projects running command tasks from the conversation’s runtime registry (#2326). Known serve commands appear before a ready message; HTTP(S) loopback URLs come only from printed task output, and open under that conversation’s Browser profile. Stop uses the runtime’s existing task handle and stoppability flag. The empty Browser pane offers the same list. There is no port or process scan, no folder-wide ownership inference, and no host kill path. Runtimes without the background-task capability offer no server list. Running output is consumed through the existing task contract, including live snapshots when the adapter supplies them; this change does not depend on the unmerged live-output or transcript-link PRs.
+## A limit a refusal stated is read until its reset, and its card is a person's card — 2026-11-22
+
+*Issue #2317.* OpenCode's window ran out under a Team's reviewer Seat. Settings › Runtimes still read Ready, because readiness took `limit` only from an agent's own usage report and OpenCode reports none; and the run read Running while the Seat's limit card waited for an answer, because the Goal plane's `waits` hook for its members always said no.
+
+- **A stated reset counts, for an agent with no usage reading.** `statedLimitUntil` finds the latest ended turn on the runtime, in any conversation; when it failed for a usage limit (`credits` or `rateLimit`) and stated its reset (`TurnError.resetsAt`, parsed from the refusal, never shown raw), the runtime reads `limit` until that time and clears after it. A later finished turn ends it. A runtime that reports its usage is read from that report instead.
+- **Without a stated time the old rule stands.** A limit is not inferred from a failed request alone: a 429 from a proxy is not a plan window that is over, and a refusal with no reset gives no end to the reading.
+- **A Seat's limit card is a card that needs the person.** While the incident is `asked`, the Goal plane's `waits` says yes for that Seat, so the Team's activity is Needs you and the card it holds sits under Needs you, through the same path any person wait takes; the room's header and the Seat's row read it from the card too. A card waiting for its reset waits on the clock, not the person, and does not count.
+- **Rejected:** a new run state for "waiting on a limit card" (the person's answer is what it waits for, and Needs you already says that), and reading `limit` from any failed turn (the rule above).
+## A Team counts a write and its review as one round — 2026-11-22
+
+*Issue #2322. Owner decision: 2026-11-22.* The Team's Run facts read "Round 2 of 7" while the first review was still running and "Round 3 of 7" on the person's card, while the same Flow's summary says "up to three rounds" and its start dialog offers **Review rounds, at most** 1 to 3. The facts counted engine rounds against the engine budget, which spends a round on every write, review, check and person card.
+
+A Flow with a review loop (a rule that leads back to the step the seed opens) is now counted the way a person reads it: one write and its review are one round, and the person's card after a review belongs to that round. The limit is the engine budget divided by the loop's length, reserving one last round only when a rule leaves the loop for a final repair or handoff. Thus `rounds: 7` with a write, a review and a handoff is three, and a plain write/review loop with `rounds: 6` is also three; a loop with a check between them takes three engine rounds a round. The Run facts and the Teams list say the same number. A Flow with no loop keeps counting its own rounds, and the budget itself, its stop and the timeline's recorded rounds are unchanged.
+
+The graph library's attribution mark stays visible, as decided 2026-10-05 (see the builder entry above).
+
+Rejected: renaming the engine count ("Step 3 of 7"), which keeps a number nobody chose, and counting reviews only, which shows nothing while the first write runs.
+## ⌘F finds in the conversation, by what is on screen and what a fold hides — 2026-11-22
+
+*Issue #2350.* ⌘F did nothing in a conversation; find existed only in the Browser pane, and a long transcript could be searched only by scrolling.
+
+⌘F is a window chord (`find`, under Finding things) that the conversation the keyboard is in answers with a find bar under its header, the same bar the Browser pane wears (`ToolPaneBar` find). It counts what the reader can see, Enter and ⇧Enter walk the matches and wrap, Escape closes, and the current match is the one scrolled to. The browser pane keeps ⌘F while it is the pane in use (its capture handler runs first), and an editor that handles the chord itself marks it handled, so neither is searched twice.
+
+- **The match list is read from the rendered text, painted with the CSS Custom Highlight API.** The transcript's markup is never touched, there is nothing to unwrap on close, and a streamed token or a fold opening only re-reads the list. A match that spans two elements (a word split by inline code) is not found; matching is within one run of text.
+- **A fold holding a match opens, and only that fold.** A closed fold is not mounted, so the DOM cannot say what it hides. While the bar holds a query, the turn's work fold, a step group, a tool or command row, a diff row and a long or collapsed note ask the item model (`itemSearchText`) and open when their items contain the query. The open state is derived, not stored: closing the bar, or changing the query, puts every fold back the way the reader left it. Rejected: opening every fold while the bar is open (a long transcript becomes a wall of output), and searching the model only (the count and the highlight would stop agreeing with the page).
+- **Moving to a match stops the transcript following its end**, so a streaming turn does not carry the reader off the match.
+- **A search hit opens on its words.** Choosing a conversation in ⌘K that was found by a transcript or preview match opens it with the bar already holding the typed words, scrolled to the first match once the transcript has loaded. A hit found only by its title opens as before.
+- **Not in the native menu.** The chord lives in the shortcut table, which also prints the Keyboard shortcuts page. A menu accelerator would be taken by the menu before the Browser pane could claim it.
+## Conversations have keys, the palette finds projects, and a rename opens selected — 2026-11-22
+
+*Issue #2352.* Moving between conversations took the mouse, the palette found a project's conversations but never the project, and a rename field opened with the cursor at the end of the old title, so typing appended to it.
+
+- **⌥⌘↑ and ⌥⌘↓ step to the previous and next conversation; ⌘1 to ⌘9 go to the nth.** Both read one list, `conversationOrder`: Pinned first in pin order, then each open project newest first, then Chats. The list is built from the model the sidebar is drawn from (`useConversationOrder`), not from the drawn rows, so the keys work with the sidebar folded away or narrow. A project the list has folded is skipped, because its rows are not there to be walked through; the Teams' seats stay under their Teams in roster order, at the Team's updated position among loose conversations; a conversation is named once. The sidebar's "Show more" cut-off does not limit it, and the row is brought into view when it becomes the open one. The arrows wrap at either end, the way a tab strip does, and start from the end they are heading away from when the open page is not in the list (a Team, a page). ⌘9 is the ninth, not the last: a list that is walked by position keeps one meaning for each number. A number past the end does nothing.
+- **The chords.** The arrows carry Option because ⌘↑ and ⌘↓ already move a text field's caret to either end of what it holds; ⌥⌘↑ is spent nowhere in the window, the native menu or the composer. The plain ⌘ digits are free (the approval card's `1`–`9` answer only without a modifier), and sit beside ⌥⌘1–4, which focus a tile, without sharing a chord with them. A test fails if two rows of the table claim the same chord. The shortcuts page folds the nine jumps into one row, "Go to conversation 1 – 9", the way the four tiles are one.
+- **The palette lists projects.** A **Projects** group and filter hold each project the sidebar lists, in the sidebar's order, with its conversation count; picking one opens it as the working folder, the same act as choosing it in the workspace menu. Typing a project's name now finds the project as well as its conversations. Rejected: opening the project's newest conversation (a project is a place, and what is wanted there is a choice the person has not made), and folding projects into Sessions (a filter that mixes what opens a conversation with what opens a folder says neither).
+- **A rename opens with the title selected.** The sidebar's inline rename, a conversation's Rename dialog and a Team's share one handler, `selectOnFocus`, so typing replaces the name and an arrow key still places the caret. Rejected: clearing the field (the old name is the starting point for a small change), and a design-system `Input` prop (three call sites do not make a variant).
+
+**Rule:** a key that moves through conversations reads `conversationOrder`; it never counts the rows on screen.
+## A person sends a moved branch back for another review — 2026-11-22
+
+*Issue #2320.* The person card at the end of Write and review named a full revision and no branch, offered no diff, accepted Merged with nothing merged, and kept naming the approved commit after the writer committed on top of it, so the newer commit was never reviewed.
+
+The card is now a full person review step (`review: true`): it reads `revision {{evidence.review.short}} on {{evidence.review.branch}}`, the attempt dialog offers the diff before a merge, and Merged is recorded only once the host finds the picked commit on the destination branch. When the branch moved after the approving review, the attempt reads both commits and offers **Review again** (`flow/review/again`). The host refuses it unless the head really moved, abandons the person card with "Sent back for another review", and opens a new review round on the moved head, briefed like the round that approved; an approve there opens a fresh person card on the new commit. The sent-back round is stored on the run (`reviewAgain`), so a restart replays it, and it counts against the round budget like any other.
+
+Rejected: a third outcome on the person step in the Flow file (`review-again` beside merged and dropped). An outcome is an answer the run ends or routes on, every Flow that wanted the same thing would have to spell the same rule, and nothing in a Flow file can check that the branch actually moved, so the button would be offered, and accepted, on a commit a reviewer had already read. The engine knows both commits, so the engine decides when the action exists.
+
+## A new desk opens drafts on a welcome — 2026-11-22
+
+*Issues #2346 and #2333; the engine half landed as #2514.* A person who had just installed the app met a draft that asked **What should we build?** with nothing to say which runtime would answer, whether it could, or what a first task might be. The owner was shown three options as pictures, each in four states (nothing signed in, one ready, one out of quota, no folder), light and dark, and picked **Option A**: a welcome in the empty pane.
+
+- **The welcome is the empty pane, not a step before it.** Title, a one-sentence pitch, one row per runtime with its readiness chip and its one next move (Sign in, Use), each runtime installed on this Mac as a row with Add, the folder the task will run in, and three example tasks. Nothing covers the composer, so typing a task is never blocked by it.
+- **It goes away on its own.** It shows on a new draft until the desk's index answers with a conversation that finished a turn here (`isFirstRun` in `lib/first-run.ts`, using #2514's `hasWorkedHere`). Until the index answers the plain pane stands, so a desk that has worked never flashes it; the full index read (`historyIdentity`) counts too, so a sidebar filtered to one agent does not bring it back. The sidebar holds only the index's newest page and leaves archived conversations out, so while it shows no finished turn the pane first reads the whole index, unarchived then archived (`checkDeskWorked`, which stops at the first finished one and asks again after a growing wait if a read fails), and the answer is kept: archiving the only finished conversation does not bring the welcome back (Codex review of #2536).
+- **It stands in for the sign-in, plan-window and broken-runtime panes on a new desk.** Each of those said one runtime's bad news; the list says every runtime's, with the move that fixes it. Once the desk has worked, those panes are as before.
+- **It decides nothing new.** Readiness is `readinessOfRuntime`, the offers are `useInstalledAgents`, Add is the strip's Add (which makes the added runtime the draft's when the draft's cannot run), Choose folder is the composer's own choice, and an example only fills the composer: sending stays the person's.
+- **The layout is a design-system block.** `ConversationEmptySection` holds a title with its sentence, a list at the copy measure, and the examples, so the screen supplies words and rows, not layout.
+
+Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).
+
+
+## A saved project command is a terminal command — 2026-11-22
+
+A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings admits the canonical main checkout of an open linked worktree through the same repository-aware admission as provenance controls; unrelated repositories remain refused. Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is sent as shell text to terminal/open; the host selects the same executable as an ordinary terminal (COMSPEC on Windows, SHELL or /bin/sh elsewhere) and its command flags, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
+
+
+## Worktree setup is an explicit terminal action — 2026-11-22
+
+A project’s setup command is saved beside its run command (#2329). Details offers Run setup for a draft defaulting to a new worktree, an explicitly armed draft or an existing worktree, and Save setup command opens the project settings when none is saved. Setup never runs from a mount, a save, worktree creation, or Send. Run setup on an armed draft creates its checkout before any agent session or turn and then uses the same terminal/open process provider introduced for saved run commands (#2330); setup is sent as shell text for host-platform selection, and output and Stop stay in the terminal. A late allocation cannot repoint a newer draft or run under a changed runtime. Once created, the draft points at the existing checkout so Send or retry does not make another one. Rejected: inferred installation commands, automatic installs, and a second process runner.
+## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
+
+*Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.
+
+The line number in a diff is the control: a click picks the line, Shift-click extends to a range, and a bar over the diff says how many are picked and offers **Quote in message** and **Clear**. It is a property of `DiffView`, switched on by a `quote` prop (`path` and a `send` callback), so the same behaviour serves the Changes file diff and each review hunk, and a diff that is only read (a turn card, history) stays free of controls. The text is built in `quote.ts` beside the editor's own quote, so the two read the same: `path:first–last` over a fenced block, new-side numbers, and a removed-only quote numbered by its old lines and marked *(before the change)*. `send` is the existing hand-over (`handOverToComposer`), with the same "did not take it" warning, so nothing new reaches the composer.
+
+The line number is a plain button inside the gutter rather than a new column or a hover icon: it costs no width in the narrow side pane, is reachable by keyboard, and picked rows are tinted from `--hd-accent`. A selection is capped at 1 800 characters with an ellipsis so a whole-file pick cannot flood the message box, and it is dropped when the diff underneath changes.
+
+Not done: comments kept on the diff for later (a review thread). The quote goes into the message now; saving it as a pending comment is a larger design.
+## The review page's file list is a stuck column, and J and K step files — 2026-11-22
+
+*Issue #2343.* The review page put its file list at the top and the diffs below it, so the list scrolled away with the first screen of a long change and the only way back to another file was to scroll up; the pane had a hunk navigator and nothing for files.
+
+The list (filter, totals, files by folder) is now the aside of `PageColumns`, which gained a `stuck` option rather than the screen owning a sticky style: the aside is sticky under the page's top edge, capped to the scrolling box under the bar (not the window) so it scrolls by itself when it is longer, and below the large breakpoint it leads the diffs instead of trailing them. It stays a column on the right like every other `PageColumns` page; a left rail would have been a second layout for one screen.
+
+J and K, not ⌘-chords: the window's table is ⌘ chords only, every plain key belongs to the surface that has the focus, and a global plain key would take typing. They are a page-level handler that runs only while the review is the page in view and not when an input, menu, dialog or listbox has the focus, or any modifier is held, and no other surface in the app binds a plain J or K (checked in the keyboard handlers). "Where we are" is read from the page (the last file whose top has reached the top of the scrolling box) rather than remembered, so a hand scroll and the keys never disagree. Rejected: ⌘↑/⌘↓ (macOS's own meaning in text fields, and ⌘[ ⌘] already mean back and forward), and a visible Previous/Next pair (every row of the page already is the way to a file; the keys are for reading).
+
+Not done: collapsing a lockfile or other huge file by default, and counting an untracked file — the other two findings of the issue.
+
+## The Changes pane stages, unstages and discards one file — 2026-11-22
+
+*Issue #2339.* The pane showed staged against unstaged as a view filter and had no way to change either, so shaping a commit, or putting one file back, took a terminal or an agent turn.
+
+- **Three verbs, host-side, one checkout.** `git/stage`, `git/unstage` and `git/discard` take a list of repository-relative paths and run in the repository's top level, each path a literal pathspec. A path that is absolute, climbs out with `..` or reaches the checkout's edge through a link is refused for the whole set, so a bad name leaves every file as it was. They share the host's one mutation queue with commit and reset.
+- **Discard is narrow, and is the only verb that loses work.** A tracked file goes back to what is *staged*, so staged work is kept. An untracked file, or one only intended with `add -N`, goes to the Trash through the desktop's `trashPath` and never deletes; without a Trash the verb refuses and the file stays. A conflicted file, a folder that is its own repository, and a file with nothing to discard are not discarded (the first two refuse in words, the last is left alone, so a repeated click is harmless).
+- **The question names what is lost.** It is the canonical `ConfirmDialog`: the file by name, one sentence that HarnessDesk cannot bring the changes back, and where a new file goes. More than one file says how many. The verbs are "Discard changes" and "Keep".
+- **Discard lives in the working-tree view only.** The staged view offers Unstage; a staged change is discarded by unstaging it and then discarding the file, so each click means one thing. A staged rename is unstaged with its origin, as a partial commit carries it, and before the first commit unstage drops the entry from the index.
+- **Where the controls sit.** A file's actions sit in its open row beside Open and Revise…, where the diff already is; the section header carries the whole-group verbs through a new `actions` slot on `GroupLine`, so the header keeps one anatomy. A conflicted file offers neither.
+- **The review page stays a reading surface.** It still writes nothing to the index. Rejected: Stage on every review row (a second place to keep in step with this one, for a page whose job is reading), and a confirm for Stage and Unstage (both are undone by the other verb).
+
+## A worktree merges back from its conversation, and a conflict stays in the worktree — 2026-11-22
+
+*Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
+
+- **The question comes when a turn ends, over the composer.** `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
+- **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
+- **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
+
+Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
+

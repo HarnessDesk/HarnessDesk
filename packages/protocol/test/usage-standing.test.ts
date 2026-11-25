@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { keptReading, laneRunsOutAt, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { bindingLane, isBlocked, keptReading, laneRunsOutAt, overageCovering, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -100,6 +100,51 @@ test('with two account-wide windows spent, it is back when the last of them rese
   )
   assert.equal(standing.status, 'out')
   assert.equal(standing.backAt, NOW + 4 * HOUR)
+})
+
+test('with a monthly cap and a 5-hour window both spent, the cap that refills last binds', () => {
+  const monthly = lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true })
+  const lanes = [lane({ usedPercent: 100, resetsAt: NOW + 4 * HOUR }), lane({ id: 'weekly', label: 'Weekly', usedPercent: 82, windowMinutes: 10_080 }), monthly]
+  assert.equal(bindingLane(lanes)?.id, 'monthly-credits')
+  const standing = usageStandingOf(report({ lanes }), NOW)
+  assert.equal(standing.status, 'out')
+  assert.equal(standing.backAt, NOW + 200 * HOUR)
+})
+
+// #2564: a spent cap on credits past the plan did not stop turns while the plan's windows had room.
+test('a spent cap on spend past the plan blocks nothing while every plan window has room', () => {
+  const lanes = [
+    lane({ usedPercent: 8, resetsAt: NOW + 4 * HOUR }),
+    lane({ id: 'weekly', label: 'Weekly', usedPercent: 46, windowMinutes: 10_080, resetsAt: NOW + 24 * HOUR }),
+    lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true }),
+  ]
+  assert.notEqual(bindingLane(lanes)?.id, 'monthly-credits')
+  assert.equal(isBlocked({ lanes, reached: null }), false)
+  const standing = usageStandingOf(report({ lanes }), NOW)
+  assert.equal(standing.status, 'ready')
+  assert.ok((standing.left ?? 0) > 0)
+})
+
+test('a cap on spend past the plan with room covers a spent plan window', () => {
+  const lanes = [
+    lane({ usedPercent: 100, resetsAt: NOW + 2 * HOUR }),
+    lane({ id: 'weekly', label: 'Weekly', usedPercent: 40, windowMinutes: 10_080, resetsAt: NOW + 24 * HOUR }),
+    lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 30, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true }),
+  ]
+  assert.equal(bindingLane(lanes)?.id, 'monthly-credits')
+  assert.equal(isBlocked({ lanes, reached: null }), false)
+  assert.notEqual(usageStandingOf(report({ lanes }), NOW).status, 'out')
+})
+
+test('a cap on spend past the plan still binds when it is the only lane there is', () => {
+  const lanes = [lane({ id: 'monthly-credits', label: 'Monthly credits', usedPercent: 100, windowMinutes: null, resetsAt: NOW + 200 * HOUR, beyondPlan: true })]
+  assert.equal(isBlocked({ lanes, reached: null }), true)
+  assert.equal(usageStandingOf(report({ lanes }), NOW).status, 'out')
+})
+
+test('spent windows with no reset still bind by their length', () => {
+  const lanes = [lane({ usedPercent: 100, resetsAt: null }), lane({ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: null })]
+  assert.equal(bindingLane(lanes)?.id, 'weekly')
 })
 
 test('a spent window that gives no reset leaves the account without a Back time', () => {
@@ -250,4 +295,34 @@ test('a standing the balance decided carries no lane figure or reset beside it',
     assert.equal(standing.lane, null)
     assert.equal(standing.left, null)
   }
+})
+
+test('a spent allowance with overage room on top binds on the overage and does not block (#2319)', () => {
+  const requests = lane({ id: 'requests', usedPercent: 100, windowMinutes: null, layer: 'plan' })
+  const overage = lane({ id: 'overage', usedPercent: 5.6, windowMinutes: null, layer: 'overage' })
+  assert.equal(overageCovering(requests, [requests, overage]), overage)
+  assert.equal(bindingLane([requests, overage])?.id, 'overage')
+  assert.equal(isBlocked({ lanes: [requests, overage], reached: 'requests' }), false)
+  const standing = usageStandingOf(report({ lanes: [requests, overage], reached: 'requests' }), NOW)
+  assert.equal(standing.status, 'ready')
+  assert.equal(standing.lane, overage)
+  assert.equal(standing.left, 94)
+  // Spent overage, or overage of another scope, covers nothing.
+  const spentOverage = { ...overage, usedPercent: 100 }
+  assert.equal(overageCovering(requests, [requests, spentOverage]), null)
+  assert.equal(isBlocked({ lanes: [requests, spentOverage], reached: 'requests' }), true)
+  assert.equal(overageCovering(requests, [requests, { ...overage, scope: { kind: 'model', ids: ['m'], label: 'M' } as never }]), null)
+  // Overage never covers itself or another overage lane.
+  assert.equal(overageCovering(overage, [requests, overage]), null)
+})
+
+test('covered allowances do not supply low or short standing; the overage can still run low', () => {
+  const requests = lane({ id: 'requests', usedPercent: 90, layer: 'plan', severity: 'warning' })
+  const overage = lane({ id: 'overage', usedPercent: 10, windowMinutes: null, layer: 'overage' })
+  assert.equal(usageStandingOf(report({ lanes: [requests, overage] }), NOW).status, 'ready')
+  const lowOverage = { ...overage, usedPercent: 90 }
+  const standing = usageStandingOf(report({ lanes: [requests, lowOverage] }), NOW)
+  assert.equal(standing.status, 'low')
+  assert.equal(standing.lane, lowOverage)
+  assert.equal(standing.left, 10)
 })

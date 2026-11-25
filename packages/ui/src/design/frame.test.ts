@@ -18,6 +18,7 @@ describe('the frame contract', () => {
     // remaining width instead of requiring all three default widths.
     expect(FRAME.fold.panelFloats).toBe(1000)
     expect(FRAME.fold.sidebarFloats).toBe(1000)
+    expect(FRAME.fold.railFloats).toBe(1100)
     expect(FRAME.fold.sidebarFloats).toBeGreaterThanOrEqual(FRAME.sidebar.width + FRAME.main.min)
   })
 

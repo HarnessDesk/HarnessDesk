@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
-  runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
+  NO_CAPABILITIES, runtimeId, sessionId, sessionKey, sessionIndexCursorOf, turnId,
   type AgentEvent, type HostMethodName, type Session, type SessionSummary, type WireNotification,
 } from '@harnessdesk/protocol'
 import { AppStore } from './store'
@@ -186,7 +186,8 @@ it('shows the first indexed rows while runtime startup is still pending', async 
   vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
   vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
   request.mockImplementation((async (method: HostMethodName) => {
-    if (method === 'host/hello') return { runtimes: [{ id: runtime }], home: '/fixture', stateDir: '/fixture' }
+    if (method === 'app/features/read') return { lead: false, mobile: false }
+    if (method === 'host/hello') return { runtimes: [{ id: runtime, capabilities: NO_CAPABILITIES }], home: '/fixture', stateDir: '/fixture' }
     if (method === 'session/index') return { data: [row('first')], nextCursor: null }
     if (method === 'runtime/models') return slow.promise
     return null
@@ -614,4 +615,59 @@ it('marks index completions read in any visible pane and leaves off-screen compl
   request.mockClear()
   change([row('offscreen', { lastOpenedAt: 10, lastCompletedAt: 20 })])
   expect(request).not.toHaveBeenCalledWith('session/opened', expect.anything())
+})
+
+it('a desk whose only finished conversation is archived has worked (first-run check)', async () => {
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: string; cursor?: string }) =>
+    method !== 'session/index' ? null
+      : params.archived !== 'only' ? { data: [], nextCursor: null }
+        : params.cursor === undefined ? { data: [row('old', { archived: true })], nextCursor: 'more' }
+          : { data: [row('done', { archived: true, lastCompletedAt: 5 })], nextCursor: null }) as never)
+  await store.loadHistory({ reset: true })
+  expect(store.getSnapshot().deskWorked).toBeNull()
+  await store.checkDeskWorked()
+  expect(store.getSnapshot().deskWorked).toBe(true)
+  const archivedReads = request.mock.calls.filter(([method, params]: readonly unknown[]) =>
+    method === 'session/index' && (params as { archived?: string }).archived === 'only')
+  expect(archivedReads).toHaveLength(2)
+  expect(archivedReads[0]?.[1]).not.toHaveProperty('runtimes')
+})
+
+it('a desk with no finished turn, archived or not, is new until one finishes and stays worked after archiving it', async () => {
+  await store.loadHistory({ reset: true })
+  await store.checkDeskWorked()
+  expect(store.getSnapshot().deskWorked).toBe(false)
+  change([row('first', { lastCompletedAt: 7 })])
+  change([row('first', { lastCompletedAt: 7, archived: true })])
+  expect(store.getSnapshot().historyIdentity).toHaveLength(0)
+  expect(store.getSnapshot().deskWorked).toBe(true)
+})
+
+it('a finished turn older than the loaded index page still means the desk has worked', async () => {
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: string; cursor?: string }) =>
+    method !== 'session/index' ? null
+      : params.archived === 'only' ? { data: [], nextCursor: null }
+        : params.cursor === undefined ? { data: [row('recent')], nextCursor: 'older' }
+          : { data: [row('long-ago', { lastCompletedAt: 3 })], nextCursor: null }) as never)
+  await store.loadHistory({ reset: true })
+  await store.checkDeskWorked()
+  expect(store.getSnapshot().deskWorked).toBe(true)
+})
+
+it('a failed archived-work check is asked again rather than leaving the welcome unknown', async () => {
+  vi.useFakeTimers()
+  try {
+    let fail = true
+    request.mockImplementation((async (method: HostMethodName) => {
+      if (method !== 'session/index') return null
+      if (fail) { fail = false; throw new Error('host busy') }
+      return { data: [], nextCursor: null }
+    }) as never)
+    await store.checkDeskWorked()
+    expect(store.getSnapshot().deskWorked).toBeNull()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.getSnapshot().deskWorked).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })

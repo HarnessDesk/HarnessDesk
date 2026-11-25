@@ -1,5 +1,6 @@
 import { McpTestFrames, McpTestPreview } from './frames-mcp-test'
 import { GitGatewayFrames } from './frames-git-gateway'
+import { MergeBackFrames } from './frames-merge-back'
 import { LeadFrames } from './harness'
 import './update-bridge'
 import { HarnessDeskAccountPreview } from './harnessdesk-account-fixture'
@@ -31,8 +32,10 @@ import { TeamFrame } from './frames-team-frame'
 import { FrameWall } from './frames-frame-wall'
 import { RunDockFrame } from './frames-run-dock'
 import { IconFollowupsFrames } from './frames-icon-followups'
+import { TurnPolishFrames } from './frames-turn-polish'
 import { capabilityListsStore } from './capability-lists-fixture'
-import { CompactPanelFrames, compactAgentsStore, compactChangesStore } from './compact-panels-fixture'
+import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChangesStore } from './compact-panels-fixture'
+import { quoteChangesStore } from './diff-quote-fixture'
 import { TablesFamily } from '../design/explorer/tables-family'
 import { NoticesFrame } from './frames-notices'
 import { CatalogueRefusedUndo } from '../design/explorer/boards'
@@ -113,7 +116,7 @@ import {
 } from './sidebar-projects-fixture'
 import { EVIDENCE_BOARD, EVIDENCE_ROOM, EVIDENCE_TEAM, PREVIEW_UNSEEN } from './evidence-fixture'
 import { captureHealth, commitProvenance, provenanceDetail, provenanceSeat, PROVENANCE_ROOT, PROVENANCE_SHA } from './provenance-fixture'
-import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
+import { PREVIEW_FLOW_GOAL, PREVIEW_GOAL, PREVIEW_SCHEDULED_GOAL, PREVIEW_TRIGGER_GOAL } from './goal-fixture'
 import { GOAL_INTAKE_SCENES, mentionDefinition, requestDefinition, requestHistoryPage, sceneArmPreview, sceneGoalStatus, triggerDecisionsPage, triggerFiring, triggerHistoryPage, triggerProjectView, triggerView, TRIGGER_ARM_SCENES, type GoalIntakeScene, type TriggerArmScene } from './intake-fixture'
 import { FLOW_EXECUTION_SCENES, sceneFlowExecution, type FlowExecutionScene } from './flow-fixture'
 import { COMPOSER_SESSION_KEY, composerStore } from './composer-fixture'
@@ -127,6 +130,7 @@ import { SettingsFrames } from './frames-settings'
 import { StorageFrames } from './frames-storage'
 import { HistoryFrames } from './frames-history'
 import { RuntimeStartFrames } from './frames-runtime-start'
+import { InstalledAgentsFrames } from './frames-installed-agents'
 import { TranscriptFrames } from './frames-transcript'
 import { LibraryDevFrames } from './frames-library-dev'
 import { LibraryOptionFrames } from './frames-library-options'
@@ -145,13 +149,18 @@ import { overviewPreviewStore, TeamOverviewFrames, TeamOverviewPreview } from '.
 import { STOP_RUN_DIALOG_STATES, STOP_RUN_STATES, StopRunDialogFrames, StopRunFrames } from './frames-stop-run'
 import { SideBySideFrames, ComparisonVerdictPreview, TileBrowserFrames } from './frames-side-by-side'
 import { AgentBriefFrames } from './frames-agent-brief'
+import { ProposedPlanFrames } from './frames-proposed-plan'
 import { HeaderStatusFrames } from './frames-header-status'
 import { LeadChatFrames } from './frames-lead-chat'
 import { ReadCeilingFrames } from './frames-read-ceiling'
 import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
+import { TypedAnswerFrames } from './frames-typed-answers'
+import { EndCardFrames } from './frames-end-card'
+import { EmptyBrowserFrames } from './frames-empty-browser'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
+import { FoldLongTurnFrames } from './frames-fold-long-turns'
 import { ComposerSlotsFrames } from './frames-composer-slots'
 import { CjkSpecimen } from './cjk-specimen'
 import { BRIEF_SCENES, FlowBriefDialog, type BriefScene } from './flow-brief-content'
@@ -223,7 +232,7 @@ const sidebarOpenSearchStore = previewStore(sidebarOpenSearchFixture(store.getSn
 const previewProvenance = commitProvenance({ seats: [{ ...provenanceSeat(7), runtime: 'codex', session: { runtime: 'codex', sessionId: 'conversation-7' } }] })
 const previewMutable = store as unknown as { patch(partial: Partial<AppSnapshot>): void }
 // The focused finding specimen has no theme dial of its own.
-if (new URLSearchParams(window.location.search).get('findings') === 'seat') {
+if (new URLSearchParams(window.location.search).get('findings') === 'seat' || new URLSearchParams(window.location.search).has('merge-back')) {
   previewMutable.patch({ theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' })
 }
 /**
@@ -384,6 +393,7 @@ let previewTriggers = { ...baseTriggers, triggers: [...baseTriggers.triggers, tr
 let previewDecisions = triggerDecisionsPage()
 Object.assign(store as unknown as Record<string, unknown>, {
   projectTriggers: async () => previewTriggers,
+  triggerStopHistory: async () => ({ retainedStopTriggers: [], stopHistoryFull: false }),
   triggerDecisions: async () => previewDecisions,
   setTriggerMode: async (_root: string, _id: string, mode: 'observe' | 'act') => {
     previewDecisions = { ...previewDecisions, mode }
@@ -455,8 +465,12 @@ const TeamStandaloneFrame = ({room, overview = false}:{room:string;overview?:boo
   return <Mount with={own}><TeamFramePreview room={room} view={overview ? { kind: 'room', room, framePage: 'overview' } : undefined} /></Mount>
 }
 
+// An explicit specimen list is for focused contracts only. Catalogue-wide scans
+// omit it, so no exported component disappears from the coverage census.
+const selectedFrames = new Set((new URLSearchParams(window.location.search).get('frames') ?? '').split(',').filter(Boolean))
+
 /** A stand-in pane, so the frame's own edges are what the frame shows. */
-export const Frame = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
+export const Frame = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => selectedFrames.size && !selectedFrames.has(id) ? null : (
   <section data-frame-id={id} className="min-w-0">
     <h2 data-preview-caption="" className="mb-2 text-sm font-semibold text-muted-foreground">{title}</h2>
     <div className="overflow-hidden rounded-lg border bg-background">
@@ -615,9 +629,76 @@ const SETTINGS_SECTIONS = [
   'browser',
 ] as const satisfies readonly Section[]
 
-const Preview = () => {
-  useTheme()
+/** Keep appearance subscriptions off the catalogue parent: its independent
+ * specimens inherit the CSS and keep their own store subscriptions. */
+const PreviewTheme = () => { useTheme(); return null }
+
+const PreviewAppearanceControls = ({ compact = false }: { compact?: boolean }) => {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const theme = (
+        <Dial
+          label="theme"
+          value={snapshot.theme}
+          options={['system', 'light', 'dark'] as const}
+          onChange={(next) => store.setTheme(next)}
+        />
+  )
+  const look = (
+        <Dial
+          label="interface"
+          value={snapshot.look}
+          options={['desk', 'studio'] as const}
+          onChange={(next) => store.setLook(next)}
+        />
+  )
+  if (compact) return <>{theme}{look}</>
+  return <>{theme}
+        <Dial
+          label="palette"
+          value={snapshot.palette}
+          options={['harnessdesk', 'editorial', 'shadcn'] as const}
+          onChange={(next) => store.setPalette(next)}
+        />
+        <Dial
+          label="accent"
+          value={snapshot.accent}
+          options={['default', 'violet', 'green', 'rose', 'orange', 'mono'] as const}
+          onChange={(next) => store.setAccent(next)}
+        />
+    {look}
+        <Dial
+          label="corners"
+          value={snapshot.corners}
+          options={['default', 'square', 'round'] as const}
+          onChange={(next) => store.setCorners(next)}
+        />
+        <Dial
+          label="surface"
+          value={snapshot.surface}
+          options={['cards', 'sheet'] as const}
+          onChange={(next) => store.setSurface(next)}
+        />
+        <Dial
+          label="faces"
+          value={snapshot.faces}
+          options={['round', 'square'] as const}
+          onChange={(next) => store.setFaces(next)}
+        />
+  </>
+}
+
+const PreviewSaveAsAgent = ({ onClose }: { onClose: () => void }) => {
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  return <SaveAsAgentDialog session={snapshot.sessions.get(PREVIEW_SESSION_KEY)!} onClose={onClose} />
+}
+
+const PreviewContent = () => {
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('measure-preview')) {
+      const measured = window as unknown as { __hdPreviewParentCommits?: number }
+      measured.__hdPreviewParentCommits = (measured.__hdPreviewParentCommits ?? 0) + 1
+    }
+  })
   // The whole `Section`, not just the dial's shortlist: the sheet's own nav
   // rail writes back here too, and it offers every page.
   const [settingsSection, setSettingsSection] = useState<Section>('general')
@@ -652,6 +733,7 @@ const Preview = () => {
   if (new URLSearchParams(window.location.search).has('storage')) return <StorageFrames />
   if (new URLSearchParams(window.location.search).has('history')) return <HistoryFrames />
   if (new URLSearchParams(window.location.search).has('icon-followups')) return <IconFollowupsFrames />
+  if (new URLSearchParams(window.location.search).has('turn-polish')) return <TurnPolishFrames />
   return (
     <div className="min-h-full bg-background p-4 text-foreground">
       <section aria-label="Provenance preview">
@@ -661,48 +743,7 @@ const Preview = () => {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-sm font-semibold">Screen preview</span>
         <GuidesDial />
-        <Dial
-          label="theme"
-          value={snapshot.theme}
-          options={['system', 'light', 'dark'] as const}
-          onChange={(next) => store.setTheme(next)}
-        />
-        <Dial
-          label="palette"
-          value={snapshot.palette}
-          options={['harnessdesk', 'editorial', 'shadcn'] as const}
-          onChange={(next) => store.setPalette(next)}
-        />
-        <Dial
-          label="accent"
-          value={snapshot.accent}
-          options={['default', 'violet', 'green', 'rose', 'orange', 'mono'] as const}
-          onChange={(next) => store.setAccent(next)}
-        />
-        <Dial
-          label="interface"
-          value={snapshot.look}
-          options={['desk', 'studio'] as const}
-          onChange={(next) => store.setLook(next)}
-        />
-        <Dial
-          label="corners"
-          value={snapshot.corners}
-          options={['default', 'square', 'round'] as const}
-          onChange={(next) => store.setCorners(next)}
-        />
-        <Dial
-          label="surface"
-          value={snapshot.surface}
-          options={['cards', 'sheet'] as const}
-          onChange={(next) => store.setSurface(next)}
-        />
-        <Dial
-          label="faces"
-          value={snapshot.faces}
-          options={['round', 'square'] as const}
-          onChange={(next) => store.setFaces(next)}
-        />
+        <PreviewAppearanceControls />
         <Dial
           label="dialog"
           value={dialog}
@@ -776,10 +817,7 @@ const Preview = () => {
         />
       )}
       {dialog === 'save as agent' && (
-        <SaveAsAgentDialog
-          session={store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!}
-          onClose={() => setDialog('off')}
-        />
+        <PreviewSaveAsAgent onClose={() => setDialog('off')} />
       )}
       {dialog === 'remove' || dialog === 'bring back' ? (
         <WorktreeDialogs which={dialog} onClose={() => setDialog('off')} />
@@ -1055,6 +1093,19 @@ const Preview = () => {
             </PaneProvider>
           </div>
         </Frame>
+        <Frame id="panel-changes-shape" title="Side panel — Changes, stage and discard">
+          <div className="h-[420px]">
+            <PaneProvider
+              scope={{
+                paneId: 'preview' as never,
+                view: { kind: 'conversation', session: PREVIEW_SESSION_KEY } as never,
+                sessionKey: PREVIEW_SESSION_KEY,
+              }}
+            >
+              <StoreProvider store={shapeChangesStore}><ChangesView /></StoreProvider>
+            </PaneProvider>
+          </div>
+        </Frame>
         <Frame id="panel-trajectory" title="Side panel — Trajectory">
           <div className="h-[420px]">
             <PaneProvider
@@ -1091,6 +1142,19 @@ const Preview = () => {
               }}
             >
               <ActivityView />
+            </PaneProvider>
+          </div>
+        </Frame>
+        <Frame id="panel-changes-quote" title="Side panel — Changes, quote a diff line">
+          <div className="h-[420px]">
+            <PaneProvider
+              scope={{
+                paneId: 'preview' as never,
+                view: { kind: 'conversation', session: PREVIEW_SESSION_KEY } as never,
+                sessionKey: PREVIEW_SESSION_KEY,
+              }}
+            >
+              <StoreProvider store={quoteChangesStore}><ChangesView /></StoreProvider>
             </PaneProvider>
           </div>
         </Frame>
@@ -1189,6 +1253,11 @@ const Preview = () => {
             <TeamStandaloneFrame key={goalScene} room={PREVIEW_TRIGGER_GOAL.goal.id} />
           </div>
         </Frame></div>
+        <div className="col-span-full"><Frame id="goal-scheduled" title="Goal — opened by a schedule, named by its local run time">
+          <div className="h-[540px]">
+            <TeamStandaloneFrame room={PREVIEW_SCHEDULED_GOAL.goal.id} />
+          </div>
+        </Frame></div>
         {/* A front-door start's own header meta: a pinned revision ("at
             a1b2c3d on branch feature"), a diff or working-tree's label alone
             (no head to repeat), or a person's own stop line — all read off
@@ -1248,6 +1317,10 @@ const Preview = () => {
   )
 }
 
+// The effect is a sibling of the catalogue so every focused early return keeps
+// theming without subscribing the catalogue parent to the whole store.
+const Preview = () => <><PreviewTheme /><PreviewContent /></>
+
 /** An audited Run frame mounts only its own synthetic data, like the Brief dialog. */
 const RunPreview = () => {
   useTheme()
@@ -1257,6 +1330,27 @@ const RunPreview = () => {
   if (params.has('run-again')) return <RunAgainExample opened scene={RUN_AGAIN_STATES.find(one => one === params.get('run-again')) ?? 'default'} />
   if (params.has('run-ending-rig')) return <RunEndingRigFrames />
   return <><RunViewFrames />{params.has('run-inspector') && <RunInspectorFrames />}</>
+}
+
+/** Focused browser contracts opt in; the complete catalogue remains the default. */
+const IsolatedPreview = () => {
+  const params = new URLSearchParams(window.location.search)
+  let frames
+  if (params.has('team-record')) frames = <TeamRecordFrames />
+  else if (params.has('flow-graph')) frames = <FlowGraphFrames />
+  else if (params.has('team-overview')) frames = <TeamOverviewFrames />
+  else if (params.has('sidebar-structure')) frames = <SidebarStructureExample />
+  else if (params.has('teams-page')) frames = <TeamsPageFrames />
+  else if (params.has('run-controls')) frames = <RunControlsFrames variant={ABANDON_VARIANTS.find(one => one === params.get('abandon')) ?? null} />
+  else if (params.has('run-inspector')) frames = <RunInspectorFrames />
+  else if (params.has('side-by-side')) frames = <SideBySideFrames />
+  else if (params.has('composer-slots')) frames = <ComposerSlotsFrames />
+  else throw new Error('Unknown isolated preview: name a supported fixture')
+  return <div className="min-h-full bg-background p-4 text-foreground">
+    <PreviewTheme />
+    <PreviewAppearanceControls compact />
+    {frames}
+  </div>
 }
 
 const container = document.getElementById('root')
@@ -1363,6 +1457,8 @@ createRoot(container).render(
           ? <SettingsNavigationProbe />
           : new URLSearchParams(window.location.search).has('conversation-defaults')
           ? <ConversationDefaultsPreview />
+          : new URLSearchParams(window.location.search).has('merge-back')
+          ? <MergeBackFrames selected={new URLSearchParams(window.location.search).get('merge-back') || null} />
           : new URLSearchParams(window.location.search).has('git-gateway')
           ? <GitGatewayFrames selected={new URLSearchParams(window.location.search).get('git-gateway')} />
           : new URLSearchParams(window.location.search).has('mcp-test')
@@ -1401,6 +1497,8 @@ createRoot(container).render(
           ? <FindingsPreview />
           : new URLSearchParams(window.location.search).has('agent-brief')
           ? <AgentBriefFrames />
+          : new URLSearchParams(window.location.search).has('proposed-plan')
+          ? <ProposedPlanFrames />
           : new URLSearchParams(window.location.search).has('comparison-verdict')
           ? <ComparisonVerdictPreview />
           : new URLSearchParams(window.location.search).has('read-ceiling')
@@ -1409,20 +1507,30 @@ createRoot(container).render(
           ? <CarryOnFrames />
           : new URLSearchParams(window.location.search).has('turn-errors')
           ? <TurnErrorFrames />
+          : new URLSearchParams(window.location.search).has('fold-long-turns')
+          ? <FoldLongTurnFrames />
+          : new URLSearchParams(window.location.search).has('end-card')
+          ? <EndCardFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
+          : new URLSearchParams(window.location.search).has('typed-answers')
+          ? <TypedAnswerFrames />
+          : new URLSearchParams(window.location.search).has('empty-browser')
+          ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')
           ? <SubagentFlowFrames />
           : new URLSearchParams(window.location.search).has('cli-install')
           ? <CliInstallFrame />
           : new URLSearchParams(window.location.search).has('runtime-start-only')
           ? <RuntimeStartFrames />
+          : new URLSearchParams(window.location.search).has('installed-agents')
+          ? <InstalledAgentsFrames />
           : new URLSearchParams(window.location.search).has('review-publication')
           ? <PublicationPreview />
           : new URLSearchParams(window.location.search).has('flow-brief')
           ? <FlowBriefDialog scene={(BRIEF_SCENES.find((one) => one === new URLSearchParams(window.location.search).get('flow-brief')) ?? 'empty') as BriefScene} />
           : new URLSearchParams(window.location.search).has('flow-overlay') ? <FlowOverlayFrames />
-          : ['run-shapes', 'run-view', 'run-again', 'run-ending-rig', 'run-dock'].some(one => new URLSearchParams(window.location.search).has(one)) ? <RunPreview /> : <Preview />}
+          : ['run-shapes', 'run-view', 'run-again', 'run-ending-rig', 'run-dock'].some(one => new URLSearchParams(window.location.search).has(one)) ? <RunPreview /> : new URLSearchParams(window.location.search).has('isolate') ? <IsolatedPreview /> : <Preview />}
       </SignInMode.Provider>
     </StoreProvider>
   </StrictMode>,

@@ -65,6 +65,7 @@ const fixture = async (): Promise<Fixture> => {
       isOwn: (runtime, id) => index.isOwn(runtime, id),
       counts: () => index.phoneCounts(),
       touchedSince: since => index.touchedSince(since),
+      coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
     },
     live: () => state.live,
@@ -156,7 +157,7 @@ test('a session row carries only the redacted fields, and the live figure beats 
     const list = f.workspace.sessionsList({})
     assert.deepEqual(list.rows.map(row => row.id), ['fake-agent:running', 'fake-agent:waiting', 'fake-agent:done-new', 'fake-agent:foreign-money', 'fake-agent:done-old'])
     const [running, waiting, doneNew, foreign] = list.rows
-    assert.deepEqual(Object.keys(running!).sort(), ['archived', 'canDelete', 'cost', 'id', 'lastActivityAt', 'pinned', 'project', 'seat', 'startedAt', 'startedBy', 'state', 'title'])
+    assert.deepEqual(Object.keys(running!).sort(), ['archived', 'canDelete', 'cost', 'id', 'lastActivityAt', 'pinned', 'project', 'seat', 'startedAt', 'startedBy', 'state', 'title', 'unread'])
     assert.deepEqual({ project: running!.project, state: running!.state, startedBy: running!.startedBy, seat: running!.seat, cost: running!.cost, pinned: running!.pinned },
       { project: 'acme-api', state: 'running', startedBy: 'you', seat: 'Fake Agent', cost: 2.5, pinned: false })
     assert.equal(running!.lastActivityAt, NOW - HOUR)
@@ -326,6 +327,22 @@ const report = (account: string, over: Partial<UsageReport> = {}): UsageReport =
 
 const ledgerOf = (rows: { key: string; cost: number | null }[], total: number | null, daily: { day: number; cost: number }[] = []): LedgerReport =>
   ({ totalCost: total, scannedAt: NOW - HOUR, rows: rows.map(row => ({ ...row, label: row.key, runtime: null, tokens: 1, hasUnpriced: false })), daily: daily.map(day => ({ ...day, runtime: agent, tokens: 1 })) } as unknown as LedgerReport)
+
+test('phone and Lead omit desktop-only earlier readings and keep current standing unknown', async () => {
+  const a = await fixture(), b = await fixture()
+  try {
+    const current = report('', { plan: null, lanes: [], credits: null, fetchedAt: NOW, error: { code: 'needsSignIn', message: 'Sign in' } as never })
+    const historical = { fetchedAt: NOW - HOUR, lanes: [{ id: 'saved-history-sentinel', label: 'saved-history-sentinel', usedPercent: 91.91, windowMinutes: 300, resetsAt: NOW + HOUR }], credits: null }
+    a.reports = [current]; b.reports = [{ ...current, historical }]
+    a.ledger = b.ledger = () => ledgerOf([], 0)
+    const project = async (f: Fixture) => ({ phone: await f.workspace.workUsage(), dashboard: await f.workspace.dashboardRead({}), lead: await f.workspace.usageSummary(f.reports) })
+    const before = await project(a), after = await project(b)
+    assert.deepEqual(after, before)
+    assert.equal(after.phone!.runtimes[0]!.standing, 'unknown')
+    assert.deepEqual(after.lead.accounts[0]!.windows, [])
+    assert.doesNotMatch(JSON.stringify(after), /historical|saved-history-sentinel|91\.91/)
+  } finally { await Promise.all([a.done(), b.done()]) }
+})
 
 test('the dashboard shows today’s spend, seats, counts, the week and the range, with no account in sight', async () => {
   const f = await populated()
@@ -619,6 +636,23 @@ test('a session the person stopped says Stopped with its own stage reason, and i
   } finally { await f.done() }
 })
 
+test('cold stopped work is excluded from both dashboard and work usage periods', async () => {
+  const f = await fixture()
+  try {
+    f.index.upsert(summary('stopped')); f.index.upsert(summary('finished'))
+    f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'stopped', 't1', 1, JSON.stringify({ turn: { status: 'interrupted' } }))
+    f.stopped = new Set([`${agent}:stopped`])
+    f.ledger = () => ledgerOf([], 0)
+    const dashboard = await f.workspace.dashboardRead({ range: '7d' })
+    assert.equal(dashboard.counts.doneToday, 1)
+    assert.equal(dashboard.period.finished, 1)
+    const usage = (await f.workspace.workUsage())!
+    assert.equal(usage.week.finished, 1)
+    assert.equal(usage.month.finished, 1)
+    assert.equal((await f.workspace.workItems()).find(item => item.id.endsWith(':stopped'))?.line, 'Stopped')
+  } finally { await f.done() }
+})
+
 test('ready Teams, stopped Teams and failed sessions now count as needing you', async () => {
   const f = await fixture()
   try {
@@ -802,6 +836,26 @@ test('Lead allowance is private, cached, account-distinct and counts running cha
   } finally { await f.done() }
 })
 
+test('Lead allowance names an unknown observation time instead of an age since the epoch', async () => {
+  const f = await fixture()
+  try {
+    for (const fetchedAt of [0, NaN, NOW + 1]) {
+      const other = report('other@example.com', { fetchedAt })
+      const result = await f.workspace.usageSummary([report('dev@example.com', { fetchedAt,
+        unverified: { ...other, whose: 'Another sign-in' } })])
+      const account = result.accounts[0]!
+      assert.equal(account.readAgeMinutes, null)
+      assert.equal(account.readAge, 'read time unknown')
+      assert.equal(account.stale, true)
+      assert.ok(account.windows.every(window => window.projection === null))
+      assert.equal(account.unverified?.readAgeMinutes, null)
+      assert.equal(account.unverified?.readAge, 'read time unknown')
+      assert.equal(account.unverified?.stale, true)
+      assert.ok(account.unverified?.windows.every(window => window.projection === null))
+    }
+  } finally { await f.done() }
+})
+
 test('Lead allowance keeps unknown figures unknown and shares the Dashboard lasts-to-reset projection', async () => {
   const f = await fixture()
   try {
@@ -832,7 +886,7 @@ test('Lead allowance emits only closed error words and preserves ordinary words 
     ])
     assert.deepEqual(result.accounts.map(account => account.error), ['reading failed', 'sign-in needed', null])
     assert.equal(result.accounts[2]!.plan, 'Standard')
-    assert.equal(result.accounts[2]!.stale, false, 'the Dashboard boundary is strictly greater than the TTL')
+    assert.equal(result.accounts[2]!.stale, true, 'the Dashboard marks a reading stale at its TTL')
     assert.ok(!JSON.stringify(result).includes('jane-d'))
     assert.ok(!JSON.stringify(result).includes('Acme Example Org'))
   } finally { await f.done() }
@@ -885,6 +939,19 @@ test('Lead summary scans stop at the Sessions paging bound and expose partial co
     assert.equal(usage.sessionsScanned, 2000)
     assert.equal(usage.countsPartial, true)
     assert.equal(usage.accounts[0]!.runningSessions, 0, 'a partial count is explicitly marked, never presented as exact')
+  } finally { await f.done() }
+})
+
+test('#2029: a partial scan can omit a visible recent chat behind unknown runtimes', async () => {
+  const f = await fixture()
+  try {
+    for (let n = 0; n < 2000; n++) f.index.upsert(summary(`hidden-${n}`, { runtime: stranger, updatedAt: NOW - n }))
+    f.index.upsert(summary('visible', { updatedAt: NOW - 2001 }))
+    const result = await f.workspace.deskSummary({})
+    assert.equal(result.countsPartial, true)
+    assert.equal(result.sessionsScanned, 0)
+    assert.equal(result.totals.chats.idle, 1, 'the known-runtime aggregate remains exact')
+    assert.deepEqual(result.recent, [], 'recent is drawn from the scanned rows, not all visible chats')
   } finally { await f.done() }
 })
 
@@ -1072,6 +1139,61 @@ test('the phone and the Lead are told which account to use first, with its reset
       assert.equal((await single.workspace.workUsage())!.pacing, undefined)
       assert.equal((await single.workspace.usageSummary(single.reports)).pacing, null)
     } finally { await single.done() }
+  } finally { await f.done() }
+})
+
+test('phone and Lead mark a recent pre-reset observation stale without discarding its figures', async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    const expired = { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: NOW - 1 }
+    const borrowed = { whose: 'CLI sign-in', reached: null, fetchedAt: NOW - 60_000, staleAfterMs: HOUR, lanes: [expired] }
+    f.reports = [report('dev@example.com', { lanes: [expired], fetchedAt: NOW - 60_000, staleAfterMs: HOUR, unverified: borrowed })]
+    const phone = (await f.workspace.workUsage())!.runtimes[0]!
+    const lead = (await f.workspace.usageSummary(f.reports)).accounts[0]!
+    assert.equal(phone.stale, true, 'the current phone reading predates its reset')
+    assert.equal(phone.unverified?.stale, true, 'the other sign-in predates its reset')
+    assert.equal(lead.stale, true, 'the current Lead reading predates its reset')
+    assert.equal(lead.unverified?.stale, true, 'the other sign-in predates its reset')
+    assert.equal(phone.lanes?.[0]?.left, 0.7, 'the last figures remain visible')
+    assert.equal(phone.unverified?.lanes[0]?.left, 0.7)
+    assert.equal(lead.windows[0]?.remainingPercent, 70)
+    assert.equal(lead.windows[0]?.resetPassed, true)
+    assert.equal(phone.refreshFailed, undefined)
+    assert.equal(lead.refreshFailed, undefined)
+  } finally { await f.done() }
+})
+
+for (const surface of ['phone borrowed', 'Lead current', 'Lead borrowed'] as const) test(`${surface} marks a recently read reset-passed window stale`, async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    const lane = { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: NOW - 1 }
+    const borrowed = { whose: 'CLI sign-in', reached: null, fetchedAt: NOW - 60_000, staleAfterMs: HOUR, lanes: [lane] }
+    f.reports = [report('dev@example.com', { lanes: [lane], fetchedAt: NOW - 60_000, staleAfterMs: HOUR, unverified: borrowed })]
+    const phone = (await f.workspace.workUsage())!.runtimes[0]!, lead = (await f.workspace.usageSummary(f.reports)).accounts[0]!
+    const stale = surface === 'phone borrowed' ? phone.unverified?.stale : surface === 'Lead current' ? lead.stale : lead.unverified?.stale
+    assert.equal(stale, true)
+  } finally { await f.done() }
+})
+
+for (const [label, readAt, reset, expected] of [
+  ['fresh', NOW - 60_000, NOW + HOUR, false],
+  ['expired TTL', NOW - HOUR, NOW + HOUR, true],
+  ['unknown time', 0, NOW + HOUR, true],
+  ['future time', NOW + 1, NOW + HOUR, true],
+] as const) test(`phone and Lead apply the same ${label} reading freshness`, async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    const lane = { id: 'weekly', label: 'Weekly', usedPercent: 30, windowMinutes: 10080, resetsAt: reset }
+    const borrowed = { whose: 'CLI sign-in', reached: null, fetchedAt: readAt, staleAfterMs: HOUR, lanes: [lane] }
+    f.reports = [report('dev@example.com', { lanes: [lane], fetchedAt: readAt, staleAfterMs: HOUR, unverified: borrowed })]
+    const phone = (await f.workspace.workUsage())!.runtimes[0]!, lead = (await f.workspace.usageSummary(f.reports)).accounts[0]!
+    assert.equal(phone.stale === true, expected)
+    assert.equal(phone.unverified?.stale === true, expected)
+    assert.equal(lead.stale, expected)
+    assert.equal(lead.unverified?.stale, expected)
   } finally { await f.done() }
 })
 

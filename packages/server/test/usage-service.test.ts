@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tempDir } from './scratch.js'
 
 import { isSilentUsage, runtimeId, trackedUsage, type AgentRuntime, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
 
@@ -18,6 +21,198 @@ import { LedgerStore } from '../src/ledger/store.js'
 
 const METERED = runtimeId('metered')
 const SILENT = runtimeId('silent')
+
+test('file-only reads push changed observations, not identical rewrites', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let used = 99
+  const pushed: UsageReport[] = []
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: 100_000,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: used, windowMinutes: 10_080, resetsAt: null }] }) }]]),
+    now: () => 110_000, onReport: report => pushed.push(report) })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  for (const value of [99, 99, 100]) {
+    used = value
+    usage.invalidate(METERED, 'file')
+    t.mock.timers.tick(150)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(pushed.map(report => report.lanes[0]?.usedPercent), [99, 100])
+})
+
+test('legacy limits prefer a newer fresh observation for the same account', async t => {
+  let live = false
+  const agent = { ...runtime(METERED), getRateLimits: async () => live ? {
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 0, windowMinutes: 10_080, resetsAt: null }],
+    account: 'someone@example.com', fetchedAt: 0,
+  } : null }
+  const usage = new UsageService({ runtimes: () => [agent],
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: 100_000 }) }]]),
+    now: () => 110_000, onReport: () => {} })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  live = true
+  assert.equal((await usage.limitsFor(agent))?.lanes?.[0]?.usedPercent, 40)
+  assert.equal((await usage.limitsFor(agent))?.fetchedAt, 100_000)
+  const different = { ...agent, getRateLimits: async () => ({ ...(await agent.getRateLimits())!, account: 'other@example.com' }) }
+  assert.equal((await usage.limitsFor(different))?.account, 'other@example.com', 'never borrow a different account')
+})
+
+test('rechecking an old source does not cause unbounded reads or change its observation time', async t => {
+  let now = 10 * 86_400_000
+  let reads = 0
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => { reads++; return { ...(await meter.read())!, fetchedAt: 1 } } }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  await Promise.all(Array.from({ length: 10 }, () => usage.reports()))
+  assert.equal(reads, 1, 'source age and next permitted read are separate clocks')
+  assert.equal(usage.cached(METERED)?.fetchedAt, 1)
+  now += 66_000
+  await usage.reports()
+  assert.equal(reads, 2)
+})
+
+test('automatic reads back off on failure and explicit refresh may retry', async t => {
+  let now = 1_000_000
+  let reads = 0
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => { reads++; throw new Error('offline') } }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  await usage.reports()
+  assert.equal(reads, 1, 'a failed first reading also has a retry budget')
+  now += 66_000
+  await usage.reports()
+  assert.equal(reads, 2)
+  now += 66_000
+  await usage.reports()
+  assert.equal(reads, 2, 'the second failure lengthens the cooldown')
+  await usage.refresh(METERED)
+  assert.equal(reads, 3)
+})
+
+test('changed credentials recover a sign-in failure within the floor rather than the escalated backoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1_000_000, reads = 0, signedIn = false
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, {
+    ...meter, source: { kind: 'api', label: 'from a fixture' }, read: async () => {
+      reads++
+      if (!signedIn) throw new MeterAuthError('sign in required')
+      return { ...(await meter.read())!, fetchedAt: now }
+    },
+  }]]), now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  for (let index = 0; index < 5; index++) await usage.refresh()
+  assert.equal(reads, 5)
+  signedIn = true
+  now += 10_000
+  for (let index = 0; index < 20; index++) usage.invalidate(METERED, 'file')
+  t.mock.timers.tick(150)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reads, 5, 'credential rewrite bursts cannot bypass the one-minute floor')
+  now += 50_000
+  t.mock.timers.tick(50_000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reads, 6, 'a new login need not wait for the fifteen-minute failure cap')
+  assert.equal(usage.cached(METERED)?.error, null)
+})
+
+for (const fallbackAt of [1_000, 100_000]) test(`a fallback at ${fallbackAt} cannot hide a failed live refresh`, async t => {
+  let fails = false
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getAccount: async () => ({ accounts: [{ kind: 'oauth', label: 'someone@example.com' }], signInMethods: [] }),
+    getRateLimits: async () => {
+      if (fails) throw new Error('offline')
+      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 99, resetsAt: null, windowMinutes: 10_080 }], fetchedAt: 100_000, staleAfterMs: 60_000 }
+    } } as unknown as AgentRuntime
+  const fallback = { ...meter, read: async () => ({ ...(await meter.read())!, fetchedAt: fallbackAt }) }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, fallback]]), now: () => 110_000, onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.equal((await usage.refresh())[0]?.fetchedAt, 100_000)
+  fails = true
+  const report = (await usage.refresh())[0]!
+  assert.equal(report.lanes[0]?.usedPercent, 99)
+  assert.equal(report.fetchedAt, 100_000)
+  assert.ok(report.error, 'a successful read of an old file does not hide the failed refresh')
+})
+
+test('activity during an in-flight read gets a trailing read after the cooldown', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 1_000_000, used = 0, reads = 0
+  let resume!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  const agent = { ...runtime(METERED), getAccount: async () => { await held; return { accounts: [], signInMethods: [] } } }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED,
+    { ...meter, read: async () => { reads++; return { ...(await meter.read())!, account: null, fetchedAt: 1,
+      lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: used, windowMinutes: 10_080, resetsAt: null }] } } }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const first = usage.reports()
+  await new Promise(resolve => setImmediate(resolve))
+  used = 99
+  usage.invalidate(METERED)
+  t.mock.timers.tick(150)
+  resume()
+  await first
+  now += 60_000
+  t.mock.timers.tick(60_000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reads, 2)
+  assert.equal(usage.cached(METERED)?.lanes[0]?.usedPercent, 99)
+})
+
+test('an effective credential without plan limits does not borrow the global OAuth cache', async t => {
+  let reads = 0
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getRateLimits: async () => ({ lanes: [], planLimitsUnavailable: true }) } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent],
+    meters: new Map([[METERED, { ...meter, read: async () => { reads++; return meter.read() } }]]), onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.deepEqual(await usage.refresh(), [])
+  assert.equal(reads, 0)
+})
+
+test('a later runtime check with no live query retires an earlier no-plan exclusion', async t => {
+  let noPlan = true
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getRateLimits: async () => noPlan ? { lanes: [], planLimitsUnavailable: true } : null } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, meter]]), onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.deepEqual(await usage.refresh(), [])
+  noPlan = false
+  assert.equal((await usage.refresh())[0]?.lanes[0]?.usedPercent, 40)
+})
+
+test('a live read writing its own watched cache cannot start a perpetual API refresh loop', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const path = join(tempDir('usage-self-write-'), 'cache.json')
+  writeFileSync(path, '{}')
+  let now = 1_000_000, liveReads = 0, fileReads = 0
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getRateLimits: async () => { liveReads++; writeFileSync(path, JSON.stringify({ at: now }));
+      return { lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 99, windowMinutes: 10_080, resetsAt: null }], fetchedAt: now } } } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED,
+    { ...meter, watchPaths: () => [path], read: async () => { fileReads++; return meter.read() } }]]), now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  // Replay the observed file-change boundary explicitly: native fs.watch scheduling varies by platform.
+  usage.invalidate(METERED, 'file')
+  now += 61_000
+  t.mock.timers.tick(61_000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(liveReads, 1, 'the file event ingests an observation rather than calling its producer again')
+  assert.ok(fileReads > 0)
+  now += 61_000
+  t.mock.timers.tick(61_000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(liveReads, 1, 'ingestion does not leave another live refresh scheduled')
+})
 
 test('usage carries adapter plan presentation beside its raw type', async () => {
   const agent = runtime(METERED)
@@ -749,4 +944,317 @@ test('a runtime whose own limits throw, with a meter that then fails plainly, ke
     assert.ok(down)
     assert.equal(down?.error?.needsSignIn, true, 'neither failure was about sign-in')
   } finally { usage.dispose() }
+})
+
+test('restart keeps a failed first reading as display-only history, never live authority', async t => {
+  const dir = tempDir('hd-usage-previous-'), path = join(dir, 'history.json')
+  let failed = false
+  const agent = runtime(METERED)
+  const source = { ...meter, read: async () => {
+    if (failed) throw new MeterAuthError('synthetic failure')
+    return { ...(await meter.read())!, fetchedAt: 100_000 }
+  } }
+  const options = { runtimes: () => [agent], meters: new Map([[METERED, source]]), now: () => 110_000, onReport: () => {}, historyPath: path }
+  const first = new UsageService(options)
+  t.after(() => first.dispose())
+  assert.equal((await first.refresh())[0]?.lanes[0]?.usedPercent, 40)
+  first.dispose()
+  failed = true
+  const restarted = new UsageService(options)
+  t.after(() => restarted.dispose())
+  const report = (await restarted.refresh())[0]!
+  assert.equal(report.error?.needsSignIn, true)
+  assert.deepEqual(report.lanes, [])
+  assert.equal(report.credits, null)
+  assert.equal(report.reached, null)
+  assert.equal((report as UsageReport & { historical?: { lanes: readonly { usedPercent: number }[]; fetchedAt: number } }).historical?.lanes[0]?.usedPercent, 40)
+  assert.equal((report as UsageReport & { historical?: { fetchedAt: number } }).historical?.fetchedAt, 100_000)
+  assert.equal((restarted.cached(METERED) as (UsageReport & { historical?: unknown }) | null)?.historical, undefined)
+  assert.deepEqual(restarted.cached(METERED)?.lanes, [])
+})
+
+test('history cleanup failure warns without changing current cache and suppresses prior figures in this process', async t => {
+  const { renameSync, rmSync } = await import('node:fs')
+  const dir = tempDir('hd-usage-forget-'), folder = join(dir, 'store'), path = join(folder, 'history.json')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let fail = false, warnings = 0
+  const source = { ...meter, read: async () => { if (fail) throw new MeterAuthError('private provider detail'); return { ...(await meter.read())!, fetchedAt: 100_000 } } }
+  const options = { runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]), now: () => 110_000,
+    onReport: () => {}, historyPath: path, historyWarning: () => { warnings++ } }
+  const first = new UsageService(options); await first.refresh(); first.dispose()
+  fail = true
+  const next = new UsageService(options); t.after(() => next.dispose())
+  assert.ok((await next.refresh())[0]?.historical)
+  const current = next.cached(METERED)
+  renameSync(folder, join(dir, 'saved'))
+  writeFileSync(folder, 'not a directory')
+  await next.forgetHistory(METERED)
+  assert.equal(warnings, 1)
+  assert.deepEqual(next.cached(METERED), current)
+  assert.equal((await next.refresh())[0]?.historical, undefined)
+})
+
+test('successful forget fences an in-flight prior observation and prevents replay after restart', async t => {
+  const { rmSync } = await import('node:fs')
+  const dir = tempDir('hd-usage-epoch-'), path = join(dir, 'history.json')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+  const source = { ...meter, read: async () => { enter(); await gate; return { ...(await meter.read())!, fetchedAt: 100_000 } } }
+  const options = { runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]), now: () => 110_000, onReport: () => {}, historyPath: path }
+  const usage = new UsageService(options); t.after(() => usage.dispose())
+  const pending = usage.refresh(); await entered
+  await usage.forgetHistory(METERED); release(); await pending; usage.dispose()
+  const failed = { ...source, read: async () => { throw new MeterAuthError('offline') } }
+  const next = new UsageService({ ...options, meters: new Map([[METERED, failed]]) }); t.after(() => next.dispose())
+  assert.equal((await next.refresh())[0]?.historical, undefined)
+})
+
+test('a failed first meter read, but not a silent or disabled read, may show history without creating live cache', async t => {
+  const dir = tempDir('hd-usage-silent-'), path = join(dir, 'history.json')
+  let mode: 'good' | 'failure' | 'silent' = 'good', allowed = true, reads = 0
+  const source = { ...meter, read: async () => {
+    reads++
+    if (mode === 'failure') throw new Error('fixture failure')
+    if (mode === 'silent') return null
+    return { ...(await meter.read())!, fetchedAt: 100_000 }
+  } }
+  const options = { runtimes: () => allowed ? [runtime(METERED)] : [], meters: new Map([[METERED, source]]), now: () => 110_000,
+    onReport: () => {}, historyPath: path, historyAllowed: () => allowed }
+  const seed = new UsageService(options); await seed.refresh(); seed.dispose()
+  mode = 'silent'
+  const silent = new UsageService(options); assert.deepEqual(await silent.refresh(), []); silent.dispose()
+  mode = 'failure'
+  const failed = new UsageService(options); t.after(() => failed.dispose())
+  const result = (await failed.refresh())[0]!
+  assert.equal(result.historical?.lanes[0]?.usedPercent, 40)
+  assert.equal(failed.cached(METERED), null, 'display-only failure shell is not live cache')
+  assert.equal((await failed.reports())[0]?.historical?.fetchedAt, 100_000, 'history survives the read cooldown')
+  allowed = false
+  const before = reads
+  assert.deepEqual(await failed.refresh(), [])
+  assert.equal(reads, before, 'disabled tracking does not ask the source')
+})
+
+test('persisted history contains only quota facts, not account labels or failures', async t => {
+  const { readFileSync, readdirSync, statSync } = await import('node:fs')
+  const dir = tempDir('hd-usage-private-'), path = join(dir, 'history.json')
+  const source = { ...meter, read: async () => ({ ...(await meter.read())!, account: 'dev@example.com', fetchedAt: 100_000 }) }
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]), now: () => 110_000,
+    onReport: () => {}, historyPath: path }); t.after(() => usage.dispose())
+  await usage.refresh()
+  const file = join(`${path}.d`, readdirSync(`${path}.d`)[0]!)
+  const bytes = readFileSync(file, 'utf8')
+  assert.doesNotMatch(bytes, /dev@example\.com|account|billing|spend|error/)
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+})
+
+test('a watched credential change invalidates saved history before the next process', async t => {
+  const { readdir } = await import('node:fs/promises')
+  const dir = tempDir('hd-usage-file-change-'), path = join(dir, 'history.json')
+  const source = { ...meter, source: { kind: 'api' as const, label: 'fake' }, read: async () => ({ ...(await meter.read())!, fetchedAt: 100_000 }) }
+  const options = { runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]), now: () => 110_000, onReport: () => {}, historyPath: path }
+  const first = new UsageService(options); t.after(() => first.dispose()); await first.refresh()
+  assert.equal((await readdir(`${path}.d`)).length, 1)
+  first.invalidate(METERED, 'file')
+  await first.flushHistory()
+  assert.deepEqual(await readdir(`${path}.d`), [])
+  const next = new UsageService({ ...options, meters: new Map([[METERED, { ...source, read: async () => { throw new MeterAuthError('offline') } }]]) })
+  t.after(() => next.dispose())
+  assert.equal((await next.refresh())[0]?.historical, undefined)
+})
+
+test('turning tracking off while a read is in flight does not open saved history', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const dir = tempDir('hd-usage-off-'), path = join(dir, 'history.json')
+  let enabled = true, release!: () => void, started!: () => void
+  const startedReading = new Promise<void>(resolve => { started = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const source = { ...meter, read: async () => { started(); await gate; throw new MeterAuthError('offline') } }
+  const read = t.mock.method(UsageHistory.prototype, 'read')
+  const usage = new UsageService({ runtimes: () => enabled ? [runtime(METERED)] : [], meters: new Map([[METERED, source]]),
+    now: () => 110_000, onReport: () => {}, historyPath: path, historyAllowed: () => enabled }); t.after(() => usage.dispose())
+  const pending = usage.refresh(); await startedReading; enabled = false; release(); await pending
+  assert.equal(read.mock.callCount(), 0)
+  assert.deepEqual(await usage.reports(), [])
+})
+
+test('disposing during the first failed refresh cannot start a history read afterward', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const path = join(tempDir('hd-usage-dispose-'), 'history')
+  let release!: () => void, started!: () => void
+  const startedReading = new Promise<void>(resolve => { started = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const source = { ...meter, read: async () => { started(); await gate; throw new MeterAuthError('offline') } }
+  const read = t.mock.method(UsageHistory.prototype, 'read')
+  const usage = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]),
+    now: () => 110_000, onReport: () => {}, historyPath: path })
+  const pending = usage.refresh(); await startedReading
+  usage.dispose(); await usage.flushHistory()
+  release(); await pending
+  assert.equal(read.mock.callCount(), 0)
+})
+
+test('disposing while history admission waits does not start the provider afterward', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  let release!: () => void, reads = 0
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.mock.method(UsageHistory.prototype, 'begin', async () => { await gate; return null })
+  const source = { ...meter, read: async () => { reads++; return null } }
+  const service = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]),
+    historyPath: join(tempDir('hd-usage-dispose-begin-'), 'history'), onReport: () => {} })
+  const pending = service.refresh()
+  service.dispose(); release(); await pending
+  assert.equal(reads, 0)
+})
+
+test('turning tracking off while history admission waits does not start the provider afterward', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const path = join(tempDir('hd-usage-off-begin-'), 'history')
+  const store = new UsageHistory(path, () => 110_000)
+  await store.write(METERED, await store.begin(METERED), { lanes: [{ id: 'week', label: 'Week', usedPercent: 40, windowMinutes: 60, resetsAt: null }], credits: null, fetchedAt: 100_000 })
+  let release!: () => void, reads = 0, enabled = true
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const begin = t.mock.method(UsageHistory.prototype, 'begin', async () => { await gate; return null })
+  const source = { ...meter, read: async () => { reads++; throw new MeterAuthError('offline') } }
+  const service = new UsageService({ runtimes: () => enabled ? [runtime(METERED)] : [], meters: new Map([[METERED, source]]), historyAllowed: () => enabled,
+    historyPath: path, now: () => 110_000, onReport: () => {} })
+  t.after(() => service.dispose())
+  const pending = service.refresh()
+  enabled = false; release(); await pending
+  assert.equal(reads, 0)
+  assert.equal(service.asked(METERED), false, 'a cancelled admission is not an attempted first reading')
+  begin.mock.restore(); enabled = true
+  assert.equal((await service.refresh())[0]?.historical?.lanes[0]?.usedPercent, 40)
+})
+
+test('concurrent refreshes coalesce while history admission is pending', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  let release!: () => void, reads = 0
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const begin = t.mock.method(UsageHistory.prototype, 'begin', async () => { await gate; return null })
+  const source = { ...meter, read: async () => { reads++; return meter.read() } }
+  const service = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, source]]),
+    historyPath: join(tempDir('hd-usage-coalesce-begin-'), 'history'), onReport: () => {} })
+  t.after(() => service.dispose())
+  const first = service.refresh(), second = service.refresh()
+  assert.equal(begin.mock.callCount(), 1)
+  release(); await Promise.all([first, second])
+  assert.equal(reads, 1)
+})
+
+test('forgetting a disabled runtime preserves another runtime’s displayed history', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const path = join(tempDir('hd-usage-two-history-'), 'history')
+  const other = runtimeId('other-history'), store = new UsageHistory(path, () => 110_000)
+  const previous = { lanes: [{ id: 'week', label: 'Week', usedPercent: 40, windowMinutes: 10080, resetsAt: null }], credits: null, fetchedAt: 100_000 }
+  await store.write(other, await store.begin(other), previous)
+  const source = { ...meter, read: async () => { throw new MeterAuthError('offline') } }
+  const usage = new UsageService({ runtimes: () => [runtime(other)], meters: new Map([[other, source]]),
+    now: () => 110_000, onReport: () => {}, historyPath: path, historyAllowed: id => id === other })
+  t.after(() => usage.dispose())
+  assert.equal((await usage.refresh())[0]?.historical?.lanes[0]?.usedPercent, 40)
+  await usage.forgetHistory(METERED)
+  assert.equal((await usage.reports())[0]?.historical?.lanes[0]?.usedPercent, 40)
+})
+
+test('concurrent failed first refreshes recover each runtime’s history', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const path = join(tempDir('hd-usage-concurrent-history-'), 'history')
+  const store = new UsageHistory(path, () => 110_000)
+  const saved = (usedPercent: number) => ({ lanes: [{ id: 'week', label: 'Week', usedPercent, windowMinutes: 60, resetsAt: null }], credits: null, fetchedAt: 100_000 })
+  await store.write(METERED, await store.begin(METERED), saved(20))
+  await store.write(SILENT, await store.begin(SILENT), saved(70))
+  const failing = { ...meter, read: async () => { throw new MeterAuthError('offline') } }
+  const service = new UsageService({ runtimes: () => [runtime(METERED), runtime(SILENT)], meters: new Map([[METERED, failing], [SILENT, failing]]), historyPath: path, now: () => 110_000, onReport: () => {} })
+  t.after(() => service.dispose())
+  const reports = await service.refresh()
+  assert.deepEqual(reports.map(report => report.historical?.lanes[0]?.usedPercent), [20, 70])
+})
+
+test('a file quota update preserves its latest history for a failed refresh after restart', async t => {
+  const { ClaudeFileMeter } = await import('../src/usage/claude-file.js')
+  const dir = tempDir('hd-usage-file-quota-'), path = join(dir, 'history'), quota = join(dir, 'quota.json')
+  const put = (percent: number, fetchedAtMs: number) => writeFileSync(quota, JSON.stringify({ oauthAccount: { emailAddress: 'dev@example.com' }, cachedUsageUtilization: { fetchedAtMs, utilization: { seven_day: { utilization: percent } } } }))
+  put(40, 100_000)
+  let seen!: () => void
+  const updated = new Promise<void>(resolve => { seen = resolve })
+  const service = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, new ClaudeFileMeter(quota)]]), historyPath: path, now: () => 110_000,
+    onReport: report => { if (report.lanes[0]?.usedPercent === 55) seen() } })
+  t.after(() => service.dispose())
+  await service.refresh()
+  put(55, 105_000)
+  service.invalidate(METERED, 'file')
+  const timeout = setTimeout(() => seen(), 2_000)
+  await updated; clearTimeout(timeout)
+  assert.equal((await service.reports())[0]?.lanes[0]?.usedPercent, 55, 'the file update was observed')
+  await service.flushHistory(); service.dispose()
+  const failed = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, { ...meter, read: async () => { throw new MeterAuthError('offline') } }]]), historyPath: path, now: () => 110_000, onReport: () => {} })
+  t.after(() => failed.dispose())
+  assert.equal((await failed.refresh())[0]?.historical?.lanes[0]?.usedPercent, 55)
+})
+
+test('a file account replacement with the same email fences the old reading even if the new save fails', async t => {
+  const { ClaudeFileMeter } = await import('../src/usage/claude-file.js')
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const dir = tempDir('hd-usage-file-replace-'), path = join(dir, 'history'), quota = join(dir, 'quota.json')
+  const put = (id: string, percent: number) => writeFileSync(quota, JSON.stringify({ oauthAccount: { accountUuid: id, emailAddress: 'dev@example.com' }, cachedUsageUtilization: { accountUuid: id, fetchedAtMs: 100_000 + percent, utilization: { seven_day: { utilization: percent } } } }))
+  const original = UsageHistory.prototype.write
+  t.mock.method(UsageHistory.prototype, 'write', async function (this: InstanceType<typeof UsageHistory>, ...args: Parameters<InstanceType<typeof UsageHistory>['write']>) {
+    if (args[2].lanes[0]?.usedPercent === 55) return
+    await original.apply(this, args)
+  })
+  let seen!: () => void
+  const emitted: UsageReport[] = []
+  const updated = new Promise<void>(resolve => { seen = resolve })
+  put('fake-first', 40)
+  const service = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, new ClaudeFileMeter(quota)]]), historyPath: path, now: () => 110_000,
+    onReport: report => { emitted.push(report); if (report.lanes[0]?.usedPercent === 55) seen() } })
+  t.after(() => service.dispose())
+  await service.refresh(); put('fake-second', 55); service.invalidate(METERED, 'file')
+  const timeout = setTimeout(() => seen(), 2_000)
+  await updated; clearTimeout(timeout)
+  assert.equal((await service.reports())[0]?.lanes[0]?.usedPercent, 55)
+  await service.flushHistory(); service.dispose()
+  const failed = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, { ...meter, read: async () => { throw new MeterAuthError('offline') } }]]), historyPath: path, now: () => 110_000, onReport: () => {} })
+  t.after(() => failed.dispose())
+  assert.equal((await failed.refresh())[0]?.historical, undefined, 'the old account is not replayed after a successful fence')
+  assert.doesNotMatch(JSON.stringify(emitted), /fake-first|fake-second|historyIdentity/, 'account identifiers stay inside the service')
+})
+
+test('a different process forgetting during a captured file reading cannot be undone by an identity fence', async t => {
+  const { ClaudeFileMeter } = await import('../src/usage/claude-file.js')
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const { execFileSync } = await import('node:child_process')
+  const dir = tempDir('hd-usage-file-cross-forget-'), path = join(dir, 'history'), quota = join(dir, 'quota.json')
+  const put = (id: string, percent: number) => writeFileSync(quota, JSON.stringify({ oauthAccount: { accountUuid: id, emailAddress: 'dev@example.com' }, cachedUsageUtilization: { accountUuid: id, fetchedAtMs: 100_000 + percent, utilization: { seven_day: { utilization: percent } } } }))
+  let release!: () => void, captured!: () => void, seen!: () => void, didCapture = false, didUpdate = false
+  const gate = new Promise<void>(resolve => { release = resolve }), started = new Promise<void>(resolve => { captured = resolve }), updated = new Promise<void>(resolve => { seen = resolve })
+  const original = ClaudeFileMeter.prototype.read
+  t.mock.method(ClaudeFileMeter.prototype, 'read', async function (this: InstanceType<typeof ClaudeFileMeter>) {
+    const reading = await original.call(this)
+    if (reading?.lanes[0]?.usedPercent === 55) { didCapture = true; captured(); await gate }
+    return reading
+  })
+  put('fake-first', 40)
+  const service = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, new ClaudeFileMeter(quota)]]), historyPath: path, now: () => 110_000,
+    onReport: report => { if (report.lanes[0]?.usedPercent === 55) { didUpdate = true; seen() } } })
+  t.after(() => { release(); service.dispose() })
+  await service.refresh(); put('fake-second', 55); service.invalidate(METERED, 'file')
+  const timeout = setTimeout(() => captured(), 2_000)
+  await started; clearTimeout(timeout)
+  assert.equal(didCapture, true, 'the replacement reading was captured before the other process forgot it')
+  const moduleUrl = new URL('../src/usage/history.js', import.meta.url).href
+  execFileSync(process.execPath, ['--input-type=module', '-e', `import { UsageHistory } from ${JSON.stringify(moduleUrl)}; await new UsageHistory(process.argv[1]).forget(${JSON.stringify(METERED)})`, path])
+  release()
+  const done = setTimeout(() => seen(), 2_000)
+  await updated; clearTimeout(done)
+  assert.equal(didUpdate, true, 'the captured reading finished processing')
+  assert.equal((await service.reports())[0]?.lanes[0]?.usedPercent, 55)
+  await service.flushHistory(); service.dispose()
+  assert.equal(await new UsageHistory(path, () => 110_000).read(METERED), null)
+  const fresh = new UsageService({ runtimes: () => [runtime(METERED)], meters: new Map([[METERED, new ClaudeFileMeter(quota)]]), historyPath: path, now: () => 110_000, onReport: () => {} })
+  t.after(() => fresh.dispose())
+  await fresh.refresh(); await fresh.flushHistory()
+  assert.equal((await new UsageHistory(path, () => 110_000).read(METERED))?.lanes[0]?.usedPercent, 55, 'a new read can save after the forget')
 })

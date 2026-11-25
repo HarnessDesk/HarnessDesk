@@ -28,6 +28,17 @@ describe('Dot', () => {
     expect(css).toMatch(/\.dot\[data-shape='square'\]\s*\{[^}]*border-radius:\s*var\(--hd-radius-2xs\)/s)
   })
 
+  it('is an image when it is named, and stays out of the tree when it is not', () => {
+    act(() => root.render(<Dot state="ready" aria-label="Idle" title="Idle" />))
+    const named = container.querySelector<HTMLElement>('[data-slot="dot"]')
+    expect(named?.getAttribute('role')).toBe('img')
+    expect(named?.getAttribute('aria-label')).toBe('Idle')
+    act(() => root.render(<Dot state="ready" />))
+    expect(container.querySelector('[data-slot="dot"]')?.hasAttribute('role')).toBe(false)
+    act(() => root.render(<Dot state="ready" aria-label="Ready" role="status" />))
+    expect(container.querySelector('[data-slot="dot"]')?.getAttribute('role')).toBe('status')
+  })
+
   it('is the neutral light when it is given no state', () => {
     act(() => root.render(<Dot />))
     const dot = container.querySelector<HTMLElement>('[data-slot="dot"]')

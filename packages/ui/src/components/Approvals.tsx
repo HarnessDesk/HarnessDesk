@@ -1,7 +1,7 @@
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import type { Approval, ApprovalOption } from '@harnessdesk/protocol'
+import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import { useIsFocusedPane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
@@ -20,6 +20,7 @@ import {
   ApprovalQuestionText,
   ApprovalReason,
   Button,
+  Input,
   Text,
   type ApprovalDialogAction,
 } from '../design'
@@ -143,14 +144,32 @@ const PermissionBody = ({ approval, hideSummary = false }: {
   </>
 )
 
+/**
+ * The questions, each with its choices and, where the agent takes one, a
+ * field for a typed answer under them. For a single answer, typing and
+ * choosing replace each other (the parent clears one as the other is set);
+ * for several, the typed answer is one more beside the chosen.
+ *
+ * Enter in a field sends the card when it holds only that one question, and
+ * something is typed; with several questions, Enter would send the others
+ * unanswered, so it does nothing. Escape in a field with words in it only
+ * leaves the field, so a slip of the key never throws the words away: a
+ * second Escape, or one in an empty field, dismisses as anywhere else.
+ */
 const UserInputBody = ({
   approval,
   answers,
+  typed,
   onAnswer,
+  onType,
+  onSend,
 }: {
   approval: Extract<Approval, { type: 'userInput' }>
   answers: Record<string, string[]>
+  typed: Record<string, string>
   onAnswer: (questionId: string, optionId: string) => void
+  onType: (questionId: string, text: string) => void
+  onSend: () => void
 }) => (
   <>
     {approval.questions.map((question) => (
@@ -172,11 +191,48 @@ const UserInputBody = ({
               </span>
             </Button>
           ))}
+          {question.text && (
+            <Input
+              data-slot="approval-typed-answer"
+              aria-label={`${question.question} — ${question.options.length > 0 ? 'your own answer' : 'your answer'}`}
+              placeholder={question.options.length > 0 ? 'Type your own answer' : 'Type your answer'}
+              maxLength={TYPED_ANSWER_MAX}
+              spellCheck
+              value={typed[question.id] ?? ''}
+              onChange={(event) => onType(question.id, event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                const field = event.currentTarget
+                if (event.key === 'Escape' && field.value !== '') {
+                  event.preventDefault()
+                  field.blur()
+                  // Back to the card, so the next Escape is the card's.
+                  field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
+                } else if (event.key === 'Enter' && approval.questions.length === 1 && field.value.trim() !== '') {
+                  event.preventDefault()
+                  onSend()
+                }
+              }}
+            />
+          )}
         </div>
       </div>
     ))}
   </>
 )
+
+/** The typed answers worth sending: none blank, and only for questions that take one. */
+const typedToSend = (
+  approval: Extract<Approval, { type: 'userInput' }>,
+  typed: Record<string, string>,
+): Record<string, string> | null => {
+  const out: Record<string, string> = {}
+  for (const question of approval.questions) {
+    const text = typed[question.id]?.trim()
+    if (question.text && text) out[question.id] = text
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
 
 /**
  * Rendered inside a pane, for that pane's conversation only: an approval
@@ -203,22 +259,23 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   takeFocus?: boolean
 } = {}) => {
   const store = useStore()
-  const snapshot = useSnapshot()
+  const { approvals, home, sessions, workspace } = useSnapshot()
   const runtime = useRuntime()
   const key = useSessionKey()
   const focused = useIsFocusedPane()
   const mine = useMemo(
-    () => snapshot.approvals.filter((entry) => {
+    () => approvals.filter((entry) => {
       if (entry.key !== key) return false
       const gateway = entry.approval.type === 'permission' && entry.approval.gateway === true
       return gatewayOnly ? gateway : placement === 'overlay' ? !gateway : true
     }),
-    [snapshot.approvals, key, gatewayOnly, placement],
+    [approvals, key, gatewayOnly, placement],
   )
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
   const title = approval?.type === 'permission' && approval.facts?.length ? approval.summary : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
+  const [typed, setTyped] = useState<Record<string, string>>({})
   const scope = useRef<HTMLDivElement>(null)
   const docked = placement === 'docked'
   /* Until when a key reaching a card that took the focus mid-sentence is
@@ -240,6 +297,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
 
   useEffect(() => {
     setAnswers({})
+    setTyped({})
   }, [approval?.id])
 
   const options: readonly ApprovalOption[] = useMemo(
@@ -274,7 +332,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           void store.respondToApproval(key, approval.id, { type: 'cancel' })
           return
         }
-        void store.respondToApproval(key, approval.id, { type: 'answers', answers })
+        const text = typedToSend(approval, typed)
+        void store.respondToApproval(key, approval.id, { type: 'answers', answers, ...(text ? { text } : {}) })
         return
       }
       if (approval.type === 'elicitation') {
@@ -291,7 +350,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       }
       void store.respondToApproval(key, approval.id, { type: 'option', optionId: option.id })
     },
-    [answers, approval, key, store],
+    [answers, typed, approval, key, store],
   )
 
   useApprovalKeys(scope, Boolean(approval && (docked || focused)), docked,
@@ -337,8 +396,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           {approval.type === 'command' && (
             <CommandBody
               approval={approval}
-              home={snapshot.home ?? null}
-              project={(key && snapshot.sessions.get(key)?.cwd) || snapshot.workspace?.path || null}
+              home={home ?? null}
+              project={(key && sessions.get(key)?.cwd) || workspace?.path || null}
             />
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
@@ -350,6 +409,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             <UserInputBody
               approval={approval}
               answers={answers}
+              typed={typed}
               onAnswer={(questionId, optionId) => {
                 const question = approval.questions.find((q) => q.id === questionId)
                 setAnswers((current) => {
@@ -362,7 +422,16 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
                   }
                   return { ...current, [questionId]: [optionId] }
                 })
+                // One answer: a choice replaces whatever was typed.
+                if (!question?.multiSelect) setTyped(({ [questionId]: _, ...rest }) => rest)
               }}
+              onType={(questionId, text) => {
+                const question = approval.questions.find((q) => q.id === questionId)
+                setTyped((current) => ({ ...current, [questionId]: text }))
+                // One answer: typing replaces the choice.
+                if (!question?.multiSelect && text.trim() !== '') setAnswers(({ [questionId]: _, ...rest }) => rest)
+              }}
+              onSend={() => { const send = options.find((option) => option.intent !== 'cancel'); if (send) choose(send) }}
             />
           )}
           {approval.type === 'elicitation' && (

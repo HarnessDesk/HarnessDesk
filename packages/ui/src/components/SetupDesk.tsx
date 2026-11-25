@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 
 import type { RuntimeId } from '@harnessdesk/protocol'
 
-import { readinessOf, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { useSnapshot, useStore } from '../state/context'
 import { Button, Card, Chip, ListRow, ListRows, Text } from '../design'
 import { RuntimeFace } from './RuntimeFace'
@@ -29,6 +30,7 @@ export const SetupDesk = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const now = useStatedLimitClock(snapshot)
 
   // A registry can hold more than one entry for the same agent. Until account
   // data arrives their shared brand and tagline are identical, so the entry's
@@ -62,6 +64,8 @@ export const SetupDesk = ({
             account,
             accounts: info.capabilities.account,
             usage: snapshot.usage.filter((report) => report.runtime === info.id),
+            completedTurn: hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(account, snapshot.usage, info.id)),
+            statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now),
           })
           const sentence =
             state === 'broken' && health?.state === 'unavailable'

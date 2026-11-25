@@ -1138,6 +1138,17 @@ const deskOf = (items: readonly LeadDeskItem[]): LeadDeskSummary => {
 const note = (id: string, text: string, at: number, extra: Partial<LeadMemoryEntry> = {}): LeadMemoryEntry =>
   ({ id, text, kind: 'preference', by: 'person', tier: 'core', source: { kind: 'message', id: 'msg-1' }, createdAt: at, usedAt: at, version: 1, ...extra })
 
+test('the Lead recap calls a known stopped chat stopped rather than done', async t => {
+  let items: LeadDeskItem[] = []
+  const r = await rig(t, { desk: async () => deskOf(items), stoppedChat: (id: string) => id === 'fake:stopped' })
+  items = [
+    { id: 'fake:stopped', kind: 'chat', title: 'Stopped work', project: 'demo', state: 'idle', updatedAt: r.now() },
+    { id: 'fake:finished', kind: 'chat', title: 'Finished work', project: 'demo', state: 'idle', updatedAt: r.now() },
+  ]
+  const digest = (await r.store.read(desktop, { recap: true })).digest!
+  assert.deepEqual(digest.items.map(one => [one.id, one.kind]), [['chat:fake:stopped', 'stopped'], ['chat:fake:finished', 'done']])
+})
+
 test('the away card and "What happened?" tell one list: reminders, Teams and chats on the desk, notes kept and settings applied, each with its door (#2147)', async t => {
   let desk: LeadDeskItem[] = [], notes: LeadMemoryEntry[] = [], changes: LeadAutonomyChange[] = [], reminders: LeadReminder[] = []
   let items: LeadWorkCard[] = []
@@ -1481,4 +1492,114 @@ test('a receipt between a question and the person\'s reply leaves the question o
   assert.ok(settle, 'typed option words still answer it across the receipt')
   await settle!(true)
   assert.deepEqual((await r.store.read(desktop, { active: true })).asks, [{ id: 'message-3', status: 'answered', answer: { option: 'Start it', by: 'Desktop', at: r.now() } }])
+})
+
+test('a brief whose observer returns after its lifetime ends is neither saved nor pushed', async t => {
+  let available = true, entered!: () => void, release!: () => void
+  const inside = new Promise<void>(resolve => { entered = resolve }), held = new Promise<void>(resolve => { release = resolve })
+  const r = await rig(t, { observe: async () => { entered(); await held; return { text: 'Three items need attention.', usdMicros: 10 } } })
+  await r.store.updateBrief({ enabled: true, at: '07:30' })
+  await r.store.read(desktop, { active: true })
+  r.tick(60 * MIN)
+  r.setItems([1, 2, 3].map(id => work(`work-${id}`, 'needs-you', r.now())))
+  r.tick(31 * MIN)
+  const ticking = r.store.tick(() => available); await inside
+  available = false; release()
+  assert.equal(await ticking, false)
+  assert.equal(r.pushes.length, 0)
+  assert.equal(JSON.parse(await readFile(r.file, 'utf8')).briefDigest, undefined)
+})
+
+const repeatRequestCases: readonly [string, string, boolean][] = [
+  ['再帮我开一个修 build a game 的 chat', '再开一遍修 build a game 的 chat', true],
+  ['修一下 game', '现在修 game', true],
+  ['Fix the game', 'Fix the game!!! come on', true],
+  ["Don't merge, fix the game", "fix the game, don't merge", true],
+  ['Fix the game', 'why is it not fixed, fix the game', true],
+  ['merge PR 1234', 'merge PR 12345', false],
+  ['fix issue 12', 'fix issue 123', false],
+  ['deploy to staging', 'deploy to staging2', false],
+  ['merge it', 'merge it twice', false],
+  ['do not merge, fix game', 'merge, do not fix game', false],
+  ['修 game', '修 game 明天', false],
+  ['fix game', 'fix game now', false],
+  ['fix game', 'fix game, deploy', false],
+  ['fix 2 bugs', 'fix 3 bugs', false],
+  ['修一个 game', '修两个 game', false],
+  ['修 game', '删 game', false],
+  ['deploy to staging', 'deploy to production', false],
+  ['fix issue 12', 'fix issue 12, then merge', false],
+  ['merge PR 123, deploy staging', 'deploy staging, merge PR 123', false],
+  ['fix game tomorrow', '现在修 game', false],
+  ['修 game 明天', '现在修 game 明天', false],
+  ['修 game 三天后', '现在修 game 三天后', false],
+  ['Fix the game', 'why is it not fixed in production, fix the game', false],
+  ['fix game', 'Check, fix game', false],
+  ['fix game now', 'now fix game', false], // formerly accepted by arbitrary word movement
+  ['fix alpha beta', 'fix beta alpha', false], // the action arguments can change when words move
+  ['set timeout -1', 'set timeout 1', false],
+  ['set timeout 1', 'set timeout -1', false],
+  ['set ratio .5', 'set ratio 5', false],
+  ['set ratio 5', 'set ratio .5', false],
+  ['remove /cache', 'remove cache', false],
+  ['remove cache', 'remove /cache', false],
+  ['run rm -f', 'run rm f', false],
+  ['run rm f', 'run rm -f', false],
+  ['remove ./cache', 'remove cache', false],
+  ['remove cache', 'remove ./cache', false],
+  ['remove ../cache', 'remove cache', false],
+  ['remove cache', 'remove ../cache', false],
+  ['remove ~/cache', 'remove cache', false],
+  ['remove cache', 'remove ~/cache', false],
+]
+
+for (const [index, [earlier, later, repeated]] of repeatRequestCases.entries()) {
+  test(`#2080 hold ${index + 1}: ${earlier} → ${later}`, async t => {
+    const r = await rig(t)
+    const request = { id: 'request', role: 'user', text: earlier, source: 'person' as const }
+    const question = { id: 'question', role: 'assistant', text: 'Which?', ask: { question: 'Which?', options: [{ id: 'a', label: 'Proceed' }, { id: 'b', label: 'Wait' }], recommended: 'a' } }
+    r.setMessages([request, question])
+    await r.store.observe()
+    assert.equal(await r.store.beforeSend(phone, later), null, 'free text is not an option answer')
+    r.setMessages([request, question, { id: 'later', role: 'user', text: later, source: 'person' as const }])
+    assert.equal(r.store.askHoldingChatStart()?.id ?? null, repeated ? 'question' : null)
+    assert.equal(r.store.openAsk()?.id, 'question', 'a new request does not itself answer the question')
+  })
+}
+
+test('#2080: a repeated request matching an option does not answer without an explicit tap', async t => {
+  const r = await rig(t)
+  const request = { id: 'request', role: 'user', text: 'Fix the game' }
+  const question = { id: 'question', role: 'assistant', text: 'Which?', ask: { question: 'Which?', options: [{ id: 'a', label: 'Fix the game!!! come on' }, { id: 'b', label: 'Wait' }], recommended: 'a' } }
+  r.setMessages([request, question])
+  await r.store.observe()
+  assert.equal(await r.store.beforeSend(phone, 'Fix the game!!! come on'), null, 'a repeat is not an implicit option')
+  assert.equal((await r.store.read(desktop, { active: true })).asks[0]?.answer, undefined)
+  const tap = await r.store.beforeSend(phone, 'Fix the game!!! come on', 'question')
+  assert.ok(tap)
+  await tap(true)
+  assert.equal((await r.store.read(desktop, { active: true })).asks[0]?.answer?.option, 'Fix the game!!! come on')
+})
+
+test('#2080: identifier boundaries and Chinese words are not erased as punctuation or filler', () => {
+  assert.equal(leadRepeatsRequest('deploy staging-prod', 'deploy staging prod'), false)
+  assert.equal(leadRepeatsRequest('ask @alice', 'ask alice'), false)
+  assert.equal(leadRepeatsRequest('set x=1', 'set x+1'), false)
+  assert.equal(leadRepeatsRequest('run git reset --hard', 'run git reset hard'), false)
+  assert.equal(leadRepeatsRequest("don't merge", 'don t merge'), false)
+  assert.equal(leadRepeatsRequest('修一下订单', '修订单'), false)
+  assert.equal(leadRepeatsRequest('fix '.repeat(600), 'fix '.repeat(600)), false, 'overlong inputs are not truncated to equality')
+  assert.equal(leadRepeatsRequest('do not merge PR 123, fix issue 12', 'fix issue 12, do not merge PR 123'), true)
+})
+
+test('#2080: only the configured Lead name is accepted as an address', async t => {
+  const r = await rig(t, { name: () => 'Ari' })
+  const request = { id: 'request', role: 'user', text: 'Fix the game' }
+  const question = { id: 'question', role: 'assistant', text: 'Which?', ask: ask() }
+  r.setMessages([request, question])
+  await r.store.observe()
+  r.setMessages([request, question, { id: 'later', role: 'user', text: 'Ari, fix the game' }])
+  assert.equal(r.store.askHoldingChatStart()?.id, 'question')
+  r.setMessages([request, question, { id: 'later', role: 'user', text: 'Dex, fix the game' }])
+  assert.equal(r.store.askHoldingChatStart(), null)
 })

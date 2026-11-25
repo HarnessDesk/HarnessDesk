@@ -67,6 +67,36 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(git(tree.path, 'branch', '--show-current'), tree.branch)
   })
 
+  test('Unarchive measures the restored worktree before the row returns, so it is not listed as gone (#2354)', async t => {
+    const { host, pointer, tree } = await fixture(t)
+    const changes: import('@harnessdesk/protocol').WireNotification[] = []
+    host.addBroadcaster(event => changes.push(event))
+    await host.call('session/archive', { ...pointer, archived: true })
+    assert.equal(await exists(tree.path), false)
+    // Settings › Archive lists the row and measures its folder, which is gone now.
+    await host.call('session/index', { archived: 'only' })
+    const measured = async () => {
+      for (let i = 0; i < 250; i++) {
+        const row = (await host.call('session/index', { archived: 'only' })).data.find(one => one.id === pointer.sessionId)
+        if (row?.folderGone === true) return
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      throw new Error('Timed out waiting for the archived folder to measure as gone')
+    }
+    await measured()
+    changes.length = 0
+    await host.call('session/archive', { ...pointer, archived: false })
+    assert.equal(await exists(tree.path), true)
+    const pushed = changes.flatMap(event => event.method === 'session/indexChanged' ? event.params.upserted : [])
+      .filter(row => row.id === pointer.sessionId)
+    const returned = pushed.filter(row => !row.archived)
+    assert.ok(returned.length > 0, 'the restored row is pushed')
+    assert.ok(returned.every(row => row.folderGone === false), 'no push lists the restored conversation under a gone folder')
+    assert.equal(pushed.at(-1)?.folderGone, false)
+    const listed = (await host.call('session/index', {})).data.find(one => one.id === pointer.sessionId)
+    assert.equal(listed?.folderGone, false)
+  })
+
   test('Archive keeps dirty and ignored content and marks the worktree kept', async t => {
     for (const file of ['tracked.txt', '.env', 'ignored/file.txt']) await t.test(file, async t => {
       const { host, pointer, tree } = await fixture(t)

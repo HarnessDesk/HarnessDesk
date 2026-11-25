@@ -57,6 +57,8 @@ const STORE = process.env.FAKE_ACP_STORE ?? null
 const UNLISTED = new Set((process.env.FAKE_ACP_UNLISTED ?? '').split(',').filter(Boolean))
 const LIST_PAGE = Number(process.env.FAKE_ACP_LIST_PAGE ?? 0)
 const NO_LIST = process.env.FAKE_ACP_NO_LIST === '1'
+// FAKE_ACP_LIST_FAILS=once fails only the first `session/list`, a transient error.
+let listFailedOnce = 0
 /**
  * FAKE_ACP_GREY_ON_LOAD=<option id>,<option id>… is the peer that cannot
  * honour a control once a stored conversation is opened again, such as a
@@ -114,6 +116,8 @@ const fail = (id, message, data) =>
 const notify = (method, params) => send({ jsonrpc: '2.0', method, params })
 
 let nextOutgoingId = 1000
+/** What the client said it can do, read by the scenarios that depend on it. */
+let clientCapabilities = {}
 const pendingOutgoing = new Map()
 const request = (method, params) =>
   new Promise((resolve, reject) => {
@@ -350,6 +354,23 @@ const runPrompt = async (id, params) => {
     return
   }
 
+  // A prompt that says "spend the window" is refused the way a provider's spent window arrives over ACP: a bare
+  // Internal error whose data is the provider's own JSON, stating when the window comes back.
+  if (text.includes('spend the window')) {
+    const field = text.includes('top-level message') ? 'message' : text.includes('top-level details') ? 'details' : null
+    const reset = text.includes('absolute reset') ? { resetsAt: Date.now() + 6_840_000 } : { retryAfterMs: 6_840_000 }
+    send({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32603,
+        message: 'Internal error',
+        data: field ? { [field]: 'Usage limit reached', ...reset } : { type: 'error', error: { type: 'GoUsageLimitError', message: 'Go usage limit exceeded' }, metadata: { limitName: '5 hour' }, ...reset },
+      },
+    })
+    return
+  }
+
   // FAKE_ACP_PROMPT_ERROR=1 refuses every prompt; a prompt that says "reject this prompt" refuses only itself.
   if (process.env.FAKE_ACP_PROMPT_ERROR === '1' || text.includes('reject this prompt')) {
     send({
@@ -456,6 +477,76 @@ const runPrompt = async (id, params) => {
       sessionUpdate: 'agent_thought_chunk',
       content: { type: 'text', text: 'pondering quietly' },
     })
+  }
+
+  if (text.includes('ask an idle unshowable form')) {
+    setTimeout(() => {
+      void request('elicitation/create', {
+        mode: 'form', sessionId: state.id, message: 'How many?',
+        requestedSchema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] },
+      }).then(response => {
+        if (process.env.FAKE_ACP_IDLE_FORM_RESULT) writeFileSync(process.env.FAKE_ACP_IDLE_FORM_RESULT, JSON.stringify(response))
+      })
+    }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('ask outside a session')) {
+    // A request-scoped form, as an agent sends one while signing in or being
+    // set up: it names the client request it belongs to, not a session.
+    const response = await request('elicitation/create', {
+      mode: 'form',
+      requestId: 'auth-1',
+      message: 'Which workspace should this sign-in use?',
+      requestedSchema: { type: 'object', properties: { workspace: { type: 'string', enum: ['personal', 'team'] } }, required: ['workspace'] },
+    })
+    say(`form ${JSON.stringify(response)}.`)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('ask by form') || text.includes('ask an unshowable form')) {
+    // What OpenCode's question tool sends when the client can show a form:
+    // one field per question, a titled `oneOf` (or an array of titled
+    // `anyOf` items for several answers), each with an optional free-text
+    // companion. Without the capability it answers itself, as OpenCode does.
+    if (!clientCapabilities.elicitation?.form) {
+      say('nobody to ask; picking myself.')
+      return reply(id, { stopReason: 'end_turn' })
+    }
+    const requestedSchema = text.includes('unshowable')
+      ? { type: 'object', properties: { count: { type: 'integer', title: 'How many?' } }, required: ['count'] }
+      : {
+          type: 'object',
+          properties: {
+            q0: {
+              type: 'string',
+              title: 'Quantity',
+              description: 'What should minus do at quantity 1?',
+              oneOf: [
+                { const: 'keep', title: 'Stop at 1', description: 'Remove stays the only way out.' },
+                { const: 'remove', title: 'Remove the line' },
+              ],
+            },
+            q0_other: { type: 'string', title: 'Quantity (other)', description: 'Type your own answer' },
+            q1: {
+              type: 'array',
+              title: 'Checks',
+              description: 'Which checks should run?',
+              items: { anyOf: [{ const: 'unit', title: 'Unit tests' }, { const: 'browser', title: 'Browser' }] },
+            },
+            q2: { type: 'boolean', title: 'Commit when done?' },
+          },
+          required: ['q0'],
+        }
+    const response = await request('elicitation/create', {
+      mode: 'form',
+      sessionId: state.id,
+      toolCallId: 'ask-form-1',
+      message: 'Questions',
+      requestedSchema,
+    })
+    say(`form ${JSON.stringify(response)}.`)
+    return reply(id, { stopReason: 'end_turn' })
   }
 
   if (text.includes('ask me')) {
@@ -806,7 +897,7 @@ const runPrompt = async (id, params) => {
     // Named the way an agent names a conversation — its own summary, not the
     // words the user typed. What the client shows must be this.
     const named = text.replace(/<context[^>]*>[\s\S]*?<\/context>/g, '').trim().slice(0, 40)
-    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
+    const entry = store[state.id] ?? { sessionId: state.id, cwd: state.cwd, title: process.env.FAKE_ACP_PLACEHOLDER_TITLE ? `Session ${state.id}` : `A chat about ${named}`, updatedAt: new Date().toISOString(), turns: [] }
     // Stored the way Claude Code stores it: one entry per content block —
     // text as text, an image as the block itself, bytes and all.
     entry.turns.push(
@@ -815,6 +906,16 @@ const runPrompt = async (id, params) => {
         .map((block) => (block.type === 'text' ? block.text : block)),
     )
     entry.updatedAt = new Date().toISOString()
+    // FAKE_ACP_LATE_TITLE=<name> plays an agent that names a conversation
+    // after its turn and never says so: the listing has no title while the
+    // turn runs, then carries <name>, with no `session_info_update`.
+    if (process.env.FAKE_ACP_LATE_TITLE) {
+      entry.title = ''
+      setTimeout(() => {
+        const later = readStore()
+        if (later[state.id]) { later[state.id].title = process.env.FAKE_ACP_LATE_TITLE; writeStore(later) }
+      }, 10)
+    }
     store[state.id] = entry
     writeStore(store)
   }
@@ -1127,6 +1228,15 @@ const staleDelegations = (sessionId) => notify('_harnessdesk/delegation/changed'
 })
 
 const handlers = {
+  // An explicit peer barrier: emit a session-scoped extension notification
+  // before answering, even if the client has discarded its replay handle.
+  '_test/push-tasks': (id, params) => {
+    send({ jsonrpc: '2.0', method: '_harnessdesk/tasks/changed', params: {
+      sessionId: params.sessionId,
+      tasks: [{ id: 'late-task', kind: 'command', state: 'running', label: 'Synthetic task', stoppable: false }],
+    } })
+    reply(id, {})
+  },
   initialize: async (id, params) => {
     // Hold a real spawned process after its environment was captured, without
     // recording the synthetic key itself. The test releases the gate on disk.
@@ -1146,6 +1256,7 @@ const handlers = {
     // The refusals from the agent's side: a client that offers fs or terminal is a
     // client this fake refuses, so the declines can never quietly regress.
     const caps = params?.clientCapabilities ?? {}
+    clientCapabilities = caps
     if (caps.fs?.readTextFile || caps.fs?.writeTextFile || caps.terminal) {
       return fail(id, 'this fake refuses clients that offer fs or terminal capabilities')
     }
@@ -1568,7 +1679,8 @@ const handlers = {
     reply(id, {})
   },
   'session/prompt': (id, params) => void runPrompt(id, params),
-  'session/list': (id, params) => {
+  'session/list': async (id, params) => {
+    if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {
       return send({
         jsonrpc: '2.0',
@@ -1576,11 +1688,13 @@ const handlers = {
         error: { code: -32601, message: '"Method not found": session/list', data: { method: 'session/list' } },
       })
     }
-    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
+    if (process.env.FAKE_ACP_LIST_FAILS === '1' || (process.env.FAKE_ACP_LIST_FAILS === 'once' && !listFailedOnce++) || (process.env.FAKE_ACP_LIST_FAILS === 'later' && params?.cursor != null)) {
       return send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { details: 'the index is locked' } } })
     }
     const rows = Object.values(readStore())
       .filter((entry) => !UNLISTED.has(entry.sessionId))
+      // FAKE_ACP_LIST_BY_CWD=1 plays an agent that lists only the folder it is asked about.
+      .filter((entry) => process.env.FAKE_ACP_LIST_BY_CWD !== '1' || !params?.cwd || entry.cwd === params.cwd)
       .map((entry) => ({
         sessionId: entry.sessionId,
         cwd: entry.cwd,
@@ -1588,6 +1702,13 @@ const handlers = {
         preview: entry.preview,
         updatedAt: entry.updatedAt,
       }))
+    // Hold a post-turn lookup after its snapshot, while other reads/deletion proceed.
+    const gate = process.env.FAKE_ACP_TITLE_LIST_GATE
+    if (gate && params?.cwd && existsSync(gate)) {
+      writeFileSync(`${gate}.entered`, 'entered')
+      while (existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
+      writeFileSync(`${gate}.released`, 'released')
+    }
     if (!(LIST_PAGE > 0)) return reply(id, { sessions: rows })
     const from = Number(params?.cursor ?? 0)
     const rest = from + LIST_PAGE < rows.length
@@ -1603,6 +1724,12 @@ const handlers = {
   'session/resume': async (id, params) => {
     if (!RESUME_ONLY) return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
     recordOpen('session/resume', params.sessionId, params.cwd, params?._meta)
+    const firstGate = process.env.FAKE_ACP_FIRST_RESUME_GATE
+    const heldFirst = !!firstGate && !existsSync(`${firstGate}.entered`)
+    if (heldFirst) {
+      writeFileSync(`${firstGate}.entered`, 'entered')
+      while (existsSync(firstGate)) await new Promise(resolve => setTimeout(resolve, 10))
+    }
     // FAKE_ACP_RESUME_DELAY_MS holds the answer, for a reopen that takes too long.
     if (process.env.FAKE_ACP_RESUME_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_ACP_RESUME_DELAY_MS)))
     const entry = readStore()[params.sessionId]
@@ -1624,6 +1751,7 @@ const handlers = {
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) staleDelegations(state.id)
     // No replay: resume restores the context and says nothing about it.
     reply(id, { configOptions: configOptionsOf(state) })
+    if (heldFirst) writeFileSync(`${firstGate}.replied`, 'replied')
     if (process.env.FAKE_ACP_DELEGATION_REPLAY) setTimeout(() => staleDelegations(state.id), 20)
   },
   'session/load': async (id, params) => {
@@ -1632,11 +1760,21 @@ const handlers = {
     // A file gate lets a test promote an in-flight read without racing a timer.
     const gate = process.env.FAKE_ACP_LOAD_GATE
     if (gate && !existsSync(gate)) await new Promise(resolve => {
-      const watcher = watch(dirname(gate), () => {
+      if (process.env.FAKE_ACP_LOAD_GATE_POLL === '1') {
+        const interval = setInterval(() => { if (existsSync(gate)) { clearInterval(interval); resolve() } }, 10)
+      } else {
+        const watcher = watch(dirname(gate), () => {
+          if (existsSync(gate)) { watcher.close(); resolve() }
+        })
         if (existsSync(gate)) { watcher.close(); resolve() }
-      })
-      if (existsSync(gate)) { watcher.close(); resolve() }
+      }
     })
+    if (process.env.FAKE_ACP_LOAD_REFUSE_TOOLS === '1' && (params?.mcpServers?.length ?? 0) > 0) return fail(id, 'Invalid params: mcpServers is not supported')
+    const authGate = process.env.FAKE_ACP_FALLBACK_AUTH_GATE
+    if (authGate && (params?.mcpServers?.length ?? 0) === 0) {
+      while (!existsSync(authGate)) await new Promise(resolve => setTimeout(resolve, 10))
+      return fail(id, 'authentication required')
+    }
     // Hold replay so tests can overlap a read or resume with a load already in flight.
     if (process.env.FAKE_ACP_LOAD_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_ACP_LOAD_DELAY_MS)))
     const store = readStore()
@@ -1646,6 +1784,17 @@ const handlers = {
       return fail(id, 'Internal error', { details: 'the transcript could not be read' })
     }
     const state = newSession(entry.sessionId, entry.cwd)
+    if (process.env.FAKE_ACP_LOAD_APPROVAL_FILE) {
+      const output = process.env.FAKE_ACP_LOAD_APPROVAL_FILE
+      appendFileSync(output, 'requested\n')
+      // The load reply remains independent of the outstanding permission.
+      void request('session/request_permission', {
+        sessionId: state.id,
+        toolCall: { toolCallId: 'load-permission', title: 'Synthetic load command', kind: 'execute' },
+        options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+      }).then(({ outcome }) => appendFileSync(output, `answered ${JSON.stringify(outcome)}\n`),
+        () => appendFileSync(output, 'failed\n'))
+    }
     state.greyed = GREY_ON_LOAD
     // A load is handed the servers a session/new is: dumped the same way.
     if (process.env.FAKE_ACP_DUMP_SERVERS) {
@@ -1671,6 +1820,8 @@ const handlers = {
     // FAKE_ACP_LOAD_DELEGATIONS replays a list from the stored history: `d1`
     // as it was last recorded, running.
     if (process.env.FAKE_ACP_LOAD_DELEGATIONS) staleDelegations(state.id)
+    const replyGate = process.env.FAKE_ACP_LOAD_REPLY_GATE
+    if (replyGate) while (!existsSync(replyGate)) await new Promise(resolve => setTimeout(resolve, 10))
     reply(id, {
       sessionId: state.id,
       ...(CONFIG_MODEL_ONLY || GROUPED_MODELS ? {} : { models: {
@@ -1747,6 +1898,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
   }
   if (DELETES && typeof message.id === 'number' && message.method === '_harnessdesk/session/delete') {
+    if (process.env.FAKE_ACP_DELETE_FAIL_WHILE && existsSync(process.env.FAKE_ACP_DELETE_FAIL_WHILE)) {
+      writeFileSync(`${process.env.FAKE_ACP_DELETE_FAIL_WHILE}.attempted`, 'attempted')
+      return fail(message.id, 'history is temporarily locked')
+    }
     const store = readStore()
     const had = Boolean(store[message.params?.sessionId])
     delete store[message.params?.sessionId]

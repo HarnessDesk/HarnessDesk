@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { membersOf, type GoalView, type IdleRuntimeRead, type RuntimeHealth, type SeatRecord, type WireNotification } from '@harnessdesk/protocol'
+import { localSessionClose, membersOf, type GoalView, type IdleRuntimeRead, type RuntimeHealth, type SeatRecord, type WireNotification } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -13,6 +13,10 @@ import { makeRepo } from './fixtures/evidence-desk.js'
 const silent = new Logger('test', { level: 'error', console: false })
 
 class IdleRuntime extends FakeRuntime {
+  /** Conversations that took a turn. */
+  readonly prompted = new Set<string>()
+  /** Like an agent that stores no unprompted conversation: an idle stop forgets one, and reopening it is refused. */
+  forgetsUnprompted = false
   starts = 0
   stops = 0
   nextFailure: string | null = null
@@ -53,7 +57,18 @@ class IdleRuntime extends FakeRuntime {
     this.releaseStop = null
   }
 
+  override emit(event: Parameters<FakeRuntime['emit']>[0]): void {
+    if (event.type === 'turn/started') this.prompted.add(String(event.sessionId))
+    super.emit(event)
+  }
+
+  override async resumeSession(id: Parameters<FakeRuntime['resumeSession']>[0], options?: Parameters<FakeRuntime['resumeSession']>[1]): ReturnType<FakeRuntime['resumeSession']> {
+    if (this.forgetsUnprompted && !this.sessions.has(id) && !this.prompted.has(String(id))) throw new Error(`No conversation ${String(id)} is listed.`)
+    return super.resumeSession(id, options)
+  }
+
   async stopForIdle(): Promise<boolean> {
+    if (this.forgetsUnprompted) for (const id of [...this.sessions.keys()]) if (!this.prompted.has(String(id))) this.sessions.delete(id)
     this.stops += 1
     const barrier = this.stopBarrier
     if (barrier) await barrier
@@ -69,7 +84,7 @@ const makeHost = async (runtime: FakeRuntime, idleStopMs = 25, seatRestMs = 25) 
     state: new StateStore(join(stateDir, 'state.json')),
     catalogRefreshMs: 0,
     idleStopMs,
-    ...{ seatRestMs },
+    ...{ seatRestMs, sessionRestMs: seatRestMs },
   })
   host.register(runtime)
   return { host, stateDir }
@@ -809,6 +824,83 @@ test('a send arriving during release waits, then resumes instead of using the cl
   assert.ok(d.record.live)
 })
 
+for (const kind of ['untagged', 'wrong-handle', 'explicit'] as const) {
+  test(`a ${kind} close during quiet release revokes the waiting send`, async t => {
+    const d = await seated(t), live = d.record.live!
+    let release!: () => void, closing = false
+    const barrier = new Promise<void>(resolve => { release = resolve })
+    const close = live.close.bind(live)
+    live.close = async () => { closing = true; await barrier; await close() }
+    t.after(() => release())
+    await d.finish()
+    await until(() => closing)
+    const resumes = d.runtime.resumes
+    const params = { runtime: d.runtime.info.id, sessionId: d.record.session.id }
+    const sending = d.host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Wait for release' }] })
+    const refused = assert.rejects(sending, /earlier open/)
+    await until(() => d.host.registry.opens(params.runtime, params.sessionId).pending === 1)
+    if (kind === 'explicit') {
+      const closeCall = d.host.call('session/close', params)
+      await refused
+      release()
+      await closeCall
+    } else {
+      const event = { type: 'session/closed' as const, sessionId: params.sessionId }
+      if (kind === 'wrong-handle') {
+        const other = await d.runtime.createSession({ cwd: d.record.session.cwd })
+        d.runtime.emit(localSessionClose(event, other))
+      } else d.runtime.emit(event)
+      await refused
+      release()
+    }
+    await pause(20)
+    assert.equal(d.runtime.resumes, resumes, 'a revoked admission never starts the adapter')
+  })
+}
+
+test('old owner death during quiet release revokes the prebinding admission', async t => {
+  const d = await seated(t), live = d.record.live!
+  let release!: () => void, closing = false
+  const barrier = new Promise<void>(resolve => { release = resolve })
+  const close = live.close.bind(live)
+  live.close = async () => { closing = true; await barrier; await close() }
+  t.after(() => release())
+  const params = { runtime: d.runtime.info.id, sessionId: d.record.session.id }
+  d.runtime.resumeOwner(params.sessionId)
+  await d.finish()
+  await until(() => closing)
+  const sending = d.host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Continue' }] })
+  const outcome = sending.then(() => 'resolved', () => 'rejected')
+  try {
+    await until(() => d.host.registry.opens(params.runtime, params.sessionId).pending === 1)
+    d.runtime.dieResumeOwner(params.sessionId)
+    assert.equal(await Promise.race([outcome, pause(100).then(() => 'pending')]), 'rejected')
+  } finally { release(); await outcome }
+})
+
+test('a late old-handle close after a new attempt begins revokes that attempt', async t => {
+  const d = await seated(t), old = d.record.live!
+  let releaseClose!: () => void, releaseOpen!: () => void, closing = false, began = false
+  const closeGate = new Promise<void>(resolve => { releaseClose = resolve })
+  d.runtime.resumeAttemptGate = new Promise<void>(resolve => { releaseOpen = resolve })
+  t.after(() => { releaseClose(); releaseOpen() })
+  const close = old.close.bind(old)
+  old.close = async () => { closing = true; await closeGate; await close() }
+  const begin = d.runtime.beginResumeAttempt.bind(d.runtime)
+  d.runtime.beginResumeAttempt = (...args: Parameters<typeof begin>) => { began = true; return begin(...args) }
+  await d.finish()
+  await until(() => closing)
+  const params = { runtime: d.runtime.info.id, sessionId: d.record.session.id }
+  const sending = d.host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Continue' }] })
+  const refused = assert.rejects(sending, /earlier open/)
+  await until(() => d.host.registry.opens(params.runtime, params.sessionId).pending === 1)
+  releaseClose()
+  await until(() => began)
+  d.runtime.emit(localSessionClose({ type: 'session/closed', sessionId: params.sessionId }, old))
+  await refused
+  releaseOpen()
+})
+
 test('a Team message waiting for acceptance keeps a finished Seat live', async (t) => {
   const d = await seated(t)
   const session = d.runtime.sessions.get(d.record.session.id)!
@@ -1207,4 +1299,98 @@ test('resource polling reports unsupported measurement and never wakes an idle r
   assert.equal(costs[0]?.residentBytes, null)
   assert.equal(costs[0]?.canRecycle, false)
   assert.equal(runtime.starts, 1)
+})
+
+test('an owner-death callback from a removed runtime cannot cancel its replacement admission', async t => {
+  const old = new IdleRuntime({ id: 'replacement-test' as never })
+  let stale!: (owner: object) => void
+  old.onResumeOwnerDied = listener => { stale = listener; return () => {} }
+  const { host, stateDir } = await makeHost(old, 60_000, 60_000)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.after(async () => { release(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
+  await host.start()
+  await host.unregister(old.info.id)
+  const current = new IdleRuntime({ id: old.info.id })
+  current.startBarrier = gate
+  host.register(current)
+  const id = 'replacement-session' as never
+  const opening = host.call('session/resume', { runtime: current.info.id, sessionId: id })
+  const outcome = opening.then(() => 'resolved', () => 'rejected')
+  try {
+    await until(() => host.registry.opens(current.info.id, id).pending === 1)
+    stale({})
+    await pause(20)
+    assert.equal(host.registry.opens(current.info.id, id).pending, 1, 'retired runtime cannot revoke replacement')
+  } finally { release(); await outcome }
+})
+
+test('a revoked resume waiting for an idle stop cannot restart the runtime', async t => {
+  const { SessionWorktrees } = await import('../src/session-worktrees.js')
+  const runtime = new IdleRuntime({ id: 'revoked-stop' as never })
+  const { host, stateDir } = await makeHost(runtime, 50, 60_000)
+  let releasePrepare!: () => void, entered!: () => void
+  const gate = new Promise<void>(resolve => { releasePrepare = resolve }), began = new Promise<void>(resolve => { entered = resolve })
+  t.after(async () => { releasePrepare(); runtime.continueStop(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
+  await host.start()
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const params = { runtime: runtime.info.id, sessionId: created.id }
+  await host.call('session/close', params)
+  runtime.holdNextStop()
+  const original = SessionWorktrees.prototype.prepare
+  let first = true
+  t.mock.method(SessionWorktrees.prototype, 'prepare', async function (this: InstanceType<typeof SessionWorktrees>, ...args: Parameters<typeof original>) {
+    if (first) { first = false; entered(); await gate }
+    return original.apply(this, args)
+  })
+  const startCount = runtime.starts
+  const opening = host.call('session/resume', params)
+  const refused = assert.rejects(opening, /earlier open/)
+  try {
+    await began
+    await until(() => runtime.stops > 0)
+    releasePrepare()
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    host.registry.detachAll(params.runtime, params.sessionId)
+    await refused
+    runtime.continueStop()
+    await until(() => runtime.health().state === 'idle')
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(runtime.starts, startCount, 'revoked work cannot restart after the pending stop')
+  } finally { releasePrepare(); runtime.continueStop(); await refused }
+})
+
+test('a released Seat lets go of its conversation and its runtime idle-stops (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('goal/release', { goal: d.goal.id, seat: d.seat.id })
+  assert.ok((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members.every(one => one.closed !== null))
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+})
+
+test('a Seat whose held card was abandoned rests like a finished one (#2321)', async (t) => {
+  const d = await seated(t)
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Read your brief' }] })
+  d.runtime.sessions.get(d.record.session.id)!.finish()
+  await until(() => d.record.running.size === 0)
+  assert.ok(d.record.live)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await until(() => d.record.live === null && d.runtime.health().state === 'idle')
+  assert.equal((await d.host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
+})
+
+test('an abandoned-card Seat that never took a prompt keeps its conversation, which an agent may not have stored (#2321)', async (t) => {
+  const runtime = new IdleRuntime()
+  runtime.forgetsUnprompted = true
+  const d = await seated(t, runtime)
+  await d.host.call('team/intent', { room: d.goal.id, id: d.card.id, action: 'abandon' })
+  await pause(200)
+  assert.ok(d.record.live, 'an unprompted conversation is not let go')
+  await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
+  assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
 })

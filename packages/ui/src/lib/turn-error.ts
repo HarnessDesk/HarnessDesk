@@ -1,6 +1,7 @@
 import type { RuntimeInfo, SeatFix, Turn, TurnError, UserContent } from '@harnessdesk/protocol'
 
 import { fixWords } from './agents'
+import { formatReset } from './limits'
 
 /**
  * The one thing that helps after a failed turn, chosen from what kind of
@@ -48,6 +49,17 @@ export const turnErrorAction = (
       return null
   }
 }
+
+/**
+ * When a turn's usage limit resets, said after the turn's own sentence: the
+ * reset the adapter read from the refusal (`TurnError.resetsAt`), for a limit
+ * only, and only while it is still ahead. A runtime with no meter has no other
+ * place that says it (#2317).
+ */
+export const turnErrorResetLine = (error: TurnError, now = Date.now()): string | null =>
+  (error.code === 'credits' || error.code === 'rateLimit') && error.resetsAt !== undefined && error.resetsAt > now
+    ? `It resets at ${formatReset(error.resetsAt, now)}.`
+    : null
 
 /**
  * What the person sent in a turn, to send again. Desk provenance stays with

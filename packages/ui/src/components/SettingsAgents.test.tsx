@@ -13,14 +13,15 @@ import type {
   InstallInfo,
   RuntimeInfo,
   RuntimeId,
+  UsageReport,
 } from '@harnessdesk/protocol'
-import { NO_CAPABILITIES } from '@harnessdesk/protocol'
+import { NO_CAPABILITIES, runtimeId } from '@harnessdesk/protocol'
 
 import { accountKey } from '../lib/accounts'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, AppStore, type AppSnapshot } from '../state/store'
 import { AddAgentsTestPage as AddAgents } from '../test-support/settings-page'
-import { AddAgents as ControlledAddAgents } from './SettingsAgents'
+import { AddAgents as ControlledAddAgents, agentReadiness } from './SettingsAgents'
 import { SettingsTestScope } from '../test-support/settings-page'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -67,6 +68,7 @@ const mount = async (
   catalog: readonly AgentTemplateInfo[] = CATALOG,
   registryAgents: readonly AcpRegistryAgentInfo[] = [],
   addAgentImpl: () => Promise<string | null> = async () => 'agent-one',
+  firstRead?: { agents: readonly AcpRegistryAgentInfo[]; fetchedAt: number | null; unavailable?: string },
 ): Promise<{
   store: AppStore
   agentCatalog: ReturnType<typeof vi.fn>
@@ -76,6 +78,7 @@ const mount = async (
   const agentCatalog = vi.fn(async () => catalog)
   const addAgent = vi.fn(addAgentImpl)
   const acpRegistry = vi.fn(async () => ({ agents: registryAgents, fetchedAt: 1 }))
+  if (firstRead) acpRegistry.mockResolvedValueOnce(firstRead as never)
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open' } as AppSnapshot
   const store = {
     transport: { request: vi.fn(async () => null) },
@@ -332,6 +335,37 @@ it('adds a registry entry by its id and re-reads the registry', async () => {
   expect(acpRegistry).toHaveBeenCalledTimes(2)
 })
 
+it('offers Try again in place when the registry could not be read', async () => {
+  const { acpRegistry } = await mount([], REGISTRY, undefined, {
+    agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached. The list appears when it can be.',
+  })
+  await act(async () => button('Browse more…')!.click())
+  expect(container.textContent).toContain('could not be reached')
+  expect(button('Try again')).toBeDefined()
+  await act(async () => button('Try again')!.click())
+  expect(acpRegistry).toHaveBeenCalledTimes(2)
+  expect(button('Try again')).toBeUndefined()
+  expect(container.textContent).toContain('goose')
+})
+
+it('keeps Try again when a search is still typed and the re-read after an add fails', async () => {
+  const many = [
+    ...REGISTRY,
+    ...Array.from({ length: 6 }, (_, index): AcpRegistryAgentInfo => ({
+      id: `filler-${index}`, name: `Filler ${index}`, version: '1.0.0', run: 'npx', available: true, registered: false,
+    })),
+  ]
+  const { acpRegistry } = await mount(CATALOG, many)
+  await act(async () => button('Browse more…')!.click())
+  type('input[aria-label="Search the ACP registry"]', 'extensible')
+  acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
+  await act(async () => {
+    button('Download')?.click()
+  })
+  expect(container.textContent).toContain('could not be reached')
+  expect(button('Try again')).toBeDefined()
+})
+
 it('search appears with the long list and narrows it to the words a person knows', async () => {
   // Eight rows scan; the ninth is where the field earns its place.
   const many = [
@@ -402,12 +436,21 @@ const ROSTER = {
   },
   usage: [
     {
-      runtime: 'alpha',
+      runtime: runtimeId('alpha'),
       account: 'ada@example.com',
       plan: 'Pro',
-      lanes: [{ label: '5h', usedPercent: 30 }, { label: 'weekly', usedPercent: 73 }],
+      lanes: [
+        { id: 'session', label: '5h', usedPercent: 30, windowMinutes: 300, resetsAt: null },
+        { id: 'weekly', label: 'weekly', usedPercent: 73, windowMinutes: 10_080, resetsAt: null },
+      ],
+      credits: null,
+      spend: null,
       reached: null,
-    },
+      source: { kind: 'runtime', label: 'from the agent' },
+      fetchedAt: Date.now(),
+      staleAfterMs: 900_000,
+      error: null,
+    } satisfies UsageReport,
   ],
 }
 
@@ -427,6 +470,7 @@ const mountList = async (
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    hostTime: () => ({ lowerMs: Date.now(), upperMs: Date.now() }),
     loadAccounts: async () => {},
     // What an agent's own page asks for beyond the list's needs. Stubbed to
     // nothing so a test can mount the page and override only what it is about.
@@ -732,6 +776,30 @@ it("an agent nobody has asked yet is not called signed out or accountless", asyn
   expect(document.body.textContent).toContain('Not checked yet')
   expect(document.body.textContent).not.toContain('Signed out')
   expect(document.body.textContent).not.toContain('No account needed')
+  expect(button('Sign in')).toBeUndefined()
+})
+
+it.each([
+  ['browser', [{ id: 'login', label: 'Log in', flow: 'browser' }]],
+  ['API key', [{ id: 'key', label: 'API key', flow: 'apiKey' }]],
+  ['mixed external and browser', [{ id: 'external', label: 'Outside', flow: 'external' }, { id: 'login', label: 'Log in', flow: 'browser' }]],
+])('offers unchecked %s sign-in without claiming a conversation is required', async (_label, methods) => {
+  const delta = runtime({ id: 'delta', name: 'Delta', capabilities: NO_CAPABILITIES, presentation: { name: 'Delta' } })
+  const onSignIn = vi.fn()
+  await mountList({ runtimes: [...ROSTER.runtimes, delta], accountsByRuntime: { ...ROSTER.accountsByRuntime, delta: { accounts: [], signInMethods: methods, unchecked: true } } }, onSignIn)
+  await act(async () => line('Delta').click())
+  const action = button('Sign in')
+  expect(action).toBeTruthy()
+  expect(document.body.textContent).not.toContain('first conversation')
+  await act(async () => action!.click())
+  expect(onSignIn).toHaveBeenCalledWith('delta')
+})
+
+it('does not offer unchecked sign-in without a driveable method', async () => {
+  const delta = runtime({ id: 'delta', name: 'Delta', capabilities: NO_CAPABILITIES, presentation: { name: 'Delta' } })
+  await mountList({ runtimes: [...ROSTER.runtimes, delta], accountsByRuntime: { ...ROSTER.accountsByRuntime, delta: { accounts: [], signInMethods: [{ id: 'external', label: 'Outside', flow: 'external' }], unchecked: true } } })
+  await act(async () => line('Delta').click())
+  expect(button('Sign in')).toBeUndefined()
 })
 
 it("an unanswered agent's page says so only when nothing else answers for it", async () => {
@@ -1613,7 +1681,7 @@ it('prefers the account that resets soonest, hides the hand moves, and says whic
   const setAccountPool = vi.fn()
   const now = Date.now()
   const lane = (usedPercent: number, resetsIn: number) => ({ id: 'session', label: '5h', usedPercent, windowMinutes: 300, resetsAt: now + resetsIn })
-  const fresh = { fetchedAt: now, staleAfterMs: 900_000, error: null }
+  const fresh = { fetchedAt: now, staleAfterMs: 900_000, error: null, source: { kind: 'runtime', label: 'fixture' } }
   await mountList({
     accountPools: { alpha: { pace: 'soonest' } },
     usage: [
@@ -1710,7 +1778,7 @@ it('an identity with no report of its own does not borrow another identity\'s st
       ...ROSTER.accountsByRuntime,
       beta: signedIn([{ kind: 'agent', label: 'Jane Doe' }, { kind: 'externalKey', label: 'API key' }], ['apiKey']),
     },
-    usage: [{ runtime: 'beta', account: 'Jane Doe', plan: null, lanes: [{ label: 'weekly', usedPercent: 100 }], reached: 'weekly' }] as never,
+    usage: [{ runtime: 'beta', account: 'Jane Doe', plan: null, lanes: [{ id: 'weekly', label: 'weekly', usedPercent: 100, windowMinutes: null, resetsAt: null }], reached: 'weekly', fetchedAt: Date.now(), staleAfterMs: 300_000, error: null, source: { kind: 'runtime', label: 'fixture' } }] as never,
   })
   const lines = [...line('Beta').querySelectorAll('[data-slot="desc-line"]')].map((node) => node.textContent ?? '')
   expect(lines.find((text) => text.includes('Jane Doe'))).toMatch(/Limit/)
@@ -1788,4 +1856,24 @@ it('an agent page is the default while new sessions run as any of its accounts',
   // the Accounts section's to say.
   expect(container.textContent).not.toContain('Use for new sessions')
   expect(container.textContent).toContain('Default')
+})
+
+it('qualifies readiness using the selected working account rather than a stale sibling report', () => {
+  const now = Date.now()
+  const selected = { ...ROSTER.usage[0]!, fetchedAt: now, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 20, windowMinutes: 10080, resetsAt: null }] }
+  const sibling = { ...selected, account: 'other@example.com', fetchedAt: now - 2_000_000, lanes: [{ ...selected.lanes[0]!, usedPercent: 90 }] }
+  const view = { ...ROSTER, healthByRuntime: {}, usage: [sibling, selected] } as never
+  expect(agentReadiness([ROSTER.runtimes[0]!], view, { lowerMs: now, upperMs: now + 1 })).toBe('ready')
+})
+
+it('keeps readiness unknown when the selected report is stale or the Host interval is unavailable or crosses freshness', () => {
+  const now = Date.now()
+  const selected = { ...ROSTER.usage[0]!, fetchedAt: now - 1000, staleAfterMs: 2000, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 20, windowMinutes: 10080, resetsAt: null }] }
+  const sibling = { ...selected, account: 'other@example.com', fetchedAt: now, lanes: [{ ...selected.lanes[0]!, usedPercent: 90 }] }
+  const view = { ...ROSTER, healthByRuntime: {}, usage: [sibling, selected] } as never
+  const agent = [ROSTER.runtimes[0]!]
+  expect(agentReadiness(agent, view, null)).toBe('unknown')
+  expect(agentReadiness(agent, view, { lowerMs: now, upperMs: now + 1001 })).toBe('unknown')
+  expect(agentReadiness(agent, view, { lowerMs: now + 2000, upperMs: now + 2001 })).toBe('unknown')
+  expect(agentReadiness(agent, view)).toBe('ready')
 })

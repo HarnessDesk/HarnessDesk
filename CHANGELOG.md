@@ -5,6 +5,163 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.7.2 — 2026-11-24
+
+A new desk opens on a welcome that gets each runtime ready, a Team seat that runs out of usage asks on Work, and a worktree merges back from its own conversation. Changes can stage, unstage and discard a file, a diff line quotes into the message box, and usage limits say when they reset. Underneath, reopened conversations keep their names, models and replies, and quitting saves what was recovered.
+
+- **A spent credit cap no longer reads as Limit reached while the plan has room.** A workspace's monthly credit cap pays only for use past the plan's 5-hour and weekly windows. While every plan window still has room, the sidebar and seat choice no longer treat a spent cap as a block; once a plan window is spent, the cap counts again (#2565).
+- **Quitting saves every recovered conversation.** A conversation recovered on open and not touched again is saved when the desk quits, instead of the quit reporting "Conversation activity remains unsaved". Anything that still cannot be saved is named, with a count (#2287).
+- **Failure notices name the agent and what it was doing.** A notice about an agent's failure says which agent and which action failed, and an error that arrives as JSON is read for its message instead of printed raw (#2285).
+- **A refused command is described as what it was.** A refused credential command no longer reads "Git write refused", and a forge change that ran and then failed reads as a failure, not a refusal (#2286).
+- **A tidier Conversation card.** It no longer adds "… not reported for this conversation." rows when an agent does not report a fact, and the folded Trajectory card shows its elapsed time whole instead of cutting it mid-word (#2284).
+- **An agent not checked yet offers Sign in.** Where the agent has a way to sign in, its row offers it before the first check instead of waiting for one (#2263).
+- **Settings › Runtimes says when each account resets.** The reset time sits beside each runtime's reading, and when a refresh after a restart fails, the earlier reading stays visible with its date and marked unverified (#2253, #2252).
+- **Spend charts leave days without records unknown.** A day with no recorded rows is no longer drawn as zero, and agent trends skip a current period that is not complete yet (#2272).
+- **Phones and the desktop agree on what is unread.** Opening a conversation on one marks it read on the other (#2277).
+- **Claude Code keeps a conversation's model when you change its other controls** (#2279).
+- **The command line's help works without a running desk** (#2256).
+
+- A conversation can receive the name its agent chose after a restart when the process exited during the earlier title lookup (#2568).
+
+- Sub-agents stop spinning when their owning agent process dies, while completed work and recorded usage remain intact (#2486).
+
+- Multi-select forms accept empty bounds, and withdrawn idle questions leave a notice (#2484).
+
+- Conversation names arrive despite concurrent history reads, reopened conversations can retry naming, and failed draft cleanup is retried (#2483).
+- Model availability warnings no longer prevent reopened conversations from saving later replies (#2489).
+
+- Completed replies saved after a conversation is reopened are protected from later incomplete agent updates (#2555).
+
+- The Write and review handoff includes findings carried from an earlier Goal in its open count (#2497).
+
+- Merge subjects preserve an explicitly empty destination name from the branch’s merge options (#2491).
+
+- Removed conversations retain their last model for reopening, and an unavailable model control is reported once (#2489).
+
+- Reopened conversations keep saving when a reply takes long enough to be saved before it finishes (#2555).
+
+- Conversations renamed by their agent while the app is closed keep saving after they are reopened (#2482).
+- Restarting a runtime keeps its unchanged account verified after a temporary unavailable state (#2569).
+
+- Removing the Worktrees dialog’s own folder continues through an already-open checkout when available, including when adding another worktree (#2492).
+
+- Signing in as another account clears completed-turn proof from the previous sign-in in Settings › Runtimes (#2496).
+
+- Changes reloads its diff immediately when a workspace is closed and reopened (#2488).
+
+- A turn stopped mid-step keeps the failure and decline counts from steps that had already finished (#2486).
+
+- A turn’s files card merges edits after a rename, and its shell-write notice counts only explicit write operands (#2485).
+- Projects found only in Archive keep the same name regardless of which conversation is returned first, while projects with live history keep the sidebar’s name (#2566).
+
+- Starting a draft in a new worktree leaves other conversations’ Browser panes and terminals exclusively in the source folder (#2566).
+
+- Migration and uninstall guidance explains saved agent paths, downloaded-agent reinstallation, custom conversation folders and the app’s Keychain item (#2493).
+
+- Search, Archive and the sidebar use the same project name when old clones are archived or a former project folder is gone (#2519).
+
+- A draft’s Browser pane moves into its new worktree without reappearing beside unrelated conversations in the source folder (#2518).
+
+- Browser panes you use through Back, Forward, Reload or device sizing stay open when the agent closes its browser (#2487).
+
+- Conversation Details and the empty Browser pane offer the agent’s running dev servers, with local URLs and Stop (#2326).
+
+- **A new desk opens on a welcome.** Until a first task has finished, a new conversation shows **Welcome to HarnessDesk**: every runtime with its state and the one button that gets it ready (Sign in, Use, or Add for one installed on this Mac), the folder the task will run in, and three example tasks that fill the message box. It goes away by itself once a task has finished.
+- **A Team agent that runs out asks on Work.** When a seat reaches its usage limit mid-run and the desk is set to ask, the Team's Work page opens with a card naming that agent: move its work to the best agent or account with room, wait for the reset, or stop it, with **Other agent…** for the rest and **Always do this** to make it the rule. Its row in the Agents table reads Needs you; after the move a notice says where it went and opens the new conversation, and the old row reads Moved. The chat's "usage limit" line now only records the stop.
+- New worktrees offer Run setup with the project’s saved setup command; nothing runs before that click (#2329).
+
+- Save one run command per project and start it in a conversation’s sandboxed terminal, with Stop and retained output (#2330).
+
+- **Quote a diff line into the conversation.** In Changes and on the review page, click a line number (Shift-click for a range) and choose **Quote in message**: the lines go into the message box with the file and line numbers, so you can point the agent at exactly what to change.
+- **The review page keeps its file list in view, and J and K step between files.** The filter, totals and file list sit in a column beside the diffs and stay there while you scroll a long change; J goes to the next file and K to the previous one.
+- **Merge a worktree back from its conversation.** When a turn ends in a worktree with work that is not in main yet, a notice over the composer offers to commit and merge it, merge it, or push main once merged. A merge that would conflict leaves the main checkout untouched and stops in the worktree, where you can let the agent resolve it, resolve it yourself or abort it. The Git pane's conflict bar gains **Abort merge**.
+- **A seat uses its agent's configured model.** A Flow preview now names the model a bare seat would start on in that checkout, and the agent's model catalogue follows its current model control when its older model declaration disagrees. A seat without a model keeps the agent's own choice.
+- **A conversation's open page survives a switch.** The Browser pane of a conversation started in its own worktree, and the page in it, are still there after you switch to another conversation and back, instead of an empty "Nothing open yet" tab.
+- **A request waiting for your approval no longer blurs the conversation or sits over the Inbox.** The conversation behind it stays sharp and scrolls, so you can read back what the agent was doing before you decide, and the Inbox and other menus open above the request instead of behind it. The request's own buttons are the only part that takes a click, and it sits at the bottom of its pane.
+- **"Couldn't load an agent's options" is said once.** When reading what a new conversation would start with fails, the notice appears once for that failure and no longer returns each time a health change or a folder switch re-reads it, over whatever conversation is open. An agent that will not take its recommended Effort now starts on the Effort it holds, instead of asking you to choose a default in Settings.
+- **A restored conversation returns to its project.** Restoring a conversation from Settings › Archive puts it back under its own project straight away, instead of under the folders that are gone until the window is reloaded.
+- **The details rail floats under 1100px.** In a window narrower than 1100px the conversation details rail no longer takes a column; it opens over the conversation from its button, so the transcript keeps its width. Wider windows dock it as before.
+- **Search results and the archive name the project.** A conversation that ran in its own worktree is shown under its project's name ("shop-east") in ⌘K search results and Settings › Archive, not its worktree folder (`session-…`); the folder is on hover, and searching the archive by project name finds it.
+- **Back returns to the conversation you came from.** After switching to a conversation in another project or worktree, Back (⌘[ or the title row's arrow) returns to the one before it, in its own folder, and Forward comes back again, instead of landing on an empty New session page.
+- **A tidier Changes review.** A file with a very large change folds behind Show all, and that sentence, like "No diff to show", lines up with the file's name inside its card instead of touching the card's edge. The diff view options sit once in each file's header rather than in an empty bar above every hunk, and the commit view's patch notes line up the same way.
+- **Cursor past its included requests reads as working while on-demand has room.** A request-quota account at 503 of 500 requests with on-demand budget left no longer reads "Limit reached · 0% left" or is refused as a seat; the on-demand budget is the headline, and the out-of-quota banner says "Requests resets in …".
+- **A first launch starts on a runtime that can run.** With no runtime picked yet, a new draft moves off a runtime that is out of quota, signed out or not working onto the first ready one; pressing Add on an installed runtime while the draft's runtime cannot run also makes it the draft's runtime; and the offer to share skills and servers waits until a runtime has finished a turn here.
+- **Permission modes say what they allow.** In Claude Code's Permissions menu, Auto, Accept edits, Bypass permissions and the rest each show a line saying what the agent may do without asking, instead of only on hover. Act and Plan no longer repeat a permission level's description.
+- **The Help menu points somewhere.** **Documentation**, **Keyboard Shortcuts**, **What's New** and **Report an Issue…** now sit above Open Diagnostics Folder. The links open the project's own pages in your browser; Keyboard Shortcuts opens that page in Settings.
+- **The Agents page points to Add a runtime.** Its line under the title now ends with an **Add a runtime** link that opens Settings › Runtimes, so a first-time person looking to add another coding program lands on the page that adds one.
+- **The usage-limit card says when the limit resets.** When an agent's own refusal says when its window comes back ("resets in 1h 54m", a clock time, or the provider's retry time), the card above the composer says "Resets at …" and Wait until reset can be chosen, instead of "No reset time known" beside a message that named the time.
+- **A runtime whose refusal said when its limit resets reads Limit reached until then.** For an agent that reports no usage of its own, Settings › Runtimes, the account menu, Sign in and Setup read "Limit reached" from a failed turn's stated reset time until that time passes, then clear. A refusal that states no time still changes nothing.
+- **A Team waiting on a Seat's usage-limit card reads Needs you.** While the card asks what to do, the Team's header and the Seat's row say "Needs you", as for any card that needs the person, instead of "Running" and "Idle".
+- **A spent window reads as a sentence, not the provider's JSON.** A turn that an agent refused for its usage limit says "… reached its usage limit. It resets at 4:19 PM." in the conversation, instead of "Internal error:" followed by the provider's raw reply.
+- **Changes can stage, unstage and discard a file.** An open file row offers Stage or Unstage and Discard changes…, and each section header does the same for all its files. Discarding asks first, names the file and says the changes cannot be brought back; a new file goes to the Trash instead, where it can be put back.
+- **A runtime that has answered reads Ready.** Once a runtime has completed a turn, Settings › Runtimes and the account menu no longer file it under "Not checked yet", and its account is no longer called "Unverified". If only its usage figures are old, the account says "Usage not current", and its usage cards say "Not current" rather than "Unverified", and the account menu and context panel say "Usage not current" in the same words. Setup and Sign in read a runtime that has answered as ready too, and Sign in lists it under Signed in.
+- **A registry agent already installed on this Mac is offered on a new draft.** It appears in the Installed on this Mac strip with the same one-click Add as the others, without moving the words above it.
+
+- **A failed registry read in Add a runtime has Try again in place.** You no longer close and reopen the list to ask again.
+- **Long turns read calmly.** A finished turn with more than three described steps folds to one line counting what it did (commands run, files edited and read, failures), like any other finished turn. Open it to see every step as before; short turns of one to three steps still stand open. A step you declined is no longer counted as run; it is shown as declined.
+- **"Revise this hunk…" reaches the message box.** On the review page it now puts the quoted hunk into the conversation's message box and puts the cursor there, instead of reporting that the box did not take it.
+- **A read-only seat reads without asking.** A reviewer seat held to read now runs its own read tools and read-only shell commands without a card for each one; writes, other shell commands and network access are still refused or put to the person.
+- **A command waiting for your answer no longer reads as running.** When an agent asks permission before a command, the strip above the composer says the command is waiting for approval instead of showing a spinner and a running clock.
+- **The host log stops growing.** `host.ndjson` is set aside at 10 MB, keeping the two files before it and nothing older, so a desk that runs for weeks no longer fills its disk with one log, and the diagnostics bundle no longer reads all of it to keep its last lines.
+- **An agent's proposed plan reads as written.** A plan from plan mode is drawn as Markdown, with its headings, lists and code, instead of a to-do list with one empty circle per raw line.
+- **Right change counts on a large file.** A few edits spread through a long file no longer read as thousands of changed lines on the file view's Changes toggle; the count follows the edits, as the Changes list already did.
+- **A signed-in desk checks your account only while Mobile is on.** With Mobile off, the desk reads your account when it starts and when you sign in, instead of once a minute, so an idle desk no longer keeps the account service busy. Turning Mobile on resumes the minute-by-minute check that notices a phone unlinked elsewhere.
+- **File links in answers open without a line number.** A link to a whole file (`src/cart.js`, `README.md`) or to a range (`src/cart.js:12-20`, `#L12-L20`) used to do nothing when clicked; it now opens the file in Source, at the first line of a range or the top of a whole file.
+- **Terminals say what they are.** A terminal's shell now starts with `TERM=xterm-256color` and `COLORTERM=truecolor`, so `clear`, `tput`, `less` and test runners work and keep their colour instead of printing "TERM environment variable not set."
+- **Seat a model whose id has a slash.** `--seat reviewer=opencode=opencode-go/kimi-k3.1-pro` now seats that model instead of reading its last part as an effort level; the effort is the part after the last slash, and only when it is a known level (a seat with no model takes any effort word).
+
+- **Conversations take the name their agent gives them.** An agent that names a conversation after its first reply, without announcing it, now has that name shown in the sidebar instead of the first prompt; a name you gave is never replaced.
+
+- **Reading model options leaves fewer sessions in an agent's history.** The draft session used for option reads is reopened rather than created again, and removed from the agent's history where the agent can delete one.
+- **OpenCode and Claude Code can ask you questions.** A question from either agent opens the question card, with its choices and several questions at once; your answers go back to the agent. Dismissing the card withdraws the question, as Esc does in the agent's own terminal. A question asked outside any conversation, while an agent signs in or starts, is declined with a note in the Inbox.
+- **Type your own answer to an agent's question.** When the agent takes one, the question card has a field under its choices, or only a field when there are no choices. For a single answer, typing replaces the choice; for several, the typed answer goes after the chosen ones. Enter sends a one-question card, number keys typed into the field stay text, and Escape leaves a field without losing what you typed.
+- **The "Edited N files" card shows what the turn changed.** A file the agent edited several times is counted once, by its net change, not by the sum of its edits. When a shell command wrote files the agent's edits do not list, the card says that more files changed and that Undo puts back only the edits it lists; Review shows the rest.
+- **A conversation survives its agent process dying, and a turn cut off by quitting says so.** When Claude Code's process is killed mid-turn the turn ends with one line saying it stopped, Background tasks no longer read "1 running", and the next message (or Try again) starts a fresh process on the same conversation instead of failing with "Resource not found". A turn that was cut off (the app quit, or the process died) reads "Stopped after …" with a neutral "Stopped before it finished. Send a message to continue." instead of an unexplained "1 failed", and the resumed process keeps the model and permission mode you had picked.
+
+- **The Browser pane no longer stays open empty.** When an agent closes its browser, the pane it opened closes with it; one you opened or used stays as you left it, and a blank page offers to reopen your last closed page or to enter an address. Closing the last tab also closes the panel instead of leaving it drawn.
+- **Changes and the review page keep up with your working tree.** An edit in your own editor, a `git restore` or `git add` in a terminal, or a commit made elsewhere now shows when the window comes back, and within ten seconds while it stays in front, instead of only after an agent turn.
+- **A conversation keeps its model after a restart.** A chat you never picked a model for now reopens on the model and effort its last reply ran on, instead of the agent's current default. If that model is no longer offered, the conversation says so.
+- **Where your data lives, moving it and uninstalling.** Getting started now lists the folders HarnessDesk keeps, says that a backup (not a copied folder) is how to move to a new Mac, and lists what to move to the Trash to remove everything.
+- **Findings left open by an approve go back to the writer.** In Write and review, a reviewer's approve that still lists open findings sends the writer back once to answer them, with a re-review before the handoff. The handoff card says how many findings are still open, and a finding you declined is not counted.
+- **A security finding is never quietly dropped by a review.** A regression or security finding a reviewer marks as not blocking now stops the run for you to admit or decline in Findings, instead of passing to the approval card unseen.
+
+- **Cleaner model picker, tables and browser tabs.** When every model an agent offers is named under one provider, the picker names that provider once and shows plain model names, and an untouched effort no longer reads as a second "Default" on the composer. Tables in answers keep their words whole instead of breaking a narrow column letter by letter. A browser tab a conversation owns names that conversation's agent between turns instead of "Runtimes".
+
+- **Your account, desk and app icon each have their own setting.** Edit your account's display name with Save/Cancel, rename this desk under General even while signed out, and change the app and Dock artwork under Appearance. Missing account pictures use a person glyph. Room messages keep their recorded author across account switches; older anonymous messages remain You.
+
+- **Repair an incomplete installation.** If the installed app is missing its interface, it offers Downloads and keeps update checks available instead of asking for a source build.
+
+- **Old quota readings no longer look current.** The account menu stops showing stale percentages as current allowance and labels the last known figures with their age. Usage refreshes through an existing agent process when supported, without starting a conversation; repeated requests share a read and failures back off. An independent account reads its own cache, and a previous login's cache cannot supply its allowance.
+
+- **Keep steered replies readable after reopening.** Matching prose replayed in separate turns no longer repeats messages from the saved conversation. If the histories cannot be matched safely, the saved copy stays protected with its history warning.
+
+- **Reduce retained conversation text.** Composer, conversation-menu and navigation callbacks read the current conversation when used, reducing retention of older snapshots after their text is released. When the conversation cache fills, the desk may release additional older closed conversations; their saved text is restored when reopened.
+
+- **Stopped chats stay stopped after restart.** Finished counts no longer include retained stopped chats after reopening the desk. The Work list and recap keep their stopped status.
+
+- **Browser tools keep working while HarnessDesk is hidden.** An agent that opened, read or clicked a page while you were in another app used to fail every browser step with "The browser profile did not become visible in time" and go looking for a browser of its own. The driven tab still comes forward, and the step now runs on it.
+
+- **Keep reading while the Lead replies.** Holding a long scroll gesture no longer lets an arriving reply pull the conversation back to the bottom. A pending upward scroll is noticed before the new reply follows it.
+- **Keep words after a clipped reply.** Quoted words and citations following incomplete Lead output no longer lose their opening fragment.
+- **Continue after withheld earlier content.** Rejected text and tool content in the Lead's saved context are replaced with a durable placeholder, and the conversation shows one notice. Later requests stop re-sending that content.
+- **Keep saved pins during an upgrade.** Changing how the conversation list is sorted while its history is still loading no longer loses pins saved by an older desk. Unpinning a conversation or pinning another during that load keeps the change you made.
+- **Turn Lead and Mobile on from Settings.** Both pages stay available while off, and their switches apply immediately and remember your choice. Turning Lead off stops its work and keeps history; turning Mobile off disconnects phones and keeps pairings. Account sign-in stays separate. Interrupted settings offer an explicit repair. Backups carry acknowledged choices, including Off, and a failed activation reports an error on restore.
+- **Settings follows the work.** Preferences, Agents, Conversations and Access group the pages in that order, with Lead under Agents and Mobile first in Access. Existing links still arrive, and every navigation glyph shares the app's hover motion, respecting reduced motion.
+
+- **The Lead names the task it is doing.** Setting or canceling a reminder no longer leaves the previous task on its activity line. An action without its own label shows Working.
+
+- **Keep remembered notes whole.** Angle brackets no longer consume extra space in a note’s character limit, and older saved memories remain available after an upgrade.
+- **Recognize a direct reminder.** The Lead now checks “Hey Dex remember: …” like other requests to remember, including its existing safety checks.
+
+- **Keep earlier answered messages in order.** Earlier answered reminders and follow-up messages stay in order when a step’s saved record is missing.
+
+- **A delayed carry-on note is recorded once.** If saving the updated ledger fails after a delayed transcript marker was written, retrying after a restart keeps the original marker instead of inserting it again.
+
+- **Ask before another attempt.** The Lead no longer uses an existing work item to bypass a retry question. A matching positive answer is used for one attempt; an unrelated message or a negative answer cannot start another chat.
+
+- **Mention stops keep their uncertainty visible.** A stop requested from a GitHub thread is attempted once and remains in trigger history when the desk cannot confirm its effects, including after disarming or removing the trigger. Mark reviewed acknowledges the warning; it does not retry the stop. A new comment can request another attempt, and you can still stop work yourself. Trigger history keeps at most 500 identities; when protected records fill that space, new stop requests are refused until capacity is available. Older desktop and phone versions do not show the new records.
+- **Stopped GitHub work stays stopped.** A mention thread’s queued Lead requests are dropped when you stop it. Requests still waiting after its issue closes are refused and recorded, while other threads and new requests keep their own place.
+
 ## 0.7.1 — 2026-11-13
 
 Your phone now hears when something needs you, sealed so the account service cannot read it. Sub-agents show as one flow, and Stop reaches them and what they left running. A conversation or a Team seat can carry on past a usage limit by a rule you set, an MCP server can be tested from the Library, the desk can be used from any MCP client, and a GitHub comment can ask the Lead. The Lead keeps a memory, rules and reminders you can read and correct, and tells you what changed while you were away. Codex 0.167 works.

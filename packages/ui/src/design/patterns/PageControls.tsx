@@ -23,7 +23,7 @@ export const PageControls = ({ search, choices = [] }: {
 export const ShortcutKeys = ({ keys }: { readonly keys: readonly string[] }) =>
   <span data-slot="shortcut-keys" className={styles.keys}>{keys.map((key, index) => <Keycap key={`${index}:${key}`}>{key}</Keycap>)}</span>
 /** A complete page explanation in the prose role. */
-export const PageExplanation = ({ children }: { readonly children: ReactNode }) => <Text as="p" role="prose" ink="secondary">{children}</Text>
+export const PageExplanation = ({ children }: { readonly children: ReactNode }) => <Text as="p" role="prose" ink="secondary" className={styles.explanation}>{children}</Text>
 /** Source prose retaining its line breaks, wrapping within the page. */
 export const PreservedText = ({ value }: { readonly value: string }) => <Text as="p" role="prose" className={styles.preserved}>{value}</Text>
 /** A short qualifier beside the fact it belongs to. */

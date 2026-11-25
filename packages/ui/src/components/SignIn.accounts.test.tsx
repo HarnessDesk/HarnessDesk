@@ -38,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.useRealTimers()
 })
 
 const runtime = (over: Record<string, unknown>): RuntimeInfo =>
@@ -110,6 +111,17 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   })
   return store
 }
+
+it('clears the rail’s stated-limit mark at reset without a snapshot update', async () => {
+  vi.useFakeTimers()
+  const now = Date.now()
+  const sessions = new Map([['codex:s1', { runtime: 'codex', turns: [{ id: 't1', status: 'failed', completedAt: now,
+    error: { code: 'credits', message: 'Usage limit reached.', resetsAt: now + 1000 }, items: [] }] }]]) as unknown as AppSnapshot['sessions']
+  await mount({ runtimes: [PRIMARY], usage: [], sessions, accountsByRuntime: { [PRIMARY.id]: status([{ kind: 'oauth', label: 'dev@example.com' }], []) } })
+  expect(document.querySelector('[data-slot="dot"][data-state="limit"]')).not.toBeNull()
+  await act(async () => { vi.advanceTimersByTime(1000) })
+  expect(document.querySelector('[data-slot="dot"][data-state="limit"]')).toBeNull()
+})
 
 it('says a new account is still starting rather than that it needs none', async () => {
   // The host has registered the runtime and told every client, but the agent
@@ -184,6 +196,7 @@ it('says an agent nobody has asked yet is not checked, and keeps its own ways in
 
   const card = detail()
   expect(card.textContent).toContain('Not checked yet')
+  expect(card.textContent).not.toContain('first conversation')
   expect(card.textContent).not.toContain('needs no account here')
   expect(card.querySelector('[aria-label="Ways to connect"]')?.textContent).toContain('Log in with Google')
   const rail = container.querySelector('nav')
@@ -301,6 +314,17 @@ it('warns the agent’s own account too — the fold takes the second row either
 
   expect(detail().textContent).toContain('Sign in as somebody else')
   expect(detail().textContent).toContain('grace@example.com')
+})
+
+it('lists a runtime that has completed a turn under Signed in, whatever its account read says (#2336)', async () => {
+  const sessions = new Map([['codex-7f3a91:s1', { id: 's1', runtime: 'codex-7f3a91', turns: [{ id: 't1', items: [], status: 'completed' }] }]])
+  await mount({ accountsByRuntime: { codex: status([{ label: 'ada@example.com' }], ['browser']) }, sessions } as never, 'codex-7f3a91')
+
+  const rail = container.querySelector('nav[aria-label="Runtimes"]')
+  expect(rail?.querySelector('[role="group"][aria-label="Not ready"]')).toBeNull()
+  const connected = rail?.querySelector('[role="group"][aria-label="Signed in"]')
+  expect(connected?.textContent).toContain('Ready')
+  expect(rail?.textContent).not.toContain('Starting')
 })
 
 it('a starting account is not counted as connected, and the rail does not call it accountless', async () => {

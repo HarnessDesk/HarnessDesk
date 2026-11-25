@@ -255,6 +255,29 @@ export const countFileChange = (change: {
   readonly diff: string
 }): { added: number; removed: number } => countDrawn(change.diff, wholeFileOf(change.kind.type))
 
+/**
+ * The lines one file change adds and removes, by the rule `countFileChange`
+ * counts with: an added or deleted file's content is all additions or all
+ * removals, and anything else is read as the diff it is. The net change of a
+ * file edited several times in a turn is built from these.
+ */
+export const changeLines = (change: {
+  readonly kind: { readonly type: string }
+  readonly diff: string
+}): { added: string[]; removed: string[] } => {
+  const whole = wholeFileOf(change.kind.type)
+  const lines = drawnWhole(change.diff, whole !== false)
+    ? (whole === 'removed' ? asRemovals(change.diff) : asAdditions(change.diff))
+    : parseDiff(change.diff)
+  const added: string[] = []
+  const removed: string[] = []
+  for (const line of lines) {
+    if (line.kind === 'add') added.push(line.text)
+    else if (line.kind === 'remove') removed.push(line.text)
+  }
+  return { added, removed }
+}
+
 export interface DiffHunk {
   /** The `@@ …` line as it is drawn: verbatim but for a CRLF diff's `\r`. */
   readonly header: string

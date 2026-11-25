@@ -552,13 +552,14 @@ const forcedLoginMethod = process.env['FAKE_CODEX_FORCED_LOGIN'] ?? null
 let activeLogin = null
 const retiredLogins = new Set()
 let loginCounter = 0
+let identityReadCount = 0
 
 const completeLogin = (loginId, success, error) => {
   if (activeLogin?.id === loginId) activeLogin = null
   retiredLogins.add(loginId)
   if (success) signedIn = true
   notify('account/login/completed', { loginId, success, error })
-  if (success) notify('account/updated', { authMode: 'chatgpt', planType: 'team' })
+  if (success && process.env['FAKE_CODEX_SKIP_LOGIN_UPDATE'] !== '1') notify('account/updated', { authMode: 'chatgpt', planType: 'team' })
 }
 
 const startLogin = (type) => {
@@ -1788,6 +1789,24 @@ rl.on('line', (line) => {
         send({ id, error: { code: -32600, message: problem } })
         return
       }
+      // A synthetic test may hold one selected response and its real notification.
+      const control = process.env.HD2030_CONTROL
+      if (control && existsSync(join(control, 'target.json'))) {
+        const target = JSON.parse(readFileSync(join(control, 'target.json'), 'utf8'))
+        const marker = join(control, `held-${target.round}.json`)
+        if (params.threadId === target.threadId && params.permissions === target.value && !existsSync(marker)) {
+          const captured = threadSettings()
+          writeFileSync(marker, JSON.stringify({ pid: process.pid, threadId: params.threadId, value: target.value }))
+          const timer = setInterval(() => {
+            if (!existsSync(join(control, `release-${target.round}`))) return
+            clearInterval(timer)
+            notify('thread/settings/updated', { threadId: params.threadId, threadSettings: captured })
+            send({ id, result: {} })
+            writeFileSync(join(control, `released-${target.round}.json`), '{}')
+          }, 10)
+          return
+        }
+      }
       // A `cwd` change here is this thread's own from now on — a later
       // thread/read for it must answer with what this update actually set,
       // not whatever it was given at thread/start.
@@ -2468,6 +2487,22 @@ rl.on('line', (line) => {
           nextCursor: null,
         },
       })
+      return
+
+    case 'accountSession/list':
+      if (process.env.FAKE_CODEX_IDENTITY_NO_REPLY === '1') return
+      if (!process.env.FAKE_CODEX_SESSION_IDENTITY) {
+        send({ id, error: { code: -32601, message: 'method not found' } })
+      } else if (params?.refreshWorkspaceMetadata !== false) {
+        send({ id, error: { code: -32602, message: 'fixture forbids membership refresh' } })
+      } else {
+        identityReadCount++
+        if (process.env.FAKE_CODEX_IDENTITY_UPDATE_BEFORE_REPLY === '1' || (process.env.FAKE_CODEX_IDENTITY_UPDATE_ONCE === '1' && identityReadCount === 1)) notify('account/updated', { authMode: 'chatgpt', planType: 'team' })
+        const response = identityReadCount > 1 && process.env.FAKE_CODEX_SESSION_IDENTITY_SECOND ? process.env.FAKE_CODEX_SESSION_IDENTITY_SECOND : process.env.FAKE_CODEX_SESSION_IDENTITY
+        const hold = (identityReadCount === Number(process.env.FAKE_CODEX_IDENTITY_HOLD_AT)) ? process.env.FAKE_CODEX_IDENTITY_HOLD : null
+        if (hold && process.env.FAKE_CODEX_IDENTITY_COMPLETE_WHILE_HELD === '1') notify('account/login/completed', { loginId: 'retired-fixture', success: false, error: 'retired' })
+        replyAfterHold(hold, id, JSON.parse(response), 'IDENTITY_HELD')
+      }
       return
 
     case 'account/read':

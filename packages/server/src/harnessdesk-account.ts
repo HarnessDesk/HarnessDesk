@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
-  CreateInviteResponse, DeskAccountResponse, DeskChallengeResponse, DeskSessionResponse, DeviceId, Name, Ok,
+  AccountProfile, UpdateAccountProfileRequest, CreateInviteResponse, DeskAccountResponse, DeskChallengeResponse, DeskSessionResponse, DeviceId, Name, Ok,
   PollDeskLinkResponse, RenameDeskResponse, SendPushRequest, SendPushResponse, StartDeskLinkResponse,
 } from '@harnessdesk/contract'
 import {
@@ -12,7 +12,7 @@ import {
   webDeskLinkProofMessage, webDeskProofMessage, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
-import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -56,6 +56,7 @@ interface Secrets { version: 1; origin: string; key: string; pending?: Pending; 
 interface Pending { userCode: string; pollSecret: string; verifyUrl: string; expiresAt: number; intervalSeconds: number }
 interface Options {
   state: StateStore
+  deskName?: string
   readPicture?: (url: string) => Promise<string | undefined>
   cipher?: CredentialCipher
   cloudUrl?: string
@@ -109,6 +110,9 @@ export class HarnessDeskAccount {
   #pending: Pending | undefined
   #snapshot: HarnessDeskAccountStatus
   #timer: unknown
+  #watchPhones = false
+  /** A restored sign-in whose first refresh failed keeps retrying until it reaches the account, whatever Mobile is. */
+  #retryUntilConnected = false
   #generation = 0
   #closed = false
   #writes: Promise<void> = Promise.resolve()
@@ -130,7 +134,7 @@ export class HarnessDeskAccount {
   #desk() {
     const prefs = this.#options.state.state.preferences
     const savedName = Name.safeParse(prefs['accountDeskName'])
-    return { name: savedName.success ? savedName.data : hostname().slice(0, 80) || 'This desk', reachable: prefs['accountReachable'] === true }
+    return { name: savedName.success ? savedName.data : (Name.safeParse(this.#options.deskName).data ?? hostname().slice(0, 80)) || 'This desk', reachable: prefs['accountReachable'] === true }
   }
   #signedOut(error?: string): HarnessDeskAccountStatus { return { status: 'signedOut', desk: this.#desk(), phones: [], ...(error ? { error } : {}) } }
   #emit(status: HarnessDeskAccountStatus) {
@@ -222,6 +226,7 @@ export class HarnessDeskAccount {
         catch {
           if (this.#current(generation) && this.#secrets?.session) {
             this.#emit({ ...this.#snapshot, error: 'Your account is unavailable. Retrying when connected.' })
+            this.#retryUntilConnected = true
             this.#schedule(() => this.#refreshQuietly(generation), 30)
           }
         }
@@ -250,6 +255,15 @@ export class HarnessDeskAccount {
     this.#emit(this.#signedOut(this.#storageBlocked))
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }
+  /** Keeps an open desk's phone list current, once a minute, while Mobile is on. Turning it off lets the next check be the last. */
+  watchPhones(on: boolean) {
+    if (this.#watchPhones === on) return
+    this.#watchPhones = on
+    if (on && !this.#closed && this.#secrets?.session && this.#timer === undefined) {
+      const generation = this.#generation
+      this.#schedule(() => this.#refreshQuietly(generation), 1)
+    }
+  }
   #serialize<T>(fn: () => Promise<T>, remote = true): Promise<T> {
     const next = this.#mutations.catch(() => {}).then(async () => {
       if (this.#closed) throw new Error('This desk is closing.')
@@ -369,6 +383,7 @@ export class HarnessDeskAccount {
       await this.#options.state.setPreferences({ accountDeskName: response.desk.name })
       if (!this.#current(generation)) return
       this.#secrets = { ...this.#secrets!, session, cached: response }
+      this.#retryUntilConnected = false
       delete this.#secrets.pending
       if (this.#secrets.picture?.source !== response.account.pictureUrl) delete this.#secrets.picture
       if (this.#pictureSource !== response.account.pictureUrl) this.#pictureSource = undefined
@@ -376,11 +391,13 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return
       this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
-      // Poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
-      this.#schedule(async () => {
+      // While Mobile is on, poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
+      // Each poll reads the account database, so with Mobile off the desk reads it only at start and sign-in, and renews its
+      // session when something uses it.
+      if (this.#watchPhones) this.#schedule(async () => {
         if (!this.#current(generation)) return
         try { await this.#refresh(generation) }
-        catch { if (this.#current(generation) && this.#secrets?.session) this.#schedule(() => this.#refreshQuietly(generation), 30) }
+        catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
       }, Math.max(1, Math.min(60, session.expiresAt - this.#now() - 60)))
     } catch (error) {
       if (this.#current(generation) && error instanceof CloudError && error.status === 401) {
@@ -411,9 +428,11 @@ export class HarnessDeskAccount {
       if (this.#current(generation) && this.#snapshot.account?.pictureUrl === source) this.#emit({ ...this.#snapshot, account: this.#withPicture(this.#snapshot.account) })
     }).catch(() => {})
   }
+  /** Whether a failed background refresh tries again: while Mobile is on, or until a restored sign-in first connects. */
+  #retrying(generation: number) { return this.#current(generation) && !!this.#secrets?.session && (this.#watchPhones || this.#retryUntilConnected) }
   async #refreshQuietly(generation: number) {
     try { await this.#refresh(generation) }
-    catch { if (this.#current(generation) && this.#secrets?.session) this.#schedule(() => this.#refreshQuietly(generation), 30) }
+    catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
   }
   async #poll(generation: number) {
     const pending = this.#pending
@@ -497,6 +516,32 @@ export class HarnessDeskAccount {
     const session = await this.#session(this.#generation)
     if (!session) throw new Error('Sign in to HarnessDesk first.')
     return { token: session.token, deskId: await idFromPub((await this.#key()).pub) }
+  }
+  /** Synchronous host-known metadata; room authors never cause a cloud request. */
+  userActor() { return accountUserActor(this.#snapshot.status === 'signedIn' ? this.#snapshot.account : undefined) }
+  deskName(): string { return this.#desk().name }
+
+  updateProfile(nickname: string | null): Promise<HarnessDeskAccountStatus> {
+    const requestedGeneration = this.#generation
+    return this.#serialize(async () => {
+      const body = UpdateAccountProfileRequest.parse({ nickname })
+      if (!this.#current(requestedGeneration)) return this.#snapshot
+      const { token } = await this.#authorized()
+      if (!this.#current(requestedGeneration)) return this.#snapshot
+      const previousId = this.#snapshot.account?.id
+      const account = this.#parse(AccountProfile, await this.#request('/account/profile', body, token))
+      if (!this.#current(requestedGeneration)) return this.#snapshot
+      if (previousId && account.id !== previousId) throw new Error('The account response did not match the signed-in person.')
+      if (!this.#secrets?.cached || this.#snapshot.status !== 'signedIn') return this.#snapshot
+      this.#secrets.cached = { ...this.#secrets.cached, account }
+      if (this.#secrets.picture?.source !== account.pictureUrl) delete this.#secrets.picture
+      if (this.#pictureSource !== account.pictureUrl) this.#pictureSource = undefined
+      await this.#persist()
+      if (!this.#current(requestedGeneration)) return this.#snapshot
+      this.#emit({ ...this.#snapshot, account: this.#withPicture(account) })
+      if (account.pictureUrl) void this.#loadPicture(account.pictureUrl, requestedGeneration)
+      return this.#snapshot
+    }, false)
   }
   renameDesk(name: string) { return this.#serialize(async () => {
     const trimmed = Name.parse(name)

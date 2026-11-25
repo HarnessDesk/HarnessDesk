@@ -36,7 +36,7 @@ import { MountProvider } from '../panels/mount'
 import { Boundary } from './boundary'
 import { Menu } from '../design'
 import { Dial, Frame } from './main'
-import { GIT_COMMITS, gitRefs } from './git-fixture'
+import { GIT_COMMITS, GIT_SESSION_WORKTREE, gitRefs } from './git-fixture'
 import { PREVIEW_SESSION_KEY, previewStore } from './harness'
 import { PROVENANCE_ROOT, provenanceSeat } from './provenance-fixture'
 import { previewHistory, previewSession } from './sidebar-fixture'
@@ -67,13 +67,16 @@ const backgroundTasksStore = previewStore({
           startedAt: Date.now() - 90_000,
           endedAt: Date.now() - 60_000,
           summary: 'Passed, 214 tests.',
+          output: 'Passed, 214 tests.\n',
         },
         {
           id: 'task-preview-2',
-          label: 'pnpm build',
+          label: 'Serve the storefront',
           kind: 'command',
           state: 'running',
-          command: 'pnpm build',
+          stoppable: true,
+          command: 'pnpm dev',
+          output: 'Local: http://localhost:5733/\nreload src/main.ts\n',
           cwd: '/work/storefront',
           startedAt: Date.now() - 20_000,
         },
@@ -132,7 +135,8 @@ const PALETTE_HOST: PaletteHost = {
 }
 
 const DIALOG_OPTIONS = [
-  'off', 'branch switcher', 'create branch', 'changes review', 'ask agent', 'worktree manager', 'new worktree',
+  'off', 'branch switcher', 'create branch', 'changes review', 'ask agent', 'worktree manager',
+  'worktree manager in a session', 'new worktree',
   'folder picker', 'provenance', 'command palette', 'delete session',
   'commit', 'merge', 'rename branch', 'delete branch', 'tag', 'reset', 'stash', 'diff range',
 ] as const
@@ -200,6 +204,9 @@ export const TranscriptFrames = () => {
         {dialog === 'changes review' && <div className="h-screen"><PagePreview fixture={review} page={{kind:'changes-review',root:'/work/storefront',returnTo:{kind:'conversation',session:review.getSnapshot().activeSessionKey}}} /></div>}
         {dialog === 'ask agent' && <AskAgentDialog trouble={TROUBLE} onDone={() => setDialog('off')} />}
         {dialog === 'worktree manager' && <WorktreeDialog root="/work/storefront" onAdd={() => {}} onDone={() => setDialog('off')} />}
+        {dialog === 'worktree manager in a session' && (
+          <WorktreeDialog root={GIT_SESSION_WORKTREE} onAdd={() => {}} onDone={() => setDialog('off')} />
+        )}
         {dialog === 'new worktree' && <NewWorktree root="/work/storefront" onClose={() => setDialog('off')} />}
         {dialog === 'folder picker' && <FolderPicker onClose={() => setDialog('off')} />}
         {dialog === 'provenance' && (

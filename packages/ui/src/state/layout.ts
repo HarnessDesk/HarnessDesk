@@ -29,7 +29,7 @@ export interface TerminalView {
   readonly cwd: string
   /** The conversation whose permissions it runs under, if any. */
   readonly session?: SessionKey
-  readonly command?: readonly string[]
+  readonly command?: string | readonly string[]
 }
 
 /**
@@ -101,7 +101,16 @@ export interface BrowserView {
    * happened to be reading — `docs/browser-control.md`.
    */
   readonly driven: string
+  /**
+   * The person has used this browser — opened it, added or moved a tab, typed
+   * an address. An agent closing its own browser then leaves the pane as they
+   * had it; without the mark the pane was the agent's and goes with it.
+   */
+  readonly person?: true
 }
+
+/** Marks a browser as the person's. The same object when it already is. */
+export const claimBrowser = (view: BrowserView): BrowserView => (view.person ? view : { ...view, person: true })
 
 export const BLANK = 'about:blank'
 
@@ -858,6 +867,7 @@ const readBrowser = (record: Record<string, unknown>): BrowserView => {
     tabs,
     active: has(record['active']) ? record['active'] : tabs[0]!.id,
     driven: has(record['driven']) ? record['driven'] : tabs[0]!.id,
+    ...(record['person'] === true ? { person: true as const } : {}),
   }
 }
 
@@ -881,7 +891,7 @@ export const readView = (raw: unknown): PaneView => {
       const cwd = str('cwd')
       if (!terminalId || !runtime || !cwd) return EMPTY
       const session = str('session')
-      const command = Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null
+      const command = str('command') ?? (Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null)
       return {
         kind: 'terminal',
         terminalId,

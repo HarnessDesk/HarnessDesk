@@ -10,13 +10,20 @@ instruction.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/app/conversation-dark.png" />
-    <img src="images/app/conversation-light.png" alt="The window: a sidebar with the session tree grouped by project and a task list docked beneath it, the transcript in the middle showing a turn's reasoning and tool calls with its summary, and the composer along the bottom carrying the runtime, permission mode and model." />
+    <img src="images/app/conversation-light.png" alt="The window: a sidebar with Teams, Flows, Agents, Customize and Dashboard above conversations grouped by project; the transcript and composer in the middle; and Conversation, Plan and Trajectory panels on the right." />
   </picture>
 </p>
 
 The regions are named in the next section, and every surface below has its
-own. More of the running window — a room with its board, the dashboard, the
-repository pane — is in [`images/app/`](images/app), in both themes.
+own. The [Flow guide](flows.md) illustrates a Team board, and the [Dashboard
+guide](usage-dashboard.md) shows its overview.
+
+The desktop can sample Host time over its authenticated connection to qualify
+usage freshness when the two machines have different clocks. The reading is
+current only when the whole sampled interval is current; uncertain reset and
+age wording is withheld. With an older Host, or while the sample is unavailable,
+the last reading remains visible with its currentness unverified. Older Hosts
+and clients remain compatible.
 
 ## Panels
 
@@ -76,6 +83,51 @@ access decisions. Turn counts describe observed edits; Git counts describe the
 current working tree. Both the turn card and Changes summarize outside files;
 filtering Changes narrows its displayed turn total and outside count.
 
+**Revise this hunk…** on the review page returns to the conversation, puts the
+quoted hunk into its message box and leaves the cursor there, even when the
+review was opened from a docked Changes panel.
+
+In a file's diff in Changes, and in each hunk on the review page, the line
+number is a button: click it to pick that line, Shift-click another to pick
+the range between them. A bar over the diff counts the picked lines and offers
+**Quote in message** and **Clear**. Quoting puts the lines into the
+conversation's message box as `path:first–last` over a fenced `diff` block, so
+the agent gets the file and the line numbers with the text; a removed line is
+numbered by where it was and marked *(before the change)*. A long selection is
+cut with an ellipsis rather than flooding the box. A diff that is only read —
+a turn's card, a history view — has no line buttons.
+
+The review page keeps its file list — the filter, the totals and the files by
+folder — in a column beside the diffs, and the column stays in view while the
+diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is
+too narrow for two columns the list comes first, above the diffs. **J** goes
+to the next file and **K** to the previous one, from whichever file is at the
+top of the page, so scrolling by hand and then pressing J carries on from
+there. Above the first file J goes to the first, and at the end of the scroll K
+steps back from the last file even when it is too short to reach the top;
+neither runs past the first or last file. They are plain keys of the
+page, answered only while it is the page in view and only when nothing that
+takes typing — the filter, a menu, a dialog — has the focus, so they are not in
+the window's ⌘ table on the Keyboard shortcuts page.
+
+In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
+view) and **Discard changes…**, and each section header offers the same for all
+its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
+offers neither: it is resolved in the editor and concluded by a commit. Staging
+changes only the index. Discarding asks first, names the file, and says
+HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
+where it can be put back. A new folder shown as one row and a submodule (its own
+repository) offer Stage but no discard, and **Discard all…** leaves them out. The
+staged view has no discard. The review page stays a
+reading surface.
+
+Changes and the review page follow the working tree, not only agent turns: they
+re-read when a turn ends, when the window comes back or becomes visible (an
+edit in your own editor), and every ten seconds while the window is in front
+(a git command in a terminal; a rewrite of a file that was already modified
+shows within thirty seconds). A hidden window, or a review page that is not the
+one in view, reads nothing, and an unchanged read redraws nothing.
+
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
 both sides. Line numbers, file paths and `+N −N` counts remain visible.
@@ -123,8 +175,10 @@ text quote with its file and known line range into that composer's draft,
 opens Conversation and focuses the draft without sending it.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
-selected and the first file in Changes. A transcript file link opens Source
-at its line. **Pop out** from the Changes tool's file view transfers the
+selected and the first file in Changes. A transcript file link opens Source:
+`path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
+`path#L12-L20`) at its first line, and a bare `path` at the top of the file.
+**Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 
 ### Two kinds of tab, and one row where possible
@@ -290,12 +344,28 @@ top-left, the workbench marks it, and every row that can land there starts
 after `--titlebar-inset`. The browser build sets no such mark and indents
 nothing, having no window buttons to clear.
 
-**⌘K** is the way through the app without more chrome: actions, Agents to
+**⌘K** is the way through the app without more chrome: actions, projects
+(opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
 slash commands, grouped in a fixed order and scored within each group.
 
+**⌘F finds in the conversation**: a bar under its header counts the matches in
+the transcript, collapsed work and tool output included (a fold that holds a
+match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
+walk them and Escape closes. A conversation chosen from ⌘K because of a word in
+it opens with that word already found. The Browser pane keeps ⌘F for its page.
+
+**⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
+go to the nth, in the order the sidebar lists them: Pinned, then each open
+project newest first, then Chats. Team seats follow their roster order at the
+Team’s position among loose conversations; choosing one reveals its Team. A
+project the list has folded is skipped, and the order is the same with the sidebar folded away. The arrows wrap at the
+ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
+current name selected.
+
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
-conversation or a room — and `/back` and `/forward` are the same pair in the
+conversation or a room, in any project; a step to a conversation in another
+folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the
 palette and the composer. The title row's arrows do the same thing; when they
 cannot fit beside the sidebar's native corner they move to the main bar
 instead of disappearing. The keys do not depend on that room. While a
@@ -494,7 +564,7 @@ separator; its disabled reason stays on the tooltip.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row
 is your identity — the signed-in HarnessDesk account name and picture, or the
-local profile face and name until you sign in — followed by a disclosure. Its quiet
+application icon and desk name until you sign in — followed by a disclosure. Its quiet
 48px row sits under a full-width hairline, with Inbox and Settings at the right.
 The default runtime's account, readiness and usage live in the menu. The trigger's
 tooltip still names who new sessions run as and any applicable quota warning.
@@ -527,6 +597,10 @@ account** and **Manage runtimes** live at the bottom of the picker.
 
 **Usage** opens a separate level with the current report's account identity,
 windows, resets, blocks, source and age, followed by scoped **Open usage**.
+Opening Usage asks for current readings; while open it rechecks once a minute and on focus, only while visible.
+An expired observation or a passed reset supplies no current percentage or Back time to the compact strip or menu.
+Details retain its last figures under **Outdated reading · last known values** (or **Couldn't refresh** on failure),
+with the source's original age; an undated source says **read time unknown**.
 Other reporting accounts have one direct usage action each. Opening either
 picker leaves the root menu's size unchanged and closes the other picker;
 Escape returns one level at a time. Dashboard in the sidebar opens on everything.
@@ -542,6 +616,14 @@ that agent and Usage checks its row; with no current agent, or no reading for
 it, the item shows the mark alone. **View › Show Menu Bar Icon** restores a
 hidden item and remembers that choice for this desk. Other worker desks keep
 their own visibility defaults.
+
+The macOS **Help** menu is the one place to look when something cannot be found:
+**Documentation** (the project's docs), **Keyboard Shortcuts** (opens
+Settings › Keyboard shortcuts), **What's New** (the release notes of the
+running version, or the changelog for a build run from a checkout), **Report an
+Issue…** (the project's new-issue form, with nothing attached) and, after a
+separator, **Open Diagnostics Folder**. The three links only open the
+project's own pages in your browser.
 
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
@@ -569,17 +651,16 @@ and detail in the account trigger's tooltip. Dismissing or silencing the notice
 also removes that warning from the tooltip for the same occurrence or kind.
 
 **Settings › Account** shows the HarnessDesk identity and a separate sign-out
-action; **This desk** contains its name, Rename and **Reachable from your
-phone**, off until turned on. With it on, paired phones reach the desk through
-the account relay when they are away from its network; a chip beside the label
-says **Connected** or **Connecting…**, and a warning chip says **Can’t reach
-HarnessDesk** after three failed tries, **In use elsewhere** when another copy
-of this desk took the relay, or **Refused** when the account no longer lets the
-desk in. Its tooltip says what to do. **Linked phones** lists each phone
-and its last seen time; Unlink confirms before removing access. Sign in on a phone with the
-same account to add another. **Without an account** offers **Pair a phone with
-a code** through **Phone settings** when the host advertises LAN pairing. It
-stays disabled with **Not available in this build** when that capability is off.
+action. **Display name** shows the account nickname or original provider name.
+**Edit** opens a dialog with **Save** and **Cancel**; an empty name restores the
+original provider name. The email remains separate. Failed saves keep the draft
+and previous identity; switching accounts closes an old edit. Missing or broken
+pictures use a neutral person glyph, never application artwork.
+**General › This desk** contains its name and **Rename**, available while signed
+out as well. The initial name is the Mac's system name; an existing desk name
+wins. Rename affects Mobile discovery, not the Mac's OS name. Failed saves keep
+the committed desk name and draft. Phone connectivity and
+linked-phone access controls live in **Settings › Mobile**.
 Account status comes from the host, independently of runtime accounts; credentials stay out of the renderer. Account pictures are bounded
 raster data supplied by the host; the renderer never loads the account’s
 remote picture URL, and the app’s image content policy stays unchanged.
@@ -593,8 +674,11 @@ the host's signed-out state after success. A failure stays in the confirmation;
 offline deletion says **Can't reach HarnessDesk. Try again when you're online.**
 and offers no local-only deletion.
 
-**Settings › Phone** appears when the host advertises local phone access
-(`HARNESSDESK_PHONE_LINK=1`). Show code displays a QR code that works once for
+**Settings › Mobile** is always in Access. **Enable Mobile** turns phone
+connections on or off immediately and keeps the explicit choice across launches.
+Off disconnects phones while retaining their pairings, and leaves the account
+signed in. Account relay access still needs **Reachable from your phone**.
+With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which.
 Then choose Allow or Not now on the desk. The global **Allow this phone?**
@@ -602,8 +686,17 @@ confirmation also appears when another page is open. Phones lists the name,
 Read/Run/Answer grants, and **Connected on this network**, **Connected through
 your account** or the last-seen time. Remove asks for confirmation,
 disconnects the device and requires a new pairing to return. This local pairing
-requires no account link. The Account page's linked phones belong to its
-separate service lane.
+requires no account link.
+
+Mobile also contains the account-owned **Reachable from your phone** control,
+off until turned on, and **Linked phones**. With Reachable on and Mobile
+enabled, paired phones reach this desk through the account relay away from
+its network. A chip says **Connected** or **Connecting…**; warnings say
+**Can’t reach HarnessDesk**, **In use elsewhere**, or **Refused**, with recovery
+in the tooltip. Unlink confirms before removing account access. These controls
+remain available while local Mobile is off or feature settings need repair,
+so access can still be reduced. Account sign-in and sign-out retain their
+independent lifetime.
 
 A paired phone can page through active and archived sessions, open their
 redacted conversations, and, with Run granted, start a session, reply or stop
@@ -613,22 +706,23 @@ available. Replies keep the conversation's settings. Archived
 conversations are read-only until restored on the desk; Team-owned sessions
 remain with their Team. Approval answers require Answer separately from Run.
 
-The **Local profile** beneath the account settings remains a name and a face
-kept on this Mac. Its page is its own preview: the head follows the name as
-you type it. The faces are the app's
-own icon in six colourways, from `assets/brand/faces`, and then the house
-mark's family, twenty-three whales from `assets/avatars`; the whale drawn in
-black is left out because a dark surface swallows it, and the default is the
-mark itself, drawn in the theme's own ink. Whichever you wear is also what the
-Dock wears, and clearing it puts the app's own icon back there. A face is
-round by default and square when chosen, everywhere you appear; its footprint
-never changes when the face does.
-Clearing the name puts "HarnessDesk" back, picking the first face puts the
-mark back, and **Reset to default** puts back both. It stays on this Mac.
-What an avatar stores is its id — a short
-string every copy of the app draws the same. The same face marks your own
-messages in a room, where the header still
-says "You".
+**Appearance › App icon** is one compact row with the current application
+artwork and **Change…**. Its dialog contains the existing eight-column artwork
+radio grid, **Restore default** and **Done**. Choices apply immediately; arrows
+move and choose, while Home/End and blocked arrows never reset a saved choice.
+Unknown future artwork checks no tile and remains intact until an explicit
+choice. Application artwork uses a thing's tile, independently of the Faces
+setting and account pictures. It changes the app and Dock icon only. An older
+custom profile avatar remains the app icon until an explicit choice or reset;
+legacy profile data stays stored, without Local profile controls.
+
+New local room entries carry a recorded account id and safe display name when
+known. Their recorded name stays with the message. Only an id matching the
+current signed-in account can use its current bounded picture. Other recorded
+people use a neutral person glyph. Historical entries with no recorded identity
+remain **You** and neutral, including after an account switch. Distinct recorded
+user authors start separate message groups. Room actors contain no email,
+credentials or picture data.
 
 **Switching is a preference, not a navigation.** Picking a different runtime
 changes what ⌘N and a draft's runtime chip start with, and nothing else: the
@@ -687,7 +781,11 @@ two archives disagreeing is worse than one that is only ours. A quiet archived
 conversation releases its live runtime handle when the runtime can resume it.
 Archiving leaves working turns, approvals, queued messages and running tasks
 live; their handles rest after the work becomes quiet.
-Reopening restores the conversation from the runtime's history. Personal
+Reopening restores the conversation from the runtime's history, on the model
+and effort its last turn ran on, whether or not the person ever chose one: the
+runtime's own default is not allowed to replace it after a restart. A model the
+runtime no longer offers is said in the conversation and the composer shows the
+model it is on now. Personal
 conversations also release after ten quiet minutes; working turns, approvals,
 queued messages and running tasks keep them live, and so does a conversation
 the runtime has taken no message in, which it could not reopen: a first message
@@ -712,6 +810,8 @@ runtime without gets "the conversation is untouched and still listed in its own
 window". The difference is visible from the other application, so hiding it
 only means meeting it there instead — which is why every runtime's line shows at
 once.
+Each row names its conversation's project, as the ⌘K search results do; a
+worktree's own folder is on the hover of that name.
 
 ### Imported History
 
@@ -736,6 +836,17 @@ the host limits completed rescans to once a minute.
 Ordinary conversation actions, file approvals, task tooltips and system notification
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
+
+A turn the agent did not finish says why in one line and never ends the
+conversation. If the agent's process is killed mid-turn the turn reads **Claude
+Code stopped unexpectedly, so this turn did not finish. Send a message to
+continue in this conversation.** with **Try again**, its background tasks stop
+reading as running, and the next message starts a fresh process on the same
+history. A turn that was cut off (the app quit, or the process died) is headed
+**Stopped after …** with no failed count, and its reason, **Stopped before it
+finished. Send a message to continue.**, is a neutral notice with an info icon
+rather than the red failure card. It offers no button: the next message is the
+way on.
 
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository
@@ -800,6 +911,22 @@ The roster keeps two facts distinct: the Agent file's declared level and the
 effective would-be seat after the seating grant narrows it. A plain conversation
 has no ceiling chip.
 
+**A worktree's work merges back from its conversation.** When a turn ends in
+one of HarnessDesk's own worktrees with work that is not in the branch the main
+checkout is on, a notice over the composer asks, and each step after the
+answer arrives as the same notice changing. Work not committed yet: **Commit
+and merge into main** asks the agent to commit and merges once that turn ends;
+**Review first** opens Changes. Committed work: **Merge into main**, with
+**Bring main in first** when main has moved. The merge is tried before it is
+made, so a merge that would conflict never touches the main checkout — the
+person may have edits open there. It merges main into the worktree instead and
+stops there, where **Let the agent resolve it** hands the agent the files and
+merges once its turn ends, **Resolve myself** opens Changes, and **Abort
+merge** puts the worktree back. Merged: **Push main** or **Remove the
+worktree…**, which is the removal dialog. **Not now** keeps the notice away
+until there is new work. It waits while a conversation in the worktree is
+working. The Git pane's conflict bar also offers **Abort merge**.
+
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
 checks the worktree's branch out in the main checkout and removes the worktree
 — a checkout, not a merge, so nothing is folded into whatever the main tree was
@@ -833,7 +960,9 @@ header wears a chip beside the status ("1 running in the background"), and a
 quiet count once everything has ended. Pressing it opens the Background tasks
 panel: one card per task with the sentence the runtime named it with, the kind and
 state in words, a clock, a stop control while it runs, and then the command under
-a prompt mark and what it printed, scrollable. While something is running, every
+a prompt mark and what it printed, scrollable. A known output file is read
+while the task runs as well as when it ends, so the same card shows new log
+lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
@@ -855,10 +984,19 @@ by what their labels carry:
   Codex's own app folds it.
 - A step the agent *described in its own words* — Claude Code's shell tool asks
   for a sentence on every call: "Find every caller of Limiter.take" — stands in
-  the flow, one line in the text face with a verb glyph, never batched, and a
-  turn that has them reads back open: the sentences are the record of a research
-  turn, and a fold would hide what the reader came for. Closed by hand, such a
-  turn's fold reads the sentences back as its receipt rather than a tally.
+  the flow, one line in the text face with a verb glyph, never batched. A
+  finished turn with one to three of them reads back open: there the sentences
+  are the record, and a fold would hide what the reader came for. Closed by
+  hand, such a turn's fold reads the sentences back as its receipt rather than
+  a tally.
+- A finished turn with *more* than three described steps folds like a templated
+  one, to a count of everything it did: "Worked for 2m 14s · edited 2 files, ran
+  7 commands, read 2 files · 1 failed ›". Past a few, a list of sentences between
+  the question and the answer is scrolled past rather than read. Opening the
+  fold shows every sentence exactly as a standing turn draws them. A running
+  turn always shows its steps, and folds when it ends unless it was opened by
+  hand; a failed or stopped turn folds the same way, its warning and counts on
+  the line. A declined step is not counted as run; it is said as "declined".
 
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
@@ -936,6 +1074,17 @@ tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
 on this viewer.
 
+**A question from the agent opens the question card**, its choices as rows
+and **Send** to answer. When the agent takes an answer of the person's own, a
+field sits under the choices, **Type your own answer**, or **Type your answer**
+on a question with no choices. For a question with one answer, typing and
+choosing replace each other; for one with several, the typed answer goes
+after the chosen ones. A blank field sends nothing. Number keys answer the
+card only from outside a field, so digits typed into one stay text. Enter in
+the field sends a card of one question once something is typed, and does
+nothing on a card of several. Escape in a field with words in it leaves the
+field and keeps the words; the next Escape dismisses the card.
+
 ### Git writes and the Git record
 
 A gateway push arrives as the ordinary docked approval, titled **Push
@@ -1012,11 +1161,27 @@ with one line: **Describe a task.** The
 folder control shares the toolbar's centre line and spacing. It shows
 **No folder** until a folder is chosen, then its name with the full path
 on hover; worktree choices remain beside it. Choosing a folder keeps the box's
-height. Details shows **Not chosen** or the folder name (full path on hover),
-and **No usage yet**. Drafts omit unreported permissions and branches and an
+height. Details shows **Not chosen** or the folder name (full path on hover);
+the card's head says how full the context is once usage is known, and says
+nothing before. Drafts omit unreported permissions and branches and an
 empty Plan card. The sidebar has no global empty-state text: Projects retains its heading,
 filter, options and + even without projects. Each project owns its empty row. Neither pane names
 another client or a history source.
+
+Until a conversation on this desk, archived ones included, has finished a
+turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
+for, and a list of runtimes. Each runtime on the desk shows its state and its
+one next move (Sign in, or Use for a ready one that is not the draft's); the
+draft's own says **Runs your tasks.** (or names the runtime that is out of
+quota); each runtime installed on this Mac is a row with **Add**. Below it, the
+folder (**Working in storefront · Change**, or **Choose folder…**) and three
+examples (**Explain this project**, **Find and fix a failing test**, **Add a
+README**) that fill the text box without sending. While no runtime can run, the
+folder and examples give way to a line naming what would fix that, and Add
+reads **Add and use**; with no runtime on the desk and none installed, that
+line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+unavailable panes described below until the desk has worked, and it never
+appears before the desk's conversation index has answered.
 
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
@@ -1024,7 +1189,15 @@ compact row of each runtime's name and a small secondary **Add** button beside
 the scan runs once per window and the offer is omitted when nothing new is
 found. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
-disappears.
+disappears. When the draft's runtime cannot run (out of its window, signed
+out, or not working), the added runtime also becomes the draft's runtime.
+
+Until the person picks a runtime, or a pick from an earlier launch is restored,
+a draft whose runtime cannot run moves to the first runtime that reads Ready,
+in the roster's order, as each reading of accounts and usage arrives. That
+move is not saved as the person's pick, and it never happens under an open
+conversation. The offer to share skills and servers from the other runtimes
+waits until a runtime has finished a turn on this desk.
 
 A signed-out runtime’s empty conversation offers one normal Sign in button.
 Its composer does not repeat the sign-in notice while the page already explains
@@ -1034,7 +1207,12 @@ A runtime that has not been asked yet — an ACP agent before its first session,
 or an idle one whose status command has not run — is **Not checked yet**, not
 signed out and not accountless: its conversation opens normally, its seat stays
 offered and it is listed as Ready, and Sign in keeps the ways in it declared
-below that line. An agent the desk told to use a stored key is not unchecked
+below that line. A runtime that has completed a turn is past that: a reply
+came back, so it reads **Ready** everywhere, whether or not its account or plan
+reading has answered, and its account is not called Unverified. When only its
+usage figures are old, the account row says **Usage not current** and shows no
+reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
+current. An agent the desk told to use a stored key is not unchecked
 once that key is removed: it reads as needing a sign-in again, and the desk
 presses none of its other ways in for it. A runtime whose program or required
 CLI is missing reads **Not installed** from the moment the desk opens, not Ready
@@ -1195,6 +1373,18 @@ General, the runtime's New sessions section and Permissions › Approvals show
 the reason and keep the runtime's choices available for an explicit pick;
 a new conversation waits until its start values can be validated.
 
+General's backup includes explicit Lead and Mobile choices, including Off. A
+feature not yet chosen stays absent; an uncertain or changing feature snapshot
+is left out. Restore validates these choices before writing and applies them
+through the same live controls; a failure reports an error rather than a
+successful restore. Older backups preserve this desk's feature choices.
+
+Both enable controls show Starting or Stopping while a change is pending and
+On or Off only after the host acknowledges it. Damaged or interrupted feature
+settings show Needs repair and refuse changes. **Repair feature settings** asks
+first: it stops both features, keeps history and phone pairings, preserves the
+damaged files and acknowledges both as Off only after cleanup succeeds.
+
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and
 **Reset** restores `chats/` inside the host's data directory. The setting persists
@@ -1237,7 +1427,7 @@ Grouped navigation, one short page each: a rail of pages, a 20px title with a
 one-line blurb, small grey section labels over cards of rows, one control at
 the right of each row. The rail starts with **Back** and a **Search settings**
 box above every group. **Account** in Preferences opens the account and local
-profile page; the seat at the foot of the rail keeps your current identity.
+identity page; the seat at the foot of the rail keeps your current identity.
 
 Standalone pages name themselves once with a visible h1 in the first body row, on the content column's left edge. That row is one bar tall and starts at the body's top, so the title stands on the sidebar wordmark's line. Their chooser or verb sits on the right of the same row, centred on that line, with the page stack gap before the next block. The title scrolls away; the fixed bar keeps its height and tools. Sessions, Teams and edited Flows retain their subject menu in the bar; canvas surfaces have no body title. A Team also heads its body: its name as the h1 with Findings, Review stopped Run and the view's verb (Stop run…) on the same bar-tall line, and its tabs on the line below. The head stays put while the view under it scrolls.
 
@@ -1250,20 +1440,24 @@ Account slots stay with their runtime; the count is runtimes, not accounts.
 
 | Group | Pages |
 | --- | --- |
-| **Preferences** | Account · Lead (when enabled) · General · Appearance · Notifications · Keyboard shortcuts |
-| **Conversations** | Workspaces · History · Storage · Archive |
-| **Runtimes** | Runtimes · Models · Hooks · Extensions |
-| **Access** | Permissions · Phone (when available) · Browser |
+| **Preferences** | Account · General · Appearance · Notifications · Keyboard shortcuts |
+| **Agents** | Runtimes · Models · Lead · Hooks · Extensions |
+| **Conversations** | Workspaces · History · Archive · Storage |
+| **Access** | Mobile · Permissions · Browser |
 
 The order is the order a new window is read in: this app, how it looks, what
-it says; the work you have opened and put away; the runtimes and what each one
-brings; what any of them may do. What is shared across them — skills, MCP
+it says; the agents and what each one brings; the work you have opened and put
+away; how other devices and agents reach it and what they may do. What is shared
+across them — skills, MCP
 servers and plugins — is not a Settings page but the sidebar's **Customize**. Hooks and
 Extensions are the active runtime's own; their hover text names that runtime.
 The nav always offers Hooks and Extensions with the same labels and order,
 including before the runtime catalogue arrives. Capabilities govern the page's
 contents, never the presence or name of its navigation row.
-The Account page retains the older internal `profile` route. Presets are edited
+Lead and Mobile stay in the rail while off and open their own enable control;
+existing Lead and Phone links reach those pages too. Navigation glyphs use the
+shared hover motion and remain still when reduced motion is requested.
+The Account page retains the older internal `profile` route. Nickname, display-name and account-name links resolve to Account; desk-name resolves to General, and app-icon/dock-icon resolve to Appearance. Presets are edited
 where they are created rather than on a page of their own; and workspaces,
 backup and support sit under General and Workspaces, because none of them is a
 behaviour. Older route names still land on the right page.
@@ -1387,7 +1581,8 @@ that exception beside their title.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap
-per key, with the four focus-tile shortcuts grouped as 1 – 4.
+per key, with the four focus-tile shortcuts grouped as 1 – 4 and the nine
+conversation jumps as 1 – 9.
 
 Every form — a custom endpoint, a permission rule, a custom runtime, a gateway
 account, a preset — is a dialog with labelled fields, never a stack of
@@ -1497,8 +1692,17 @@ a chip; one signed out or with no room is left out), and **Always do this** to k
 the rule, for the desk or for that agent as the card says. Without the box the
 next limit asks again. An unanswered card spends nothing new: at a known reset it
 waits and retries once on the same account, and with no reset known the
-conversation stays stopped. Wait until reset is not offered when no reset time
-is known. A same-agent switch keeps the thread where the accounts share their
+conversation stays stopped. The reset is the meter's, or, when the meter knows
+none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
+a provider's retry time), read for that time and never shown raw. The failed
+turn itself says the limit in the desk's words ("… reached its usage limit. It
+resets at 4:19 PM."), never the agent's refusal text. An agent that reports no
+usage of its own reads **Limit reached** in Settings › Runtimes, the account
+menu, Sign in and Setup from such a stated time until that time passes, then
+clears; a refusal that states no time changes no reading. A Seat's card that
+waits for its answer makes its Team read **Needs you**, and the Seat's row
+too, like any card that needs the person. Wait until
+reset is not offered when no reset time is known. A same-agent switch keeps the thread where the accounts share their
 history; otherwise the work continues in a new conversation that takes the
 place of the old one in the list. Every switch, wait and stop is marked in the
 conversation, with a link between the two conversations of a handoff, and a
@@ -1730,6 +1934,11 @@ pixels. A 400px reading column is protected in this order:
   700px with a 280px panel, main and panel stand side by side with 419px for
   reading (the 1px divider between them is counted). When the panel covers main, that conversation is out of reach as it
   is under the floating sidebar; putting the panel away gives it back.
+- **The details rail floats under 1100px.** Below `FRAME.fold.railFloats` (1100px) the
+  Conversation details rail takes no column: opened from its button it floats over the
+  conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
+  the thread as before, and it still floats whenever its column would leave the thread under
+  its reading minimum.
 - **A header folds by its own width, not the window's**, so a narrow pane in
   a wide window folds the same way. At 520px the branch's name, the status's
   word and the tasks chip's words fold to their marks — still read out, and
@@ -1776,7 +1985,8 @@ Projects list active Goals alongside loose conversations; completed work stays
 on the Teams page. A running Goal names its activity on hover; a waiting row
 carries the Needs you dot. These signals describe activity, not an evidence verdict. Opening a Goal shows Work, Tasks and Chat; its Seats are in Details.
 Membership comes from its open Seats. Releasing a Seat closes that membership
-record without deleting the conversation or checkout.
+record without deleting the conversation or checkout; that conversation then
+rests like any other quiet one.
 Finishing a Run keeps its Seats listed and their conversations available for
 follow-ups. When a runtime can reopen its conversations and stop its process
 on idle, a finished Seat lets go of its live conversation after ten quiet
@@ -1844,7 +2054,12 @@ the merge step, **Merge Attempt A into main…** opens the merge question and
 a manual merge. Neither path records `merged` until the host verifies that
 the selected commit is reachable from the named destination branch; a refusal
 keeps the question open. A recorded person choice says **You picked A**. No
-recorded selected attempt means no decision card.
+recorded selected attempt means no decision card. When the selected attempt's
+branch moved after the review approved it, a note names both short commits
+("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
+**Review again** sends the step back to the reviewer on the new commit; the
+dialog closes and a new person step follows the next approval. Merged and
+Dropped stay available, and Dropped still asks which attempt.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
@@ -1885,7 +2100,18 @@ A Seat with no page shows **Nothing open yet** and
 **Pages the runtime opens appear here.** Every conversation owns its tabs, cookies
 and storage, including conversations in the same checkout or branch. Its browser
 tools and pane use that same profile. Closing one conversation's browser leaves
-other conversations' pages alone.
+other conversations' pages alone. A conversation's panels, its Browser pane and
+pages included, are saved under its own folder: one started in a worktree moves
+the window to that worktree on its first message, so switching to another
+conversation and back finds its pages where they were.
+
+An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+
+An empty Browser pane is never the resting state. An agent closing its browser
+closes a pane the agent opened, panel included, and leaves a pane the person
+opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
+tab closes the panel too. A blank page offers **Reopen closed page** when one
+was closed, else **Enter an address**, which puts the caret in the address bar.
 
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail
@@ -2000,6 +2226,9 @@ and a few Flow cards with mini graphs; search and **All Flows** reveal the
 complete catalogue. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
+A role that names no model shows the model the agent's own configuration starts
+it with in the project, read from the agent's new-session defaults, and the
+agent's note on that model under **Model** when it gives one.
 A door only pre-fills the same form with a Flow, project, branch, pull request
 or current source. Changing Flow preserves the task and each Flow's edits.
 Just a Team uses the same dialog and keeps partial creation and seating
@@ -2017,10 +2246,19 @@ Cost and warning notices stay visible before the role graph. **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
-two or three reviews. Its writer may edit and commit locally. After approval,
+two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
 **Approve publishing the reviewed change** hands the reviewed revision and
 branch context to you; you decide whether to push the branch, open a pull
 request and merge it after checks, or drop it.
+
+When the reviewer's provider, or the writer's, cannot be read, **This will not
+run yet** asks once whether to treat the reviewer as independent of the
+writer, with a separate **Treat {role} as independent** control for each role. Answering checks the
+seats again and lets the Team start; the Run keeps the answer, so it is not
+asked again on a restart. A failed start refreshes its token and keeps these
+confirmations for a retry; changing the source or Seat choices asks again.
+**Run again** asks the same way. A writer and reviewer
+known to share a provider are still refused.
 
 The form shows placeholder rows while it reads the chosen shape and checks
 its seats. When **Start Team** is disabled, one line by the action explains what is
@@ -2141,6 +2379,11 @@ purpose from the runtime, model and earned seating or ceiling facts. It opens
 that exact Agent's existing page. A failed or pending seat check stays
 explicit; an unreadable definition stays inspectable with its full issue.
 
+The line under the title ends by pointing at **Add a runtime**, a link that opens
+Settings › Runtimes. A person looking here for another coding program to add
+finds the page that adds one; an Agent is a role, and the program that runs it is
+a runtime.
+
 **Sources and precedence** folds full source paths and shadowed copies into
 one place. It names the actual checkout read, including a linked worktree,
 and never relabels retained records as coming from a newly selected folder.
@@ -2206,7 +2449,8 @@ offers the runtime's own choices. The command and its working folder, files a
 change would touch, or access it would open appear beside them; the answer is
 the same as the approval in the chat, so whichever you answer first wins. A
 question with one single choice offers its options; one needing a form leaves
-to its conversation. A step a Flow addressed to you offers the words its role
+to its conversation, and so does one that takes a typed answer, whose field
+is on the card there while its choices still answer from the row. A step a Flow addressed to you offers the words its role
 declares, a note the next step reads, and a sentence saying what each answer does before you give
 it (a review step asks you to pick an attempt on the board). A refusal stays on
 the row, beside the answer it refused.
@@ -2279,7 +2523,12 @@ pull-request link.
 
 The Team's Details rail keeps folded **Run** and **Seats** sections; **Toggle rail**
 puts them away and brings them back. Run shows state, Flow, progress and elapsed
-time, with less frequent facts in **Record details**. Unavailable costs remain
+time, with less frequent facts in **Record details**. Progress counts a Flow
+with a review loop the way its summary and the start dialog's **Review rounds,
+at most** do: one write and its review are one round, and the person's card
+after a review belongs to that round, so a Write and review Run reads **Round 1
+of 3** until its second write starts. The Teams list names the same round. A
+Flow with no loop back to the step that writes counts its own rounds. Unavailable costs remain
 explicit. Selecting a timeline row opens its recorded detail and actions in a
 Details inspector. Graph selection and the full record keep the corresponding
 node and round selected, including steps the Run has not reached. There is no
@@ -2421,8 +2670,10 @@ After half an hour in which no window or phone was looked at, the next look show
 
 If a chat start or send loses its response after the effect may have begun, Lead waits with `lead-chat-effect-uncertain`. The notice says to inspect that chat on the desk and offers **Start new request**, using the existing person Stop action. Resume is unavailable. Sending before that acknowledgement returns specific feedback and leaves the draft intact. After successful Stop, the next separately typed person message starts a fresh logical goal; the original operation remains uncertain in the journal and is never replayed. Flow recovery, cleanup and allowance fences still apply.
 
-Lead is off by default; `HARNESSDESK_LEAD=1` enables it at startup. Its child
-needs a runtime whose permission model blocks the network; the desktop app
+Lead is off by default. Settings › Lead offers **Enable Lead**; the choice
+applies immediately and persists, overriding the launch default
+`HARNESSDESK_LEAD=1`. Turning it off stops Lead work and keeps history and
+settings. Its child needs a runtime whose permission model blocks the network; the desktop app
 carries one. Where no runtime passes the host's probe, Lead reports unavailable:
 a banner explains the requirement and gives the probe's reason, the composer and
 Send are disabled, and Restart is refused. Ordinary sessions and Settings
@@ -2492,7 +2743,7 @@ that wakes nothing leave no row. The thread follows its
 end while the reader is there, including when the browser moves the content down
 itself; only scrolling up stops it.
 
-A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs, state, reason and known spend and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead. Settings tasks without an approved contract still ask for a plan approval each time.
+A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs, state, reason and known spend and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead, including any recorded desk call that is still finishing after a reply. Settings tasks without an approved contract still ask for a plan approval each time.
 
 A host intervention on a worker stop shows one Second look entry with Said, Found and Did facts. A proven cleared issue or pull request can resume the existing run within its allowance; missing fresh check evidence can produce one steer asking the worker to show output. Such output remains advisory: required checks still need the person's own Run check action. Unchanged or unprovable claims reach the person as before.
 
@@ -2562,7 +2813,7 @@ continues with those instructions. A revised plan proposed in the refused-start
 turn is retained for approval before the Lead parks.
 Reads back off to 30 seconds, read once more, then wait for changes.
 
-Settings › Lead exists only with the host capability. Its groups are Name,
+Settings › Lead always opens its enable control. Once enabled, its groups are Name,
 Provider key, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
 no authority. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
@@ -2609,3 +2860,17 @@ Settings › Lead › Memory says the Lead reads Core at the start of each conve
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 
 Queued phone replies are acknowledged as waiting. If Stop or a failed turn pauses the queue, further phone replies refuse before enqueueing and keep their drafts, with an instruction to continue on the desk. Stop reports any replies still waiting. Model and profile selectors resolve before dependent saved choices and recommendations.
+
+
+### Conversation servers
+
+Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
+
+### Saved project run command
+
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+
+
+### Worktree setup
+
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.

@@ -8,7 +8,7 @@ import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { LEAD_LIMITS, parseLeadAcceptanceContract, type PhoneLinkState, type WireNotification } from '@harnessdesk/protocol'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
-import { PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
+import { PHONE_POLICY, phoneLinkOff, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 
 test('repeat history, repeat controls and direct limit raises require their own phone tiers', () => {
   assert.equal(PHONE_POLICY.methods['lead/schedule/read'], 'read')
@@ -72,10 +72,10 @@ const desk = async () => {
   return { host, journal, controls, ctx, performed, presenceCalls, sends, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
 }
 
-const rig = async () => {
+const rig = async (name: string | (() => string) = 'Test desk') => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-server-'))
   const d = await desk()
-  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk' })
+  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name })
   const pair = async (tiers?: readonly import('@harnessdesk/protocol').PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -88,6 +88,35 @@ const rig = async () => {
   }
   return { ...d, running, pair, done: async () => { await running.close(); await rm(home, { recursive: true, force: true }) } }
 }
+
+test('phone response filtering does not remove coincident fields from other domains', () => {
+  const value = { recordedStepInFlight: true, other: 'synthetic' }
+  assert.deepEqual(phoneResult('workspace/read', value), value)
+})
+
+test('phone receives the old Lead reply state without the desktop-only recorded-step field', async () => {
+  const s = await rig()
+  try {
+    await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.idle()
+    const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }
+    const call = host.call
+    host.call = async (method, params) => {
+      const result = await call(method, params)
+      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true } : result
+    }
+    const phone = await s.pair()
+    const read = await phone.request('lead/thread/read', {})
+    assert.equal(read.ok, true)
+    assert.equal(read.result.requestInFlight, false)
+    assert.equal('recordedStepInFlight' in read.result, false)
+    const view = await s.controls.readThread()
+    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true } } as never)
+    const event = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
+    assert.equal(event.data.requestInFlight, false)
+    assert.equal('recordedStepInFlight' in event.data, false)
+    phone.close()
+  } finally { await s.done() }
+})
 
 test('a paired phone reads and writes the Lead thread and gets its changes live', async () => {
   const s = await rig()
@@ -125,7 +154,7 @@ test('a phone cannot reach settings, the window, or anything the table leaves ou
   const s = await rig()
   try {
     const phone = await s.pair()
-    for (const method of ['lead/settings/update', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'approval/respond', 'evidence/check/run']) {
+    for (const method of ['lead/settings/update', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run']) {
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
@@ -301,5 +330,19 @@ test('a presence change reaches an open phone on its own topic, with no text', a
     const event = await phone.next(m => m.t === 'evt' && m.topic === 'presence')
     assert.deepEqual(event.data, { v: 1 })
     phone.close()
+  } finally { await s.done() }
+})
+
+test('local metadata and newly issued pairing codes follow the current desk name', async () => {
+  let name = 'Studio Computer'
+  const s = await rig(() => name)
+  try {
+    assert.equal(s.running.control.state().deskName, 'Studio Computer')
+    const first = await PhoneSim.fromCode((await s.running.control.pairing()).url)
+    assert.equal(first.offer?.name, 'Studio Computer')
+    name = 'Travel desk'
+    assert.equal(s.running.control.state().deskName, 'Travel desk')
+    const second = await PhoneSim.fromCode((await s.running.control.pairing()).url)
+    assert.equal(second.offer?.name, 'Travel desk')
   } finally { await s.done() }
 })

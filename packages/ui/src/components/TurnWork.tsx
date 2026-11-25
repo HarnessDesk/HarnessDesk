@@ -15,6 +15,7 @@ import { useSnapshot, useSessionKey } from '../state/context'
 import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
+import { useFindReveal } from '../lib/transcript-find'
 import { describeTurnWork, liveActivity } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
@@ -32,16 +33,24 @@ import styles from './TurnWork.module.css'
  *   "Read files" — labels the app derived, carrying nothing a count does not.
  *   It folds to "Worked for 1m 14s · read 6 files, ran 2 commands ›" so what
  *   stays on screen is the answer, the way Codex's own app folds it.
- * - **Described steps stand.** A Claude Code turn's shell calls each carry
- *   the sentence the agent wrote for them — "Find every caller of take" —
- *   and those sentences *are* the record of a research turn. They stay in
- *   the flow, one line each, the way Claude's own app keeps them; the fold
+ * - **A few described steps stand.** A Claude Code turn's shell calls each
+ *   carry the sentence the agent wrote for them — "Find every caller of
+ *   take" — and in a short turn those sentences *are* the record. One to
+ *   `STANDING_SENTENCES` of them stay in the flow, one line each; the fold
  *   is still there to close by hand, and closed it reads the sentences back
  *   as its receipt rather than a tally.
+ * - **Many described steps fold.** A build-and-debug turn writes twelve to
+ *   thirty of them — "Run the tests", "Check the cart module", "Run the
+ *   tests again" — and standing, they are a column between the question and
+ *   the answer that a reader scrolls past rather than reads. Such a turn
+ *   folds like a templated one, to the count of what it did ("ran 12
+ *   commands, edited 4 files"); every sentence is one click away, drawn
+ *   exactly as the standing posture draws it.
  *
- * Folding by information rather than by count is the whole rule. Opening or
- * closing is remembered for as long as the transcript is mounted; a fresh
- * read starts in the posture the steps earn.
+ * Folding by information is the whole rule: a templated label carries
+ * nothing a count does not, and past a few, neither does a list of
+ * sentences. Opening or closing is remembered for as long as the transcript
+ * is mounted; a fresh read starts in the posture the steps earn.
  *
  * Trouble does not change that posture: its count stays visible in the receipt,
  * and each failed row keeps its output behind one more click so a long failure
@@ -98,7 +107,9 @@ export const TurnWork = ({
   const plan = turnPlan(turn)
   const planShownByAToolCall = work.some((item) => item.type === 'toolCall' && planOf(item.args) !== null)
   const inlinePlan = plan && plan.length > 0 && !planShownByAToolCall ? plan : null
-  const open = choice ?? (running || line.informative || inlinePlan !== null)
+  // A find in the conversation opens the fold that holds its match.
+  const revealed = useFindReveal(work)
+  const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
 
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in
@@ -131,8 +142,8 @@ export const TurnWork = ({
       >
         <TurnWorkHeaderLabel state={line.trouble ? 'trouble' : running && !waiting ? 'running' : 'done'}>{waiting ? 'Work paused' : line.head}</TurnWorkHeaderLabel>
         {/* The receipt stands in for the rows, so it shows when they do not:
-            open, the sentences are the rows themselves, and a line repeating
-            them above is the same story told twice. */}
+            open, the rows say it themselves, and a line repeating them above
+            is the same story told twice. */}
         {!open && line.receipt.length > 0 && <Text role="muted" ink="muted" className={styles.headReceipt}>· {line.receipt}</Text>}
         {!open && line.declined > 0 && (
           <Text role="muted" tone={line.trouble ? 'warning' : 'neutral'} className={styles.declinedReceipt}>· {line.declined} declined</Text>

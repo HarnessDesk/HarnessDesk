@@ -284,6 +284,19 @@ That is enough for every loop this has needed, and resisting a general rule
 engine is what keeps "can this rule ever fire?" and "does this loop have an
 exit?" exactly answerable.
 
+
+A v2 Flow's rule has one more condition, about the findings ledger rather than
+the answers: `when: { every: [approve], findings: open }` is met when the
+round that just finished raised findings that are still open and that no
+person declined. It is how an approve that still lists findings goes back to
+the writer. Three limits keep it from becoming a loop: a rule that names it
+fires at most once in a run; it is passed over when the run's round budget
+cannot hold the repair, its re-review and the handoff after it; and a
+declined exception does not count. When it is passed over, the next rule
+fires as it would have, and a card may say how many findings are open with
+`{{findings.open}}`, so nothing is dropped without being counted. The
+writer reads what it was sent back for with `list_findings`.
+
 ### The brief input
 
 A Flow that declares an input named `brief` gets a **Brief** text area in the
@@ -359,20 +372,15 @@ shown before the button that runs it.
 Every seat it would open, what opening them costs, and a trace of the loop —
 before the button. A flow with an error offers no way to start at all.
 
-Once it runs, the room narrates what the engine did and the board shows the
-round it opened, each card wearing the role it is addressed to:
+Once a Team has work, its board groups jobs by state. This illustrative board
+shows examples in Needs you, Working, In review, To do and Ready:
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/app/flow-board-dark.png" />
-    <img src="images/app/flow-board-light.png" width="900" alt="The Checkout hardening room. The sidebar shows reviewer 1, reviewer 2 and reviewer 3 working, and lists the fixer and all three reviewers under the room. The Agents list has four entries: Claude · Opus as fixer with Publish · asked, and three Cursor · Gemini 3.8 … entries with Edit · asked. The channel says #1 “Retry the checkout call on a 502” was added and completed with the answer “published”, then adds #2, #3 and #4 as review round 2 cards, 1 of 3, 2 of 3 and 3 of 3. The board has three cards in To do (#2, #3 and #4, each tagged reviewer), none in Working, one in Needs you (#1, tagged fixer), and none in In review." />
+    <img src="images/app/flow-board-light.png" width="900" alt="An illustrative Checkout hardening board with jobs in Needs you, Working, In review, To do and Ready. The first Needs you job shows a failed verification, and Ready jobs show recorded checks." />
   </picture>
 </p>
-
-In that picture the fix card was answered by the person — the board's own
-referee verb, which the channel says in as many words — and everything after
-it is the engine: one round of three reviewers, opened because a rule said so,
-each card addressed to a role no other seat can claim.
 
 What then happens, in order:
 
@@ -930,6 +938,23 @@ have that configuration fixed; an agent with no provider reader at all
 provider can be read. The guard itself stays fail-closed either way — only
 the wording changes.
 
+**The start asks once rather than refusing.** When a person starts a run — New
+Team or Run again — and a reviewer's provider, or the provider of the work it
+must be independent of, cannot be read, the dry run says so and asks once per
+role: "Treat reviewer as independent of fixer?" Nothing starts until that is
+answered (the question is an error on the dry run, with **Treat as
+independent** beside it). Answering it re-runs the dry run with the role
+confirmed, and the token carries the answer to the run, which records it
+(`FlowExecution.independent`) so a restart seats the reviewer without asking
+again. The rule itself does not change: an unknown provider is never taken as
+independent on its own, only on the person's word, and a provider the writer
+is *known* to share is refused whatever was answered. Only a client with a
+person there to answer asks: it sends `independent` (empty until answered) on
+`flow/preview` or `authoring/start/preview`. A dry run nobody is there to
+answer — a Lead's plan, a trigger's arm, a call that leaves the field out —
+still only warns, and the step decides when it is reached, as above. Choosing
+another shape, or another earlier Run to run again, asks again.
+
 **A Seat's card** is claimed for it as the Seat opens, and the Seat reads its
 Agent's brief in a turn of its own. A Seat that asks for work inside that turn
 is handed its card there and may finish it there; the card's own order is left
@@ -960,6 +985,10 @@ check and person rounds too — and progress is what the desk observed that it
 had not seen before: a confirmed finding, a new diff, a changed check, CI or
 review result. Two repairs of one finding rejected in turn stop the run as a
 design problem. A run saved before budgets existed keeps running as it was.
+The budget counts rounds the way the engine runs them; the Team's Run facts
+and the Teams list count the way a person reads a review loop, one write and
+its review as one round, so the built-in Write and review's `rounds: 7` is
+**up to three rounds** there, as its summary says.
 
 **Findings are a ledger.** A reviewer raises each finding with
 `raise_finding` against a candidate it was offered; the writer claims a
@@ -969,8 +998,9 @@ card may also withdraw its own mistaken finding while it is still open;
 the reason is required and stays in the finding’s history. It cannot
 confirm a repair or reject one from that card. A claimed
 repair stays blocking until then. The first review of a subject freezes
-the blocking set; a later ordinary finding is advisory, and a later
-regression or security finding waits for a person. A ready rule also waits
+the blocking set; a later ordinary finding is advisory, and a regression
+or security finding that set does not hold, blocking or not and on any
+review, waits for a person. A ready rule also waits
 while an admitted blocker is unresolved. A review round with several
 reviewers is blind until it closes: no reviewer reads another's card,
 context, findings or messages through the desk. A later review is handed a
@@ -1162,6 +1192,20 @@ A `kind: person` role can declare `review: true` to choose a predecessor
 revision even when it is the last step. The attempt dialog records that
 revision with the person's answer. Without this field, an outgoing review
 evidence guard still makes a person step a review step as before.
+
+A `review: true` step that follows a review also notices a branch that moved
+after the approval. When the attempt's head is not the commit the review
+approved, and no reviewer has read the new head since, its candidate carries
+`unreviewed: { approved }` and the person can send it back with
+`flow/review/again`. The host refuses that unless the head really moved; it
+abandons the person card ("Sent back for another review") and opens a new
+round of the role that reviewed, with the same title, brief and dependencies
+as the round that approved, on the moved head. An approve there opens a fresh
+person card. The sent-back round is saved on the run as `reviewAgain`, so a
+restart replays it, and it counts against the round budget. Write and review's
+person card reads `revision {{evidence.review.short}} on
+{{evidence.review.branch}}`: the approved revision's first seven characters and
+the branch it was read on (`a detached HEAD` when it had none).
 
 When an agent judge is selected and checks are enabled, the `to-judge` rule reads `any: [pass]`, not `every: [pass]`: the judge round
 opens once every competitor's check has finished and at least one passed,

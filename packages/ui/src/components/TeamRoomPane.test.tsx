@@ -255,6 +255,7 @@ const rig = (
     loadTeamRuns: vi.fn().mockResolvedValue(undefined),
     loadFindingRun: vi.fn().mockResolvedValue(undefined),
     projectTriggers: vi.fn().mockResolvedValue({ triggers: [] }),
+    triggerStopHistory: vi.fn().mockResolvedValue({}),
     triggerPreferences: vi.fn().mockResolvedValue(null),
     continueFlowAnswer: vi.fn().mockResolvedValue(undefined),
     loadBoardEvidence: vi.fn().mockResolvedValue(undefined),
@@ -687,6 +688,27 @@ it('offers the interrupted-check recovery only once on the Run page', async () =
   act(() => row('Run').click())
   await act(async () => {})
   expect([...container.querySelectorAll('button')].filter(one => one.textContent === 'Review and run again…')).toHaveLength(1)
+})
+
+it('reads “Needs you” while a seat’s move is asked, and asks it only on the seat’s own card', async () => {
+  const members = [
+    { id: 'alpha', session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Builder' }, openedAt: 1, closed: null },
+  ] as unknown as GoalView['members']
+  const execution: FlowExecution = { version: 2, id: 'asked-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'running',
+    reason: null, operations: [], legacyRun: null,
+    rounds: [{ n: 1, role: 'writer', cards: [], seats: ['alpha'], state: 'running', cause: 'seed', evidence: [] }] }
+  const { store } = rig(undefined, undefined, {}, { ...GOAL, members }, new Map([[execution.id, execution]]))
+  // The run itself waits on nobody: the only question is the seat's move.
+  const asked = { ...store.getSnapshot(), seatCarryOn: new Map([[sessionKey('codex', 'c1'), {
+    incidentId: 'incident-1', runtime: 'codex', sessionId: 'c1', owner: 'seat', state: 'asked', cause: 'credits',
+    from: { name: 'Alpha', account: 'work' }, openedAt: 1, choices: { target: { runtime: 'claude', name: 'Beta', mode: 'handoff', tier: 0 }, wait: false },
+    others: [], alwaysScope: 'desk',
+  }]]) } as unknown as AppSnapshot
+  Object.assign(store, { getSnapshot: () => asked })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(container.querySelector('[data-slot="seat-carry-on"]')?.textContent).toContain('stopped: Alpha · work reached its usage limit.')
+  expect(container.textContent).not.toContain('Review the Board')
 })
 
 it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from capabilities rather than the runtime’s identity', async door => {
@@ -2046,6 +2068,26 @@ it('the header\'s one state chip reads "Needs you" and pulses while a member\'s 
 })
 
 /**
+ * A Seat's usage-limit card is a card that needs the person like any other
+ * (#2317): while it waits for an answer the run reads "Needs you", never
+ * "Running", and the Seat's own row says the same rather than "Idle".
+ */
+it('reads "Needs you" while a Seat\'s usage-limit card waits for an answer, and not once it has one', async () => {
+  const { store } = rig(undefined, undefined, {}, GOAL)
+  const key = sessionKey('codex', 'c1')
+  const incident = (state: string) => new Map([[String(key), { incidentId: 'i1', runtime: 'codex', sessionId: 'c1', owner: 'seat', state, cause: 'limit', from: {}, openedAt: 0, choices: { wait: true }, others: [], alwaysScope: 'desk' }]])
+  const asked = { ...store.getSnapshot(), seatCarryOn: incident('asked') as never }
+  Object.assign(store, { getSnapshot: () => asked })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"][aria-label="Needs you"]'), 'the run waits on the card').toBeTruthy()
+
+  const waiting = { ...store.getSnapshot(), seatCarryOn: incident('waiting-reset') as never }
+  Object.assign(store, { getSnapshot: () => waiting })
+  await render(store)
+  expect(container.querySelector('header [data-slot="dot"][aria-label="Needs you"]'), 'a wait for the reset waits on the clock, not the person').toBeNull()
+})
+
+/**
  * The thread's own tail, at the room's default (plain-chat) view: one live
  * line, naming whoever is on it and for how long — or what it is waiting on
  * a person for, which outranks merely working (the header's own rule,
@@ -2278,12 +2320,14 @@ it('sends an enabled kept answer through the store verb with its run id', async 
   const execution: FlowExecution = {
     version: 2, id: 'run-1', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled',
     rounds: [], operations: [], legacyRun: null, reason: 'Card #1: your answer could not be handed to its Seat after two attempts: it started another turn first. It is kept on this run.',
-    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main', at: 1, canContinue: true, refusal: null },
+    // A kept answer carries what was typed and the agent's labels: shown as sanitized text, like any transcript words.
+    keptAnswer: { card: 1, seat: 'seat-1', question: 'Which base branch?', answer: 'main, \x1b[31mtyped\x1b[0m\x07', at: 1, canContinue: true, refusal: null },
   }
   const { store } = rig(undefined, undefined, {}, GOAL, new Map([['run-1', execution]]))
   await render(store)
   const overviewButton = container.querySelector<HTMLButtonElement>('[data-slot="team-overview"] [data-kind="stall"] button')
   expect(overviewButton).not.toBeNull()
+  expect(overviewButton!.title).toBe('Sends “main, typed” to the Seat for card #1 again.')
   act(() => overviewButton!.click())
   expect(store.continueFlowAnswer).toHaveBeenCalledWith('run-1')
   vi.mocked(store.continueFlowAnswer).mockClear()
@@ -2732,9 +2776,10 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
 })
 
 /**
- * Inside the card too, a field's keys are the field's. No card draws one
- * today, and that is exactly why this is pinned: the first question with a
- * free-text answer would otherwise turn a typed "1" into a command approved.
+ * Inside the card too, a field's number keys are the field's: a typed "1" in a
+ * free-text answer must never approve a command. Escape is not one of them: in
+ * an empty field it dismisses, as the overlay does, and Approvals.userInput.test
+ * pins that.
  */
 it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside the docked card never answers it', async (kind) => {
   const { store, respondToApproval } = triggerRig(PENDING)
@@ -2746,7 +2791,7 @@ it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside th
   if (kind === 'contenteditable') field.setAttribute('contenteditable', 'true')
   card.append(field)
   act(() => field.focus())
-  for (const key of ['1', '2', 'Escape']) press(field, key)
+  for (const key of ['1', '2']) press(field, key)
   expect(respondToApproval).not.toHaveBeenCalled()
   // The control: the same key on the card itself answers.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 650)) })
@@ -3621,6 +3666,19 @@ it('lists Flow Seats from the Goal when the older roster is empty, and defaults 
  expect(memberList().querySelectorAll('[data-slot="hover-card-trigger"]')).toHaveLength(2)
  expect(container.textContent).not.toContain('No agents in this Team yet')
  expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
+})
+
+it('says every Seat has stopped, not that the Team has no agents, when Details still lists its Seats (#2322)', async () => {
+ const view = { ...GOAL, members: [], pastMembers: [
+  { id:'writer-seat', session:{runtime:'codex',sessionId:'c1'}, role:'writer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Writer'} },
+  { id:'reviewer-seat', session:{runtime:'claude',sessionId:'k1'}, role:'reviewer', openedAt:1, closed:{at:2,reason:'released'}, agent:{name:'Reviewer'} },
+ ] } as unknown as GoalView
+ const execution = {version:2,id:'overview-run',goal:ROOM,state:'stopped',reason:null,legacyRun:null,operations:[],rounds:[],document:{format:'agents',flow:{...FLOW_DOCUMENT.flow,name:'Build and review',roles:[],rules:[]}}} as unknown as FlowExecution
+ const {store}=rig([],undefined,{members:[],intents:[]},view,new Map([[execution.id,execution]]))
+ await render(store)
+ await pickTeamPage('Chat')
+ expect(container.textContent).toContain('Every Seat in this Team has stopped. Add one from Seats in Details.')
+ expect(container.textContent).not.toContain('No agents in this Team yet')
 })
 
 it('opens Overview when the cached Run arrives, and preserves a later choice of Chat', async () => {
@@ -5203,4 +5261,23 @@ it('folds Run facts and Seats with summaries while preserving the add-seat doorw
   expect(seats.querySelector('button[aria-label="Seat an Agent in this Team"]')).not.toBeNull()
   act(() => toggle.click())
   expect(run.querySelector('[data-slot="tool-section-body"]')?.hasAttribute('hidden')).toBe(true)
+})
+
+it('allows a stopped protected Run to finish cleanup from its Run workspace after confirmation', async () => {
+  const execution: FlowExecution = { version: 2, id: 'protected-stop', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', canStop: true,
+    reason: 'Stopped by a mention.', end: { kind: 'stopped', by: 'person' }, operations: [], legacyRun: null, rounds: [] }
+  const { store } = rig([], [], { members: [] }, GOAL, new Map([[execution.id, execution]]))
+  const stopping = vi.fn(async () => execution)
+  store.stopFlowExecution = stopping
+  await render(store)
+  act(() => row('Run').click()); await act(async () => {})
+  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!
+  expect(action.disabled).toBe(false)
+  expect(container.textContent).toContain('Stopped')
+  act(() => action.click())
+  expect(stopping).not.toHaveBeenCalled()
+  const dialog = document.body.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Finish stopping this Run?')
+  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run')!.click())
+  expect(stopping).toHaveBeenCalledExactlyOnceWith('protected-stop', 'You stopped this Run. No further step starts.')
 })

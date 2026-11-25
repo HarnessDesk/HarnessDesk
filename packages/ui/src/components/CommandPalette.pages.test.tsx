@@ -87,10 +87,10 @@ it('typing "archive" reaches the Archive page', async () => {
 })
 
 it('Profile, whose nav row carries your name, is reached by what someone would call it', async () => {
-  for (const query of ['profile', 'avatar', 'picture']) {
+  for (const query of ['profile', 'nickname', 'display name', 'picture']) {
     const { openSettings } = await mount()
     type(query)
-    await choose('Settings › Profile')
+    await choose('Settings › Account')
     expect(openSettings).toHaveBeenCalledWith('profile')
     act(() => root.unmount())
     root = createRoot(container)
@@ -138,9 +138,13 @@ it.each(['storage', 'disk', 'space', 'clean up', 'cache'])('finds Storage by %s'
   expect(openSettings).toHaveBeenCalledWith('storage')
 })
 
-it.each([false, true])('Settings › Lead is available in the palette only with capability=%s', async leadAvailable => {
+it.each([false, true])('Settings › Lead remains available in the palette with capability=%s', async leadAvailable => {
   await mount({ leadAvailable }); type('lead')
   await act(async () => {})
   const options = [...document.body.querySelectorAll('[role="option"]')].filter(node => node.textContent?.includes('Settings › Lead'))
-  expect(options).toHaveLength(leadAvailable ? 1 : 0)
+  expect(options).toHaveLength(1)
+})
+
+it.each([['desk name', 'General', 'general'], ['rename', 'General', 'general'], ['app icon', 'Appearance', 'appearance'], ['dock icon', 'Appearance', 'appearance']])('finds the distinct %s setting', async (query, label, section) => {
+ const { openSettings } = await mount(); type(query); await choose(`Settings › ${label}`); expect(openSettings).toHaveBeenCalledWith(section)
 })

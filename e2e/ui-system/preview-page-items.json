@@ -241,9 +241,9 @@
       "title": "Room \u2014 the channel's own grouping"
     },
     {
-      "selector": "[data-frame-id=\"room-channel-carry-on\"] > div",
-      "id": "room-channel-carry-on",
-      "title": "Team \u2014 a seat's usage limit asks what to do"
+      "selector": "[data-frame-id=\"team-work-carry-on\"] > div",
+      "id": "team-work-carry-on",
+      "title": "Team \u2014 a stopped seat asks where its work goes"
     },
     {
       "selector": "[data-frame-id=\"tasks-session-plan\"] > div",
@@ -296,9 +296,19 @@
       "title": "Session \u2014 background work and deliverables"
     },
     {
+      "selector": "[data-frame-id=\"coverage-session-held\"] > div",
+      "id": "coverage-session-held",
+      "title": "Session \u2014 a command held by the agent's permission request"
+    },
+    {
       "selector": "[data-frame-id=\"coverage-row-alerts\"] > div",
       "id": "coverage-row-alerts",
       "title": "Rows \u2014 usage and worktree alerts"
+    },
+    {
+      "selector": "[data-frame-id=\"coverage-usage-history\"] > div",
+      "id": "coverage-usage-history",
+      "title": "Usage \u2014 an earlier unverified reading"
     },
     {
       "selector": "[data-frame-id=\"coverage-publication\"] > div",

@@ -13,7 +13,7 @@ import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
-const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?: boolean, metered = false, deleteHistory: false | 'trash' | 'erase' = 'trash') => {
+const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?: boolean, metered = false, deleteHistory: false | 'trash' | 'erase' = 'trash', autoCleanup = true) => {
   const root = tempDir('hd-phone-host-')
   const runtime = new FakeRuntime({ capabilities: { archiveHistory: false, interrupt, metered, deleteHistory, ...(startTimes === undefined ? {} : { startTimes }) } })
   const row = (id: string, over: Partial<SessionSummary>): SessionSummary =>
@@ -21,6 +21,7 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const index = new SessionIndex(join(root, 'sessions.sqlite'))
   index.upsert(row('priced', { title: `Fix the sign-in for dev@example.com in ${root}/acme-api/src/auth.ts`, updatedAt: 30 }), { archived: false })
   index.upsert(row('free', { title: 'Tidy the settings page', updatedAt: 20 }), { archived: false })
+  index.completed(runtime.info.id, sessionId('free'), 100, 'turn-free')
   index.upsert(row('shelved', { title: 'Old idea', updatedAt: 10 }), { archived: true })
   index.upsert(row('seat', { title: 'A Team seat', updatedAt: 40 }), { archived: false, teamId: 'team-1' })
   index.upsert(row('removed', {}), { archived: false })
@@ -40,12 +41,28 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const host = new Host({ state, logger: silent, builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
   host.register(runtime)
   await host.start()
-  t.after(() => host.dispose())
+  if (autoCleanup) t.after(() => host.dispose())
   return { host, root, runtime, state }
 }
 
 // The phone uses these request names at the host boundary, rather than invoking projection internals.
 const phoneCall = (host: Host, method: string, params: unknown): Promise<any> => host.call(method as never, params as never)
+
+test('phone and desktop share unread while previews leave it alone', async t => {
+  const { host, runtime, root } = await desk(t)
+  const id = `${runtime.info.id}:free`
+  runtime.minted.set('free', join(root, 'acme-api'))
+  const unread = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.find((item: any) => item.id === id).unread
+  assert.equal(await unread(), true)
+  assert.equal((await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.id === id)?.unread, true)
+  await host.call('workspace/thread/read', { id })
+  assert.equal(await unread(), true, 'a preview does not open the session')
+  await phoneCall(host, 'workspace/session/opened', { id })
+  assert.equal(await unread(), false)
+  const desktop = await host.call('session/index', {})
+  const row = desktop.data.find(item => item.id === 'free')!
+  assert.ok((row.lastOpenedAt ?? 0) >= (row.lastCompletedAt ?? 0))
+})
 
 test('the phone hears when a session began only from an agent that records starts', async t => {
   const startOf = async (startTimes?: boolean) => {
@@ -248,16 +265,19 @@ test('the host lets a phone answer an approval through the window’s own path, 
   const waiting = await host.call('workspace/thread/read', { id })
   assert.equal(waiting.status, 'asksYou')
   const turn = waiting.turns.at(-1)!
-  assert.deepEqual(turn.type === 'approval' ? [turn.id, turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['ap-deny', 'pending', true, 'rm -rf build', false])
+  assert.equal(turn.type, 'approval')
+  assert.notEqual(turn.id, 'ap-deny')
+  assert.match(turn.id, /^hd1:[A-Za-z0-9_-]{43}$/)
+  assert.deepEqual(turn.type === 'approval' ? [turn.state, turn.highRisk, turn.command, 'sessionGrant' in turn] : null, ['pending', true, 'rm -rf build', false])
   assert.equal((await host.call('workspace/read', {})).items.find(one => one.id === id)?.phase, 'needsYou')
 
-  await assert.rejects(host.call('workspace/approval/decide', { id: 'ap-deny', session: id, allow: true, scope: 'session' }), /cannot be allowed for the whole session/)
+  await assert.rejects(host.call('workspace/approval/decide', { id: turn.id, session: id, allow: true, scope: 'session' }), /cannot be allowed for the whole session/)
   await assert.rejects(host.call('workspace/approval/decide', { id: 'unknown', session: id, allow: false }), /not waiting any more/)
-  assert.deepEqual(await host.call('workspace/approval/decide', { id: 'ap-deny', session: id, allow: false, scope: 'once' }), {})
+  assert.deepEqual(await host.call('workspace/approval/decide', { id: turn.id, session: id, allow: false, scope: 'once' }), {})
   assert.deepEqual(await asked, { type: 'option', optionId: 'opt-1' })
   const after = await host.call('workspace/thread/read', { id })
   assert.equal(after.status, 'done')
-  assert.deepEqual(after.turns.map(one => one.type === 'approval' ? [one.id, one.state] : one.type), [['ap-deny', 'denied']])
+  assert.deepEqual(after.turns.map(one => one.type === 'approval' ? [one.id, one.state] : one.type), [[turn.id, 'denied']])
 
   const allowed = live.askApproval(approvalId('ap-once'))
   await host.call('workspace/approval/decide', { id: 'ap-once', session: id, allow: true })
@@ -537,4 +557,167 @@ test('host migrates only existing pins after seeding and clears the legacy prefe
     persisted = await savedList()
   }
   assert.deepEqual(persisted, { sort: 'name' })
+})
+
+test('legacy pins survive a list preference write during the index seed', async t => {
+  const root = tempDir('hd-pin-race-')
+  const state = new StateStore(join(root, 'state.json'))
+  await state.load()
+  await state.setPreferences({ listPrefs: { sort: 'name', pinnedSessions: ['fake:seeded', 'fake:kept', 'fake:unpin'] } })
+  await mkdir(join(root, 'transcripts', 'fake'), { recursive: true })
+  await writeFile(join(root, 'transcripts', 'fake', 'seeded.json'), JSON.stringify({ version: 1, runtime: 'fake', id: 'seeded', savedAt: 1, turns: [] }))
+  const index = new SessionIndex(join(root, 'sessions.sqlite'))
+  for (const id of ['kept', 'unpin', 'new']) index.upsert({ runtime: runtimeId('fake'), id: sessionId(id), cwd: root, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 2 })
+  index.close()
+  let release!: () => void
+  let entered!: () => void
+  const barrier = new Promise<void>(resolve => { release = resolve })
+  const reached = new Promise<void>(resolve => { entered = resolve })
+  let migrated!: () => void
+  const migrationFinished = new Promise<void>(resolve => { migrated = resolve })
+  const migratePins = SessionIndex.prototype.migratePins
+  t.mock.method(SessionIndex.prototype, 'migratePins', function (this: SessionIndex, ...args: Parameters<SessionIndex['migratePins']>) {
+    try { return migratePins.apply(this, args) } finally { if (args[1] !== false) migrated() }
+  })
+  const seed = SessionIndex.prototype.seed
+  t.mock.method(SessionIndex.prototype, 'seed', async function (this: SessionIndex, ...args: Parameters<SessionIndex['seed']>) {
+    entered()
+    await barrier
+    return seed.apply(this, args)
+  })
+  const host = new Host({ state, logger: silent, builtinAgents: root, catalogRefreshMs: 0 })
+  host.register(new FakeRuntime())
+  t.after(async () => { release(); await host.dispose() })
+  await host.start()
+  await reached
+  await host.call('app/state/set', { patch: { listPrefs: { sort: 'recent' } } })
+  assert.deepEqual(await host.call('session/pins', {}), ['fake:kept', 'fake:unpin'])
+  await host.call('session/pin', { runtime: runtimeId('fake'), sessionId: sessionId('unpin'), pinned: false })
+  await host.call('session/pin', { runtime: runtimeId('fake'), sessionId: sessionId('new'), pinned: true })
+  release()
+  await migrationFinished
+  assert.deepEqual(await host.call('session/pins', {}), ['fake:seeded', 'fake:kept', 'fake:new'])
+  assert.deepEqual(state.state.preferences['listPrefs'], { sort: 'recent' })
+})
+
+test('legacy pins survive preference replacement until a slow seed completes', async t => {
+  const root = tempDir('hd-pin-seed-race-')
+  const state = new StateStore(join(root, 'state.json'))
+  await state.load()
+  await state.setPreferences({ listPrefs: { sort: 'name', pinnedSessions: ['fake:kept', 'fake:seeded'] } })
+  await mkdir(join(root, 'transcripts', 'fake'), { recursive: true })
+  await writeFile(join(root, 'transcripts', 'fake', 'seeded.json'), JSON.stringify({ version: 1, runtime: 'fake', id: 'seeded', savedAt: 1, turns: [] }))
+  const index = new SessionIndex(join(root, 'sessions.sqlite'))
+  index.upsert({ runtime: runtimeId('fake'), id: sessionId('kept'), cwd: root, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 2 })
+  index.close()
+  let release!: () => void
+  let entered!: () => void
+  let migrated!: () => void
+  const barrier = new Promise<void>(resolve => { release = resolve })
+  const reached = new Promise<void>(resolve => { entered = resolve })
+  const migrationFinished = new Promise<void>(resolve => { migrated = resolve })
+  const migratePins = SessionIndex.prototype.migratePins
+  t.mock.method(SessionIndex.prototype, 'migratePins', function (this: SessionIndex, ...args: Parameters<SessionIndex['migratePins']>) {
+    try { return migratePins.apply(this, args) } finally { if (args[1] !== false) migrated() }
+  })
+  const seed = SessionIndex.prototype.seed
+  t.mock.method(SessionIndex.prototype, 'seed', async function (this: SessionIndex, ...args: Parameters<SessionIndex['seed']>) {
+    entered()
+    await barrier
+    return seed.apply(this, args)
+  })
+  const host = new Host({ state, logger: silent, builtinAgents: root, catalogRefreshMs: 0 })
+  host.register(new FakeRuntime())
+  t.after(async () => { release(); await host.dispose() })
+  await host.start()
+  await reached
+  await host.call('app/state/set', { patch: { listPrefs: { sort: 'recent' } } })
+  release()
+  await migrationFinished
+  assert.deepEqual(await host.call('session/pins', {}), ['fake:kept', 'fake:seeded'])
+  assert.deepEqual(state.state.preferences['listPrefs'], { sort: 'recent' })
+})
+
+test('a failed seed resumes legacy pin order after preferences are replaced', async t => {
+  const root = tempDir('hd-pin-restart-')
+  const state = new StateStore(join(root, 'state.json'))
+  await state.load()
+  await state.setPreferences({ listPrefs: { sort: 'name', pinnedSessions: ['fake:seeded', 'fake:kept', 'fake:unpin'] } })
+  await mkdir(join(root, 'transcripts', 'fake'), { recursive: true })
+  await writeFile(join(root, 'transcripts', 'fake', 'seeded.json'), JSON.stringify({ version: 1, runtime: 'fake', id: 'seeded', savedAt: 1, turns: [] }))
+  const index = new SessionIndex(join(root, 'sessions.sqlite'))
+  for (const id of ['kept', 'unpin', 'new']) index.upsert({ runtime: runtimeId('fake'), id: sessionId(id), cwd: root, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 2 })
+  index.close()
+  let failSeed!: () => void
+  let entered!: () => void
+  let migrated!: () => void
+  const barrier = new Promise<void>(resolve => { failSeed = resolve })
+  const reached = new Promise<void>(resolve => { entered = resolve })
+  const finished = new Promise<void>(resolve => { migrated = resolve })
+  const originalSeed = SessionIndex.prototype.seed
+  let attempts = 0
+  t.mock.method(SessionIndex.prototype, 'seed', async function (this: SessionIndex, ...args: Parameters<SessionIndex['seed']>) {
+    if (++attempts === 1) { entered(); await barrier; throw new Error('scripted seed failure') }
+    return originalSeed.apply(this, args)
+  })
+  const originalMigrate = SessionIndex.prototype.migratePins
+  t.mock.method(SessionIndex.prototype, 'migratePins', function (this: SessionIndex, ...args: Parameters<SessionIndex['migratePins']>) {
+    try { return originalMigrate.apply(this, args) } finally { if (args[1] !== false) migrated() }
+  })
+  const first = new Host({ state, logger: silent, builtinAgents: root, catalogRefreshMs: 0 })
+  first.register(new FakeRuntime())
+  t.after(async () => { failSeed(); await first.dispose() })
+  await first.start()
+  await reached
+  await first.call('app/state/set', { patch: { listPrefs: { sort: 'recent' } } })
+  await first.call('session/pin', { runtime: runtimeId('fake'), sessionId: sessionId('unpin'), pinned: false })
+  await first.call('session/pin', { runtime: runtimeId('fake'), sessionId: sessionId('new'), pinned: true })
+  failSeed()
+  await first.dispose()
+  const second = new Host({ state: new StateStore(join(root, 'state.json')), logger: silent, builtinAgents: root, catalogRefreshMs: 0 })
+  second.register(new FakeRuntime())
+  t.after(() => second.dispose())
+  await second.start()
+  await finished
+  assert.deepEqual(await second.call('session/pins', {}), ['fake:seeded', 'fake:kept', 'fake:new'])
+  assert.deepEqual((await second.call('app/state/get', {}))['listPrefs'], { sort: 'recent' })
+})
+
+test('a stopped chat is not finished after a cold Host restart', async t => {
+  const { host, runtime, root, state } = await desk(t, false, true, undefined, false, 'trash', false)
+  let disposed = false
+  t.after(async () => { if (!disposed) await host.dispose() })
+  await state.setPreferences({ chatsFolder: join(root, 'chats') })
+  runtime.onSend = null
+  const stopped = await host.call('workspace/session/start', { text: 'Work until stopped' })
+  const stamp = (id: string) => {
+    const local = sessionId(id.slice(id.indexOf(':') + 1))
+    const record = host.registry.get(runtime.info.id, local)!
+    runtime.emit({ type: 'session/started', session: { ...record.session, updatedAt: Date.now() } })
+  }
+  stamp(stopped.id)
+  assert.deepEqual(await host.call('workspace/stop', { id: stopped.id }), {})
+  runtime.onSend = live => live.finish('Finished answer')
+  const finished = await host.call('workspace/session/start', { text: 'Finish this work' })
+  stamp(finished.id)
+  const warm = await host.call('phone/dashboard/read', { range: '7d' })
+  assert.equal(warm.counts.doneToday, 1)
+  assert.equal(warm.period.finished, 1)
+  await host.dispose(); disposed = true
+
+  const coldRuntime = new FakeRuntime({ capabilities: { archiveHistory: false, interrupt: true, deleteHistory: 'trash' } })
+  let reads = 0
+  const read = coldRuntime.readSession.bind(coldRuntime)
+  coldRuntime.readSession = async (...args) => { reads++; return read(...args) }
+  const cold = new Host({ state: new StateStore(join(root, 'state.json')), logger: silent, builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+  cold.register(coldRuntime); await cold.start(); t.after(() => cold.dispose())
+  assert.equal(cold.registry.all().length, 0, 'neither conversation body was opened')
+  const dashboard = await cold.call('phone/dashboard/read', { range: '7d' })
+  assert.equal(dashboard.counts.doneToday, 1, 'a cold stopped turn is not done')
+  assert.equal(dashboard.period.finished, 1, 'the period counts the finished chat only')
+  const items = (await cold.call('workspace/read', {})).items
+  assert.equal(items.find(item => item.id === stopped.id)?.line, 'Stopped')
+  assert.equal(items.find(item => item.id === finished.id)?.line, 'Done')
+  assert.equal(reads, 0, 'the dashboard and work projection never ask the runtime for the body')
+  assert.equal(cold.registry.all().length, 0, 'the dashboard did not load the conversations')
 })

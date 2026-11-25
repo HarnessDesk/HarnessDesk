@@ -1069,3 +1069,73 @@ it('a creation finishing after a different draft is selected does not adopt the 
   expect(after.frameSubjects[draft]).toEqual(before.frameSubjects[draft])
   expect(after.frameTools[`session:${KEY}`]).toBeUndefined()
 })
+
+describe('Back and Forward across conversations in different folders (#2351)', () => {
+  const A = sessionId('s-a'), B = sessionId('s-b')
+  const KEY_A = sessionKey(RUNTIME, A), KEY_B = sessionKey(RUNTIME, B)
+  const folders: Record<string, string> = { [String(A)]: '/synthetic/shop-east/session-a', [String(B)]: '/synthetic/shop-west/session-b' }
+  beforeEach(() => {
+    vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName, params: { sessionId?: string; path?: string }) => {
+      if (method === 'session/read' || method === 'session/resume') {
+        return session({ id: sessionId(params.sessionId!), cwd: folders[params.sessionId!]! })
+      }
+      if (method === 'workspace/open') return { path: params.path, name: params.path!.split('/').at(-1), lastOpenedAt: 0 }
+      return answers[method] ?? null
+    }) as never)
+  })
+  const shown = () => panesOf().map(sessionOf)
+
+  it('Back from B returns to A, in A\'s folder, and Forward returns to B', async () => {
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    expect(shown()).toEqual([KEY_B])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(B)])
+
+    await store.navigateBack()
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(shown()).toEqual([KEY_A])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+
+    await store.navigateForward()
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_B } })
+    expect(shown()).toEqual([KEY_B])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(B)])
+  })
+
+  it('two Backs in a row cross two folders: the first switch does not cancel the queued second step', async () => {
+    const C = sessionId('s-c')
+    folders[String(C)] = '/synthetic/shop-north/session-c'
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    await store.openSession(C, { runtime: RUNTIME })
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(C)])
+
+    await Promise.all([store.navigateBack(), store.navigateBack()])
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(shown()).toEqual([KEY_A])
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+  })
+
+  it('a first Back whose folder will not open does not drop the queued second Back', async () => {
+    const C = sessionId('s-c2')
+    folders[String(C)] = '/synthetic/shop-north/session-c2'
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    await store.openSession(C, { runtime: RUNTIME })
+    const open = vi.mocked(store.transport.request).getMockImplementation()!
+    vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName, params: { path?: string }) =>
+      method === 'workspace/open' && params.path === folders[String(B)] ? null : open(method, params as never)) as never)
+    await Promise.all([store.navigateBack(), store.navigateBack()])
+    expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'work', view: { kind: 'conversation', session: KEY_A } })
+    expect(store.getSnapshot().workspace?.path).toBe(folders[String(A)])
+  })
+
+  it('a navigation from outside still supersedes the queued Back', async () => {
+    await store.openSession(A, { runtime: RUNTIME })
+    await store.openSession(B, { runtime: RUNTIME })
+    const back = store.navigateBack()
+    store.openDestination({ kind: 'settings', route: { kind: 'general' } } as never)
+    await back
+    expect(store.getSnapshot().workbench.navigation.current.kind).toBe('settings')
+  })
+})

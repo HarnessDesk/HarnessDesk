@@ -35,11 +35,22 @@ bundle, and every retained project-memory citation, are files on your disk,
 under `~/.harnessdesk` and your own repositories. Reviewing a repository's
 `AGENT.md` and the bundle beside it never runs anything on its own — it only
 ever produces bytes a person reviews before they are trusted to load. The
-host binds a loopback socket the renderer talks to. Managed chat ownership
+host binds a loopback socket the renderer talks to. An authenticated desktop may request
+`host/clock` with empty parameters; the response contains Host wall time and a
+random epoch for that Host lifetime, with no account or provider data. Phones
+and agent tools cannot call it. Managed chat ownership
 paths, including canonical aliases, are stored in local preferences and sent to
 connected desktop clients as a versioned snapshot; the push carries no other
 preferences. A failed write can leave that ownership in memory until restart;
-backup import can replace it. Local phone access adds a
+backup import can replace it. Explicit Lead and Mobile choices live in
+`features.json` beside a separate transition intent and repair barrier. They
+travel only when the person exports a backup: the optional `features` sidecar
+contains acknowledged partial booleans, never launch defaults, pending intents,
+repair markers, provider keys or phone identities. Unknown or transitioning
+choices are omitted. Import validates the sidecar before any writes and applies
+choices through the live host lifecycle, so restoring an explicit On may open
+the corresponding lane below. Feature controls are desktop-only; phones and
+agent tools cannot change them. Local phone access adds a
 LAN listener only when explicitly enabled, as described below.
 The desktop cache snapshot request may return a conversation already held by
 the host, with its local revision, sequence and transcript identity. It is not
@@ -106,7 +117,9 @@ Settling review threads adds three GraphQL requests to the pinned GitHub reposit
 
 ### Optional local phone access
 
-`HARNESSDESK_PHONE_LINK=1` enables a LAN WebSocket listener. Settings › Phone
+Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.
+`HARNESSDESK_PHONE_LINK=1` is only the default for a desk with no explicit choice.
+Settings › Mobile
 issues a code containing the desk's public key, local endpoints and an
 enrollment secret that works once for ten minutes. The phone proves its key;
 the person allows or declines it on the desk. Pairing requires no account link
@@ -126,6 +139,10 @@ per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
 transcript text, with absolute paths rewritten to project paths and
 key-shaped strings and addresses redacted. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay.
+Conversation row IDs and phone approval aliases are full SHA-256 digests of
+tagged identifiers; predictable inputs can still be guessed. An approval alias
+is matched against the target session’s pending requests on the desk, and an
+ambiguous alias or legacy ID is refused.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
 turn. These actions reuse the desk's host methods without changing session
@@ -150,12 +167,16 @@ history, including read-only revoked rows and an uncertainty flag for unacknowle
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
 that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder. Removing a phone closes its
-connection and requires pairing again; starting without the opt-in closes the
-LAN lane. Account sign-out and deletion do not remove this separate registry.
+connection and requires pairing again. Turning Mobile off closes LAN and relay
+connections but keeps the independent pairing registry; turning it back on uses
+the same identity and pairings. Account sign-out and deletion do not remove this
+separate registry or change the Mobile choice. Relay access retains its own
+account sign-in and Reachable requirements.
 
 ### Optional Lead provider requests
 
-Lead requires the startup opt-in `HARNESSDESK_LEAD=1`, a configured provider key
+Lead requires Settings › Lead › Enable Lead (or the launch default
+`HARNESSDESK_LEAD=1` when no explicit choice exists), a configured provider key
 and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
@@ -174,7 +195,10 @@ session totals and cached spend. Allowance is projected field by field from the
 Dashboard cache without requesting a vendor refresh; account addresses,
 identifiers and credentials are omitted. Accounts share a presentation name and
 are distinguished by plan and ordinal. Each account also says how many minutes old its
-reading is and whether the last refresh failed, and the summary names the account
+reading is and whether the last refresh failed. Phone and Lead mark a reading
+stale when its read time is unknown or in the future, its freshness period has
+ended, or a non-placeholder window has passed its reset. Last-known figures and the
+last refresh failure remain visible. The summary names the account
 to use first with its window, what is left and its reset (`pacing`); all of it
 comes from the same cache. A paired phone's usage rows carry the same
 `refreshFailed` flag and, when an allowance is about to be lost, a `pacing` entry
@@ -208,6 +232,13 @@ The host keeps the Lead's provider conversation in the Lead state folder:
 context of each moment replaced by a one-line stub and model reasoning never
 stored) and `context-checkpoints.json` (the latest eight summaries, oldest
 first; a summary that fails the reply screen keeps its place without its text).
+Before stored turns are used again, the desk screens them for credential-shaped
+pieces and its configured provider key, replacing rejected pieces in the stored
+conversation with the same stand-ins used for requests, preserving tool
+correlations. If the protection service is unavailable, it leaves the stored
+conversation and journal alone and refuses the operation. The journal records the replacement and one content-free
+notice in the thread; a restart completes or discards the replacement according
+to that record. New incoming messages still pass their existing admission check.
 The summary's section of the person's words is built on the desk from the
 person's messages in the Lead's journal, never from what the model wrote or
 from an earlier summary's text, and is stored and served as data (each
@@ -266,7 +297,23 @@ URL, the issue or pull request reference and the thread's Teams; nothing
 about it leaves the machine beyond the Lead's work cards described above. A
 comment that stops the Lead's goal is recorded in the Lead's journal by its
 URL, on the stop it caused. Who may ask is read
-from the forge at most once in five minutes per account. While a work thread
+from the forge at most once in five minutes per account. For open pull requests
+already linked to its work, it also reads each pull request (`pulls/{n}`), its
+reviews (`pulls/{n}/reviews`), its inline review comments (`pulls/{n}/comments`),
+and the comments of a newly submitted review (`pulls/{n}/reviews/{id}/comments`),
+all paged and bounded. It reads at most 20 linked pull requests per poll, rotating
+between them; independent per-pull-request coverage and a five-minute overlap
+are kept in the local trigger cursor. When an older already-open thread is
+linked later, the newly eligible earlier interval is read without replaying the
+previously covered later interval. A legacy cursor that lacks its prior linked
+boundary is kept conservatively from the source baseline; it cannot prove that
+earlier missing reviews were backfilled. An addressed, allowed review or inline
+comment joins the existing work under the comment rules; its text is not sent
+for a new assessment. Draft reviews wait until submitted, and the desk's own
+posts do not resume work. Reviewing a still-eligible review decision reads that review
+(`pulls/{n}/reviews/{id}`) or inline comment (`pulls/comments/{id}`) again;
+an inline comment's parent review is read too. Stop intents retain their existing
+durable, one-shot rules. While a work thread
 has no pull request, the issue it follows is read on each sweep to see
 whether it closed. With the Lead
 enabled and a key configured, each comment that passes the trigger's rules is
@@ -352,7 +399,7 @@ as complete.
 
 Local is not the same as offline. Apart from the agents themselves, the forge
 reads above, and what you open yourself — a page in the browser pane, a
-`git fetch` from the Git panel — the following are its maintenance requests, read from the host and shell on
+`git fetch` from the Git panel, or a **Help** menu link (**Documentation**, **What's New**, **Report an Issue…**), which your own browser opens and the app never fetches — the following are its maintenance requests, read from the host and shell on
 2026-10-25. The optional account and Lead requests are listed in their own
 sections.
 None of them carries source, a prompt, a transcript, a diff, or anything the
@@ -380,7 +427,10 @@ last good copy, or nothing, in its place.
   There is no switch for it today; prices you set in `pricing.json` take
   precedence over the catalogue but do not stop the fetch.
   (`packages/server/src/ledger/pricing.ts`)
-- **The ACP registry.** When **Add a runtime › Browse more…** lists it, or the
+- **The ACP registry.** When **Add a runtime › Browse more…** lists it, when a
+  new draft looks for agents already installed on this Mac (the host reads the
+  registry to see which listed agents it finds locally; the renderer only gets
+  the answer), or the
   desk checks whether an agent added from it has a newer version, the host
   reads the registry document from `cdn.agentclientprotocol.com`, asking again
   at most every six hours. Adding a binary entry downloads that agent's archive
@@ -399,6 +449,14 @@ last good copy, or nothing, in its place.
   that agent finishes a turn and when the last one has gone stale; an agent
   with no credential to read is asked nothing. Removing the agent stops it.
   (`packages/server/src/usage/`)
+- **Claude Code's structured usage.** When a visible usage surface asks, or a completed turn invalidates the
+  reading, the host can ask an already-running Claude Code query for the structured data behind `/usage`,
+  with its transcript scan disabled. Claude Code owns any vendor quota request and credential use; the desk
+  starts no conversation and copies no token. The bridge limits reads to one a minute and backs failures off
+  to fifteen minutes, with an eight-second deadline. It verifies account, figures and observation time against
+  the CLI-owned local cache because the control can return old data after a failed request. No live query means
+  file fallback only; a provider/key query without subscription quota cannot borrow the global OAuth cache.
+  (`packages/claude-acp/src/usage.ts`)
 - **A skill from a repository.** Adding or previewing a skill from a GitHub
   address fetches that one repository over HTTPS with `git`, anonymously —
   your credential helpers and `.netrc` are cut off — within 64 MB and 60
@@ -432,6 +490,22 @@ last good copy, or nothing, in its place.
 **Retention:** the caches and readings above are files in `~/.harnessdesk`,
 and deleting the folder deletes them. What the far end keeps of a request is
 that service's policy, the same as any request your machine makes.
+
+The Dashboard can show an earlier saved quota or balance when its first read
+after restart fails. The reading is dated and its account is unverified; it
+never decides whether a runtime may work. The private local cache stores only
+normalized numerical quota and balance facts, not account labels, credentials,
+provider error text or plan prices. It keeps at most 128 runtime readings and
+1 MiB of observations, with at most 32 windows per reading. For a file-backed
+reading, the source account identifier may be compared in memory to detect a
+change of sign-in; it is not saved in this cache. Turning usage
+tracking off does not read its saved reading. Signing out or removing an agent
+forgets its reading; if the local cache cannot be cleared, sign-out still
+proceeds and the desk warns that the anonymous reading may remain on this
+device. A storage failure can leave that earlier reading visible after a later
+restart. A stranded cache lock after an interrupted or failed write leaves saved
+readings unavailable across restarts rather than assuming that a partial
+cleanup succeeded.
 
 ---
 
@@ -491,15 +565,20 @@ never become the desktop's desk token.
 | Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
 | `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge |
-| `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in and while signed in at intervals of 1–60 seconds, bounded by session renewal; transient background failures retry after 30 seconds |
+| `GET /v1/desk/account` | Desk bearer token; no body | After approval and on restoring an existing sign-in; then, only while Mobile is on, at intervals of 1–60 seconds, bounded by session renewal, so a phone unlinked elsewhere leaves this desk's list. Turning Mobile on starts that within a second; turning it off lets the pending check be the last. Transient background failures retry after 30 seconds |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
+| `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
 | `POST /v1/desk/rename` | Desk bearer token and new desk name | When Rename is confirmed while signed in; a signed-out rename only saves locally |
-| `POST /v1/links/revoke` | Desk bearer token, desk id and phone device id | When Unlink is confirmed in Account; followed by an account refresh |
+| `POST /v1/links/revoke` | Desk bearer token, desk id and phone device id | When Unlink is confirmed in Settings › Mobile; followed by an account refresh |
 | `POST /v1/desks/revoke` | Desk bearer token and this desk's id | On ordinary sign-out, or best-effort cleanup of an approved but unfinished sign-in; local-only sign-out makes no account request |
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
-| `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Phone while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
-| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Phone; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
+| `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
+| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
 | `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly appears in the Inbox as needing you, while signed in with Reachable from your phone on and the phone link running: one request per phone the account linked to this desk that is also paired here with Read. An item is pushed once, and not again if it returns within ten minutes; what already waited when pushing began is not pushed. The desk sends at most 30 a minute, 12 a minute per phone, holds off for a minute after the service says too many, and leaves a phone alone for ten minutes after the service has no push token for it. A failure is logged and dropped |
+
+New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
+
+The desk name is one local preference (`accountDeskName`) shared by account discovery, phone metadata and newly issued pairing codes. The desktop supplies the Mac ComputerName as the initial default through the host platform seam, with hostname fallback; Rename never changes the operating system's name. The application icon is a separate `appIcon` preference. When absent, an existing `profile.avatar` is a read-only migration fallback; an explicit choice or null reset ends that fallback without rewriting legacy profile fields or unrelated preferences.
 
 The sealed push is AES-GCM under that phone's own push key, bound to its device id and key number, and at most
 2,048 bytes before sealing. Inside it is the contract's `PushPlaintext` (`packages/contract/src/api.ts`):
@@ -549,7 +628,7 @@ Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records; signing out revokes this desk and its links rather than
-deleting the cloud account. Settings › Account can unlink a phone or sign out
+deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and stops account polling. If the cloud cannot be reached, the
 confirmation offers **Sign out on this desk only**: it clears the local

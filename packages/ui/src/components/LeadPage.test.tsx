@@ -427,8 +427,10 @@ it('turns the spending limit Off through its own method, then saves rounds again
 it('uses unconstrained Lead settings groups and trailing Save rows', async () => {
   await mount(); await act(async () => button('Settings').click())
   const groups = [...document.querySelectorAll('[data-slot="rows"]')]
-  expect(groups).toHaveLength(5)
-  for (const group of groups) {
+  expect(groups).toHaveLength(6)
+  expect(groups[0]?.textContent).toContain('Enable Lead')
+  expect(groups[0]?.parentElement?.getAttribute('data-slot')).not.toBe('section')
+  for (const group of groups.slice(1)) {
     expect(group.parentElement?.getAttribute('data-slot')).toBe('section')
     expect(group.parentElement?.hasAttribute('data-sizing')).toBe(false)
     expect(group.parentElement?.hasAttribute('style')).toBe(false)
@@ -1031,6 +1033,10 @@ it('names the step the host publishes on the live line, not only Thinking, and n
   await update({ requestInFlight: true, thread, activity: { since: Date.now() - 5000, method: null, step: 'Reading your work' } } as any)
   expect(working().textContent).toContain('Reading your work')
   expect(working().textContent).not.toContain('Thinking')
+  await update({ requestInFlight: true, thread, activity: { since: Date.now() - 5500, method: 'lead/future/tool', step: 'Working' } } as any)
+  expect(working().textContent).toContain('Working')
+  expect(working().textContent).not.toContain('Reading your work')
+  expect(working().textContent).not.toContain('lead/future/tool')
   await update({ requestInFlight: true, thread, activity: { since: Date.now() - 6000, method: 'lead/chat/start', step: 'Starting a chat' } } as any)
   expect(working().textContent).toContain('Starting a chat')
   expect(working().textContent).not.toContain('lead/chat/start')

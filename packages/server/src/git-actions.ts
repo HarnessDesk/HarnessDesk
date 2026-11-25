@@ -1,8 +1,13 @@
 import { execFile } from 'node:child_process'
+import { lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
+import type { GitStoppedMerge } from '@harnessdesk/protocol'
+
 import { readGit } from './git-read.js'
-import { concluding } from './git.js'
+import { concluding, gitlinkPaths } from './git.js'
 import { withGitMutation } from './git-mutation.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { parsePorcelain } from './porcelain.js'
@@ -109,7 +114,7 @@ const literal = (path: string): string => {
 }
 
 /** The paths a merge-like verb left conflicted, straight from status. */
-const conflictedFiles = async (root: string): Promise<string[]> => {
+export const conflictedFiles = async (root: string): Promise<string[]> => {
   const out = await git(root, ['status', '--porcelain=v1', '-z'])
   /* Through the shared reader, so a copy's origin is never tested as a status
      record. Split by hand it was: an origin named `Utils.ts` has `Ut` in its
@@ -154,6 +159,8 @@ export interface MergeOutcome {
   /** Paths left conflicted in the working tree; empty when the verb concluded. */
   readonly conflicts: readonly string[]
   readonly merged?: { readonly branch: string; readonly commit: string }
+  /** A merge left stopped on its conflicts: what an abort of it names. */
+  readonly stopped?: GitStoppedMerge
 }
 
 // ------------------------------------------------------------------- commit
@@ -246,6 +253,160 @@ export const commitAll = async (
   return { sha: (await head(root)) ?? '' }
 })
 
+// ------------------------------------------------- stage, unstage, discard
+
+/**
+ * Paths a per-file verb may name: repository-relative, forward-slashed, and
+ * never leaving the checkout. Refused in words, because "the renderer sent
+ * it" is not a boundary — and refused as a set, so one bad name leaves every
+ * file as it was rather than half of them moved.
+ */
+const checkoutPaths = (paths: readonly string[]): string[] => {
+  if (paths.length === 0) throw new Error('No files were chosen.')
+  return [...new Set(paths.map((path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.includes('\0')) {
+      throw new Error('That is not a usable path.')
+    }
+    // A backslash is a separator only on Windows; elsewhere it is part of the name.
+    const normal = sep === '\\' ? path.replaceAll('\\', '/') : path
+    if (normal.startsWith('/') || /^[A-Za-z]:/.test(normal) || normal.split('/').includes('..')) {
+      throw new Error(`"${path}" is not inside this checkout.`)
+    }
+    return normal
+  }))]
+}
+
+/** A pathspec that means this one path, from the top of the checkout. */
+const spec = (path: string): string => `:(top,literal)${path}`
+
+/**
+ * The checkout's own top level, made real. Paths in status are relative to
+ * it, so every verb below runs from here whichever folder the pane named.
+ */
+const checkoutTop = async (root: string): Promise<string> => {
+  try {
+    return await realpath((await git(root, ['rev-parse', '--show-toplevel'])).trim())
+  } catch (error) {
+    return fail('Not a git repository', error)
+  }
+}
+
+/** Refuses a path whose parent folders lead out of the checkout through a link; answers where it is on disk. */
+const assertInside = async (top: string, path: string): Promise<string> => {
+  const target = join(top, path)
+  // The nearest folder that exists: a deleted file may sit in a folder that
+  // is gone too, and what must hold is that whatever *is* there stays inside.
+  let parent: string | null = null
+  for (let at = dirname(target); parent === null && at.length >= top.length; at = dirname(at)) {
+    parent = await realpath(at).catch(() => null)
+  }
+  const from = parent === null ? null : relative(top, parent)
+  if (from === null || from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) {
+    throw new Error(`"${path}" is not inside this checkout.`)
+  }
+  return target
+}
+
+/** Brings the named files' working-tree state into the index — a new file, an edit or a deletion. */
+export const stageFiles = async (root: string, paths: readonly string[]): Promise<void> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  for (const path of named) await assertInside(top, path)
+  try {
+    await personGit(top, ['add', '-A', '--', ...named.map(spec)])
+  } catch (error) {
+    fail('Could not stage', error)
+  }
+})
+
+/**
+ * Takes the named files out of the index and leaves their work in the tree.
+ * A staged rename is widened to carry its origin, as a partial commit does,
+ * or the destination alone would leave the deletion staged behind it.
+ */
+export const unstageFiles = async (root: string, paths: readonly string[]): Promise<void> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  for (const path of named) await assertInside(top, path)
+  const { renames } = await treeState(top)
+  const widened = [...new Set(named.flatMap((path) => {
+    const from = renames.get(path)
+    return from ? [path, from] : [path]
+  }))]
+  try {
+    if (await head(top)) await personGit(top, ['restore', '--staged', '--', ...widened.map(spec)])
+    // Before the first commit there is no HEAD to restore from; the index is
+    // simply emptied of these paths.
+    else await personGit(top, ['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...widened.map(spec)])
+  } catch (error) {
+    fail('Could not unstage', error)
+  }
+})
+
+/**
+ * Puts the named files' working tree back to what the index holds — a loss
+ * the desk cannot undo, so it is narrow on purpose:
+ *
+ * - a tracked file is restored from the index, so what was *staged* is kept;
+ * - an untracked file (or one only intended with `add -N`) goes to the Trash
+ *   through `trash`, where it can be put back — never deleted — and without a
+ *   Trash the verb refuses and the file stays;
+ * - a conflicted file, or a folder that is its own repository, is refused in
+ *   words; a file with nothing to discard is left alone.
+ */
+export const discardFiles = async (
+  root: string,
+  paths: readonly string[],
+  trash: ((path: string) => Promise<void>) | undefined,
+): Promise<{ restored: string[]; trashed: string[] }> => withGitMutation(root, async () => {
+  const named = checkoutPaths(paths)
+  const top = await checkoutTop(root)
+  const targets = new Map<string, string>()
+  for (const path of named) targets.set(path, await assertInside(top, path.replace(/\/$/, '')))
+  const entries = parsePorcelain(await git(top, ['status', '--porcelain=v1', '-z', '-uall']))
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]))
+  const restore: string[] = []
+  const drop: string[] = []
+  // Restoring a submodule's path succeeds without touching what is dirty inside it, so it would read as discarded.
+  const links = await gitlinkPaths(top, named.map((path) => path.replace(/\/$/, '')))
+  for (const path of named) {
+    // A folder that is its own repository is listed as `?? dir/`; a per-file
+    // verb never trashes one, and naming a folder at all is not naming a file.
+    if (path.endsWith('/')) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
+    const entry = byPath.get(path)
+    if (!entry) {
+      if (byPath.has(`${path}/`)) throw new Error(`"${path}" is a folder, not a file — it is not discarded from here.`)
+      continue
+    }
+    if (links.has(path)) throw new Error(`"${path}" is its own repository (a submodule) — what is dirty inside it is not discarded from here.`)
+    const code = `${entry.index}${entry.worktree}`
+    if (code.includes('U') || code === 'AA' || code === 'DD') {
+      throw new Error(`"${path}" is in conflict — resolve it, or abort the merge, instead of discarding it.`)
+    }
+    if (code === '??' || entry.worktree === 'A') drop.push(path)
+    else if (entry.worktree === 'M' || entry.worktree === 'D' || entry.worktree === 'T') restore.push(path)
+  }
+  if (drop.length > 0 && !trash) throw new Error('Moving a new file to the Trash needs the desktop app, so it was not discarded.')
+  for (const path of drop) {
+    if ((await lstat(targets.get(path)!).catch(() => null))?.isDirectory()) throw new Error(`"${path}" is a folder, not a file.`)
+  }
+  // The Trash can refuse; a restored edit cannot come back. So the new files
+  // go first, and a refusal leaves every tracked edit as it was.
+  const trashed: string[] = []
+  for (const path of drop) {
+    await trash!(targets.get(path)!)
+    trashed.push(path)
+  }
+  try {
+    if (restore.length > 0) await personGit(top, ['restore', '--worktree', '--', ...restore.map(spec)])
+    const intended = drop.filter((path) => byPath.get(path)?.worktree === 'A')
+    if (intended.length > 0) await personGit(top, ['rm', '--cached', '-q', '--', ...intended.map(spec)])
+  } catch (error) {
+    fail('Could not discard', error)
+  }
+  return { restored: restore, trashed }
+})
+
 // ------------------------------------------------------------ pull and push
 
 /**
@@ -263,9 +424,11 @@ export const pull = async (root: string): Promise<MergeOutcome> => withGitMutati
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
+      const stopped = await stoppedMerge(root)
       return {
         summary: `The pull hit ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; resolve and commit to conclude the merge.`,
         conflicts,
+        ...(stopped ? { stopped } : {}),
       }
     }
     fail('Could not pull', error)
@@ -290,35 +453,90 @@ export const listRemotes = async (root: string): Promise<string[]> =>
     .split(/[\r\n]+/)
     .filter((line) => line.length > 0)
 
-export const push = async (root: string): Promise<{ summary: string }> => {
+const configValue = async (root: string, key: string): Promise<string> => (await git(root, ['config', '--get', key]).catch(() => '')).trim()
+
+/** The push remote configured for `branch`: `branch.<name>.pushRemote`, then `remote.pushDefault`; null when neither is set. */
+const pushRemoteOf = async (root: string, branch: string): Promise<string | null> =>
+  (await configValue(root, `branch.${branch}.pushRemote`)) || (await configValue(root, 'remote.pushDefault')) || null
+
+/** Every remote-tracking ref and the commit it names. */
+const remoteRefs = async (root: string): Promise<Map<string, string>> => {
+  const out = await git(root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes']).catch(() => '')
+  return new Map(out.split('\n').filter(Boolean).map((line) => {
+    const space = line.indexOf(' ')
+    return [line.slice(space + 1), line.slice(0, space)] as const
+  }))
+}
+
+/**
+ * What a push did, read from git rather than predicted: the remote-tracking
+ * refs it moved or created (named and counted), or else the refs its
+ * `--porcelain` report says it sent. Nothing moved and nothing sent is
+ * "Everything up to date."
+ */
+const pushSummary = async (root: string, before: Map<string, string>, porcelain: string): Promise<string> => {
+  const after = await remoteRefs(root)
+  const said: string[] = []
+  for (const [ref, sha] of after) {
+    const was = before.get(ref)
+    if (was === sha) continue
+    const name = ref.slice('refs/remotes/'.length)
+    if (!was) { said.push(`Pushed ${name.slice(name.indexOf('/') + 1)} to ${name}.`); continue }
+    const count = Number((await git(root, ['rev-list', '--count', `${was}..${sha}`]).catch(() => '')).trim())
+    said.push(Number.isFinite(count) && count > 0 ? `Pushed ${count} commit${count === 1 ? '' : 's'} to ${name}.` : `Updated ${name}.`)
+  }
+  if (said.length > 0) return said.join(' ')
+  const short = (ref: string): string => ref.replace(/^refs\/heads\//, '')
+  const sent = porcelain.split('\n')
+    .map((line) => /^([ +*-])\t([^:\t]+):([^\t]+)\t/.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => `Pushed ${short(match[2]!)} to ${short(match[3]!)}.`)
+  return sent.length > 0 ? sent.join(' ') : 'Everything up to date.'
+}
+
+/**
+ * `expected.branch` is the branch the person was offered to push. A checkout
+ * that has switched since is refused rather than pushed: what goes out is
+ * then what the button said, or nothing. The check and the push hold the
+ * checkout's mutation queue together, so no host checkout lands between
+ * them and the branch git pushes is the branch that was checked.
+ *
+ * Where a tracked branch goes is git's to decide. A branch with an upstream
+ * runs plain `git push`, so `branch.<name>.pushRemote`, `remote.pushDefault`,
+ * `push.default` and `simple`'s refusal all apply as they would in a
+ * terminal, and the summary reports what git did. A branch with no upstream
+ * is a first push and ours to place: it goes to its configured push remote,
+ * or else `origin` (or the one remote), under its own name, and starts
+ * tracking it there.
+ */
+export const push = async (root: string, expected: { readonly branch?: string } = {}): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const branch = await currentBranch(root)
   if (!branch) throw new Error('HEAD is detached; there is no branch to push.')
-  const upstream = await upstreamOf(root)
-  if (upstream) {
-    const ahead = Number((await git(root, ['rev-list', '--count', `${upstream}..HEAD`]).catch(() => '')).trim())
+  if (expected.branch !== undefined && branch !== expected.branch) {
+    throw new Error(`${basename(root)} is on ${branch} now, not ${expected.branch}, so nothing was pushed.`)
+  }
+  if (await upstreamOf(root)) {
+    const before = await remoteRefs(root)
+    let porcelain = ''
     try {
-      await personGit(root, ['push'], NETWORK)
+      porcelain = await personGit(root, ['push', '--porcelain'], NETWORK)
     } catch (error) {
       fail('Could not push', error)
     }
-    return {
-      summary:
-        Number.isFinite(ahead) && ahead > 0
-          ? `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${upstream}.`
-          : 'Everything up to date.',
-    }
+    return { summary: await pushSummary(root, before, porcelain) }
   }
   const remotes = await listRemotes(root)
   if (remotes.length === 0) throw new Error('This repository has no remote to push to.')
-  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null
+  const remote = (await pushRemoteOf(root, branch)) ?? (remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null)
   if (!remote) throw new Error(`Several remotes (${remotes.join(', ')}) and no upstream — set one first.`)
+  if (remote.startsWith('-')) throw new Error(`The remote "${remote}" is not a name git can push to.`)
   try {
-    await personGit(root, ['push', '-u', remote, 'HEAD'], NETWORK)
+    await personGit(root, ['push', '-u', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`], NETWORK)
   } catch (error) {
     fail('Could not push', error)
   }
   return { summary: `Pushed ${branch} to ${remote} and set it to track ${remote}/${branch}.` }
-}
+})
 
 /** Fetches every remote, pruning remote-tracking refs their remote dropped. */
 export const fetch = async (root: string): Promise<{ summary: string }> => {
@@ -338,6 +556,97 @@ export const fetch = async (root: string): Promise<{ summary: string }> => {
 export const merge = async (root: string, ref: string, expectedBranch?: string): Promise<MergeOutcome> =>
   withGitMutation(root, () => mergeWithin(root, ref, expectedBranch))
 
+/**
+ * The subject git itself would have written had it been handed the name.
+ * The merge is pinned to the commit the name resolved to, so a branch that
+ * moves underneath cannot change what lands — but handed a bare commit id,
+ * git writes "Merge commit '<sha>'", and the history then shows forty hex
+ * characters where the person picked a branch. A name that is not a branch
+ * (a tag, a commit id) keeps git's own wording.
+ *
+ * The subject comes from `git fmt-merge-msg`, fed the line `git merge` itself
+ * would have fed it, so " into <branch>" follows the person's
+ * `merge.suppressDest` exactly as their own merge would. `--no-log`: a
+ * configured `merge.log` is appended by `git merge` to the message it is given.
+ */
+const mergeMessage = async (root: string, ref: string, revision: string, branch: string | null): Promise<string | null> => {
+  let full: string
+  try {
+    full = (await git(root, ['rev-parse', '--symbolic-full-name', ref])).trim()
+  } catch {
+    return null
+  }
+  const kind = full.startsWith('refs/heads/') ? 'branch' : full.startsWith('refs/remotes/') ? 'remote-tracking branch' : null
+  if (!kind) return null
+  const name = full.slice(kind === 'branch' ? 'refs/heads/'.length : 'refs/remotes/'.length)
+  const dir = await mkdtemp(join(tmpdir(), 'hd-merge-msg-'))
+  try {
+    const sources = join(dir, 'FETCH_HEAD')
+    await writeFile(sources, `${revision}\t\t${kind} '${name}' of .\n`)
+    const into = branch ? await intoName(root, branch) : null
+    const subject = (
+      await personGit(root, ['fmt-merge-msg', '--no-log', ...(into !== null ? ['--into-name', into] : []), '-F', sources])
+    ).split('\n')[0]!.trim()
+    return subject.length > 0 ? subject : null
+  } catch {
+    return null
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
+ * Words as git splits a config value of options (`split_cmdline`): runs of
+ * whitespace part them, single quotes keep everything, double quotes keep
+ * everything but a backslash, which takes the next character literally, as it
+ * does unquoted. An unclosed quote is git refusing the value: null.
+ */
+const splitOptions = (value: string): string[] | null => {
+  const words: string[] = []
+  let word: string | null = null
+  let quote: string | null = null
+  for (let at = 0; at < value.length; at += 1) {
+    let c = value[at]!
+    if (quote === null && /\s/.test(c)) {
+      if (word !== null) words.push(word)
+      word = null
+      continue
+    }
+    word ??= ''
+    if (quote === null && (c === "'" || c === '"')) quote = c
+    else if (c === quote) quote = null
+    else {
+      if (c === '\\' && quote !== "'") {
+        at += 1
+        if (at >= value.length) return null
+        c = value[at]!
+      }
+      word += c
+    }
+  }
+  if (quote !== null) return null
+  if (word !== null) words.push(word)
+  return words
+}
+
+/**
+ * The `--into-name` a destination's `branch.<name>.mergeOptions` gives `git merge`,
+ * which names the destination in the subject instead of the branch itself. The
+ * last one wins, as on git's own command line.
+ */
+const intoName = async (root: string, branch: string): Promise<string | null> => {
+  const options = await personGit(root, ['config', '--get', `branch.${branch}.mergeOptions`]).catch(() => '')
+  const words = splitOptions(options)
+  if (words === null) return null
+  let into: string | null = null
+  words.forEach((word, at) => {
+    if (word.startsWith('--into-name=')) into = word.slice('--into-name='.length)
+    else if (word === '--into-name' && words[at + 1] !== undefined) into = words[at + 1]!
+    else if (word === '--no-into-name') into = null
+  })
+  return into
+}
+
 const mergeWithin = async (root: string, ref: string, expectedBranch?: string, prepare?: () => Promise<() => void>): Promise<MergeOutcome> => {
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
@@ -345,16 +654,19 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   if (expectedBranch !== undefined && branch !== expectedBranch) {
     throw new Error('The destination branch changed. Close this question and check Changes before merging.')
   }
+  const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
   check?.()
   try {
-    await personGit(root, ['merge', '--no-edit', revision])
+    await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
   } catch (error) {
     const conflicts = await conflictedFiles(root).catch(() => [])
     if (conflicts.length > 0) {
+      const stopped = await stoppedMerge(root)
       return {
         summary: `Merging ${ref} hit ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; resolve and commit to conclude it.`,
         conflicts,
+        ...(stopped ? { stopped } : {}),
       }
     }
     fail(`Could not merge ${ref}`, error)
@@ -368,6 +680,34 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
     ...(branch && after ? {merged:{branch, commit:after}} : {}),
   }
 }
+
+/** The merge underway in `root` — its `MERGE_HEAD` and branch — or null when there is none. */
+export const stoppedMerge = async (root: string): Promise<GitStoppedMerge | null> => {
+  if ((await concluding(root)) !== 'merge') return null
+  const mergeHead = (await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim()
+  return mergeHead ? { branch: await currentBranch(root), mergeHead } : null
+}
+
+/**
+ * Abandons a merge underway and puts the checkout back as it was before it
+ * began: `git merge --abort`. Only the merge that was shown: `expected` is its
+ * `MERGE_HEAD`, and its branch when it had one, so a stale button can neither
+ * reset a checkout that has moved on nor abort a newer merge — with whatever
+ * was resolved in it so far. A cherry-pick or a revert is not touched.
+ */
+export const mergeAbort = async (root: string, expected: { readonly mergeHead: string; readonly branch?: string | null }): Promise<{ summary: string }> => withGitMutation(root, async () => {
+  const underway = await stoppedMerge(root)
+  if (!underway) throw new Error('No merge is underway here, so there is nothing to abort.')
+  if (underway.mergeHead !== expected.mergeHead || (expected.branch != null && underway.branch !== expected.branch)) {
+    throw new Error('This is not the merge that was shown here: it ended, or another one started since, so nothing was aborted. Look again before aborting.')
+  }
+  try {
+    await personGit(root, ['merge', '--abort'])
+  } catch (error) {
+    fail('Could not abort the merge', error)
+  }
+  return { summary: 'The merge is aborted; the checkout is as it was before it.' }
+})
 
 /** A person's merge answer is earned by reachability on the named destination. */
 export const verifyMerge = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> =>

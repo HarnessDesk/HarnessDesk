@@ -4,12 +4,12 @@ import {
   LEAD_CONTEXT, leadCheckpointInstruction, leadCheckpointMessages, leadCheckpointRefusal, leadCheckpointText, leadCheckpointTurn,
   leadContextBoundary, leadContextBytes, leadContextMarkOf, leadContextPressure, leadContextSplit, leadContextWindow, leadEstimatedTokens,
   leadCheckpointCompose, leadFallbackCheckpoint, leadFitTurns, leadHistory, leadMergedTurns, leadNextSoftShare, leadPairedTurns, leadPersonSection, leadPersonQuotes, leadCheckpointModelPart,
-  leadPruneAndFold, parseLeadContextTurns, LEAD_CONTEXT_UNCOUNTED,
+  leadPruneAndFold, parseLeadContextTurns, LEAD_CONTEXT_UNCOUNTED, leadContainsSecret, LEAD_WITHHELD_TEXT, leadWithholdCredentialsReport, leadCredentialScreenViews,
   type LeadCompactionTrigger, type LeadContextMark, type LeadContextRecordInput, type LeadJournal, type LeadMessagesRequest,
   type LeadMessagesResult, type MessagesText, type MessagesTurn, leadClip, LEAD_WAKE_REFERENCE
 } from '@harnessdesk/lead'
 import { parseLeadContextFacts, type LeadCheckpointPerson, type LeadContextCheckpoint, type LeadContextFacts, type LeadMessage } from '@harnessdesk/protocol'
-import { readBoundedJson, writeAtomicJson } from './bounded-json.js'
+import { readBoundedJson, readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
 
 /**
  * The Lead's stored conversation, owned by the host: provider-shaped turns with their tool pairs, the desk context
@@ -24,9 +24,31 @@ const readableCheckpoints = (list: readonly unknown[]): LeadContextCheckpoint[] 
   try { return [...parseLeadContextFacts({ version: 1, windowTokens: 1, usedTokens: null, cacheHitRate: null, compacting: false, checkpoints: [one] }).checkpoints] }
   catch { return [] }
 })
-const FILE = 'context.jsonl', NEXT = 'context.next.jsonl', CHECKPOINTS = 'context-checkpoints.json'
+const FILE = 'context.jsonl', NEXT = 'context.next.jsonl', CHECKPOINTS = 'context-checkpoints.json', CHECKPOINT_STAGE = 'context-checkpoints.next.json'
 const PERSON_REFERENCE = 'Desk reference for the preceding person message: '
 const KNOWN = 1024, CHECKPOINT_LIST = 8, READ_BYTES = 1_000_000
+
+interface CheckpointStage {
+  readonly version: 1
+  readonly id: string
+  readonly epoch: number
+  readonly count: number
+  readonly checkpoints: readonly LeadContextCheckpoint[]
+}
+
+/** Recovery data is authority: reject the whole stage rather than dropping a bad entry. */
+const checkpointStageOf = (value: unknown): CheckpointStage => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('lead-context-checkpoint-stage')
+  const raw = value as Record<string, unknown>
+  if (Object.keys(raw).sort().join(',') !== 'checkpoints,count,epoch,id,version' || raw.version !== 1 ||
+    typeof raw.id !== 'string' || !raw.id || raw.id.length > 128 || !Number.isSafeInteger(raw.epoch) || (raw.epoch as number) < 1 ||
+    !Number.isSafeInteger(raw.count) || (raw.count as number) < 0 || !Array.isArray(raw.checkpoints) ||
+    raw.checkpoints.length < 1 || raw.checkpoints.length > CHECKPOINT_LIST) throw new Error('lead-context-checkpoint-stage')
+  const checkpoints = parseLeadContextFacts({ version: 1, windowTokens: 1, usedTokens: null, cacheHitRate: null,
+    compacting: false, checkpoints: raw.checkpoints }).checkpoints
+  if (checkpoints.at(-1)?.id !== raw.id || (raw.count as number) < checkpoints.length) throw new Error('lead-context-checkpoint-stage')
+  return { version: 1, id: raw.id, epoch: raw.epoch as number, count: raw.count as number, checkpoints }
+}
 
 interface Header {
   readonly type: 'header'; readonly version: 1; readonly epoch: number
@@ -88,6 +110,10 @@ export class LeadContextStore {
   #softAt: number = LEAD_CONTEXT.softShare
   #measured: RecordLine['measured'] = null
   #checkpoints: LeadContextCheckpoint[] = []
+  /** Current-format views require screening of the complete displayed prose. */
+  #checkpointScreening = false
+  /** A current-format view is hidden until its latest screen completes. */
+  #viewScreenPending = false
   /** Every summary applied, where `#checkpoints` keeps the latest eight: what Settings counts, as the thread marks them. */
   #count = 0
   #compacting = false
@@ -96,6 +122,9 @@ export class LeadContextStore {
   #fullAt: number | null = null
   #connections: LeadContextConnections = {}
   #fileBytes = 0
+  #needsRecovery = false
+  /** The conversation committed, but its separate checkpoint view still needs a durable copy. */
+  #checkpointPending = false
   #tail: Promise<unknown> = Promise.resolve()
   private constructor(private readonly options: LeadContextStoreOptions) {}
 
@@ -109,12 +138,36 @@ export class LeadContextStore {
     this.#connections = { ...this.#connections, ...connections }
     const screen = connections.screen
     if (!screen) return Promise.resolve()
+    if (this.#checkpointPending || this.#checkpointScreening) this.#viewScreenPending = true
     // Checkpoints kept from before the screen was wired pass it too before they are shown.
     return this.#serial(async () => {
-      this.#checkpoints = await Promise.all(this.#checkpoints.map(async checkpoint => {
-        if (checkpoint.text === null) return checkpoint
-        try { await screen(checkpoint.text); return checkpoint } catch { return { ...checkpoint, text: null } }
+      const previous = this.#checkpoints
+      const complete = this.#checkpointPending || this.#checkpointScreening
+      const next = await Promise.all(previous.map(async checkpoint => {
+        const parts = [...(complete ? checkpoint.person?.messages.map(message => message.text) ?? [] : []),
+          ...(checkpoint.text === null ? [] : [checkpoint.text])]
+        if (!parts.length) return checkpoint
+        try { await screen(parts.join('\n')); return checkpoint } catch (error) {
+          if (!complete) return { ...checkpoint, text: null }
+          if ((error as { wireCode?: unknown })?.wireCode !== 'lead-secret-refused') throw error
+          const { person: _person, ...withheld } = checkpoint
+          return { ...withheld, text: null }
+        }
       }))
+      if (complete && screen !== this.#connections.screen) throw Object.assign(new Error('lead-protection-unavailable'), { wireCode: 'lead-protection-unavailable' })
+      if (complete && JSON.stringify(previous) !== JSON.stringify(next)) {
+        // Do not acknowledge a newly withheld view while an older staged copy
+        // could be promoted after restart. An uncertain rewrite needs replay.
+        this.#checkpoints = next
+        this.#needsRecovery = true
+        if (this.#checkpointPending) await this.#persistWithheldCheckpointView(previous, next)
+        else await this.#persistCurrentCheckpointView(previous, next)
+        this.#needsRecovery = false
+      } else this.#checkpoints = next
+      if (complete) {
+        if (screen !== this.#connections.screen) throw Object.assign(new Error('lead-protection-unavailable'), { wireCode: 'lead-protection-unavailable' })
+        this.#viewScreenPending = false
+      }
     })
   }
   get epoch(): number { return this.#epoch }
@@ -123,14 +176,141 @@ export class LeadContextStore {
   get turns(): readonly MessagesTurn[] { return this.#turns }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.#tail.then(work)
+    const next = this.#tail.then(() => {
+      if (this.#needsRecovery) throw new Error('lead-context-recovery-required')
+      return work()
+    })
     this.#tail = next.catch(() => {})
     return next
   }
   #path(name: string) { return join(this.options.directory, name) }
 
+  async #persistCurrentCheckpointView(previous: readonly LeadContextCheckpoint[], next: readonly LeadContextCheckpoint[]): Promise<void> {
+    const canonical = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000), context = this.options.journal.state.context
+    if (canonical.kind !== 'value' || !canonical.value || typeof canonical.value !== 'object' ||
+        (canonical.value as { version?: unknown }).version !== 1 || (canonical.value as { screeningVersion?: unknown }).screeningVersion !== 1 ||
+        (canonical.value as { count?: unknown }).count !== this.#count ||
+        JSON.stringify((canonical.value as { checkpoints?: unknown }).checkpoints) !== JSON.stringify(previous))
+      throw new Error('lead-context-recovery-required')
+    await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, screeningVersion: 1, count: this.#count, checkpoints: next }, async () => {
+      const again = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000)
+      const stage = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+      const current = this.options.journal.state.context
+      if (stage.kind !== 'missing' || again.kind !== 'value' || JSON.stringify(again.value) !== JSON.stringify(canonical.value) ||
+          current.epoch !== context.epoch || current.last?.id !== context.last?.id) throw new Error('lead-context-recovery-required')
+    })
+  }
+
+  async #removeCheckpointStage(): Promise<void> {
+    await rm(this.#path(CHECKPOINT_STAGE), { force: true })
+    const directory = await open(this.options.directory, 'r')
+    try { await directory.sync() } finally { await directory.close() }
+  }
+
+  async #persistWithheldCheckpointView(previous: readonly LeadContextCheckpoint[], next: readonly LeadContextCheckpoint[]): Promise<void> {
+    const read = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000), context = this.options.journal.state.context
+    if (read.kind === 'value') {
+      const stage = checkpointStageOf(read.value)
+      if (stage.epoch !== context.epoch || stage.id !== context.last?.id || stage.count !== this.#count ||
+          JSON.stringify(stage.checkpoints) !== JSON.stringify(previous)) throw new Error('lead-context-recovery-required')
+      const withheld = checkpointStageOf({ ...stage, checkpoints: next })
+      await writeAtomicJson(this.#path(CHECKPOINT_STAGE), withheld, async () => {
+        const again = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+        const current = this.options.journal.state.context
+        if (again.kind !== 'value' || JSON.stringify(again.value) !== JSON.stringify(read.value) ||
+            current.epoch !== stage.epoch || current.last?.id !== stage.id) throw new Error('lead-context-recovery-required')
+      })
+      return
+    }
+    if (read.kind !== 'missing') throw new Error('lead-context-recovery-required')
+    const canonical = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000)
+    if (canonical.kind !== 'value' || !canonical.value || typeof canonical.value !== 'object' ||
+        (canonical.value as { version?: unknown }).version !== 1 || (canonical.value as { screeningVersion?: unknown }).screeningVersion !== 1 ||
+        (canonical.value as { count?: unknown }).count !== this.#count ||
+        JSON.stringify((canonical.value as { checkpoints?: unknown }).checkpoints) !== JSON.stringify(previous))
+      throw new Error('lead-context-recovery-required')
+    await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, screeningVersion: 1, count: this.#count, checkpoints: next }, async () => {
+      const stage = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+      const again = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000)
+      const current = this.options.journal.state.context
+      if (stage.kind !== 'missing' || again.kind !== 'value' || JSON.stringify(again.value) !== JSON.stringify(canonical.value) ||
+          current.epoch !== context.epoch || current.last?.id !== context.last?.id) throw new Error('lead-context-recovery-required')
+    })
+    this.#checkpointPending = false
+  }
+
+  /** Finish only the same still-authorized view; never restore a view a later screen withheld. */
+  async #finishCheckpointView(): Promise<void> {
+    const read = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+    const context = this.options.journal.state.context
+    // If unlink succeeded but its directory sync failed, the already-durable
+    // canonical view can establish the same authority without recreating it.
+    const missing = read.kind === 'missing'
+    if (read.kind !== 'value' && !missing) throw new Error('lead-context-recovery-required')
+    const stage = checkpointStageOf(missing ? { version: 1, id: context.last?.id, epoch: context.epoch,
+      count: this.#count, checkpoints: this.#checkpoints } : read.value)
+    if (stage.epoch !== context.epoch || stage.id !== context.last?.id || stage.count !== this.#count ||
+        JSON.stringify(stage.checkpoints) !== JSON.stringify(this.#checkpoints)) throw new Error('lead-context-recovery-required')
+    if (missing) {
+      const canonical = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000)
+      if (canonical.kind !== 'value' || !canonical.value || typeof canonical.value !== 'object' ||
+          (canonical.value as { version?: unknown }).version !== 1 || (canonical.value as { screeningVersion?: unknown }).screeningVersion !== 1 ||
+          (canonical.value as { count?: unknown }).count !== stage.count ||
+          JSON.stringify((canonical.value as { checkpoints?: unknown }).checkpoints) !== JSON.stringify(stage.checkpoints))
+        throw new Error('lead-context-recovery-required')
+    }
+    const screen = this.#connections.screen
+    const prose = stage.checkpoints.flatMap(checkpoint => {
+      const parts = [...(checkpoint.person?.messages.map(message => message.text) ?? []),
+        ...(checkpoint.text === null ? [] : [checkpoint.text])]
+      return parts.length ? [parts.join('\n')] : []
+    })
+    if (prose.length && !screen) throw new Error('lead-context-recovery-required')
+    try { for (const entry of prose) await screen!(entry) } catch { throw new Error('lead-context-recovery-required') }
+    if (screen !== this.#connections.screen) throw new Error('lead-context-recovery-required')
+    if (missing) {
+      const directory = await open(this.options.directory, 'r')
+      try { await directory.sync() } finally { await directory.close() }
+      if (screen !== this.#connections.screen || JSON.stringify(stage.checkpoints) !== JSON.stringify(this.#checkpoints))
+        throw new Error('lead-context-recovery-required')
+      this.#checkpointPending = false
+      return
+    }
+    await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, screeningVersion: 1, count: stage.count, checkpoints: stage.checkpoints }, async () => {
+      if (screen !== this.#connections.screen || JSON.stringify(stage.checkpoints) !== JSON.stringify(this.#checkpoints))
+        throw new Error('lead-context-recovery-required')
+    })
+    if (screen !== this.#connections.screen || JSON.stringify(stage.checkpoints) !== JSON.stringify(this.#checkpoints))
+      throw new Error('lead-context-recovery-required')
+    await this.#removeCheckpointStage()
+    this.#checkpointPending = false
+  }
+
+  async #recoverCheckpointStage(): Promise<void> {
+    const read = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+    if (read.kind === 'missing') return
+    if (read.kind !== 'value') throw new Error('lead-context-checkpoint-recovery')
+    const stage = checkpointStageOf(read.value), context = this.options.journal.state.context
+    if (stage.epoch === context.epoch && context.last?.id === stage.id) {
+      // Keep the stage until the canonical file and its directory are durable.
+      await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, screeningVersion: 1, count: stage.count, checkpoints: stage.checkpoints }, async () => {})
+      await this.#removeCheckpointStage()
+      return
+    }
+    if (stage.epoch === context.epoch + 1 && context.pending?.id === stage.id) {
+      await this.#removeCheckpointStage()
+      return
+    }
+    throw new Error('lead-context-checkpoint-recovery')
+  }
+
   async #open(): Promise<void> {
     const { journal } = this.options
+    // A newer canonical format is never overwritten by otherwise valid recovery.
+    const original = await readBoundedJsonResult(this.#path(CHECKPOINTS), 600_000)
+    if (original.kind === 'value' && original.value && typeof original.value === 'object' &&
+        Object.hasOwn(original.value, 'screeningVersion') && (original.value as { screeningVersion?: unknown }).screeningVersion !== 1)
+      throw new Error('lead-context-checkpoint-recovery')
     const settled = journal.state.context.epoch
     // A compaction written but not yet in place: the journal says which side of it the desk is on.
     const next = await this.#load(NEXT)
@@ -139,8 +319,12 @@ export class LeadContextStore {
     const current = await this.#load(FILE)
     if (current && current.header.epoch === settled) { this.#adopt(current.header, current.turns, current.measured); this.#fileBytes = current.bytes }
     else await this.#seed(settled)
-    const kept = await readBoundedJson(this.#path(CHECKPOINTS), 600_000) as { version?: unknown; checkpoints?: unknown; count?: unknown } | undefined
+    await this.#recoverCheckpointStage()
+    const kept = await readBoundedJson(this.#path(CHECKPOINTS), 600_000) as { version?: unknown; screeningVersion?: unknown; checkpoints?: unknown; count?: unknown } | undefined
+    if (kept && Object.hasOwn(kept, 'screeningVersion') && kept.screeningVersion !== 1) throw new Error('lead-context-checkpoint-recovery')
     if (kept?.version === 1 && Array.isArray(kept.checkpoints)) {
+      this.#checkpointScreening = kept.screeningVersion === 1
+      this.#viewScreenPending = this.#checkpointScreening
       this.#checkpoints = readableCheckpoints(kept.checkpoints.slice(-CHECKPOINT_LIST))
       if (Number.isSafeInteger(kept.count) && (kept.count as number) >= 0) this.#count = kept.count as number
     }
@@ -196,7 +380,12 @@ export class LeadContextStore {
    * words the person can read, which is what every request carried before. */
   async #seed(epoch: number): Promise<void> {
     const messages = this.options.journal.state.messages
-    const turns = leadHistory(messages)
+    // Seed every retained journal message, without leadHistory’s presentation-window truncation.
+    const spoken = messages.filter(message => message.role === 'user' || message.role === 'assistant')
+    const turns = spoken.flatMap((message, index) => {
+      const group = leadHistory([message])
+      return index === 0 ? group : group.slice(-1)
+    })
     this.#adopt({ type: 'header', version: 1, epoch, known: messages.filter(message => message.role === 'user').map(message => message.id), overhead: 0, softAt: LEAD_CONTEXT.softShare }, turns, null)
     await this.#snapshot(FILE)
   }
@@ -204,18 +393,76 @@ export class LeadContextStore {
   #header(epoch = this.#epoch): Header {
     return { type: 'header', version: 1, epoch, known: this.#known.slice(-KNOWN), overhead: this.#overhead, softAt: this.#softAt }
   }
+  /** Replace screened stored pieces and commit the notice with the epoch before installing the new file. */
+  async #withholdStored(): Promise<void> {
+    let screened = leadWithholdCredentialsReport(this.#turns)
+    const screen = this.#connections.screen
+    if (screen) {
+      // Screen the same normalized views as the request guard, then isolate only refused blocks. A broker failure
+      // is not evidence of a credential and must abort before either the journal or the context file changes.
+      const views = leadCredentialScreenViews(screened.messages)
+      if (await this.#screenRefused(JSON.stringify(views))) {
+        const extra = views.map(turn => turn.map(() => false))
+        const blocks = views.flatMap((turn, index) => turn.map((view, position) => ({ view, index, position })))
+        // A clean half needs no individual broker calls. The final whole-screen check below still catches any
+        // refusal that cannot be attributed to a block.
+        const isolate = async (items: typeof blocks): Promise<void> => {
+          if (!items.length || !await this.#screenRefused(JSON.stringify(items.map(item => item.view)))) return
+          if (items.length === 1) { const item = items[0]!; extra[item.index]![item.position] = true; return }
+          const middle = Math.floor(items.length / 2)
+          await isolate(items.slice(0, middle)); await isolate(items.slice(middle))
+        }
+        await isolate(blocks)
+        const exact = leadWithholdCredentialsReport(screened.messages, undefined, extra)
+        screened = { messages: exact.messages, withheld: [...screened.withheld, ...exact.withheld] }
+        // Some fields, such as tool IDs, must remain intact for the protocol. Never commit a partial repair that
+        // still fails the screen; the caller can report the refusal instead.
+        if (await this.#screenRefused(JSON.stringify(leadCredentialScreenViews(screened.messages)))) throw Object.assign(new Error('lead-secret-refused'), { wireCode: 'lead-secret-refused' })
+      }
+    }
+    if (!screened.withheld.length) return
+    // Withholding advances the journal epoch. Resolve an earlier checkpoint view
+    // first, or keep the original conversation and stage intact for recovery.
+    if (this.#checkpointPending) {
+      try { await this.#finishCheckpointView() } catch { throw new Error('lead-context-recovery-required') }
+    }
+    const epoch = this.#epoch + 1
+    const turns = await this.#snapshot(NEXT, epoch, screened.messages)
+    await this.options.journal.contextWithheld()
+    this.#needsRecovery = true
+    this.#epoch = epoch
+    this.#turns = turns
+    await rename(this.#path(NEXT), this.#path(FILE))
+    this.#fileBytes = Buffer.byteLength(await readFile(this.#path(FILE), 'utf8'))
+    this.#measured = null
+    this.#needsRecovery = false
+  }
+  async #screenRefused(text: string): Promise<boolean> {
+    try { await this.#connections.screen?.(text); return false }
+    catch (error) {
+      if ((error as { wireCode?: unknown })?.wireCode === 'lead-secret-refused') return true
+      throw error
+    }
+  }
   /** The whole conversation as one record, written beside the file and moved over it. */
-  async #snapshot(name: string, epoch = this.#epoch, turns = this.#turns): Promise<void> {
-    turns = this.#bounded(leadMergedTurns(turns))
+  async #snapshot(name: string, epoch = this.#epoch, turns = this.#turns): Promise<readonly MessagesTurn[]> {
+    const known = this.#known
+    let record: RecordLine
+    try {
+      turns = this.#bounded(leadMergedTurns(turns))
+      record = { type: 'record', base: 0, extend: [], turns, measured: null }
+      this.#parseRecord({ ...record })
+    } catch (error) { this.#known = known; throw error }
     if (name === FILE) this.#turns = turns
-    const text = `${JSON.stringify(this.#header(epoch))}\n${JSON.stringify({ type: 'record', base: 0, extend: [], turns, measured: null } satisfies RecordLine)}\n`
+    const text = `${JSON.stringify(this.#header(epoch))}\n${JSON.stringify(record)}\n`
     const temporary = this.#path(`${name}.tmp`)
     const handle = await open(temporary, 'w', 0o600)
     try { await handle.writeFile(text); await handle.sync() } finally { await handle.close() }
-    if (name === NEXT) { await rename(temporary, this.#path(NEXT)); return }
+    if (name === NEXT) { await rename(temporary, this.#path(NEXT)); return turns }
     await rename(temporary, this.#path(FILE))
     this.#fileBytes = Buffer.byteLength(text)
     this.#measured = null
+    return turns
   }
   /** Never more than the disk bound: older tool results trimmed first, then the oldest turns dropped at a person's
    * turn. Compaction runs long before this; it is the bound, not the policy. */
@@ -240,12 +487,19 @@ export class LeadContextStore {
    * only record of what the person said. Never read back from an earlier checkpoint's text, which the model wrote around.
    * A message the journal no longer holds is named by its reference.
    */
-  #personSection(region: readonly MessagesTurn[], tail: readonly MessagesTurn[]): LeadCheckpointPerson {
+  async #personSection(region: readonly MessagesTurn[], tail: readonly MessagesTurn[]): Promise<LeadCheckpointPerson> {
     const wakes = new Set(this.options.journal.state.messages.flatMap(message => message.wake ? [message.id] : []))
     const later = new Set(personIds(tail)), ids = [...new Set([...this.#known, ...spokenIds(region)])].filter(id => !later.has(id) && !wakes.has(id))
     const recorded = new Map(this.options.journal.state.messages.flatMap(message => message.role === 'user' && !message.wake ? [[message.id, message.text] as const] : []))
     const covered = new Set(ids)
-    const words = this.options.journal.state.messages.flatMap(message => message.role === 'user' && !message.wake && covered.has(message.id) ? [{ id: message.id, text: message.text }] : [])
+    // A legacy journal message can now fail the same screen as the stored turn. Do not reintroduce it through a
+    // checkpoint's independently reconstructed person section after the stored copy has been withheld.
+    const words: { id: string; text: string }[] = []
+    for (const message of this.options.journal.state.messages) {
+      if (message.role !== 'user' || message.wake || !covered.has(message.id)) continue
+      const refused = leadContainsSecret(message.text) || await this.#screenRefused(message.text)
+      words.push({ id: message.id, text: refused ? LEAD_WITHHELD_TEXT : message.text })
+    }
     return leadPersonQuotes(words, ids.filter(id => !recorded.has(id)))
   }
   /**
@@ -273,12 +527,17 @@ export class LeadContextStore {
    */
   request(): Promise<{ readonly messages: MessagesTurn[]; readonly epoch: number; readonly persons: readonly string[]; readonly base?: LeadContextMark; readonly stable?: LeadContextMark }> {
     return this.#serial(async () => {
+      await this.#withholdStored()
       if (!this.#turns.length) {
         const fresh = this.#unstored()
-        if (fresh.length) await this.#append({ base: 0, extend: [], turns: fresh, measured: null })
+        if (fresh.length) {
+          parseLeadContextTurns(leadMergedTurns(fresh))
+          await this.#append({ base: 0, extend: [], turns: fresh, measured: null })
+        }
       }
       const unstored = this.#unstored()
       const stored = [...leadPairedTurns(this.#turns)], messages = [...leadMergedTurns([...stored, ...unstored])]
+      parseLeadContextTurns(messages)
       const base = leadContextMarkOf(stored), stable = leadContextMarkOf(messages)
       return { messages, epoch: this.#epoch, persons: personIds(unstored), ...(base ? { base } : {}), ...(stable ? { stable } : {}) }
     })
@@ -298,7 +557,10 @@ export class LeadContextStore {
       if (!messages.slice(last + 1).some(message => message.role === 'assistant' && message.reminded === undefined)) return
       // In journal order: each open message with its reminder lines, then every reply after the last of them.
       const taken = new Set(this.#withReminderLines(id => open.includes(id)).map(message => message.id))
-      const turns = leadHistory(messages.filter((message, index) => taken.has(message.id) || index > last && message.role === 'assistant'))
+      // Convert each selected message separately, as #unstored does: applying
+      // the request-history cap here would lose earlier answered references.
+      const turns = messages.filter((message, index) => taken.has(message.id) || index > last && message.role === 'assistant')
+        .flatMap(message => leadHistory([message]).slice(-1))
       await this.#append({ base: this.#turns.length, extend: [], turns, measured: null })
     })
   }
@@ -311,18 +573,32 @@ export class LeadContextStore {
       // what is left over is the instructions, tools and framing every request carries.
       const tokens = input.usage ? input.usage.input + input.usage.cacheRead + input.usage.cacheWrite : null
       const bytes = input.usage?.bytes ?? leadContextBytes(this.#turns)
-      if (tokens !== null) this.#overhead = Math.max(0, tokens - leadEstimatedTokens(bytes))
       // A step that kept no turns (a quiet desk wake) reports only what its request measured.
-      if (!input.extend.length && !input.turns.length) { if (tokens !== null) this.#measured = { tokens, bytes }; return }
+      if (!input.extend.length && !input.turns.length) { if (tokens !== null) { this.#overhead = Math.max(0, tokens - leadEstimatedTokens(bytes)); this.#measured = { tokens, bytes } } return }
       const base = input.epoch === this.#epoch ? input.base : this.#turns.length
-      await this.#append({ base, extend: input.extend, turns: input.turns, measured: tokens === null ? null : { tokens, bytes } })
+      await this.#append({ base, extend: input.extend, turns: input.turns, measured: tokens === null ? null : { tokens, bytes } },
+        tokens === null ? undefined : Math.max(0, tokens - leadEstimatedTokens(bytes)))
     })
   }
-  async #append(record: Omit<RecordLine, 'type'>): Promise<void> {
+  async #append(record: Omit<RecordLine, 'type'>, overhead?: number): Promise<void> {
     record = { ...record, turns: leadMergedTurns(record.turns) }
-    this.#turns = this.#applied(this.#turns, record)
-    if (record.measured) this.#measured = record.measured
+    // Refuse records that reopening cannot parse, before changing durable or in-memory context.
+    this.#parseRecord({ type: 'record', ...record })
+    const applied = this.#applied(this.#turns, record)
+    // Validate each resulting turn with its preceding assistant when it contains tool results.
+    for (let i = 0; i < applied.length; i++) {
+      const turn = applied[i]!
+      const hasResults = turn.role === 'user' && turn.content.some(block => block.type === 'tool_result')
+      parseLeadContextTurns(hasResults && i > 0 ? [applied[i - 1]!, turn] : [turn])
+    }
     const line = `${JSON.stringify({ type: 'record', ...record } satisfies RecordLine)}\n`
+    if (this.#fileBytes + Buffer.byteLength(line) > LEAD_CONTEXT.diskBytes) {
+      const known = this.#known
+      try { parseLeadContextTurns(this.#bounded(applied)) } finally { this.#known = known }
+    }
+    this.#turns = applied
+    if (overhead !== undefined) this.#overhead = overhead
+    if (record.measured) this.#measured = record.measured
     if (this.#fileBytes + Buffer.byteLength(line) > LEAD_CONTEXT.diskBytes) { const measured = this.#measured; await this.#snapshot(FILE); this.#measured = measured; return }
     await appendFile(this.#path(FILE), line, { mode: 0o600 })
     this.#fileBytes += Buffer.byteLength(line)
@@ -330,6 +606,7 @@ export class LeadContextStore {
   /** The stored conversation for a child whose copy is from another epoch; null when its copy is current. */
   read(epoch: number, room = READ_BYTES): Promise<{ readonly epoch: number; readonly messages: readonly MessagesTurn[] } | null> {
     return this.#serial(async () => {
+      await this.#withholdStored()
       if (epoch === this.#epoch || !this.#turns.length) return null
       // One frame carries it: past that, the checkpoint and the latest turns that fit; none fitting waits for the
       // host's own next request.
@@ -361,13 +638,20 @@ export class LeadContextStore {
    * reading, checked, and retried twice; after three failures, or while the breaker is open, written by the desk.
    */
   async compact(trigger: LeadCompactionTrigger, send: LeadContextSend): Promise<LeadCompactionOutcome> {
+    if (this.#needsRecovery) throw new Error('lead-context-recovery-required')
     if (this.#compacting || this.options.journal.state.context.pending) return 'busy'
     this.#compacting = true
-    try { return await this.#compact(trigger, send) }
+    try {
+      if (this.#checkpointPending) await this.#serial(async () => {
+        try { await this.#finishCheckpointView() } catch { throw new Error('lead-context-recovery-required') }
+      })
+      return await this.#compact(trigger, send)
+    }
     finally { this.#compacting = false }
   }
   get compacting(): boolean { return this.#compacting }
   async #compact(trigger: LeadCompactionTrigger, send: LeadContextSend): Promise<LeadCompactionOutcome> {
+    await this.#serial(() => this.#withholdStored())
     const { journal, now, nextId } = this.options
     const id = nextId(), beforeTokens = this.tokens()
     const pruned = leadPruneAndFold(this.#turns)
@@ -394,9 +678,9 @@ export class LeadContextStore {
     if (prune && idle && before - share(pruned) < LEAD_CONTEXT.minSaving) prune = false
     const kept = (from: number) => smallest ? leadPruneAndFold(this.#turns.slice(from), 0) : this.#turns.slice(from)
     if (!prune && (split === null || idle && before - share([room, ...kept(split)]) < LEAD_CONTEXT.minSaving)) return leave()
-    await journal.contextCompactionStarted(id, now(), trigger)
     try {
       if (prune) {
+        await journal.contextCompactionStarted(id, now(), trigger)
         const afterTokens = this.tokens(pruned)
         await this.#replace(id, current => leadPruneAndFold(current), () => journal.contextPruned({ id, at: now(), beforeTokens, afterTokens }), share(pruned))
         return 'pruned'
@@ -411,7 +695,8 @@ export class LeadContextStore {
       try { deskNow = await this.#connections.deskNow?.() ?? null } catch { /* Without it the checkpoint is written from the conversation alone. */ }
       const regionBytes = leadContextBytes(region)
       // The person's words come from the desk, never from the model: only a message the desk recorded as theirs.
-      const quotes = this.#personSection(region, this.#turns.slice(from)), person = leadPersonSection(quotes)
+      const quotes = await this.#personSection(region, this.#turns.slice(from)), person = leadPersonSection(quotes)
+      await journal.contextCompactionStarted(id, now(), trigger)
       const attempts = journal.state.context.failures >= LEAD_CONTEXT.breaker ? 1 : LEAD_CONTEXT.attempts
       let text: string | null = null, usdMicros = 0, turnedAway = 0
       for (let attempt = 0; attempt < attempts && text === null; attempt++) {
@@ -454,23 +739,22 @@ export class LeadContextStore {
       const afterTokens = this.tokens(after), afterShare = share(after)
       const revisions = personIds(region).flatMap(person => journal.state.messages.find(message => message.id === person)?.revision ?? [])
       const fromSeq = revisions.length ? Math.min(...revisions) : 0, toSeq = revisions.length ? Math.max(...revisions) : fromSeq
-      this.#remember(personIds(region))
+      // A missing or failing screen cannot authorize new display bytes on disk.
+      let shown: string | null = null
+      const displayScreen = this.#connections.screen
+      if (displayScreen) {
+        const candidate = leadClip(text, 32_768, '')
+        try { await displayScreen(candidate); shown = candidate } catch { /* keep the refusal representation */ }
+      }
+      const display: LeadContextCheckpoint = { id, at: now(), fallback, beforeTokens, afterTokens,
+        text: shown === null ? null : leadCheckpointModelPart(shown), ...(shown === null ? {} : { person: quotes }) }
       await this.#replace(id, current => [checkpoint, ...tailOf(current)], () => journal.contextCompactionApplied({ id, at: now(), fromSeq, toSeq, beforeTokens, afterTokens,
-        model: this.options.model, usdMicros, fallback }), afterShare)
+        model: this.options.model, usdMicros, fallback }), afterShare, display, displayScreen, personIds(region))
       // Still past the hard line with the smallest tail: stop compacting until it grows by the hysteresis, and say so.
       this.#fullAt = afterShare >= LEAD_CONTEXT.hardShare ? afterShare : null
-      // Shown only once it passes the same screen a reply does; the conversation keeps it either way. A view draws the
-      // person's words from `person`, the data the desk built them from, and only the model's sections from the text.
-      let shown: string | null = leadClip(text, 32_768, '')
-      try { await this.#connections.screen?.(shown) } catch { shown = null }
-      this.#checkpoints = [...this.#checkpoints, { id, at: now(), fallback, beforeTokens, afterTokens, text: shown === null ? null : leadCheckpointModelPart(shown),
-        ...(shown === null ? {} : { person: quotes }) }].slice(-CHECKPOINT_LIST)
-      // The journal has already marked this one in the thread.
-      this.#count = Math.max(this.#count + 1, this.#counted())
-      await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, count: this.#count, checkpoints: this.#checkpoints }, async () => {}).catch(() => {})
       return 'applied'
     } catch (error) {
-      if (journal.state.context.pending?.id === id) await journal.contextCompactionFailed(id, 'interrupted').catch(() => {})
+      if (!this.#needsRecovery && journal.state.context.pending?.id === id) await journal.contextCompactionFailed(id, 'interrupted').catch(() => {})
       throw error
     }
   }
@@ -479,19 +763,75 @@ export class LeadContextStore {
    * is moved into place. `build` makes it from the conversation as it stands then, so turns recorded while the model
    * was writing follow the tail they came after.
    */
-  async #replace(id: string, build: (current: readonly MessagesTurn[]) => readonly MessagesTurn[], commit: () => Promise<void>, share: number): Promise<void> {
+  async #replace(id: string, build: (current: readonly MessagesTurn[]) => readonly MessagesTurn[], commit: () => Promise<void>, share: number,
+    display?: LeadContextCheckpoint, displayScreen?: LeadContextConnections['screen'], remember?: readonly string[]): Promise<void> {
     await this.#serial(async () => {
+      if (this.#checkpointPending) throw new Error('lead-context-recovery-required')
       const turns = leadMergedTurns(build(this.#turns))
       const epoch = this.#epoch + 1
+      if (display) {
+        const screen = this.#connections.screen
+        if (display.text !== null && (!screen || screen !== displayScreen)) throw new Error('lead-context-checkpoint-screen')
+        // A legacy file can predate screening. Do not copy its prose into a new
+        // stage without authorizing both the model text and the person's quotes.
+        const prose = this.#checkpoints.slice(-(CHECKPOINT_LIST - 1)).flatMap(checkpoint => {
+          // The person section is displayed before the model sections. Screen
+          // them together so a credential split across sections cannot pass.
+          const parts = [...(checkpoint.person?.messages.map(message => message.text) ?? []),
+            ...(checkpoint.text === null ? [] : [checkpoint.text])]
+          return parts.length ? [parts.join('\n')] : []
+        })
+        if (prose.length && !screen) throw new Error('lead-context-checkpoint-screen')
+        try { for (const entry of prose) await screen!(entry) } catch { throw new Error('lead-context-checkpoint-screen') }
+        if (screen !== this.#connections.screen) throw new Error('lead-context-checkpoint-screen')
+      }
+      let stage: CheckpointStage | undefined
+      if (display) {
+        const existing = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+        if (existing.kind !== 'missing') { this.#needsRecovery = true; throw new Error('lead-context-checkpoint-recovery') }
+        stage = checkpointStageOf({ version: 1, id, epoch, count: this.#counted() + 1,
+          checkpoints: [...this.#checkpoints, display].slice(-CHECKPOINT_LIST) })
+        if (Buffer.byteLength(JSON.stringify(stage)) > 600_000 ||
+            Buffer.byteLength(JSON.stringify({ version: 1, screeningVersion: 1, count: stage.count, checkpoints: stage.checkpoints })) > 600_000)
+          throw new Error('lead-context-checkpoint-stage')
+      }
+      if (remember) this.#remember(remember)
       this.#softAt = leadNextSoftShare(share)
       await this.#snapshot(NEXT, epoch, turns)
+      if (stage) {
+        // An error can follow the stage rename; replay determines whether the journal committed.
+        this.#needsRecovery = true
+        await writeAtomicJson(this.#path(CHECKPOINT_STAGE), stage, async () => {
+          const existing = await readBoundedJsonResult(this.#path(CHECKPOINT_STAGE), 600_000)
+          if (existing.kind !== 'missing') throw new Error('lead-context-checkpoint-recovery')
+        })
+      }
       await commit()
       if (this.options.journal.state.context.epoch !== epoch) throw new Error(`lead-context-epoch-${id}`)
       this.#epoch = epoch
       this.#turns = turns
       await rename(this.#path(NEXT), this.#path(FILE))
+      const directory = await open(this.options.directory, 'r')
+      try { await directory.sync() } finally { await directory.close() }
       this.#fileBytes = Buffer.byteLength(await readFile(this.#path(FILE), 'utf8'))
       this.#measured = null
+      if (stage) {
+        this.#checkpoints = [...stage.checkpoints]
+        this.#count = stage.count
+        this.#checkpointScreening = true
+        // A screen installed while the commit was in flight has not seen this
+        // new view yet, even if the preceding legacy view needed no mask.
+        if (this.#connections.screen !== displayScreen) this.#viewScreenPending = true
+        // The journal and conversation file are now known committed; failure
+        // below concerns only the independently recoverable checkpoint view.
+        this.#needsRecovery = false
+        this.#checkpointPending = true
+        try {
+          await writeAtomicJson(this.#path(CHECKPOINTS), { version: 1, screeningVersion: 1, count: stage.count, checkpoints: stage.checkpoints }, async () => {})
+          await this.#removeCheckpointStage()
+          this.#checkpointPending = false
+        } catch { /* reopen resolves the durable stage or already-durable canonical file */ }
+      }
     })
   }
 
@@ -503,8 +843,23 @@ export class LeadContextStore {
   facts(): LeadContextFacts {
     const wakes = this.options.journal.state.wakes.flatMap(wake => wake.tokens ? [wake.tokens] : [])
     const total = wakes.reduce((sum, tokens) => sum + tokens.input + tokens.cacheRead + tokens.cacheWrite, 0)
+    const checkpoints = this.#viewScreenPending ? this.#checkpoints.map(checkpoint => {
+      const { person: _person, ...hidden } = checkpoint
+      return { ...hidden, text: null }
+    }) : this.#checkpoints
     return parseLeadContextFacts({ version: 1, windowTokens: this.window, usedTokens: this.#turns.length ? Math.min(100_000_000, Math.round(this.tokens())) : null,
-      cacheHitRate: total ? wakes.reduce((sum, tokens) => sum + tokens.cacheRead, 0) / total : null, compacting: this.#compacting, checkpoints: readableCheckpoints(this.#checkpoints),
+      cacheHitRate: total ? wakes.reduce((sum, tokens) => sum + tokens.cacheRead, 0) / total : null, compacting: this.#compacting, checkpoints: readableCheckpoints(checkpoints),
       count: this.#counted(), ...(this.#fullAt !== null ? { full: true } : {}) })
+  }
+
+  /** A view read retries a temporary screen outage; synchronous consumers remain masked. */
+  async readFacts(): Promise<LeadContextFacts> {
+    if (this.#viewScreenPending) {
+      const screen = this.#connections.screen
+      if (!screen) throw Object.assign(new Error('lead-protection-unavailable'), { wireCode: 'lead-protection-unavailable' })
+      await this.connect({ screen })
+      if (this.#viewScreenPending) throw Object.assign(new Error('lead-protection-unavailable'), { wireCode: 'lead-protection-unavailable' })
+    }
+    return this.facts()
   }
 }

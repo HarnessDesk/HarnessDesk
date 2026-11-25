@@ -1,3 +1,4 @@
+import { ConversationServers } from './ConversationServers'
 import { browserProfileKey } from '../lib/browser-tiles'
 import {
   useCallback,
@@ -10,7 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 
-import { currentTurn, sessionBrowserProfile, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
+import { browserProfileSession, currentTurn, sessionBrowserProfile, sessionKey as makeSessionKey, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
 
 import {
   ANNOTATE_ALIVE,
@@ -83,6 +84,7 @@ import {
   ToolPaneActivity,
   ToolPaneActivityMark,
   ToolPaneBar,
+  FindBar,
   ToolPaneBody,
   ToolPaneDocumentTab,
   ToolPaneEmptyState,
@@ -298,8 +300,13 @@ const BrowserTabPage = ({
   zoom,
   register,
   agentPages = false,
+  emptyAction,
+  serverSession,
 }: {
+  serverSession?: SessionKey | null
   agentPages?: boolean
+  /** What a blank page offers instead of empty space: the one next thing to do. */
+  emptyAction?: { readonly label: string; readonly run: () => void }
   tab: BrowserTab
   active: boolean
   partition: string
@@ -594,7 +601,10 @@ const BrowserTabPage = ({
           description={agentPages ? 'Pages the runtime opens appear here.' : inline
             ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the marked tab happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
-        />
+        >
+          <ConversationServers sessionKey={serverSession ?? null} compact />
+          {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
+        </ToolPaneEmptyState>
       )}
       {failure && (
         <ToolPaneEmptyState
@@ -783,9 +793,20 @@ const BrowserPaneContent = () => {
    * conversation — with a Room open there is no active session, so the driven
    * tab lost its mark and both menus refused with "This agent cannot receive
    * browser tools" while an agent was, in fact, driving that very tab.
+   *
+   * A conversation's own profile names its owner outright — the partition is
+   * that conversation's and nobody else's — so its pane answers with the owner
+   * between turns, rather than with whichever backend happens to be selected.
    */
+  const profileOwner = profile === null ? null : browserProfileSession(profile)
+  const profileRuntime = profileOwner
+    ? snapshot.runtimes.find((entry) => entry.id === profileOwner.runtime) ?? null
+    : null
+  /* A profile tab is only ever driven by its owner, so the owner's capability
+     is the one that counts, even while another conversation is selected. */
   const drivingRuntime =
     driving?.info ??
+    profileRuntime ??
     activeRuntime ??
     snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime) ??
     null
@@ -795,9 +816,10 @@ const BrowserPaneContent = () => {
    * could drive. Whoever has the wheel this second, else the conversation
    * beside the pane — a real relationship, since that is the agent whose next
    * turn would drive it. Never the selected backend: in a room of Cursor and
-   * Claude Code that put "Codex" on a tab Codex has never touched.
+   * Claude Code that put "Codex" on a tab Codex has never touched. A
+   * conversation's own profile is named by its owner, for the reason above.
    */
-  const namedDriver = profile === null ? driving?.info ?? activeRuntime : null
+  const namedDriver = driving?.info ?? (profile === null ? activeRuntime : profileRuntime)
 
   const tab = view ? activeBrowserTab(view) : null
   const spec = browserDevice(tab?.device)
@@ -876,6 +898,12 @@ const BrowserPaneContent = () => {
     },
     [view],
   )
+
+  /** Browser chrome is an explicit person action, unlike page events. */
+  const actForPerson = useCallback((action: (element: WebviewElement) => void) => {
+    if (paneId) store.claimBrowser(paneId)
+    act(action)
+  }, [act, paneId, store])
 
   // Only the tab on screen can be searched or right-clicked, so neither
   // reporter needs to say which tab it speaks for.
@@ -1023,6 +1051,19 @@ const BrowserPaneContent = () => {
     desktop()?.browserReady?.({ profile, webContentsId: id })
   })
 
+  // An agent closing its browser leaves a pane the person is using standing.
+  // The shell has let go of its guest, so it is named again: otherwise the next
+  // `browser_open` would wait on a guest this pane never reports twice.
+  const [, announceAgain] = useState(0)
+  useEffect(() => {
+    if (!inline) return
+    return desktop()?.onBrowserClose?.((closed) => {
+      if (closed.profile !== profile) return
+      reported.current = null
+      announceAgain((count) => count + 1)
+    })
+  }, [inline, profile])
+
   useEffect(() => {
     if (!inline) return
     const bridge = desktop()
@@ -1039,7 +1080,7 @@ const BrowserPaneContent = () => {
   useEffect(() => {
     if (!paneId) return
     return desktop()?.onBrowserOpenTab?.((request) => {
-      if (request.profile === profile) store.newBrowserTab(paneId, request.url)
+      if (request.profile === profile) store.newBrowserTab(paneId, request.url, { fromPage: true })
     })
   }, [paneId, profile, store])
 
@@ -1057,8 +1098,11 @@ const BrowserPaneContent = () => {
     setTyping(false)
     // One path to a navigation: the tab's URL changes and the page's effect
     // loads it. Loading here as well raced that and aborted one of the two.
-    if (url === tab?.url) act((element) => element.reload())
-    else store.noteBrowserUrl(paneId, view.active, url)
+    if (url === tab?.url) {
+      // Submitting the address bar is use, even when it only reloads.
+      store.claimBrowser(paneId)
+      act((element) => element.reload())
+    } else store.navigateBrowserTab(paneId, view.active, url)
   }
 
   const saveScreenshot = useCallback(async () => {
@@ -1326,7 +1370,7 @@ const BrowserPaneContent = () => {
           // keys, and the two Codex lists as commands. Taken here so the
           // app's reload never reaches the window while a page has focus.
           take()
-          act((element) => (event.shiftKey ? element.reloadIgnoringCache() : element.reload()))
+          actForPerson((element) => (event.shiftKey ? element.reloadIgnoringCache() : element.reload()))
           return
         case 'f':
           if (event.shiftKey) return
@@ -1348,18 +1392,18 @@ const BrowserPaneContent = () => {
           return
         case '[':
           take()
-          act((element) => element.goBack())
+          actForPerson((element) => element.goBack())
           return
         case ']':
           take()
-          act((element) => element.goForward())
+          actForPerson((element) => element.goForward())
           return
         default:
       }
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [focused, paneId, view, store, act, focusAddress, openFind, changeZoom])
+  }, [focused, paneId, view, store, actForPerson, focusAddress, openFind, changeZoom])
 
   // A search belongs to the page it was typed against. Moving to another tab
   // ends it — and clears the highlight the guest left behind.
@@ -1371,6 +1415,12 @@ const BrowserPaneContent = () => {
   const busy = view ? (loading[view.active] ?? false) : false
   const arrows = view ? (canGo[view.active] ?? { back: false, forward: false }) : { back: false, forward: false }
   const tabs = useMemo(() => view?.tabs ?? [], [view])
+  // A blank page is never the whole answer: bring a page back when one was
+  // closed, else put the caret where an address goes.
+  const blankAction = mount?.embedded || !paneId ? undefined
+    : store.hasClosedBrowserTabsFor(profile)
+      ? { label: 'Reopen closed page', run: () => store.reopenClosedBrowserTab(paneId) }
+      : { label: 'Enter an address', run: () => addressBox.current?.focus() }
   /* The strip is a sortable order: a tab is its own grip, ⌥← / ⌥→ moves the
      focused one, and every move is said out loud once the layout has it. */
   const sortable = useSortable({
@@ -1453,9 +1503,9 @@ const BrowserPaneContent = () => {
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" title={`${namedDriver?.presentation.name ?? 'Runtimes'} drive${namedDriver ? 's' : ''} this tab`}>
+                      <Chip tone="brand" emphasis size="sm" title={namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}>
                         <Dot state="signin" />
-                        {namedDriver?.presentation.name ?? 'Runtimes'}
+                        {namedDriver?.presentation.name ?? 'Driven'}
                       </Chip>
                     )}
                     <Button
@@ -1588,7 +1638,7 @@ const BrowserPaneContent = () => {
       <ToolPaneBar as="form" variant={mount.embedded ? "address-slim" : "address"} onSubmit={go}>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => element.goBack())}
+          onClick={() => actForPerson((element) => element.goBack())}
           disabled={!arrows.back}
           title="Back"
           aria-label="Back"
@@ -1597,7 +1647,7 @@ const BrowserPaneContent = () => {
         </Button>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => element.goForward())}
+          onClick={() => actForPerson((element) => element.goForward())}
           disabled={!arrows.forward}
           title="Forward"
           aria-label="Forward"
@@ -1606,7 +1656,7 @@ const BrowserPaneContent = () => {
         </Button>
         <Button variant="ghost" size="icon-xs"
           type="button"
-          onClick={() => act((element) => (busy ? element.stop() : element.reload()))}
+          onClick={() => actForPerson((element) => (busy ? element.stop() : element.reload()))}
           title={busy ? 'Stop loading' : 'Reload'}
           aria-label={busy ? 'Stop' : 'Reload'}
         >
@@ -1758,60 +1808,19 @@ const BrowserPaneContent = () => {
         it was.
       */}
       {find && (
-        <ToolPaneBar variant="find">
-          <Input
-            ref={findBox}
-            variant="chrome" className={styles.address}
-            value={find.query}
-            placeholder="Find in page"
-            spellCheck={false}
-            autoComplete="off"
-            aria-label="Find in page"
-            onChange={(event) => {
-              setFind({ query: event.target.value, active: 0, total: 0 })
-              search(event.target.value)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                closeFind()
-                return
-              }
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              search(find.query, { next: true, forward: !event.shiftKey })
-            }}
-          />
-          <Text role="muted" ink="muted" align="end" numeric className={styles.findCount} aria-live="polite">
-            {find.query === '' ? '' : find.total === 0 ? 'No results' : `${find.active}/${find.total}`}
-          </Text>
-          <Button variant="ghost"
-            type="button"
-            onClick={() => search(find.query, { next: true, forward: false })}
-            disabled={find.total === 0}
-            title="Previous match"
-            aria-label="Previous match"
-          >
-            <ArrowLeftIcon size={14} />
-          </Button>
-          <Button variant="ghost"
-            type="button"
-            onClick={() => search(find.query, { next: true, forward: true })}
-            disabled={find.total === 0}
-            title="Next match"
-            aria-label="Next match"
-          >
-            <ArrowRightIcon size={14} />
-          </Button>
-          <Button variant="ghost"
-            type="button"
-            onClick={closeFind}
-            title="Close find"
-            aria-label="Close find"
-          >
-            <CrossIcon size={14} />
-          </Button>
-        </ToolPaneBar>
+        <FindBar
+          label="Find in page"
+          inputRef={findBox}
+          query={find.query}
+          onQueryChange={(query) => {
+            setFind({ query, active: 0, total: 0 })
+            search(query)
+          }}
+          position={find.active}
+          total={find.total}
+          onStep={(forward) => search(find.query, { next: true, forward })}
+          onClose={closeFind}
+        />
       )}
       {/*
         A right-click inside the page. Chromium's own menu would offer
@@ -1866,15 +1875,15 @@ const BrowserPaneContent = () => {
               icon={<ArrowLeftIcon size={14} />}
               label="Back"
               disabled={arrows.back ? false : 'Nothing to go back to.'}
-              onSelect={() => act((element) => element.goBack())}
+              onSelect={() => actForPerson((element) => element.goBack())}
             />
             <MenuItem
               icon={<ArrowRightIcon size={14} />}
               label="Forward"
               disabled={arrows.forward ? false : 'Nothing to go forward to.'}
-              onSelect={() => act((element) => element.goForward())}
+              onSelect={() => actForPerson((element) => element.goForward())}
             />
-            <MenuItem icon={<RetryIcon size={14} />} label="Reload" onSelect={() => act((element) => element.reload())} />
+            <MenuItem icon={<RetryIcon size={14} />} label="Reload" onSelect={() => actForPerson((element) => element.reload())} />
             <MenuSeparator />
             <MenuItem
               icon={<ExternalIcon size={14} />}
@@ -1944,6 +1953,8 @@ const BrowserPaneContent = () => {
             key={`${profile ?? 'default'}:${entry.id}`}
             tab={entry}
             agentPages={mount.embedded}
+            emptyAction={blankAction}
+            serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}
             partition={partition}
             onReady={onReady}

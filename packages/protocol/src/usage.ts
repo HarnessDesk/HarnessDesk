@@ -69,6 +69,14 @@ export interface UsageLane {
    * summed into one bar.
    */
   readonly layer?: 'plan' | 'overage'
+  /**
+   * A cap on what may be spent once the plan's own windows are used up — a
+   * workspace's monthly credit cap on one member. It is not a window the plan
+   * runs on: spent on its own it stops nothing, because the plan's windows
+   * still carry turns (#2564). It binds only when one of those windows is
+   * spent too, or when the account reports no plan window at all (`idleCap`).
+   */
+  readonly beyondPlan?: boolean
 }
 
 /**
@@ -171,12 +179,9 @@ export interface SpendCoverage {
    * midnight, epoch milliseconds; `null` when the ledger has nothing for this
    * scope yet.
    *
-   * This is how the Dashboard heatmap tells "no record yet" from a real zero:
-   * a day before `earliestDay` has no record and draws as unknown; a day at
-   * or after it with no row had no recorded use (for session-total runtimes
-   * — OpenCode, Cline — a multi-day session lands on its last day, so a gap
-   * is not proof the agent was idle throughout). Optional so an old report —
-   * which drew every day before its own boot the same way — still validates.
+   * This is a row horizon, not evidence that rowless days were scanned.
+   * Session-total runtimes may put a multi-day session on its last day.
+   * Optional so reports written before this field still validate.
    */
   readonly earliestDay?: number | null
   /**
@@ -285,6 +290,8 @@ export interface UsageReport {
   readonly error: UsageError | null
   /** Figures for another sign-in, drawn beside this account and never read as it. */
   readonly unverified?: UnverifiedUsage | null
+  /** A dated earlier observation for an unverified account, for display only. */
+  readonly historical?: { readonly lanes: readonly UsageLane[]; readonly credits: UsageCredits | null; readonly fetchedAt: number }
   /**
    * A stand-in, not a reading: the agent is tracked, it has been asked since the desk started, and nothing answered for
    * it. Every surface says "Not reporting" for it and shows no figures. Set only by `trackedUsage`.
@@ -485,6 +492,44 @@ export const isLaneKnown = (lane: UsageLane): boolean => lane.usageKnown !== fal
 export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
 
+type CapReading = Pick<UsageLane, 'usedPercent'> & Partial<Pick<UsageLane, 'scope' | 'placeholder' | 'beyondPlan' | 'usageKnown'>>
+
+/**
+ * Whether this lane is a `beyondPlan` cap that cannot stop anything yet: the
+ * account has a plan window beside it, and none of them is spent. Such a cap
+ * is not the binding lane, not a block and not a reason to call the account
+ * low, however much of it is used — the plan's windows carry the next turn.
+ * Once a plan window is spent the cap counts again, and a spent one holds the
+ * account until it resets. With no plan window at all, the cap is the whole
+ * allowance and always counts.
+ */
+export const idleCap = (lane: CapReading, lanes: readonly CapReading[]): boolean => {
+  if (lane.beyondPlan !== true) return false
+  const plan = lanes.filter((each) => each.placeholder !== true && !each.scope && each.beyondPlan !== true)
+  return plan.length > 0 && !plan.some((each) => each.usageKnown !== false && clamp(each.usedPercent, 0, 100) >= 100)
+}
+
+/**
+ * The metered overage that carries the work once this allowance lane is spent:
+ * a `layer: 'overage'` lane of the same scope with room left, or null.
+ *
+ * An allowance with on-demand spend on top of it is not out when the allowance
+ * is: the next turn is billed to the overage. Cursor's request quota with an
+ * on-demand budget is the case — 503 of 500 requests is the included part spent
+ * while turns still run on the budget beside it (#2319). An overage lane whose
+ * usage is unknown carries nothing, because unknown is not room. A Codex
+ * workspace's credit cap (`beyondPlan`) with room covers a spent 5-hour or
+ * weekly window the same way: credits pay for use past the plan (#2564).
+ */
+export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): UsageLane | null => {
+  // A `beyondPlan` cap with room pays for use past an account-wide plan window the same way (#2564).
+  const coveredBy = (other: UsageLane): boolean =>
+    lane.layer === 'plan' && other.layer === 'overage' && (other.scope ?? null) === (lane.scope ?? null) ||
+    lane.beyondPlan !== true && lane.layer !== 'overage' && !lane.scope && other.beyondPlan === true && !other.scope
+  return lanes.find((other) =>
+    other !== lane && other.placeholder !== true && coveredBy(other) && (remainingOf(other) ?? 0) > 0) ?? null
+}
+
 /**
  * The binding lane: spent account-wide limits lead; otherwise an account pin
  * wins, then the shortest measurable account-wide window. Ties keep the
@@ -511,12 +556,16 @@ export const remainingOf = (lane: UsageLane): number | null =>
  * other is not known to be spent. When every scope is spent, the account waits
  * for the one with the earliest reported reset; scopes with no reported reset
  * sort last, with source order breaking ties.
+ *
+ * **A spent allowance with overage room on top is not spent.** The overage
+ * lane (`overageCovering`) is what the next turn draws on, so it leads.
  */
 export const bindingLane = (
   lanes: readonly UsageLane[],
   preference: UsagePreference = {},
 ): UsageLane | null => {
-  const real = lanes.filter((lane) => lane.placeholder !== true)
+  // A cap on spend past the plan, while the plan still has room, binds nothing (#2564).
+  const real = lanes.filter((lane) => lane.placeholder !== true && !idleCap(lane, lanes))
   if (real.length === 0) return null
   const isSpent = (lane: UsageLane): boolean => {
     const remaining = remainingOf(lane)
@@ -536,11 +585,17 @@ export const bindingLane = (
   }
   // A spent account-wide limit is a hard block. It wins over a shorter live
   // window and over a pin because the shorter window cannot bypass it. When
-  // several are spent, the longest one is the most useful explanation of the
-  // hold; ties keep the provider's order.
-  const spent = wide.filter(isSpent)
+  // several are spent, the hold lasts until the last of them refills, so the
+  // latest reset explains it; where a reset is unknown, the longest window
+  // stands in for it. Ties keep the provider's order. A monthly credit cap
+  // has a reset and no window length, and must not lose to a 5-hour window
+  // that refills weeks before it does.
+  const spentWide = wide.filter(isSpent)
+  const spent = spentWide.filter((lane) => overageCovering(lane, real) === null)
+  if (spent.length === 0 && spentWide.length > 0) return overageCovering(spentWide[0]!, real)!
   if (spent.length > 0) {
     return spent.reduce((best, lane) => {
+      if (best.resetsAt !== null && lane.resetsAt !== null) return lane.resetsAt > best.resetsAt ? lane : best
       const bestMinutes = best.windowMinutes ?? -1
       const laneMinutes = lane.windowMinutes ?? -1
       return laneMinutes > bestMinutes ? lane : best
@@ -572,7 +627,7 @@ const rankLive = (candidates: readonly UsageLane[], preference: UsagePreference)
  * a single model. Resolving it is how every surface avoids saying "out of
  * quota" about an account that has plenty left on every other model.
  */
-export const reachedLaneOf = (report: UsageReport): UsageLane | null =>
+export const reachedLaneOf = (report: Pick<UsageReport, 'lanes' | 'reached'>): UsageLane | null =>
   report.reached === null ? null : (report.lanes.find((lane) => lane.id === report.reached) ?? null)
 
 /**
@@ -588,10 +643,13 @@ export const reachedLaneOf = (report: UsageReport): UsageLane | null =>
  * because until then there is a model to switch to. `bindingLane` keeps that
  * rule and this reads it, so the chip, the headline and the host's seating
  * cannot disagree.
+ *
+ * A reached allowance that overage with room covers (`overageCovering`) is not
+ * a block either: the turn is billed to the overage.
  */
-export const isBlocked = (report: UsageReport): boolean => {
+export const isBlocked = (report: Pick<UsageReport, 'lanes' | 'reached'>): boolean => {
   const reached = reachedLaneOf(report)
-  if (reached && !reached.scope) return true
+  if (reached && !reached.scope && overageCovering(reached, report.lanes) === null) return true
   // A `reached` we cannot resolve is trusted as the source meant it.
   if (report.reached !== null && reached === null) return true
   const lane = bindingLane(report.lanes)
@@ -696,6 +754,12 @@ export const hasReading = (report: UsageReport): boolean =>
  */
 export const keptReading = (report: UsageReport): boolean => report.error !== null && hasReading(report)
 
+/** A current observation, rather than a recent read of an old cache or a window from a previous cycle. */
+export const usageIsFresh = (report: Pick<UsageReport, 'fetchedAt' | 'staleAfterMs' | 'lanes'>, now: number): boolean =>
+  Number.isFinite(report.fetchedAt) && report.fetchedAt > 0 && report.fetchedAt <= now &&
+  now - report.fetchedAt < report.staleAfterMs &&
+  !report.lanes.some(lane => lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now)
+
 export const usageStandingOf = (report: UsageReport, now: number): UsageStanding => {
   const lane = bindingLane(report.lanes)
   const left = lane ? remainingOf(lane) : null
@@ -758,7 +822,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // Every account-wide limit counts, not only the headline: a healthy session
   // hiding a weekly that is low, or that runs out before its reset, is not
   // Ready. A scoped one counts only as the headline.
-  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane))
+  const wide = report.lanes.filter((each) => each.placeholder !== true && (!each.scope || each === lane) && overageCovering(each, report.lanes) === null && !idleCap(each, report.lanes))
 
   // Short is the lane that runs dry first — whichever window would stop the account soonest. A kept reading has no
   // current rate: its figures were read before the refresh failed, so nothing is forecast from them.

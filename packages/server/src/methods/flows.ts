@@ -81,7 +81,7 @@ export const flowMethods = {
    * makes, and the token this mints authorizes only the exact text and
    * inputs it was taken of.
    */
-  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { seats: params.seats, attended: params.attended, continues: params.continues }),
+  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { seats: params.seats, attended: params.attended, continues: params.continues, ...(params.independent ? { independent: params.independent } : {}) }),
 
   /** The only v2 call that spends anything: `startGoal`, below. */
   'flow/start-goal': (ctx, params) => startGoal(ctx, params),
@@ -144,6 +144,8 @@ export const flowMethods = {
   'flow/review/candidates': (ctx, params) => ctx.flows.personReviewCandidates(params.run, params.card),
 
   'flow/review/decide': (ctx, params) => ctx.flows.decidePersonReview(params.run, params.card, params.candidate, params.verdict, params.expectedBranch, params.merge),
+
+  'flow/review/again': (ctx, params) => ctx.flows.reviewAgain(params.run, params.card),
 
   'flow/update/preview': (ctx, params) => ctx.flowUpdates.preview(params.root, params.id),
 
@@ -311,6 +313,7 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     ...(redeemed.lead ? { lead: redeemed.lead } : {}),
     attended: redeemed.attended,
     overrides: redeemed.overrides,
+    ...(redeemed.independent.length ? { independent: redeemed.independent } : {}),
     ...(params.vars ? { vars: params.vars } : {}),
     ...(params.continues !== undefined ? { continues: params.continues } : {}),
     ...(bound || redeemed.lead ? { requireHeld: true as const } : {}),

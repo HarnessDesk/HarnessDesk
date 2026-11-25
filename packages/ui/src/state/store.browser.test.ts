@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { BLANK, activeBrowserTab, browserView, drivenBrowserTab, type BrowserView } from './layout'
+import { sessionBrowserProfile } from '@harnessdesk/protocol'
+import { BLANK, readView, activeBrowserTab, browserView, drivenBrowserTab, type BrowserView } from './layout'
 import { AppStore } from './store'
-import { activeView, findView, viewAt, dockViews } from './workbench'
+import { activeView, findView, viewAt, dockViews, rightPanelDrawn, readWorkbench } from './workbench'
 // The built-in views, so the browser opens where it does in the app — the
 // right-hand dock — rather than in the split tree these tests once assumed.
 // Two verbs (closing the panel, remembering a closed tab) only ever looked
@@ -33,6 +34,14 @@ const browser = (): { id: string; view: BrowserView } => {
   const found = browserAnywhere()
   if (!found) throw new Error('no browser pane')
   return found
+}
+
+const browser2 = (profile: string): { id: string; view: BrowserView } => {
+  const workbench = store.getSnapshot().workbench
+  const found = findView(workbench, browserView(BLANK, profile))
+  if (!found) throw new Error('no browser pane')
+  const id = found.area === 'main' ? found.pane : found.mounted.id
+  return { id, view: viewAt(workbench, id) as BrowserView }
 }
 
 const browserIsOpen = (): boolean => browserAnywhere() !== null
@@ -173,6 +182,145 @@ describe('the browser pane', () => {
     const { id, view } = browser()
     store.closeBrowserTab(id, view.tabs[0]!.id)
     expect(browserIsOpen()).toBe(false)
+  })
+
+  describe('an empty pane is never the resting state', () => {
+    const drawn = (): boolean => rightPanelDrawn(store.getSnapshot().workbench)
+
+    it('stops drawing the right panel when the last tab is closed', () => {
+      store.openTeamRoom('fixture-a')
+      store.openBrowser('https://a.test/')
+      expect(drawn()).toBe(true)
+      const { id, view } = browser()
+      store.closeBrowserTab(id, view.tabs[0]!.id)
+      expect(browserIsOpen()).toBe(false)
+      expect(drawn()).toBe(false)
+    })
+
+    it('closes a pane the agent opened with the agent’s close, and the panel with it', () => {
+      store.openTeamRoom('fixture-a')
+      store.openBrowser('https://a.test/', { driven: true })
+      expect(browser().view.person).toBeUndefined()
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(false)
+      expect(drawn()).toBe(false)
+    })
+
+    it('leaves a pane the person opened as they left it when the agent closes its browser', () => {
+      store.openTeamRoom('fixture-a')
+      store.openBrowser('https://a.test/')
+      const before = browser().view
+      expect(before.person).toBe(true)
+      store.closeBrowser(null, { agent: true })
+      expect(browser().view).toBe(before)
+      expect(drawn()).toBe(true)
+    })
+
+    it('treats a pane as the person’s once they add a tab or type an address in it', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      const { id, view } = browser()
+      store.navigateBrowserTab(id, view.active, 'https://b.test/')
+      expect(browser().view).toMatchObject({ person: true })
+      expect(drivenBrowserTab(browser().view).url).toBe('https://b.test/')
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+
+      store.closeBrowser()
+      store.openBrowser('https://c.test/', { driven: true })
+      store.newBrowserTab(browser().id)
+      expect(browser().view.person).toBe(true)
+    })
+
+    it('leaves a pane the agent’s when its page opens a tab on its own', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      store.newBrowserTab(browser().id, 'https://a.test/popup', { fromPage: true })
+      expect(browser().view.tabs.map(tab => tab.url)).toContain('https://a.test/popup')
+      expect(browser().view.person).toBeUndefined()
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(false)
+    })
+
+    it('keeps an agent pane after the person selects an inactive page-opened tab', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      const { id, view } = browser()
+      store.newBrowserTab(id, 'https://a.test/popup', { fromPage: true })
+      store.focusDrivenBrowserTab()
+      const selected = browser().view.tabs.find(tab => tab.id !== view.active)!
+      store.selectBrowserTab(id, selected.id)
+      expect(browser().view).toMatchObject({ active: selected.id, person: true })
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('keeps an agent pane after the person changes device emulation', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      const { id, view } = browser()
+      store.setBrowserDevice(id, view.active, 'mobile')
+      expect(browser().view).toMatchObject({ person: true })
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('marks a pane the person’s when they submit its unchanged address', () => {
+      store.openBrowser('https://a.test/', { driven: true })
+      expect(browser().view.person).toBeUndefined()
+      store.claimBrowser(browser().id)
+      expect(browser().view.person).toBe(true)
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('clears the browser intent even when the panel was collapsed before the agent closed it', () => {
+      store.openTeamRoom('fixture-a')
+      store.openBrowser('https://a.test/', { driven: true })
+      store.togglePanel('right')
+      const subject = store.workSubject()!
+      expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'browser', open: false })
+      store.closeBrowser(null, { agent: true })
+      expect(store.getSnapshot().workbench.frameTools[subject]?.tool).not.toBe('browser')
+      store.toggleWorkPanel()
+      expect(drawn()).toBe(true)
+      expect(dockViews(store.getSnapshot().workbench.right).some(one => one.view.kind === 'browser')).toBe(false)
+    })
+
+    it('keeps the person’s mark when an agent reopens a pane they had used', () => {
+      store.openBrowser('https://a.test/')
+      store.closeBrowser()
+      store.openBrowser(undefined, { driven: true })
+      expect(browser().view.person).toBe(true)
+      store.closeBrowser(null, { agent: true })
+      expect(browserIsOpen()).toBe(true)
+    })
+
+    it('keeps the mark through a reload of the saved layout', () => {
+      store.openBrowser('https://a.test/')
+      const saved = JSON.parse(JSON.stringify(store.getSnapshot().workbench))
+      const restored = readWorkbench(saved)!
+      const found = dockViews(restored.right).find(one => one.view.kind === 'browser')!
+      expect(found.view).toMatchObject({ kind: 'browser', person: true })
+      const agentOwned = readView({ kind: 'browser', tabs: [{ id: 't', url: BLANK }], active: 't', driven: 't' })
+      expect(agentOwned).not.toHaveProperty('person')
+    })
+
+    it('answers a reopen from the pane’s own profile, and puts the page back', () => {
+      const profile = sessionBrowserProfile('fixture', 'beta')
+      store.openBrowser('https://a.test/', { profile, driven: true })
+      const { id } = browser2(profile)
+      store.newBrowserTab(id, 'https://b.test/')
+      const b = browser2(profile).view.active
+      store.closeBrowserTab(id, b)
+      expect(store.hasClosedBrowserTabsFor(profile)).toBe(true)
+      expect(store.hasClosedBrowserTabsFor(null)).toBe(false)
+      store.reopenClosedBrowserTab(id)
+      expect(browser2(profile).view.tabs.map(tab => tab.url)).toEqual(['https://a.test/', 'https://b.test/'])
+      expect(store.hasClosedBrowserTabsFor(profile)).toBe(false)
+    })
+
+    it('still closes the panel by hand for a pane the person owns', () => {
+      store.openBrowser('https://a.test/')
+      store.closeBrowser()
+      expect(browserIsOpen()).toBe(false)
+    })
   })
 
   /**

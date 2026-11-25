@@ -12,6 +12,7 @@ import {
   SessionGoneError,
   type AgentRuntime,
   type AgentSession,
+  type OptionValue,
   type Session,
   type RuntimeId,
   type SessionId,
@@ -23,10 +24,55 @@ import {
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
 import { resumeSeatSession } from '../session-resume.js'
+import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import { assertAbsoluteCwd } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
+
+const OPTION_CALLER_WAIT_MS = 5_000
+
+/** Bound only the public caller; the shared open and dispatched RPC continue. */
+const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
+  const deadline = performance.now() + OPTION_CALLER_WAIT_MS
+  let expired = false, dispatched = false
+  return new Promise<null>((resolve, reject) => {
+    let settled = false
+    const finish = (answer: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      answer()
+    }
+    const expire = () => {
+      expired = true
+      const message = dispatched
+        ? 'The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.'
+        : 'The session did not open in time. This setting change was not sent.'
+      finish(() => reject(new Error(message)))
+    }
+    const timer = setTimeout(expire, OPTION_CALLER_WAIT_MS)
+    const overdue = () => {
+      if (expired) return true
+      if (performance.now() < deadline) return false
+      expire()
+      return true
+    }
+    void (async () => {
+      const live = await acquire()
+      if (overdue()) return
+      checkOption(live.options(), optionId, value)
+      if (overdue()) return
+      // The phase changes immediately before dispatch, without an async gap.
+      dispatched = true
+      await live.setOption(optionId, value)
+      if (!overdue()) finish(() => resolve(null))
+    })().catch(error => {
+      // Observe failures even after the caller has stopped waiting.
+      if (!overdue()) finish(() => reject(error))
+    })
+  })
+}
 
 const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
 
@@ -35,18 +81,23 @@ const folderKey = (cwd: string): string => {
 }
 
 /** A notice, never a reason to fail the open or resume it rides on. */
-const announceUnavailableTools = async (ctx: HostContext, runtime: AgentRuntime, session: Session): Promise<void> => {
+const announceUnavailableTools = async (ctx: HostContext, runtime: AgentRuntime, session: Session, check: () => void = () => {}): Promise<void> => {
   try {
-    await announceUnavailableToolsOnce(ctx, runtime, session)
+    await announceUnavailableToolsOnce(ctx, runtime, session, check)
   } catch {
     // The conversation opened; a folder we could not judge gets no notice.
+    check()
   }
 }
 
-const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRuntime, session: Session): Promise<void> => {
+const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRuntime, session: Session, check: () => void): Promise<void> => {
+  check()
   if (!runtime.info?.capabilities?.pluginTools || !runtime.pluginToolsAvailableAt) return
-  if (await runtime.pluginToolsAvailableAt(session.cwd)) return
+  const available = await runtime.pluginToolsAvailableAt(session.cwd)
+  check()
+  if (available) return
   const body = (await runtime.pluginToolsProblemAt?.(session.cwd)) ?? runtime.info.presentation.pluginToolsUnavailable
+  check()
   if (!body) return
   const folder = folderKey(session.cwd)
   let announced = unavailableNoticeFolders.get(ctx)
@@ -71,6 +122,7 @@ const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRunt
 
 const closeSession = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId }): Promise<null> => {
   const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
+  ctx.registry.cancelPendingOpen(params.runtime, makeSessionId(params.sessionId))
   ctx.ceilings.settleHeld(params.runtime, params.sessionId)
   // The handle takes the person's picks with it unless they are kept for the
   // reopen, as the quiet release and archive keep them. A pane closes at
@@ -98,15 +150,26 @@ const closeSession = async (ctx: HostContext, params: { runtime: RuntimeId; sess
 }
 
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
-export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }) => {
+export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
+  check()
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
   if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
-  const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true).then(() => true, () => false)
-  const restored = params.archived ? {} : await ctx.sessionWorktrees.prepare(runtime.info.id, id)
+  check()
+  const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true, check).then(() => true, () => false)
+  check()
+  const restored = params.archived ? {} : await ctx.sessionWorktrees.prepare(runtime.info.id, id, check)
+  check()
+  // Archive removed the worktree, and the archive listing measured its folder
+  // as gone. Measure the restored folder before the row returns, or the
+  // sidebar files it under the gone folders until something re-measures it.
+  if (restored.cwd) await ctx.sessionIndex.refreshMissingFolder(restored.cwd)
+  check()
   if (runtime.info.capabilities.archiveHistory) await runtime.archiveSession(id, params.archived)
   else await ctx.archive.set(runtime.info.id, id, params.archived)
+  check()
   if (params.archived && runtime.info.capabilities.resume) await ctx.sessions.releaseQuiet({ runtime: runtime.info.id, sessionId: id })
+  check()
   ctx.sessionIndex.setArchived(runtime.info.id, id, params.archived)
   const warning = params.archived ? await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered) : restored.warning
   return warning ? { warning } : null
@@ -216,6 +279,32 @@ export const sessionMethods = {
   'session/resume': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
+    const coordinatedId = makeSessionId(params.sessionId)
+    if (runtime.resumeOwner && runtime.beginResumeAttempt) {
+      return ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
+        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string }
+        let options = rest as NonNullable<typeof params.options>
+        if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
+        const frozen = ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)
+        const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
+        if (frozen?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozen.runtimeServers }
+        if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
+        const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, coordinatedId, check)
+        check()
+        return restored.cwd ? { ...options, cwd: restored.cwd, knownCwd: restored.cwd } : options
+      }, async (live, authority) => {
+        const check = () => { if (!authority.current()) throw new OpenUnavailableError() }
+        check()
+        const resumed = ctx.registry.get(runtime.info.id, live.id)?.session
+        if (!resumed) throw new OpenUnavailableError()
+        await ctx.sessionIndex.refreshMissingFolder(resumed.cwd)
+        check()
+        ctx.loadouts.observe(runtime, live.id, resumed.cwd)
+        await announceUnavailableTools(ctx, runtime, resumed, check)
+        check()
+        return resumed
+      })
+    }
     const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
     }
@@ -262,7 +351,7 @@ export const sessionMethods = {
       } catch (error) {
         // The scoped path reopens through the host, which has already worded the
         // refusal and kept its code; wording it again says the sentence twice.
-        if (scoped) throw error
+        if (scoped || error instanceof OpenUnavailableError) throw error
         // A conversation held by another writer is not a failure to explain
         // but a place to be sent; it keeps its own sentence and its code.
         if (isSessionBusy(error)) {
@@ -379,6 +468,7 @@ export const sessionMethods = {
     const warning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     await ctx.archive.forget(runtime.info.id, id)
     await ctx.names.forget(runtime.info.id, id)
+    await ctx.lastPicks.forget(runtime.info.id, id)
     const record = ctx.registry.get(runtime.info.id, id)
     if (record) {
       await record.live?.close().catch(() => {})
@@ -422,10 +512,7 @@ export const sessionMethods = {
   },
 
   'session/options/set': async (ctx, params) => {
-    const live = await ctx.sessions.live(params)
-    checkOption(live.options(), params.optionId, params.value)
-    await live.setOption(params.optionId, params.value)
-    return null
+    return setOptionForCaller(() => ctx.sessions.live(params), params.optionId, params.value)
   },
 
   'session/goal': async (ctx, params) => {
@@ -438,10 +525,11 @@ export const sessionMethods = {
   'session/rollback': async (ctx, params) => {
     const live = await ctx.sessions.live(params)
     if (!live.rollback) throw new Error('This runtime cannot undo turns.')
+    const runtime = ctx.runtimes.resolve(params).info.id
+    ctx.carryOn.historyChanged(runtime, params.sessionId)
     await live.rollback(params.turns)
     // The conversation dropped those turns, so the host stops claiming
     // them: a later read that no longer lists them is right, not behind.
-    const runtime = ctx.runtimes.resolve(params).info.id
     const id = makeSessionId(params.sessionId)
     ctx.registry.forgetTurns(runtime, id, params.turns)
     /* And so does the transcript store, which fills a thinner read in from

@@ -12,6 +12,8 @@ The launcher runs the command line bundled in the app, on the app's own runtime,
 
 Working from a checkout of the repository, `node packages/cli/dist/src/bin.js` is the same program once `pnpm build:node` has run.
 
+Run `harnessdesk --help` by itself to print the command list. It does not need a running desk.
+
 ## Picking a desk
 
 A desk is one running HarnessDesk, found by the folder it keeps its state in. `--home DIR` or `HARNESSDESK_HOME` picks it; with neither, it is `~/.harnessdesk`. If no desk is running there, the command exits 3 and names the desks it did find. It never connects to some other desk that happens to be up. `harnessdesk desks` lists the ones running.
@@ -277,7 +279,7 @@ Needs the **read** tier.
 - `--title TEXT`: The Team's sentence: what the work is, in your words. It also fills the flow's `title` input when the flow declares one.
 - `--brief-file PATH`: Read the flow's `brief` input from this file, or from standard input with `-`. Refused, with the inputs the flow does declare, when the flow has no `brief` input.
 - `--input NAME=VALUE`: Give another input the flow declares. Repeat it for more. `NAME=@PATH` reads the value from a file; long text belongs in a file, not on the command line.
-- `--seat ROLE=RUNTIME[=MODEL][/EFFORT][+thinking]`: Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent's id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. The preview shows each override beside the file's own seat.
+- `--seat ROLE=RUNTIME[=MODEL][/EFFORT][+thinking]`: Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent's id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. A model id may contain `/`, as every OpenCode model does (`opencode=opencode-go/kimi-k3.1-pro`); only a known effort level after the last `/` is read as the effort. The preview shows each override beside the file's own seat.
 - `--unattended`: Start the run unattended, under the same rules as a run a trigger starts: a seat's question waits as long as your own unattended-question setting allows and then the run stops, and a seat whose ceiling can only be asked is refused. Without it the run is attended, and its questions and approvals wait for you in the app.
 
 **With `--json`**
@@ -310,7 +312,7 @@ Needs the **run** tier.
 - `--title TEXT`: The Team's sentence: what the work is, in your words. It also fills the flow's `title` input when the flow declares one.
 - `--brief-file PATH`: Read the flow's `brief` input from this file, or from standard input with `-`. Refused, with the inputs the flow does declare, when the flow has no `brief` input.
 - `--input NAME=VALUE`: Give another input the flow declares. Repeat it for more. `NAME=@PATH` reads the value from a file; long text belongs in a file, not on the command line.
-- `--seat ROLE=RUNTIME[=MODEL][/EFFORT][+thinking]`: Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent's id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. The preview shows each override beside the file's own seat.
+- `--seat ROLE=RUNTIME[=MODEL][/EFFORT][+thinking]`: Choose who holds a role for this run, written the way a flow file writes a seat (`RUNTIME` is an agent's id, as `harnessdesk status --json` lists them under `hello.runtimes`). Repeat it for another role; a comma-separated list gives a role with several cards one seat each. A model id may contain `/`, as every OpenCode model does (`opencode=opencode-go/kimi-k3.1-pro`); only a known effort level after the last `/` is read as the effort. The preview shows each override beside the file's own seat.
 - `--unattended`: Start the run unattended, under the same rules as a run a trigger starts: a seat's question waits as long as your own unattended-question setting allows and then the run stops, and a seat whose ceiling can only be asked is refused. Without it the run is attended, and its questions and approvals wait for you in the app.
 - `--yes`: Answer yes to the confirmation. Needed when there is no terminal to ask on; without it and without a terminal the command exits 2.
 

@@ -19,6 +19,10 @@ roles:
   referee:
     kind: person
     outcomes: [merged, dropped]
+    # A review step: the person picks the reviewed attempt, a merge is checked
+    # on the destination branch, and a branch that moved after the review can
+    # go back for another one.
+    review: true
 complete: { referee: [merged, dropped] }
 seed:
   role: fixer
@@ -40,13 +44,22 @@ rules:
       role: fixer
       title: Answer the reviews
       detail: Answer every finding and commit the repair on the same branch for another review.
+  # An approve that still lists open findings goes back to the writer once; after that, or when the
+  # round budget cannot hold it, the next rule hands over and says how many are open.
+  - id: fix-open-findings
+    on: reviewer
+    when: { every: [approve], findings: open }
+    then:
+      role: fixer
+      title: Answer the open findings
+      detail: "The reviewer approved but left findings open. Read every open finding with list_findings (each has its full body, file and line), repair each one with repair_finding and commit the repair on the same branch for another review."
   - id: hand-to-the-person
     on: reviewer
     when: { every: [approve], evidence: [{ review: approve }] }
     then:
       role: referee
       title: Approve publishing the reviewed change
-      detail: "Review and approve publishing revision {{evidence.review.at}} from the branch named in the writer’s context package. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. No agent in this Team may push or merge."
+      detail: "Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
 messaging: board-only
 # Three writes and three reviews, with one final repair or handoff.
 budget: { rounds: 7, without-progress: 2 }

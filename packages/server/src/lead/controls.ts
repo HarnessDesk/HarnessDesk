@@ -68,6 +68,7 @@ interface LeadControlsOptions {
   readonly validateRepeat?: (contract: LeadAcceptanceContract) => Promise<string | null>
   readonly freezeRepeat?: (contract: LeadAcceptanceContract) => Promise<LeadAcceptanceContract>
   readonly stopRequest?: () => Promise<void>
+  readonly personStopRequest?: (goalStartedSeq: number, stopSeq: number | null) => Promise<void>
   /** Reads the workers' spend again; a Lead request is refused while that spend is not known. */
   readonly meterSpend?: () => Promise<void>
   readonly stopEffects?: () => Promise<void>
@@ -88,7 +89,7 @@ interface LeadControlsOptions {
   /** Told once the Lead's reply to the person is stored, with the `settingsShownAt` the request that got it read. */
   readonly settingsShown?: (at: number) => Promise<void>
   /** The stored conversation. Absent, each request is rebuilt from the words the person can read, as before. */
-  readonly context?: Pick<LeadContextStore, 'request' | 'due' | 'compact' | 'facts' | 'compacting' | 'epoch'> & Partial<Pick<LeadContextStore, 'settle'>>
+  readonly context?: Pick<LeadContextStore, 'request' | 'due' | 'compact' | 'facts' | 'readFacts' | 'compacting' | 'epoch'> & Partial<Pick<LeadContextStore, 'settle'>>
   /** Test seam for the idle check after a step was recorded. */
   readonly scheduleContextCheck?: (run: () => void) => void
   /** The Lead's current step in plain words, from the desk call in flight; null while it has named none. */
@@ -249,14 +250,17 @@ export class LeadControls {
     const auditFailed = state.managementReason === 'lead-worker-audit-failed'
     const approvalHistory = boundLeadApprovalHistory(state.workerApprovals.map(rule => ({ ...rule, entries: auditFailed ? leadWorkerApprovalEntries(rule) : rule.entries ?? [] })))
     const requestInFlight = this.#inFlight()
+    // A recorded desk call can outlive the model request and blocks a new goal.
+    const recordedStepInFlight = [...state.attempts.values()].some(attempt => attempt.phase !== 'finished')
     if (!requestInFlight) this.#replySince = null
     else this.#replySince ??= this.options.now()
     const step = this.options.readActiveStep?.() ?? null
     const activity = requestInFlight ? { since: this.#replySince!, method: this.options.readActiveTool?.() ?? null, step: step ?? LEAD_STEP_THINKING } : null
     const { stage, reason: stageReason } = leadThreadStage(state, thread, personActions, waitReason as LeadWindowProjection['waitReason'], requestInFlight, this.options.readChatEffectQueued?.() ?? false)
     const failure = leadRequestFailure(waitReason, leadDisplayName(settings.name))
-    const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason, ...(failure && { failure }),
-      planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
+    const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
+      ...(state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null) ? { canStop: true } : {}), ...(failure && { failure }),
+      planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
     try { await this.options.service.assertPublic(result, state.seq) } catch (error) { this.#publicFailure(error) }
     return result
   }
@@ -332,7 +336,7 @@ export class LeadControls {
     if (leadContainsSecret(input)) throw leadRefusal('lead-secret-refused')
     // A request to keep words aimed at an agent is refused here, before the model reads it: memory is read on every
     // later turn, so the scan every proposal passes runs on the person's request too (docs/decisions.md).
-    const kept = automaticOrigin ? null : leadRememberRequest(input.text)
+    const kept = automaticOrigin ? null : leadRememberRequest(input.text, leadDisplayName(journal.state.name))
     if (kept !== null) {
       const scan = leadMemoryScan(kept)
       if (!scan.ok && scan.reason === 'instruction') throw leadRefusal('lead-memory-instruction-refused')
@@ -590,7 +594,7 @@ export class LeadControls {
   }
   async readContext(): Promise<LeadContextFacts> {
     if (!this.options.context) throw leadRefusal('lead-unavailable')
-    return this.options.context.facts()
+    return this.options.context.readFacts()
   }
   /** The person's "Summarise now": refused while the Lead is answering, so it never cuts a turn in half. */
   compactContext(): Promise<LeadContextFacts> {
@@ -824,13 +828,19 @@ export class LeadControls {
   stop(value: { readonly expectedRevision: number }): Promise<LeadWindowProjection> { return this.#queue(async () => {
     const input = parseLeadResume(value), { journal } = this.options
     this.#expectRevision(input.expectedRevision)
-    if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) &&
+    if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !journal.state.mentionStopOneShot && !journal.state.personStopAfterMention && journal.state.personStopProcessSeq === null &&
       !(hasUncertainLeadChatEffect(journal.state) && !journal.state.chatEffectsAcknowledged)) throw leadRefusal('lead-thread-closed')
     this.#continueAgain = false
-    await journal.stop(this.options.stopEffects)
+    const personGoalStartedSeq = journal.state.goalStartedSeq
+    if (journal.state.mentionStopOneShot) await journal.stopAfterMention(this.options.stopEffects)
+    else if (journal.state.personStopAfterMention || journal.state.personStopProcessSeq !== null) await journal.retryPersonStopProcess(this.options.stopEffects)
+    else await journal.stop(this.options.stopEffects)
+    const personStopSeq = journal.state.personStopProcessSeq
     // The independent Flow cleanup owner may already have cleared its marker.
     // Process cancellation is unconditional and must succeed in its own right.
-    await this.options.stopRequest?.()
+    if (this.options.personStopRequest) await this.options.personStopRequest(personGoalStartedSeq, personStopSeq)
+    else await this.options.stopRequest?.()
+    if (personStopSeq !== null) await journal.completePersonStopProcess(personStopSeq, personGoalStartedSeq)
     // Cancellation settles the old detached continuation before another goal is admitted.
     if (this.#continuation) await this.#continuation
     return this.#projection()

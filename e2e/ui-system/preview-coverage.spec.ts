@@ -2,7 +2,7 @@ import { cataloguePageCases, PAGE_ITEMS } from './catalogue-sweep'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { teamDetails, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 /**
  * Every shipped component renders somewhere the design system can see it.
@@ -301,8 +301,15 @@ const sweepSelectsForCoverage = (
       // Keep this set local to a collection: each dial value is a distinct
       // page state and can reveal a different mounted subtree.
       const seenFibers = new Set<unknown>()
+      // Mutation records often name both a specimen and many of its nested
+      // descendants. Expand only the outermost roots: deduplicating elements
+      // after querySelectorAll still repeats each descendant's whole subtree.
+      const rootSet = new Set(roots)
       const elements = new Set<Element>()
-      for (const root of roots) {
+      for (const root of rootSet) {
+        let ancestor = root.parentNode
+        while (ancestor && !rootSet.has(ancestor)) ancestor = ancestor.parentNode
+        if (ancestor) continue
         if (root instanceof Element) elements.add(root)
         for (const element of root.querySelectorAll('*')) elements.add(element)
       }
@@ -378,7 +385,10 @@ const sweepSelectsForCoverage = (
     // React receives the `change` synchronously, then may place an effect's
     // state-gated subtree in the next render. Two animation frames make that
     // rendered state observable without a timing guess per option.
-    const settle = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    // Let change-handler microtasks register their frames first. Otherwise
+    // our second-frame continuation can collect before an effect's second
+    // frame appends its portal, and the neutral reset hides the missed state.
+    const settle = (): Promise<void> => new Promise((resolve) => queueMicrotask(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const setValue = (select: HTMLSelectElement, value: string): void => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
       setter.call(select, value)
@@ -456,6 +466,99 @@ test('a dial sweep visits only changed specimens after its initial inventory', a
   expect(result.stateElementsVisited).toBeLessThanOrEqual(10)
 })
 
+test('a dial sweep expands each changed DOM subtree only once per state', async ({ page }) => {
+  await page.goto('/preview.html')
+  await settleCoveragePage(page)
+  const size = await page.evaluate(() => {
+    const frame = document.createElement('section')
+    frame.dataset.frameId = 'synthetic-overlapping-changes'
+    const select = document.createElement('select')
+    select.add(new Option('off', 'off'))
+    select.add(new Option('on', 'on'))
+    frame.append(select)
+    let parent: Element = frame
+    const branches: Element[] = [frame]
+    for (let index = 0; index < 20; index++) {
+      const branch = document.createElement('div')
+      parent.append(branch)
+      branches.push(branch)
+      parent = branch
+    }
+    for (let index = 0; index < 200; index++) parent.append(document.createElement('span'))
+    select.addEventListener('change', () => {
+      for (const branch of branches) branch.setAttribute('data-state', select.value)
+    })
+    document.body.replaceChildren(frame)
+    const probe = { expanded: 0 }
+    ;(window as Window & { __coverageExpansionProbe?: typeof probe }).__coverageExpansionProbe = probe
+    const original = Element.prototype.querySelectorAll
+    Element.prototype.querySelectorAll = function(selector: string) {
+      const result = original.call(this, selector)
+      if (selector === '*' && (this === frame || frame.contains(this))) probe.expanded += result.length
+      return result
+    } as typeof original
+    return frame.querySelectorAll('*').length
+  })
+  await page.evaluate(() => { (window as Window & { __coverageExpansionProbe: { expanded: number } }).__coverageExpansionProbe.expanded = 0 })
+  await sweepSelectsForCoverage(page)
+  const expanded = await page.evaluate(() => (window as Window & { __coverageExpansionProbe: { expanded: number } }).__coverageExpansionProbe.expanded)
+  // Each of the two values still gets a complete state scan. A changed
+  // descendant already inside its specimen must not expand that tree again.
+  expect(expanded).toBe(2 * size)
+})
+
+test('coverage preserves hidden leaves, shared ancestors, references and delayed portals', async ({ page }) => {
+  await page.goto('/preview.html')
+  await settleCoveragePage(page)
+  await page.evaluate(async () => {
+    const { coverageRegistry } = await import('/src/preview/coverage-registry.ts')
+    const reference = (file: string, name: string): unknown => coverageRegistry.find(entry => entry.file === file)!.exports[name]
+    const shared = { type: reference('panels/Workbench.tsx', 'Workbench'), return: null, child: null }
+    const attach = (element: Element, type: unknown, parent: unknown = shared): void => {
+      Object.assign(element, { __reactFiber$coverageControl: { type: element.tagName.toLowerCase(), stateNode: element, return: { type, return: parent, child: null }, child: null } })
+    }
+    const frame = document.createElement('section')
+    frame.dataset.frameId = 'synthetic-coverage-controls'
+    const hidden = document.createElement('span')
+    hidden.hidden = true
+    hidden.textContent = 'Hidden leaf'
+    attach(hidden, reference('components/AdjacentTranscript.tsx', 'AdjacentTranscript'))
+    const visible = document.createElement('span')
+    visible.textContent = 'Visible sibling'
+    // This function has the real export's name, but none of its identity.
+    attach(visible, function AdjacentTranscript() {})
+    const select = document.createElement('select')
+    select.add(new Option('off', 'off'))
+    select.add(new Option('on', 'on'))
+    frame.append(hidden, visible, select)
+    const portal = document.createElement('aside')
+    portal.textContent = 'Portal leaf'
+    attach(portal, reference('components/Items.tsx', 'ReadOnlyTranscript'))
+    select.addEventListener('change', () => {
+      if (select.value !== 'on') return
+      queueMicrotask(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const delayedPortal = document.createElement('aside')
+        delayedPortal.textContent = 'Delayed portal leaf'
+        attach(delayedPortal, reference('components/PhoneSettings.tsx', 'PhoneAsk'))
+        document.body.append(delayedPortal)
+      })))
+    })
+    document.body.replaceChildren(frame, portal)
+  })
+  const initial = await collectCoverage(page)
+  expect(initial.covered).toContain('panels/Workbench.tsx#Workbench')
+  expect(initial.covered).toContain('components/Items.tsx#ReadOnlyTranscript')
+  expect(initial.covered).not.toContain('components/AdjacentTranscript.tsx#AdjacentTranscript')
+  expect(initial.covered).not.toContain('components/PhoneSettings.tsx#PhoneAsk')
+  const sweep = await sweepSelectsForCoverage(page)
+  expect(sweep.covered).toEqual(expect.arrayContaining([
+    'panels/Workbench.tsx#Workbench',
+    'components/Items.tsx#ReadOnlyTranscript',
+    'components/PhoneSettings.tsx#PhoneAsk',
+  ]))
+  expect(sweep.covered).not.toContain('components/AdjacentTranscript.tsx#AdjacentTranscript')
+})
+
 test('coverage does not spend visibility probes on unrelated DOM leaves', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=conversation')
   await expect(page.locator('[data-slot="composer"]:visible')).toBeVisible()
@@ -508,6 +611,23 @@ test('the read-only transcript preview mounts both reader components', async ({ 
     'components/AdjacentTranscript.tsx#AdjacentTranscript',
     'components/Items.tsx#ReadOnlyTranscript',
   ]))
+})
+
+test('the usage history preview shows a dated unverified reading through its card', async ({ page }) => {
+  await page.goto('/preview.html?frames=coverage-usage-history')
+  const frame = page.locator('[data-frame-id="coverage-usage-history"]')
+  await expect(frame).toContainText('Earlier saved reading')
+  await expect(frame).toContainText('account unverified')
+  await expect(frame).toContainText('Window 1 (300 min): 40% used')
+  await expect(frame).toContainText('Earlier balance: 42 USD')
+  await expect(frame).toContainText('Refresh failed')
+  // The registry is a dev-server module; the built preview still checks the visible card above.
+  if (process.env.UI_SYSTEM_SERVER !== 'static') {
+    expect((await collectCoverage(page)).covered).toEqual(expect.arrayContaining([
+      'components/usage/shared.tsx#Card',
+      'components/usage/shared.tsx#HistoricalReading',
+    ]))
+  }
 })
 
 test.describe('preview coverage', () => {
@@ -644,10 +764,10 @@ test.describe('preview coverage', () => {
     test('coverage carry-on card over the composer', async () => {
       test.setTimeout(120_000)
       // The scene owns a store and its pushes, so it gets a page of its own,
-      // as the Lead scenes below do, rather than the inventory's long-lived one.
-      const page = await getPage().context().browser()!.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      // as the Lead scenes below do.
+      const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
       try {
-        await page.goto(new URL('/preview.html?notices=carry-on', getPage().url()).href)
+        await page.goto('/preview.html?notices=carry-on')
         // The card mounts only once the scene's carryOn/changed push lands.
         await expect(page.locator('[data-slot="decision-notice"]')).toBeVisible({ timeout: 30_000 })
         const result = await collectCoverage(page)
@@ -656,14 +776,26 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
+    test('coverage merge-back card over a worktree conversation', async () => {
+      test.setTimeout(120_000)
+      // The notice reads the worktree's state from the scene's own store, so it gets a page of its own.
+      const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      try {
+        await page.goto('/preview.html?notices=merge-back')
+        await expect(page.getByRole('button', { name: 'Merge into main', exact: true })).toBeVisible({ timeout: 30_000 })
+        const result = await collectCoverage(page)
+        expect(result.covered).toEqual(expect.arrayContaining([
+          'components/MergeBackNotice.tsx#MergeBackNotice',
+          'components/MergeBackNotice.tsx#MergeBackCard',
+        ]))
+        for (const file of result.covered) covered.add(file)
+      } finally { await page.context().close() }
+    })
+
     for (const query of ['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
-      // These app scenes own timers and subscriptions. Give each its own context
-      // rather than retaining them on the inventory's long-lived page: every
-      // Lead scene loaded there makes a later visit of that page likelier to
-      // stall with its module graph aborted and a blank document.
-      // The configured base URL, not the shared page's: a worker that restarts
-      // after a failure starts that page on about:blank.
+      // These app scenes own timers and subscriptions, so each gets its own context.
+      // Use the configured base URL: the inventory page starts on about:blank.
       const page = await getPage().context().browser()!.newPage({ baseURL: String(test.info().project.use.baseURL), viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
       try {
         await page.goto(`/preview.html?${query}`)
@@ -764,6 +896,28 @@ test.describe('preview coverage', () => {
       expect(conversationDetailsCoverage.covered).toContain('panels/work-details.tsx#ConversationDetails')
       expect(conversationDetailsCoverage.covered).toContain('components/Conversation.tsx#GitControl')
       for (const component of conversationDetailsCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-servers=1')
+      await expect(page.getByRole('button', { name: 'Stop pnpm dev', exact: true }).first()).toBeVisible()
+      const serversCoverage = await collectCoverage(page)
+      expect(serversCoverage.covered).toContain('components/ConversationServers.tsx#ConversationServers')
+      for (const component of serversCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-run-command=1')
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
+      const runCommandCoverage = await collectCoverage(page)
+      expect(runCommandCoverage.covered).toContain('components/ProjectCommands.tsx#ConversationRunCommand')
+      for (const component of runCommandCoverage.covered) covered.add(component)
+      // A new desk's welcome has its own entry, so the shared frame never shows it (first-run.spec.ts).
+      const firstRun = async (route: Route) => {
+        const response = await route.fetch()
+        await route.fulfill({ response, body: (await response.text()).replace('/src/preview/main.tsx', '/src/preview/first-run.tsx') })
+      }
+      await page.route('**/preview.html?first-run*', firstRun)
+      await page.goto('/preview.html?first-run')
+      await expect(page.locator('[data-first-run="welcome"]')).toBeVisible()
+      const firstRunCoverage = await collectCoverage(page)
+      expect(firstRunCoverage.covered).toContain('components/FirstRunWelcome.tsx#FirstRunWelcome')
+      for (const component of firstRunCoverage.covered) covered.add(component)
+      await page.unroute('**/preview.html?first-run*', firstRun)
     })
 
     test(`coverage page 10`, async () => {
@@ -922,7 +1076,7 @@ test.describe('preview coverage', () => {
       if (label === 'Library') expect(result.covered).toEqual(expect.arrayContaining(['components/SkillRow.tsx#SkillList', 'components/SkillRow.tsx#SkillRow']))
       if (label === 'Panels') expect(result.covered).toContain('panels/Workbench.tsx#Workbench')
     })
-  })
+  }, {}, { pageLifetime: 'case' })
 
   test('preview shows a counted host approval notice as desk data', async ({ page }) => {
     await page.goto('/preview.html?lead-chat=lead')

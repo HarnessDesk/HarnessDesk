@@ -1,6 +1,6 @@
 import { selectFrameTab } from './frame-actions'
 import { expect, test, type Page } from '@playwright/test'
-import { installFramePreviewFixture } from './frame-preview-fixture'
+import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
@@ -119,15 +119,17 @@ test('dashboard without plan reports explains the absence once', async ({ page }
   await expect(page.getByText('No runtime here reports plan usage.', { exact: true })).toHaveCount(1)
 })
 
-test('spend keeps unscanned days as gaps in bars and line beside its coverage', async ({ page }) => {
+test('spend keeps rowless days unknown and explicit zero known in bars and line', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix8-ledger=1')
   const range = page.getByRole('combobox', { name: 'How far back', exact: true })
   await range.selectOption('7')
   const plot = page.locator('[data-slot="day-columns"]').first()
-  await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(0)
+  await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
+  await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(2)
   await expect(page.locator('[data-slot="chart-head"]').first()).toContainText('4 of 7 days with usage')
   await page.getByRole('combobox', { name: 'Bars or line', exact: true }).selectOption('line')
-  await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(0)
+  await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
+  await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(2)
 })
 
 test('projects empty usage has one message and headings follow the grouping', async ({ page }) => {
@@ -217,7 +219,7 @@ test('command strip waits for approval before saying it is running', async ({ pa
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`accent leaves selection and on switches neutral in both themes [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=settings&frame-section=appearance', 1280, theme)
-    await page.getByRole('combobox', { name: 'Interface', exact: true }).selectOption('studio')
+    await setFrameLook(page, 'studio')
     const values = () => page.evaluate(() => {
       const style = getComputedStyle(document.body)
       return ['--hd-toggle-on', '--hd-toggle-knob-on', '--hd-sidebar-selected', '--hd-ring'].map(name => style.getPropertyValue(name).trim())
@@ -230,6 +232,7 @@ test('command strip waits for approval before saying it is running', async ({ pa
     const green = await values()
     expect(green.slice(0, 3)).toEqual(violet.slice(0, 3))
     expect(green[3]).not.toBe(violet[3])
+    await expect(page.locator('body')).toHaveAttribute('data-hd-interface', 'studio')
     await expect(page.getByText('Focus rings and primary action highlights.', { exact: true })).toBeVisible()
 
 

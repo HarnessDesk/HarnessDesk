@@ -1,3 +1,4 @@
+import { createLeadFixtureStore } from './frames-lead'
 import { installSkillPageFixture } from './skill-page-fixture'
 import { README_RUNTIME_NAMES } from './readme-names'
 import { installLibraryChangesFixture, LibraryWriteToastFixture } from './library-changes-fixture'
@@ -139,8 +140,24 @@ const storeFor = (destination: Destination): AppStore => {
         ? sidebarStorefrontRecencyFixture(previewStore().getSnapshot()) : undefined)
       return showing(fixture, { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY)
     }
-    case 'conversation': return popupContent(showing(previewStore(new URLSearchParams(window.location.search).has('sidebar-geometry')
-      ? sidebarGeometryFixture(previewStore().getSnapshot()) : undefined), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
+    case 'conversation': {
+      const store = popupContent(showing(previewStore(new URLSearchParams(window.location.search).has('sidebar-geometry')
+        ? sidebarGeometryFixture(previewStore().getSnapshot()) : undefined), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
+      if (new URLSearchParams(location.search).has('frame-local-server')) {
+        const snapshot = store.getSnapshot(), session = snapshot.sessions.get(PREVIEW_SESSION_KEY)!
+        Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...session, turns: [{
+          id: turnId('local-server'), status: 'completed', items: [{ id: itemId('local-server-url'), type: 'assistantMessage', text: 'The app is ready at [Open local app](http://localhost:5733/).' }],
+        }] }) })
+      }
+      if (new URLSearchParams(location.search).has('frame-servers')) {
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
+          runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
+        store.refreshTasks = async () => 'loaded'
+        store.stopTask = async () => { Object.assign(store.getSnapshot(), { tasks: new Map() }); store.notice('info', 'Server stopped.') }
+      }
+      return store
+    }
     case 'draft': return popupContent(showing(previewStore(), { kind: 'conversation', session: null }, null))
     case 'team-run-recorded': return showing(frameRunStore('running'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-not-reached': return showing(frameRunStore('empty'), { kind: 'room', room: 'overview-team' }, null)
@@ -235,7 +252,7 @@ export const FrameWall = () => {
     const complete = previewStore()
     const ids = framePageIds(complete.getSnapshot())
     const value = query.get('frame-review-scene')
-    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large' ? value : 'tree'
+    const scene: ReviewScene = value==='empty'||value==='not-repository'||value==='large'||value==='folded'||value==='long' ? value : 'tree'
     const routeQuery = new URLSearchParams(query)
     if (destination === 'agent') { routeQuery.set('frame-wall','agents'); routeQuery.set('frame-detail','agent') }
     if (destination.startsWith('settings') && destination !== 'settings') { routeQuery.set('frame-wall','settings'); routeQuery.set('frame-section',sectionFor(destination)) }
@@ -249,7 +266,33 @@ export const FrameWall = () => {
         ? frameDestinationStore(reviewPageStore('empty'))
       : destination === 'library' && (query.get('frame-library-state') === 'autopilot' || query.get('frame-library-state') === 'import')
         ? frameDestinationStore(showing(libraryAuditFixtureStore(query.get('frame-library-state') as 'autopilot' | 'import'), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
+      : destination === 'settings' && query.has('frame-features') ? createLeadFixtureStore('settings-configured')
       : frameDestinationStore(storeFor(destination), { workspaceOutsideGit: true })
+    const featureScene = query.get('frame-features')
+    if (featureScene) {
+      const features = featureScene === 'problem'
+        ? { lead: true, mobile: true, problem: { kind: 'preferences' as const, message: 'The saved feature settings could not be read. Repair them to continue.' } }
+        : { lead: featureScene === 'on', mobile: featureScene === 'on' }
+      Object.assign(next.getSnapshot(), { features, leadAvailable: features.lead && !features.problem, phoneLink: features.mobile && !features.problem })
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = async (method, params) => {
+        if (featureScene === 'save-error' && method === 'app/features/set') throw new Error('Feature settings could not be saved. Try again.')
+        if (method === 'lead/chats/control') return { project: null, chats: [] } as never
+        if (method === 'phone/state') return { ...next.phone.state, enabled: next.getSnapshot().features?.mobile === true && !next.getSnapshot().features?.problem, deskName: 'Studio', deskId: 'preview-desk', port: 4455 } as never
+        if (method === 'app/features/read') return next.getSnapshot().features as never
+        if (method === 'app/features/set' || method === 'app/features/repair') {
+          const nextFeatures = method === 'app/features/repair' ? { lead: false, mobile: false }
+            : { ...next.getSnapshot().features!, [(params as { feature: string }).feature]: (params as { enabled: boolean }).enabled }
+          if (nextFeatures.mobile && !nextFeatures.problem) await request('app/features/set', { feature: 'mobile', enabled: true })
+          ;(next.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers.onNotification({ method: 'app/features/changed', params: nextFeatures })
+          return nextFeatures as never
+        }
+        return request(method, params)
+      }
+      if (features.mobile && !features.problem) {
+        next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [] } })
+      }
+    }
     if (destination === 'library') installSkillPageFixture(next, query.get('frame-skill-state'))
     if (destination === 'library' && (query.get('frame-kind') === 'changes' || query.has('frame-write-toast'))) installLibraryChangesFixture(next, query.get('frame-changes-empty') === '1')
     if (destination === 'library' && query.get('frame-empty') === '1') {
@@ -509,6 +552,8 @@ export const FrameWall = () => {
       const healthByRuntime = { ...snapshot.healthByRuntime }
       delete healthByRuntime[ids[5]!]
       Object.assign(snapshot, {
+        // This roster illustrates ready accounts; its inherited readings are up to 20 minutes old.
+        usage: snapshot.usage.map(report => ({ ...report, staleAfterMs: 30 * 60_000 })),
         runtimes,
         activeRuntime: ids[0],
         skills: [{
@@ -728,6 +773,8 @@ export const FrameWall = () => {
         message: 'The agent failed its version check.', remediation: 'Choose a working installation in Settings.',
       }
       Object.assign(snapshot, { health, healthByRuntime: { ...snapshot.healthByRuntime, [snapshot.activeRuntime!]: health } })
+      // This frame is the runtime the person picked, not a first-launch default.
+      void next.selectRuntime(snapshot.activeRuntime!)
     }
     const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
     if (destination === 'conversation' && session && query.get('frame-fix5-command-approval') === '1') {
@@ -937,7 +984,7 @@ export const FrameWall = () => {
     // Seed the real store's private history page before a capture can observe
     // the sidebar's debounced empty search restoring that page.
     const ready = store.loadHistory({ reset: true })
-    const api={ready, editorState: () => store.getSnapshot().editorState, changeEditorDisk: (kind?: 'delete') => kind === 'delete' ? editorModeFixture(store)?.deleteOnDisk() : editorModeFixture(store)?.changeOnDisk(), resizeLeft:(width:number)=>store.resizePanel('sidebar',width), finishStoppedTurn: () => {
+    const api={ready, setLook: (look: 'desk' | 'studio') => store.setLook(look), editorState: () => store.getSnapshot().editorState, changeEditorDisk: (kind?: 'delete') => kind === 'delete' ? editorModeFixture(store)?.deleteOnDisk() : editorModeFixture(store)?.changeOnDisk(), resizeLeft:(width:number)=>store.resizePanel('sidebar',width), finishStoppedTurn: () => {
       const snapshot = store.getSnapshot(), goal = snapshot.goals.get('overview-team')
       const member = goal?.pastMembers?.[0]
       if (!member || new URLSearchParams(location.search).get('frame-fix10-stop') !== '1') return

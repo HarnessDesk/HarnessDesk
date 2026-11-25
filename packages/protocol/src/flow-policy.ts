@@ -70,6 +70,12 @@ export interface FlowPolicyRule {
     readonly every?: readonly string[]
     readonly any?: readonly string[]
     readonly evidence?: readonly FlowEvidenceGuard[]
+    /**
+     * `open`: the round that just finished raised findings that are still open, and no person has declined.
+     * A rule that names it fires at most once in a run, and only while the run's round budget has room
+     * for the repair, its re-review and the handoff.
+     */
+    readonly findings?: 'open'
   }
   readonly then: FlowThen
 }
@@ -287,6 +293,13 @@ export interface FlowExecution {
   readonly version: 2
   readonly id: string
   readonly goal: string
+  /**
+   * Roles the person confirmed at start as independent of the work they
+   * review although a provider could not be read. Recorded on the run, so a
+   * restart seats them without asking again; a known shared provider is
+   * still refused.
+   */
+  readonly independent?: readonly string[]
   /** Absent on older runs: attended, except trigger-origin work. */
   readonly attended?: boolean
   readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>>
@@ -313,6 +326,8 @@ export interface FlowExecution {
   /** Structured cause of the current departure; reason retains its existing sentence. */
   readonly end?: FlowExecutionEnd | null
   readonly state: 'running' | 'settled' | 'stopped' | 'stalled'
+  /** A person may finish cleanup of this protected stopped run; absent for ordinary ended runs. */
+  readonly canStop?: true
   readonly rounds: readonly FlowRoundState[]
   readonly operations: readonly FlowOperation[]
   readonly legacyRun: FlowRun | null
@@ -405,6 +420,12 @@ export interface ReviewCandidate {
   readonly reviewTarget?: ReviewTargetBinding
   /** The Agent name that held this attempt, when the flow opened one. */
   readonly holder?: string
+  /**
+   * Set on a `review: true` person step's candidate whose branch moved after the agent review that approved it:
+   * no agent review read `at`, and `approved` is the commit the review did approve. Absent when the approved
+   * commit is the head offered.
+   */
+  readonly unreviewed?: { readonly approved: string }
 }
 
 /** What `record_review` takes: a structured verdict against one observed candidate, never prose. */

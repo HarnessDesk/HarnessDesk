@@ -113,6 +113,10 @@ export type LeadJournalEvent =
   | { readonly type: 'start-resolution'; readonly evidenceSeq: number; readonly id: string; readonly identity: LeadRunIdentity | null; readonly goalId: string | null }
   | { readonly type: 'stop-effects-done'; readonly stopSeq: number }
   | { readonly type: 'stop'; readonly from?: LeadStopFrom }
+  | { readonly type: 'mention-stop-once'; readonly from: LeadStopFrom }
+  | { readonly type: 'person-stop-after-mention' }
+  | { readonly type: 'person-stop-process-retry' }
+  | { readonly type: 'person-stop-process-done'; readonly stopSeq: number; readonly goalStartedSeq: number }
   | { readonly type: 'recovery-block' | 'recovery-resolved' }
   | { readonly type: 'recovery-report' | 'reconciliation-conflict'; readonly id: string }
   | { readonly type: 'team-approved'; readonly teamId: string; readonly contractDigest: string }
@@ -131,6 +135,8 @@ export type LeadJournalEvent =
       readonly beforeTokens: number; readonly afterTokens: number; readonly model: string; readonly usdMicros: number; readonly fallback: boolean }
   /** The pruning stage alone brought the conversation back under its line: a new epoch, no checkpoint. */
   | { readonly type: 'context-pruned'; readonly id: string; readonly at: number; readonly beforeTokens: number; readonly afterTokens: number }
+  /** A screened stored piece was replaced in the context file, with a person-facing notice. */
+  | { readonly type: 'context-withheld' }
   /** The host's memory store changed Core: the Lead reads this at its next epoch. */
   | { readonly type: 'memory-core'; readonly memory: LeadMemoryCore }
   /** Host only. A host notice in the thread that says what the person's own press changed: "Kept · Fact: …" when they
@@ -235,12 +241,13 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     'worker-rule-dispatch-cancelled': ['id'], 'worker-rule-dispatch': ['id', 'diff'], 'worker-rule-obsolete': Object.hasOwn(source, 'rule') ? ['rule'] : [], 'worker-rule-saved': ['rule'], 'worker-rule-used': ['id', ...(Object.hasOwn(source, 'diff') ? ['diff'] : [])], 'worker-rule-revoked': ['id', ...(Object.hasOwn(source, 'auditFailed') ? ['auditFailed'] : [])], wake: ['wake'], 'handback': ['operation'], 'handback-limit': [], 'ci-passed': ['head'], origin: ['origin', ...(Object.hasOwn(source, 'key') ? ['key'] : [])], 'new-goal': ['id', 'now'],
     'renew-plan': ['now', ...(Object.hasOwn(source, 'cardId') ? ['cardId'] : [])], management: ['phase', ...(Object.hasOwn(source, 'reason') ? ['reason'] : [])], 'invalidate-results': [], resume: [], 'settings-changed': ['name', 'follow', 'what'].filter(key => Object.hasOwn(source, key)), publication: ['operation', 'pr'], 'pr-observed': ['pr'], 'owned-push': ['operation'], message: ['idempotencyKey', 'message'], 'restore-result': ['id', 'revision'], 'retry-result': ['id', 'revision'], budget: ['event'], 'start-resolution': ['id', 'identity', 'goalId', 'evidenceSeq'], 'stop-effects-done': ['stopSeq'],
     'second-look-attempt': ['runId', 'stopKey', 'now'], 'second-look-restart': ['runId', 'stopKey', 'roundId', 'now'],
-    'person-caps': ['logicalGoalId', 'caps', 'now'], autonomy: ['autonomy', ...(Object.hasOwn(source, 'change') ? ['change'] : [])], 'spend-limit': ['usdMicros', 'now', ...(Object.hasOwn(source, 'logicalGoalId') ? ['logicalGoalId'] : [])], policy: ['policy'], card: ['card'], 'card-decision': ['decision', 'expiresAt'], stop: Object.hasOwn(source, 'from') ? ['from'] : [], 'recovery-block': [], 'recovery-resolved': [], 'recovery-report': ['id'], 'reconciliation-conflict': ['id'], 'team-approved': ['teamId', 'contractDigest'],
+    'person-caps': ['logicalGoalId', 'caps', 'now'], autonomy: ['autonomy', ...(Object.hasOwn(source, 'change') ? ['change'] : [])], 'spend-limit': ['usdMicros', 'now', ...(Object.hasOwn(source, 'logicalGoalId') ? ['logicalGoalId'] : [])], policy: ['policy'], card: ['card'], 'card-decision': ['decision', 'expiresAt'], stop: [...(Object.hasOwn(source, 'from') ? ['from'] : [])], 'mention-stop-once': ['from'], 'person-stop-after-mention': [], 'person-stop-process-retry': [], 'person-stop-process-done': ['stopSeq', 'goalStartedSeq'], 'recovery-block': [], 'recovery-resolved': [], 'recovery-report': ['id'], 'reconciliation-conflict': ['id'], 'team-approved': ['teamId', 'contractDigest'],
     attempt: ['id', 'correlationId', 'method', 'action', 'arguments', 'kind', 'stepId', 'policyRevision', 'projectPolicyRevision', 'contractRevision'],
     decision: ['id', 'effect', 'reason', 'rule'], 'dispatch-start': ['id', 'dispatched'], result: ['id', 'outcome', 'identity'], reconciliation: ['id', 'identity', 'count', 'evidence'],
     'context-compaction-started': ['id', 'at', 'trigger'], 'context-compaction-failed': ['id', 'reason'],
     'context-compaction-applied': ['id', 'at', 'fromSeq', 'toSeq', 'beforeTokens', 'afterTokens', 'model', 'usdMicros', 'fallback'],
     'context-pruned': ['id', 'at', 'beforeTokens', 'afterTokens'],
+    'context-withheld': [],
     'memory-core': ['memory'],
     receipt: ['text'],
     'memory-epoch': ['goal', 'epoch', 'memory', ...(Object.hasOwn(source, 'rules') ? ['rules'] : [])],
@@ -295,6 +302,10 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
     case 'card': event = { type, card: parseLeadCard(source.card) }; break
     case 'card-decision': event = { type, decision: parseLeadCardDecision(source.decision), expiresAt: nullable(source.expiresAt, integer) }; break
     case 'stop': event = { type, ...(Object.hasOwn(source, 'from') ? { from: parseLeadStopFrom(source.from) } : {}) }; break
+    case 'mention-stop-once': event = { type, from: parseLeadStopFrom(source.from) }; break
+    case 'person-stop-after-mention':
+    case 'person-stop-process-retry': event = { type }; break
+    case 'person-stop-process-done': event = { type, stopSeq: integer(source.stopSeq, 1), goalStartedSeq: integer(source.goalStartedSeq, 0) }; break
     case 'recovery-block': case 'recovery-resolved': event = { type }; break
     case 'recovery-report': case 'reconciliation-conflict': event = { type, id: identifier(source.id) }; break
     case 'team-approved':
@@ -336,6 +347,7 @@ export const parseLeadJournalRecord = (value: unknown): LeadJournalRecord => {
         beforeTokens: integer(source.beforeTokens), afterTokens: integer(source.afterTokens), model: identifier(source.model), usdMicros: integer(source.usdMicros), fallback: source.fallback }; break
     }
     case 'context-pruned': event = { type, id: identifier(source.id), at: integer(source.at), beforeTokens: integer(source.beforeTokens), afterTokens: integer(source.afterTokens) }; break
+    case 'context-withheld': event = { type }; break
     case 'memory-core': event = { type, memory: parseLeadMemoryCore(source.memory) }; break
     case 'receipt': event = { type, text: leadReceiptText(source.text) }; break
     case 'memory-epoch': event = { type, goal: leadMemoryEpochGoal(source.goal), epoch: integer(source.epoch), memory: parseLeadMemoryCore(source.memory),
@@ -375,6 +387,12 @@ export { LEAD_MANAGEMENT_REASONS } from '@harnessdesk/protocol'
 /** One serialized management writer. All effects use injected ports; this module owns
  * no files, processes, network, clock or ID generator. IDs come from its trusted owner. */
 export class LeadJournal {
+  #retryAskValidator: ((ask: LeadAsk, messageId: string) => Promise<void>) | undefined
+  /** The host validates bound retry questions against its current work ledger. */
+  validateRetryAsks(validator: (ask: LeadAsk, messageId: string) => Promise<void>): () => void {
+    this.#retryAskValidator = validator
+    return () => { if (this.#retryAskValidator === validator) this.#retryAskValidator = undefined }
+  }
   #childLive = false
   #recovering = 0
   /** Host supervisor owns this latch; never expose it in the child journal port. */
@@ -549,17 +567,20 @@ export class LeadJournal {
     if (this.#state.context.pending?.id !== pruned.id) throw new Error('lead-context-pending')
     return this.#append({ type: 'context-pruned', ...pruned })
   }) }
+  contextWithheld(): Promise<void> { return this.#queue(async () => this.#append({ type: 'context-withheld' })) }
   /** Host only. One receipt notice in the thread for something the person's own press changed. */
   receipt(text: string): Promise<void> { return this.#queue(async () => this.#append({ type: 'receipt', text: leadReceiptText(text) })) }
   /** Host only. Core changed in the memory store; a revision already journaled is not written twice. */
   memoryCore(memory: LeadMemoryCore): Promise<void> { return this.#queue(async () => {
-    const parsed = parseLeadMemoryCore(memory)
+    if (memory.format !== undefined && memory.format !== 2) throw new Error('lead-memory-core')
+    const parsed = parseLeadMemoryCore({ ...memory, format: 2 })
     if (parsed.revision <= this.#state.memory.revision) return
     return this.#append({ type: 'memory-core', memory: parsed })
   }) }
   /** The Core and the person's rule sections an epoch's instructions were first built with. Written once per goal and
    * epoch; a later call for the same pair is a no-op, so the first build is the one a restart repeats. */
   memoryEpoch(goal: string, epoch: number, memory: LeadMemoryCore, rules?: LeadAutonomyRecord['rules']): Promise<void> { return this.#queue(async () => {
+    if (memory.format === undefined && JSON.stringify(memory) !== JSON.stringify(this.#state.memory)) throw new Error('lead-memory-epoch-stale')
     const at = { goal: leadMemoryEpochGoal(goal), epoch: integer(epoch), memory: parseLeadMemoryCore(memory), ...(rules === undefined ? {} : { rules: parseLeadAutonomyRules(rules) }) }
     const held = this.#state.memoryEpoch
     if (held && held.goal === at.goal && held.epoch === at.epoch) return
@@ -672,8 +693,12 @@ export class LeadJournal {
   appendReply(text: string, proactive?: LeadProactive, ask?: LeadAsk, refs?: readonly LeadMessageRef[], reminded?: string): Promise<void> {
     return this.#appendReply(text, proactive, ask, refs, reminded, false)
   }
-  #appendReply(text: string, proactive: LeadProactive | undefined, ask: LeadAsk | undefined, refs: readonly LeadMessageRef[] | undefined, reminded: string | undefined, model: boolean): Promise<void> { return this.#queue(() => {
+  #appendReply(text: string, proactive: LeadProactive | undefined, ask: LeadAsk | undefined, refs: readonly LeadMessageRef[] | undefined, reminded: string | undefined, model: boolean): Promise<void> { return this.#queue(async () => {
     const revision = this.#state.seq + 1, id = `message-${revision}`
+    if (ask?.retryOf) {
+      if (!this.#retryAskValidator) throw new Error('Retry questions are unavailable without the work ledger.')
+      await this.#retryAskValidator(ask, id)
+    }
     // Kept once the write is durable and before the observers it notifies run, so they read it as the model's; a reply
     // that does not parse or is not written keeps nothing, and the host notice that takes its number next is not it.
     const committed = model ? () => { this.#modelReplies.push(id); this.#modelReplies.splice(0, this.#modelReplies.length - 16) } : undefined
@@ -889,6 +914,27 @@ export class LeadJournal {
   beginGoal(id: string, now: number): Promise<void> { return this.#queue(() => this.#append({ type: 'new-goal', id, now })) }
   /** `from` names a stop asked for elsewhere than the person's own Stop, so the journal says where it came from. */
   stop(stopEffects?: () => Promise<void>, from?: LeadStopFrom): Promise<void> { return this.#budgetWrite(() => this.#append({ type: 'stop', ...(from ? { from: parseLeadStopFrom(from) } : {}) }), stopEffects) }
+  stopAfterMention(stopEffects?: () => Promise<void>): Promise<void> {
+    return this.#budgetWrite(() => this.#append({ type: 'person-stop-after-mention' }), stopEffects)
+  }
+  retryPersonStopProcess(stopEffects?: () => Promise<void>): Promise<void> { return this.#budgetWrite(() => this.#append({ type: 'person-stop-process-retry' }), stopEffects) }
+  completePersonStopProcess(stopSeq: number, goalStartedSeq: number): Promise<void> { return this.#queue(async () => {
+    if (this.#state.personStopProcessSeq !== stopSeq || this.#state.goalStartedSeq !== goalStartedSeq) throw new Error('lead-person-stop-goal-changed')
+    await this.#append({ type: 'person-stop-process-done', stopSeq, goalStartedSeq })
+  }) }
+  /** Record a mention's exact goal before any effect; it must never arm the ordinary retry queue. */
+  stopMentionOnce(from: LeadStopFrom, target: { readonly originKey: string; readonly goalStartedSeq: number }): Promise<boolean> {
+    let appendStarted = false
+    return this.#queue(async () => {
+      const state = this.#state
+      if (!target.originKey || state.originKey !== target.originKey || state.goalStartedSeq !== target.goalStartedSeq ||
+        state.stopEffectsPending !== null || state.budget?.stop || ['stopped', 'accepted', 'declined'].includes(state.phase)) return false
+      const parsed = parseLeadStopFrom(from)
+      appendStarted = true
+      await this.#append({ type: 'mention-stop-once', from: parsed })
+      return true
+    }).catch(error => { if (!appendStarted) return false; throw error })
+  }
   /** The supervisor retries pending idempotent cancellation after a crash. */
   async runStopEffects(effects: () => Promise<void>): Promise<void> {
     const stopSeq = await this.#queue(async () => this.#state.stopEffectsPending)

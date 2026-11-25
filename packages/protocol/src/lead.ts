@@ -233,6 +233,8 @@ export interface LeadAsk {
   /** The host read this question from the Lead under the rule that marks an option `starts` (#2145). Only then does an
    * answer without a `starts` option refuse a chat start; a question stored before the rule keeps the old behaviour. */
   readonly startsMarked?: true
+  /** The exact work and prior chat this question offers another attempt at. */
+  readonly retryOf?: { readonly item: string; readonly attempt: string }
 }
 /** One host-rendered unprompted finding. Actions navigate existing surfaces; they never grant authority. */
 export interface LeadProactive {
@@ -508,6 +510,8 @@ export type LeadAction =
 export interface LeadActionInput { readonly id: string; readonly contractDigest: string; readonly choice: 'yes-once' | 'yes-goal' | 'no' | 'run' }
 /** Window projection adds the host's guarded way out; child observations grant no control. */
 export interface LeadWindowProjection extends LeadHostProjection {
+  /** This Host accepts a new person-authorized Stop for the current goal, even if its prior stop is unconfirmed. */
+  readonly canStop?: boolean
   /** Absent on older desks. */
   readonly stage?: LeadStage
   readonly stageReason?: string
@@ -515,6 +519,8 @@ export interface LeadWindowProjection extends LeadHostProjection {
   readonly revokedApprovals?: readonly LeadSavedApproval[]
   readonly personActions?: readonly LeadAction[]
   readonly requestInFlight: boolean
+  /** An unfinished recorded desk step blocks a new scheduled goal; absent on older hosts. */
+  readonly recordedStepInFlight?: boolean
   /** Host request clock and admitted desk operation; presentation only, no model prose. */
   readonly activity?: { readonly since: number; readonly method: string | null
     /** The step in plain words (`lead-steps.ts`): thinking, the desk call in flight or the last one, or writing the reply. Absent on older desks. */
@@ -846,8 +852,12 @@ const askOptions = list(omitUnset(object<LeadAskOption>({ id: askOptionId, label
   return label !== label.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ? fail(path, 'expected one trimmed plain-text label') : label
 }, starts: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')) }), ['starts']), 4, 2, option => option.id)
 const startsMarked = optional((value, path = '') => value === true ? true as const : fail(path, 'expected true'))
+const retryOf = optional(object<{ readonly item: string; readonly attempt: string }>({
+  item: (value, path = '') => typeof value === 'string' && /^work-[1-9][0-9]{0,8}$/.test(value) ? value : fail(path, 'expected a work item id'),
+  attempt: text(300),
+}))
 export const parseLeadAsk: Validator<LeadAsk> = (value, path = '') => {
-  const ask = omitUnset(object<LeadAsk>({ question: proactiveLine, options: askOptions, recommended: askOptionId, expiresInMinutes: optional(askExpiry), startsMarked }), ['expiresInMinutes', 'startsMarked'])(value, path)
+  const ask = omitUnset(object<LeadAsk>({ question: proactiveLine, options: askOptions, recommended: askOptionId, expiresInMinutes: optional(askExpiry), startsMarked, retryOf }), ['expiresInMinutes', 'startsMarked', 'retryOf'])(value, path)
   if (new Set(ask.options.map(option => option.label.trim().replace(/\s+/gu, ' ').toLowerCase())).size !== ask.options.length) fail(path, 'duplicate option label')
   if (!ask.options.some(option => option.id === ask.recommended)) fail(path, 'recommendation must name an option')
   return ask
@@ -1072,7 +1082,7 @@ const parseLeadAction: Validator<LeadAction> = (value, path = '') => {
     : object<Extract<LeadAction, { kind: 'check' }>>({ ...actionBase, kind: literalUnion('check'), name: text(40), command: boundedText(2000, false, proseControls) })(value, path)
 }
 export const parseLeadWindowProjection: Validator<LeadWindowProjection> = ipc(object({
-  version, revision, stage: optional(literalUnion(...LEAD_STAGES)), stageReason: optional(text(80)), thread: parseLeadThread, settings: parseLeadSettingsProjection, requestInFlight: isBoolean, activity: optional(object({ since: integer(0, Number.MAX_SAFE_INTEGER), method: nullable(text(120)), step: optional(text(80)) })), wayOut: nullable(literalUnion('resume', 'decide-plan')),
+  version, revision, canStop: optional(isBoolean), stage: optional(literalUnion(...LEAD_STAGES)), stageReason: optional(text(80)), thread: parseLeadThread, settings: parseLeadSettingsProjection, requestInFlight: isBoolean, recordedStepInFlight: optional(isBoolean), activity: optional(object({ since: integer(0, Number.MAX_SAFE_INTEGER), method: nullable(text(120)), step: optional(text(80)) })), wayOut: nullable(literalUnion('resume', 'decide-plan')),
   waitReason: nullable(literalUnion(...LEAD_MANAGEMENT_REASONS)), failure: optional(object<LeadRequestFailure>({ reason: literalUnion(...LEAD_REQUEST_FAILURES), detail: text(400) })), planConsentExpiresAt: nullable(integer(0, Number.MAX_SAFE_INTEGER)), progress: optional(parseLeadProgress), team: optional(id),
   savedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
   revokedApprovals: optional(list(object<LeadSavedApproval>({ id, target: text(240), count: integer(), uncertain: optional((value, path) => value === true ? true : fail(path ?? '', 'expected true')), entries: optional(parseLeadApprovalEntries) }), 128, 0, rule => rule.id)),
@@ -1105,12 +1115,12 @@ export interface LeadDeskItem {
 export interface LeadDeskSummary {
   /** Exact aggregate counts, independent of the bounded detail scan. */
   readonly totals: LeadDeskTotals
-  /** Per-project counts cover only sessionsScanned when true; totals stay exact. */
+  /** When true, per-project chat counts and chat entries cover only sessionsScanned; totals stay exact. */
   readonly countsPartial: boolean
   readonly sessionsScanned: number
   readonly projectsMore: number
   readonly projects: readonly (LeadDeskTotals & { readonly project: string | null })[]
-  /** Newest first, default eight, at most twenty. */
+  /** Newest first among scanned sessions and Teams, default eight, at most twenty. */
   readonly recent: readonly LeadDeskItem[]
   /** Up to twenty working items, including those outside recent. */
   readonly running: readonly LeadDeskItem[]
@@ -1183,11 +1193,11 @@ export interface LeadUsageSummary {
     readonly spend: { readonly currency: string; readonly today: number | null; readonly last30Days: number | null; readonly provenance: import('./usage.js').SpendProvenance } | null
     /** Allowance that expires unspent: more than half is left and a window is about to refill. Absent otherwise. */
     readonly useFirst?: true
-    /** Whole minutes between when these figures were read and `asOf`. */
-    readonly readAgeMinutes: number
-    /** The same age in the words every surface uses (`formatElapsed`, "8d ago"): said as written, never rounded. */
+    /** Whole minutes between when these figures were read and `asOf`, or null when the source time is unknown. */
+    readonly readAgeMinutes: number | null
+    /** The same age in the words every surface uses, or "read time unknown": said as written, never rounded. */
     readonly readAge: string
-    /** The latest refresh failed; the windows are the last good figures, read `readAgeMinutes` ago. Absent otherwise. */
+    /** The latest refresh failed; the windows are the last good figures, dated by `readAge`. Absent otherwise. */
     readonly refreshFailed?: true
     /**
      * A tracked agent nothing has read: no windows, and no reading to date. Every surface lists it as "Not reporting";
@@ -1203,7 +1213,7 @@ export interface LeadUsageSummary {
     readonly unverified?: {
       readonly whose: string
       readonly windows: readonly LeadUsageWindow[]
-      readonly readAgeMinutes: number
+      readonly readAgeMinutes: number | null
       readonly readAge: string
       readonly stale: boolean
     }

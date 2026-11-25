@@ -101,9 +101,10 @@ interface Script {
 const mount = async (script: Script) => {
   const repo = script.root ?? '/repo/app'
   let logRead = 0
-  const request = vi.fn(async (method: string) => {
+  const request = vi.fn(async (method: string, params?: unknown) => {
     if (script.on && method in script.on) {
       const answer = script.on[method]
+      if (typeof answer === 'function') return answer(params)
       // A scripted `Error` is a scripted refusal — thrown here rather than
       // handed over as a rejected promise the script had to build eagerly.
       if (answer instanceof Error) throw answer
@@ -171,6 +172,7 @@ const mount = async (script: Script) => {
     openDetailsTab,
     notice,
     checkoutBranch: vi.fn(async () => true),
+    abortMerge: vi.fn(async () => 'The merge is aborted; the checkout is as it was before it.'),
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
@@ -544,6 +546,36 @@ it('pull reports its summary, and a conflicted pull opens the Changes surface', 
   expect(setDetailsTab).not.toHaveBeenCalled()
 })
 
+it('a conflicted pull can be aborted from the bar that reports it', async () => {
+  const { notice, store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
+  })
+  await act(async () => button('Pull').click())
+  await act(async () => button('Abort merge').click())
+  // Bound to the merge this pull stopped, so a stale bar cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app', { mergeHead: 'beef0000123', branch: 'main' })
+  expect(notice).toHaveBeenCalledWith('info', 'The merge is aborted; the checkout is as it was before it.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+})
+
+it('a conflicted revert keeps its bar but offers no Abort merge, which only a merge can take', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip: the latest work')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/revert': { summary: 'The revert hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
+  })
+  const row = [...document.body.querySelectorAll('[role="row"][aria-selected]')].find((node) =>
+    node.textContent?.includes('tip: the latest work'),
+  )!
+  await rightClick(row)
+  await act(async () => button('Revert this commit').click())
+  expect(document.body.textContent).toContain('The revert hit 1 conflict; resolve and commit.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  expect(store.abortMerge).not.toHaveBeenCalled()
+})
+
 it('the commit dialog commits the checked files exactly, and all files plainly', async () => {
   const { request, notice } = await mount({
     log: [commit('aaaa1111111', 'tip')],
@@ -906,6 +938,44 @@ it('the new-worktree form sends the checkout it was given, and greys a branch al
     path: 'feature-two',
     checkout: { kind: 'new', branch: 'feature/two' },
   })
+})
+
+it('adds through the surviving admitted checkout after removing the manager root (#2492)', async () => {
+  const main = '/repo/app'
+  const removedRoot = '/repo/app-feature'
+  let removed = false
+  const { request, updateSnapshot } = await mount({
+    root: removedRoot,
+    on: {
+      'git/worktrees': ({ root }: { root: string }) => {
+        if (removed && root === removedRoot) throw new Error('The checkout is gone')
+        return [worktree({ path: main, branch: 'main', isMain: true }), ...(removed ? [] : [worktree({ path: removedRoot, branch: 'feature/old', isCurrent: true })])]
+      },
+      'git/worktreeInventory': { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'clean' },
+      'git/worktreeRemove': () => { removed = true; return { branch: 'feature/old' } },
+      'git/worktreeAdd': ({ root }: { root: string }) => {
+        if (root !== main) throw new Error('The checkout is gone')
+        return { path: '/repo/app-new', branch: 'feature/new' }
+      },
+    },
+  })
+  await act(async () => updateSnapshot({ workspaces: [{ path: main, name: 'Demo', lastOpenedAt: 1 }] }))
+  await act(async () => button('Worktrees').click())
+  const own = document.querySelector(`[role="dialog"] [title="${removedRoot}"]`)!.parentElement!
+  const remove = [...own.querySelectorAll('button')].find(node => node.textContent?.includes('Remove…'))!
+  await act(async () => remove.click())
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Remove')!
+  await act(async () => confirm.click())
+  await act(async () => button('Add worktree…').click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/worktrees').at(-1)?.[1]).toEqual({ root: main })
+  const name = document.querySelector('input[aria-label="New branch name"]') as HTMLInputElement
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'feature/new')
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Create worktree').click())
+  expect(request).toHaveBeenCalledWith('git/worktreeAdd', { root: main, path: 'feature-new', checkout: { kind: 'new', branch: 'feature/new' } })
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('The checkout is gone')
 })
 
 it('a branch another checkout holds is offered greyed, not withdrawn', async () => {

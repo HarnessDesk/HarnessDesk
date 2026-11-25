@@ -15,7 +15,9 @@ const Separator = ({
 }: React.ComponentProps<typeof SeparatorPrimitive> & { decorative?: boolean; length?: 'bar'; painted?: boolean }) => (
   <SeparatorPrimitive
     data-slot="separator"
-    {...(decorative ? { role: 'none' } : {})}
+    // A decorative rule is not a separator to assistive tech, so it carries no
+    // orientation either: `aria-orientation` on `role="none"` is an ARIA error.
+    {...(decorative ? { role: 'none', 'aria-orientation': undefined } : {})}
     orientation={orientation}
     className={cn(
       painted ? (length === 'bar' ? 'bg-[var(--hd-border)]' : 'bg-border') : 'bg-transparent',

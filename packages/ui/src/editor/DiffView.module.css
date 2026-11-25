@@ -52,6 +52,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The line number as the control that picks the line: it keeps the number's
+   own ink and register, and gains only a pointer and a quiet underline. */
+.row[data-picked] .gutter,
+.row[data-picked] .code {
+  background: color-mix(in srgb, var(--hd-accent) 18%, var(--hd-code-fill));
+}
+
 .code {
   padding: 0 10px; /* desk: the cell class owns its spacing (#954) */
   width: 100%;

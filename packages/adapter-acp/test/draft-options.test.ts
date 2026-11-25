@@ -115,3 +115,66 @@ test('stored option probes stay hidden across refresh, idle, later reads and des
   assert.deepEqual(new Set((await recreated.listSessions()).data.map((row) => String(row.id))), new Set(['personal', String(personalDraft.id)]))
   assert.ok(JSON.parse(await readFile(store, 'utf8')).personal, 'the person’s conversation is never deleted')
 })
+
+test('new-session defaults answer for the folder asked about, not the folder the catalogue probe opened in', async (t) => {
+  const runtime = new AcpRuntime({
+    id: 'variant', name: 'Variant', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/variant-acp-agent.mjs', import.meta.url))],
+    env: { VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: '/tmp/acp-project' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  // The catalogue read opens the shared probe in the home folder first.
+  assert.ok((await runtime.knownModels())?.some(model => model.id === 'fam'))
+  assert.equal(findOption(await runtime.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  // The project's own configuration starts the agent on another model.
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  // And a cached home answer is not handed out for the project, nor the project's for home.
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  assert.equal(findOption(await runtime.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  assert.deepEqual((await runtime.listSessions()).data, [], 'no read leaves a conversation behind')
+})
+
+test('restored new-session defaults are the home folder’s, and a project read probes its own folder', async (t) => {
+  const make = (): AcpRuntime => new AcpRuntime({
+    id: 'variant', name: 'Variant', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/variant-acp-agent.mjs', import.meta.url))],
+    env: { VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: '/tmp/acp-project' },
+  })
+  // What the host cached from an earlier desk: the home folder's defaults.
+  const earlier = make()
+  t.after(() => earlier.dispose())
+  await earlier.start()
+  assert.equal(findOption(await earlier.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  const cached = earlier.observations()
+  assert.ok(cached.sessionOptions)
+  await earlier.dispose()
+
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  runtime.restoreObservations(cached)
+  // Idle, the cache still answers for home, but not for a project.
+  assert.equal(runtime.canReadWhileIdle({ method: 'defaultSessionOptions' }), true)
+  assert.equal(findOption(await runtime.defaultSessionOptions(), 'model')?.currentValue, 'fam')
+  assert.equal(runtime.canReadWhileIdle({ method: 'defaultSessionOptions', cwd: '/tmp/acp-project' }), false)
+  await assert.rejects(runtime.defaultSessionOptions('/tmp/acp-project'))
+  // Starting, a project read waits for its own probe instead of the cache.
+  const starting = runtime.start()
+  while (runtime.health().state === 'idle') await new Promise(resolve => setImmediate(resolve))
+  assert.equal(runtime.health().state, 'starting')
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  await starting
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+})
+
+test('the defaults an idle runtime hands the host to cache are the home folder’s', async (t) => {
+  const runtime = new AcpRuntime({
+    id: 'variant', name: 'Variant', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/variant-acp-agent.mjs', import.meta.url))],
+    env: { VARIANT_MODEL_OPTION: 'model', VARIANT_PROJECT: '/tmp/acp-project' },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(findOption(await runtime.defaultSessionOptions('/tmp/acp-project'), 'model')?.currentValue, 'fam-next')
+  assert.equal(runtime.observations().sessionOptions, undefined, 'a project’s defaults are not cached as the unscoped answer')
+})

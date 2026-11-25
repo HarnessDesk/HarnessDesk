@@ -83,6 +83,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
     phoneWork: work,
+    sessionIndex: { opened: (runtime: unknown, id: unknown) => { state.actions.push(['opened', runtime, id]) } },
     // The phone's stop is the person's: the host records it for the work ledger right before the stop is sent.
     personStopping: (chat: string) => { stopping.push(chat); return () => {} },
   } as unknown as HostContext
@@ -165,6 +166,24 @@ test('encrypted phone page and action requests dispatch only the visible choices
   } finally { await d.done() }
 })
 
+test('only a Read-granted phone can open its own session', async () => {
+  const d = await door()
+  try {
+    const reader = await d.pair(['read'])
+    assert.equal((await reader.request('workspace/session/opened', { id: KEY })).ok, true)
+    assert.deepEqual(d.state.actions, [['opened', RT, SID]])
+    for (const id of ['', 'agent-a:unknown', 'other:s1']) {
+      assert.equal((await reader.request('workspace/session/opened', { id })).ok, false)
+    }
+    assert.equal(d.state.actions.length, 1)
+    reader.close()
+    const runner = await d.pair(['run'])
+    assert.equal((await runner.request('workspace/session/opened', { id: KEY })).error.code, 'tierNotGranted')
+    assert.equal(d.state.actions.length, 1)
+    runner.close()
+  } finally { await d.done() }
+})
+
 test('session paging needs Read and session start, send and stop each need Run', async () => {
   const d = await door()
   try {
@@ -207,7 +226,7 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/approval/decide'], 'answer')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/wrap', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/wrap', 'workspace/thread/read'])
 })
 
 test('a phone that may read gets the snapshot and a conversation, and both scrub machine paths, addresses and output tokens', async () => {
@@ -224,7 +243,8 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal(thread.result.status, 'asksYou')
     assert.deepEqual(thread.result.turns.map((turn: any) => turn.type), ['you', 'work', 'agent', 'approval'])
     const ask = thread.result.turns.at(-1)
-    assert.deepEqual([ask.id, ask.state, ask.highRisk, ask.command, ask.sessionGrant !== undefined], ['ap-1', 'pending', false, 'pnpm test', true])
+    assert.notEqual(ask.id, 'ap-1')
+    assert.deepEqual([ask.state, ask.highRisk, ask.command, ask.sessionGrant !== undefined], ['pending', false, 'pnpm test', true])
     for (const [name, reply] of Object.entries({ snapshot, thread })) assert.deepEqual(leaks(reply.result), [], name)
     phone.close()
   } finally { await d.done() }
@@ -395,6 +415,39 @@ for (const canDelete of [false, true]) test(`phone wire advertises ready-agent d
   try {
     const phone = await d.pair(['read'])
     assert.equal((await phone.request('workspace/read', {})).result.capabilities.delete, canDelete)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a phone echoes an approval alias and the desk answers the original pending request', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'answer'])
+    const result = await phone.request('workspace/thread/read', { id: KEY })
+    const ask = result.result.turns.find((turn: any) => turn.type === 'approval')
+    assert.notEqual(ask.id, 'ap-1')
+    const answered = await phone.request('workspace/approval/decide', { id: ask.id, session: KEY, allow: true })
+    assert.equal(answered.ok, true, JSON.stringify(answered))
+    assert.equal(d.state.responded[0].approvalId, 'ap-1')
+    const receipt = await phone.request('workspace/thread/read', { id: KEY })
+    assert.equal(receipt.result.turns.find((turn: any) => turn.type === 'approval').id, ask.id)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a phone cannot use an ambiguous alias or a foreign session to answer an approval', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'answer'])
+    const first = await phone.request('workspace/thread/read', { id: KEY })
+    const alias = first.result.turns.find((turn: any) => turn.type === 'approval').id
+    d.state.pending.push({ ...asked(), id: approvalId(alias) })
+    const ambiguous = await phone.request('workspace/approval/decide', { id: alias, session: KEY, allow: true })
+    assert.equal(ambiguous.ok, false)
+    assert.match(ambiguous.error.message, /ambiguous/)
+    const foreign = await phone.request('workspace/approval/decide', { id: alias, session: `${RT}:foreign`, allow: true })
+    assert.equal(foreign.ok, false)
+    assert.deepEqual(d.state.responded, [])
     phone.close()
   } finally { await d.done() }
 })

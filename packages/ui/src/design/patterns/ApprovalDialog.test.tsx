@@ -156,6 +156,18 @@ it('assigns the overlay its modal edge and the docked approval its card edge', a
   expect(block('dialog')).toContain('max-height: min(72vh, 720px, 100%)')
 })
 
+it('leaves the conversation readable and the menus above it (#2358)', async () => {
+  const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
+  const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
+  // Under the menus, so the Inbox opened over a waiting request is not behind it.
+  expect(block('scope')).toContain('z-index: var(--hd-z-drawer)')
+  // No blur and no pointer on the scrim: the transcript behind stays legible and scrolls.
+  expect(block('backdrop')).not.toContain('backdrop-filter')
+  expect(block('backdrop')).toContain('pointer-events: none')
+  expect(/\.viewport \{[^}]*pointer-events: none/.test(sheet)).toBe(true)
+  expect(block('dialog')).toContain('pointer-events: auto')
+})
+
 it('keeps an inline chat request in its stream and wraps all choices before they can be clipped', async () => {
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -902,6 +902,45 @@ test('a worktree is not brought home while a conversation in it is working', asy
   assert.equal(asked, 1, 'and it goes once the turn is over')
 })
 
+test('a worktree is not merged back while a conversation in it is working', async () => {
+  const quiet = { env: { ...process.env, GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' } }
+  const repo = realpathSync(tempDir('hd-methods-merge-busy-'))
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], quiet)
+  execFileSync('git', ['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init'], quiet)
+  const tree = join(tempDir('hd-methods-merge-state-'), 'wt')
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'wt', tree], quiet)
+  const working = { id: 's-1', runtime: 'fake', cwd: join(tree, 'src'), status: { type: 'active' }, turns: [] }
+  const nested = join(repo, '.worktrees', 'other')
+  let asked = 0
+  const ctx = (sessions: readonly unknown[]): HostContext =>
+    contextWith({
+      workspaces: { openRoots: () => [repo] },
+      registry: { snapshot: () => sessions },
+      worktrees: {
+        list: async () => [
+          { path: repo, branch: 'main', head: 'a', isMain: true, managed: false },
+          { path: tree, branch: 'wt', head: 'b', isMain: false, managed: true },
+          { path: nested, branch: 'other', head: 'c', isMain: false, managed: false },
+        ],
+        mergeBack: async () => {
+          asked += 1
+          return { kind: 'merged', base: 'main', commit: 'a'.repeat(40), root: repo, upToDate: false, summary: 'Merged.' }
+        },
+      },
+    })
+
+  await assert.rejects(dispatch(ctx([working]), 'worktree/mergeBack', { path: tree }), /still working/)
+  assert.equal(asked, 0, 'nothing is asked of git while the turn runs')
+
+  // The main checkout is where a clean merge writes, so a turn there holds it
+  // too; one in another worktree that happens to sit under it does not.
+  await assert.rejects(dispatch(ctx([{ ...working, cwd: repo }]), 'worktree/mergeBack', { path: tree }), /the merge writes there/)
+  assert.equal(asked, 0)
+
+  await dispatch(ctx([{ ...working, cwd: join(nested, 'src') }, { ...working, id: 's-2', status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
+  assert.equal(asked, 1, 'and it goes once the turn is over')
+})
+
 /**
  * `workspace/recent` still resolves the most recent workspace's `realPath`
  * live, and used to await it unbounded: a stalled mount held up the whole
@@ -989,4 +1028,34 @@ test('library/sources/check delegates the optional names to host update checks',
   const ctx = { runtimes: { inventory: () => agents }, libraryUpdates: () => ({ check: async (...args: unknown[]) => { calls.push(args); return result } }) } as unknown as HostContext
   assert.equal(await dispatch(ctx, 'library/sources/check' as never, { names: ['demo'] } as never), result)
   assert.deepEqual(calls, [[agents, ['demo']]])
+})
+
+for (const heldAt of ['availability', 'problem'] as const) test(`a revoked reopen cannot consume a folder notice during ${heldAt}`, async () => {
+  const root = tempDir('hd-revoked-tool-notice-')
+  const pushed: unknown[] = [], session = { id: sessionId('s1'), runtime: runtimeId('agent'), cwd: root }
+  let entered!: () => void, release!: () => void, current = true, first = true
+  const began = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+  const runtime = {
+    info: { id: runtimeId('agent'), capabilities: { pluginTools: true }, presentation: { name: 'Agent', pluginToolsUnavailable: 'Tools are unavailable.' } },
+    resumeOwner: () => ({}), beginResumeAttempt: () => ({}),
+    pluginToolsAvailableAt: async () => { if (first && heldAt === 'availability') { entered(); await gate }; return false },
+    pluginToolsProblemAt: async () => { if (first && heldAt === 'problem') { entered(); await gate }; return 'Tools are unavailable.' },
+  } as unknown as AgentRuntime
+  const ctx = contextWith({
+    runtimes: { resolve: () => runtime },
+    registry: { get: () => ({ session }) },
+    sessionIndex: { refreshMissingFolder: async () => {} },
+    loadouts: { observe: () => {} },
+    sessions: { coordinatedResume: async (_runtime: unknown, _id: unknown, _options: unknown, complete: (live: unknown, authority: unknown) => Promise<unknown>) => complete({ id: session.id }, { current: () => current }) },
+    push: (notification: unknown) => pushed.push(notification),
+  })
+  const params = { runtime: runtime.info.id, sessionId: session.id }
+  const pending = dispatch(ctx, 'session/resume', params), rejected = assert.rejects(pending)
+  try {
+    await began; current = false; release(); await rejected
+    assert.equal(pushed.length, 0, 'revoked work must not send or consume the folder notice')
+    current = true; first = false
+    await dispatch(ctx, 'session/resume', params)
+    assert.equal(pushed.length, 1, 'the later valid open still sends the notice')
+  } finally { release(); await rejected }
 })

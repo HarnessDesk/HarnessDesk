@@ -133,6 +133,7 @@ const mount = (node: React.ReactNode, over: Partial<AppSnapshot> = {}) => {
     projectChecks: vi.fn(async (path: string) => CHECKS(path)),
     flowCatalog: vi.fn(async (path: string) => FLOWS[path] ?? []),
     projectTriggers: vi.fn(async (path: string) => TRIGGERS(path)),
+    triggerStopHistory: vi.fn(async () => ({})),
     previewTrigger: vi.fn(async () => { throw new Error('not used in this test') }),
     armTrigger: vi.fn(async () => { throw new Error('not used in this test') }),
     disarmTrigger: vi.fn(async () => { throw new Error('not used in this test') }),
@@ -245,7 +246,7 @@ it('a project’s checks follow its Agents, and a project with no checks file sh
   mount(<WorkspacesSection focus={STOREFRONT.path} />)
   await settle()
   const sections = [...container.querySelectorAll('section[aria-label]')].map((one) => one.getAttribute('aria-label'))
-  expect(sections).toEqual(['Agents', 'Checks', 'Provenance', 'Git record', 'Git writes', 'Memory'])
+  expect(sections).toEqual(['Agents', 'Commands', 'Checks', 'Provenance', 'Git record', 'Git writes', 'Memory'])
   expect(container.querySelector('section[aria-label="Checks"]')?.textContent).toContain('pnpm verify')
 
   act(() => root.unmount())

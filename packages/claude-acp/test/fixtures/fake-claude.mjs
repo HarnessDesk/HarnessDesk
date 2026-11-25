@@ -76,6 +76,11 @@ process.on('exit', () => log(`exit ${process.pid}`))
 // A signal death skips 'exit'; the SDK ends a replaced process with SIGTERM.
 process.on('SIGTERM', () => process.exit(0))
 
+if (argv.length === 3 && argv[0] === 'auth' && argv[1] === 'status' && argv[2] === '--json') {
+  const account = JSON.parse(process.env.FAKE_CLAUDE_ACCOUNT ?? '{"email":"fake@example.com","subscriptionType":"fake"}')
+  process.stdout.write(`${JSON.stringify({ ...account, loggedIn: Boolean(account.subscriptionType) })}\n`)
+} else {
+
 if (process.env.FAKE_LANE_ENV_LOG && process.env.HARNESSDESK_LANE_ID) {
   const keys = [
     'HARNESSDESK_GOAL_ID',
@@ -147,7 +152,7 @@ const asStreamed = (usage) => ({ ...usage, output_tokens: 1 })
  * reads the words from, then the assistant message. No `result` — the turn
  * goes on, which is how the real CLI narrates between tool calls.
  */
-const narrate = (text) => {
+const narrate = (text, responseModel = 'fake') => {
   log('narrate begin')
   const usage = usageOf()
   // The bridge asks for partial messages and takes assistant text from the
@@ -155,7 +160,7 @@ const narrate = (text) => {
   const messageId = `msg_${Date.now()}`
   const messageUuid = `uuid-${messageId}`
   const stream = (event) => send({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null, uuid: messageUuid })
-  stream({ type: 'message_start', message: { id: messageId, role: 'assistant', model: 'fake', content: [], usage: asStreamed(usage) } })
+  stream({ type: 'message_start', message: { id: messageId, role: 'assistant', model: responseModel, content: [], usage: asStreamed(usage) } })
   stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
   stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })
   stream({ type: 'content_block_stop', index: 0 })
@@ -167,7 +172,7 @@ const narrate = (text) => {
       id: messageId,
       type: 'message',
       role: 'assistant',
-      model: 'fake',
+      model: responseModel,
       content: [{ type: 'text', text }],
       stop_reason: 'end_turn',
       stop_sequence: null,
@@ -182,8 +187,8 @@ const narrate = (text) => {
   return usage
 }
 
-const reply = (text) => {
-  const usage = narrate(text)
+const reply = (text, { responseModel = 'fake', childModelUsage = {} } = {}) => {
+  const usage = narrate(text, responseModel)
   log('reply result begin')
   send({
     type: 'result',
@@ -196,7 +201,7 @@ const reply = (text) => {
     session_id: sessionId,
     total_cost_usd: spent,
     usage,
-    modelUsage: { fake: { contextWindow: 200000, ...totals } },
+    modelUsage: { ...childModelUsage, [responseModel]: { contextWindow: 200000, ...totals } },
     permission_denials: [],
     stop_reason: 'end_turn',
     uuid: `result-${Date.now()}`,
@@ -230,7 +235,7 @@ const announce = () =>
   })
 
 /** Where a finished task's output is written, the way the real CLI keeps one per task. */
-const OUTPUT_DIR = `${tmpdir()}/fake-claude-${process.pid}`
+const OUTPUT_DIR = process.env.FAKE_CLAUDE_TASK_OUTPUT_DIR ?? `${tmpdir()}/fake-claude-${process.pid}`
 
 /* Best effort: this stand-in is stopped by a signal, and an exit handler is
    the only hook a signal leaves room for. A SIGKILL still skips it, so the
@@ -559,6 +564,11 @@ rl.on('line', (line) => {
       send({ type: 'control_response', response: { subtype: 'success', request_id, response } })
     const refuse = (error) => send({ type: 'control_response', response: { subtype: 'error', request_id, error } })
     switch (request.subtype) {
+      case 'get_usage':
+        log(`usage-skip-behaviors ${request.skip_behaviors}`)
+        if (process.env.FAKE_CLAUDE_USAGE_ERROR) return refuse(process.env.FAKE_CLAUDE_USAGE_ERROR)
+        respond(JSON.parse(process.env.FAKE_CLAUDE_USAGE ?? '{"rate_limits_available":false,"rate_limits":null}'))
+        return
       case 'get_context_usage':
         log(`context-detail ${request.detail}`)
         if (request.detail !== 'summary') return refuse('Only summary detail is permitted in this fixture.')
@@ -575,7 +585,7 @@ rl.on('line', (line) => {
           output_style: outputStyle,
           available_output_styles: ['default', 'Explanatory', 'Concise'],
           models: MODELS,
-          account: { email: 'fake@example.com', subscriptionType: 'fake' },
+          account: JSON.parse(process.env.FAKE_CLAUDE_ACCOUNT ?? '{"email":"fake@example.com","subscriptionType":"fake"}'),
         })
         return
       case 'stop_task':
@@ -606,6 +616,10 @@ rl.on('line', (line) => {
         return
       }
       case 'set_model':
+        if (resumed && process.env.FAKE_CLAUDE_REFUSE_RESUMED_MODEL_SWITCH === '1') {
+          refuse('Model switch blocked by a PreModelSwitch hook: fixture refusal')
+          return
+        }
         model = request.model ?? model
         respond({})
         return
@@ -624,6 +638,12 @@ rl.on('line', (line) => {
     send(message)
     log('echoed user')
     const text = textOf(message.message).trim()
+    if (text === 'bridge shell head start') {
+      reply(`shell-head-start=${process.env.CLAUDE_CODE_DISABLE_SHELL_HEAD_START ?? 'unset'}`)
+      return
+    }
+    // The CLI process is killed from outside while a turn runs.
+    if (text === 'bridge die mid turn') { setTimeout(() => process.kill(process.pid, 'SIGKILL'), 50); return }
     if (text === 'bridge wait for steer') { narrate('waiting for direction'); return }
     if (text.startsWith('git-steer-run ')) {
       const request = JSON.parse(text.slice('git-steer-run '.length)), quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
@@ -758,7 +778,13 @@ rl.on('line', (line) => {
       })
       finish('toolu_kid_a')
       finish('toolu_kid_b')
-      reply('both sub-agents reported back')
+      reply('both sub-agents reported back', {
+        responseModel: 'fake-sonnet',
+        childModelUsage: {
+          'fake-haiku': { contextWindow: 100000, inputTokens: 200, outputTokens: 100, cacheReadInputTokens: 1800, cacheCreationInputTokens: 0 },
+          'fake-opus': { contextWindow: 1000000, inputTokens: 200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 1800 },
+        },
+      })
       return
     }
     if (/^readimage\b/.test(text)) {
@@ -804,3 +830,4 @@ rl.on('line', (line) => {
   }
 })
 rl.on('close', () => process.exit(0))
+}

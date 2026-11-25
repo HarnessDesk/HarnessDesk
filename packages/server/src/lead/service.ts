@@ -1,4 +1,4 @@
-import { LEAD_LIMITS, LEAD_STEP_REPLYING, LEAD_STEP_THINKING, leadStepWords, type LeadAcceptanceContract, type LeadPermissionPolicy, type LeadProject, type LeadControlRefusal, type LeadPresence } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_STEP_REPLYING, LEAD_STEP_THINKING, LEAD_STEP_WORKING, leadStepWords, type LeadAcceptanceContract, type LeadPermissionPolicy, type LeadProject, type LeadControlRefusal, type LeadPresence } from '@harnessdesk/protocol'
 import type { LeadAcceptanceEvidence, LeadJournal, LeadMessagesRequest, LeadMessagesResult, LeadPermissionCall, LeadResolvedTool, LeadSeatChoices, MessagesPrice, MessagesUsage, MessagesTransport, MessagesHttpResponse, LeadWithheldPiece } from '@harnessdesk/lead'
 import { LEAD_MESSAGES_DEFAULTS, leadRememberLines, parseLeadMessagesBody, resolveLeadChatCall } from '@harnessdesk/lead'
 import { LeadSupervisor, chooseLeadRuntime, hostLeadRuntime, type LeadRuntime, type LeadRuntimeProber, type LeadSupervisorOptions } from '@harnessdesk/lead/supervisor'
@@ -26,8 +26,18 @@ export interface LeadProcess {
   stop(reason?: string): Promise<void>
   ownershipWithdrawn(runId: string): void
   evidenceChanged?(): void
+  holdMentionExit?(): LeadMentionHold | null
+  releaseMentionExitForPerson?(guard: () => boolean): void
+}
+export interface LeadMentionHold {
+  readonly done: Promise<void>
+  resolve(policy: 'ordinary' | 'one-shot'): void
+  authorizeStop(): void
+  requestStop(): void
 }
 export interface LeadServiceOptions {
+  /** The host may fence admission while a feature transition needs repair. */
+  readonly available?: () => boolean
   /** The runtimes the child may run on, in order of preference; absent is this host's own. */
   readonly runtimes?: readonly LeadRuntime[]
   /** Test seam for the capability probe; absent is the real, cached one. */
@@ -87,7 +97,11 @@ export class LeadService {
   get step(): string | null { return this.#requestInFlight ? this.#step ?? LEAD_STEP_THINKING : null }
   get requestInFlight(): boolean { return this.#requestInFlight }
   /** Host dispatches, including accepted queued work, must observe lifecycle revocation immediately. */
-  get managementAvailable(): boolean { return this.#enabled && !this.#closed && !this.#changingKeys && !this.#cleanupFailed }
+  get managementAvailable(): boolean { return this.options.available?.() !== false && this.#enabled && !this.#closed && !this.#changingKeys && !this.#cleanupFailed }
+  holdMentionExit(): LeadMentionHold | null {
+    if (!this.managementAvailable || this.#exiting) return null
+    return this.#supervisor.holdMentionExit?.() ?? null
+  }
   #activity(busy: boolean): void {
     const next = busy && !this.#closed
     if (this.#requestInFlight === next) return
@@ -99,6 +113,7 @@ export class LeadService {
     void this.options.journal.settingsChanged().catch(() => {})
   }
   #closed = false
+  #closing: Promise<void> | null = null
   #generation = 0
   #changingKeys = 0
   readonly #providerSends = new Set<string>()
@@ -160,7 +175,7 @@ export class LeadService {
       onToolActivity: method => {
         const key = Symbol()
         this.#activeTools.set(key, method)
-        this.#step = leadStepWords(method) ?? this.#step
+        this.#step = leadStepWords(method) ?? LEAD_STEP_WORKING
         void options.journal.settingsChanged().catch(() => {})
         return () => {
           if (this.#activeTools.delete(key)) void options.journal.settingsChanged().catch(() => {})
@@ -311,7 +326,7 @@ export class LeadService {
       ...(options.compactContext ? { compactContext: async trigger => { this.#assertOpen(); return options.compactContext!(trigger) } } : {}),
       ...(options.readMemoryStatus ? { readMemoryStatus: async () => { this.#assertOpen(); return options.readMemoryStatus!() } } : {}),
       onStarted: () => { this.#endLive = options.childStarted() },
-      onExit: reason => this.#exited(reason),
+      onExit: (reason, policy) => this.#exited(reason, policy ?? 'ordinary'),
       onFailure: failure => {
         // A failure the child caught and carried on from is only logged; one that stopped the child also keys its exit.
         if (failure.stopped) this.#stoppedBy = { stage: failure.stage, code: failure.code }
@@ -326,7 +341,7 @@ export class LeadService {
   }
   #assertOpen(): void {
     if (this.#closed) throw new Error('lead-closed')
-    if (!this.#enabled) throw new Error('lead-disabled')
+    if (!this.#enabled || this.options.available?.() === false) throw new Error('lead-disabled')
     if (this.#cleanupFailed) throw new Error('lead-cleanup-pending')
   }
   async #latch(reason: string): Promise<void> {
@@ -358,7 +373,7 @@ export class LeadService {
     try { await door?.close() }
     finally { this.#registration?.close(); this.#registration = null }
   }
-  #exited(reason: string): Promise<void> {
+  #exited(reason: string, policy: 'ordinary' | 'one-shot'): Promise<void> {
     this.#activity(false)
     // Taken on every exit, before the guard below, so a failure never attaches to a later exit it did not cause.
     const stoppedBy = this.#stoppedBy; this.#stoppedBy = null
@@ -367,6 +382,9 @@ export class LeadService {
     // have rejected. Recovery never races a live dispatch from that child.
     const task = (async () => {
       try {
+        // This child belongs to a saved one-shot mention attempt. Dynamic
+        // cleanup and recovery read the current goal and could stop newer work.
+        if (policy === 'one-shot') return
         try { await this.#latch(['lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-send-deadline'].includes(reason) ? this.#expectedExit(reason) : this.#unexpectedExit(reason, stoppedBy)) }
         finally { await this.options.stopOwned(reason) }
         this.#endLive?.(); this.#endLive = null
@@ -455,7 +473,18 @@ export class LeadService {
     const generation = ++this.#generation
     return this.#queue(async () => {
       if (!enabled) {
+        const hadChild = this.#supervisor.live
         await this.#halt('lead-disabled')
+        // An already absent child has no exit callback to settle its reviewed Flow.
+        // This is also the retry after an earlier stop's cleanup failed.
+        if (!hadChild) {
+          try {
+            await this.options.stopOwned('lead-disabled')
+            await this.#recoverRequests()
+            await this.options.recover()
+            this.#cleanupFailed = false
+          } catch (error) { this.#cleanupFailed = true; throw error }
+        }
       } else if (generation !== this.#generation) return
     })
   }
@@ -542,16 +571,27 @@ export class LeadService {
   /** A check or other evidence landed on a Team this goal owns; no desk event carries it to the loop. */
   evidenceChanged(): void { this.#supervisor.evidenceChanged?.() }
   /** Stop the model process too, so no old reply or dispatch can reach a new goal. */
+  /** The caller has durably recorded a new person Stop for this goal. */
+  stopGoalForPerson(guard: () => boolean): Promise<void> {
+    ++this.#generation
+    return this.#queue(async () => {
+      if (!guard()) throw new Error('lead-person-stop-goal-changed')
+      this.#supervisor.releaseMentionExitForPerson?.(guard)
+      await this.#halt('lead-request-cancelled', true)
+      await this.#recoverRequests()
+    }).then(() => this.recover())
+  }
   stopGoal(): Promise<void> {
     ++this.#generation
     return this.#queue(async () => { await this.#halt('lead-request-cancelled', true); await this.#recoverRequests() }).then(() => this.recover())
   }
   close(): Promise<void> {
-    if (this.#closed) return this.#tail.then(() => {})
+    if (this.#closing) return this.#closing
     this.options.onManagementStopped?.('lead-host-shutdown')
     this.#publicProjection = null; this.#closed = true; this.#activity(false); this.#enabled = false; ++this.#generation
-    return this.#queue(async () => {
+    this.#closing = this.#queue(async () => {
       await this.#halt('lead-host-shutdown')
-    })
+    }).catch(error => { this.#closing = null; throw error })
+    return this.#closing
   }
 }

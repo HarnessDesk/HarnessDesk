@@ -18,6 +18,7 @@ import type {
   GitLogScope,
   GitLogSearch,
   GitMergeOutcome,
+  GitStoppedMerge,
   GitRefsSummary,
   GitStashRef,
   GitTagRef,
@@ -168,8 +169,8 @@ type RailTarget =
 /** Which question is open over the pane, with what it needs to ask it. */
 type DialogState =
   | { readonly kind: 'commit' }
-  | { readonly kind: 'worktrees'; readonly focus?: { readonly path: string; readonly intent: 'remove' | 'move' } }
-  | { readonly kind: 'worktreeAdd' }
+  | { readonly kind: 'worktrees'; readonly root?: string; readonly focus?: { readonly path: string; readonly intent: 'remove' | 'move' } }
+  | { readonly kind: 'worktreeAdd'; readonly root?: string }
   | { readonly kind: 'merge'; readonly preselect?: string }
   | { readonly kind: 'rename'; readonly from: string }
   | { readonly kind: 'deleteBranch'; readonly name: string }
@@ -453,7 +454,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    * tree is mid-merge until someone finishes it, and a notice that fades is
    * the wrong shape for a state that does not.
    */
-  const [conflicted, setConflicted] = useState<GitTrouble | null>(null)
+  // `merge` is whether the conflict is a merge's — a pull or a merge — the
+  // one operation Abort merge can take back; a revert, a cherry-pick or a
+  // stash apply stops on conflicts too, and is not.
+  // `stopped` is that merge as it stopped, which the abort names.
+  const [conflicted, setConflicted] = useState<(GitTrouble & { readonly merge: boolean; readonly stopped: GitStoppedMerge | null }) | null>(null)
   const [asking, setAsking] = useState<GitTrouble | null>(null)
 
   /** Every mutation ends here: the table, the refs and the sidebar re-read. */
@@ -496,7 +501,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    * the verb's own words and open the surface that shows the files.
    */
   const settled = useCallback(
-    (attempt: string, outcome: GitMergeOutcome): string | null => {
+    (attempt: string, outcome: GitMergeOutcome, merge = false): string | null => {
       if (outcome.conflicts.length > 0) {
         store.notice('warning', outcome.summary)
         // Open, never toggle: a Changes panel already showing must stay.
@@ -508,6 +513,8 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           posture: 'conflicted',
           conflicts: outcome.conflicts,
           branch: refsSummary?.branch ?? null,
+          merge,
+          stopped: outcome.stopped ?? null,
         })
         return null
       }
@@ -522,11 +529,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const headSha = refsSummary?.headSha ?? null
 
   const doPull = (): void =>
-    verb('Pulling…', async () => settled('pull', await request('git/pull', { root: root! })))
+    verb('Pulling…', async () => settled('pull', await request('git/pull', { root: root! }), true))
   const doPush = (): void => verb('Pushing…', async () => (await request('git/push', { root: root! })).summary)
   const doFetch = (): void => verb('Fetching…', async () => (await request('git/fetch', { root: root! })).summary)
   const doMergeRef = (ref: string): void =>
-    verb('Merging…', async () => settled(`merge of ${ref}`, await request('git/merge', { root: root!, ref })))
+    verb('Merging…', async () => settled(`merge of ${ref}`, await request('git/merge', { root: root!, ref }), true))
   const doRebaseOnto = (onto: string, label: string): void =>
     setDialog({
       kind: 'confirm',
@@ -886,6 +893,25 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           <Button variant="secondary" size="sm" onClick={() => store.openDetailsTab('changes')}>
             Open Changes
           </Button>
+          {conflicted.merge && conflicted.stopped && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={working !== null}
+              title="Puts the checkout back as it was before the merge"
+              onClick={() => {
+                const at = conflicted.root
+                const stopped = conflicted.stopped!
+                verb('Aborting…', async () => {
+                  const summary = await store.abortMerge(at, stopped)
+                  setConflicted(null)
+                  return summary
+                })
+              }}
+            >
+              Abort merge
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost" size="icon-sm" className={styles.troubleClose}
@@ -1437,21 +1463,21 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       {dialog?.kind === 'commit' && <CommitDialog root={root} onDone={closeDialog} />}
       {dialog?.kind === 'worktrees' && (
         <WorktreeDialog
-          root={root}
+          root={dialog.root ?? root}
           {...(dialog.focus ? { focus: dialog.focus } : {})}
-          onAdd={() => setDialog({ kind: 'worktreeAdd' })}
+          onAdd={(base) => setDialog({ kind: 'worktreeAdd', root: base })}
           onDone={closeDialog}
         />
       )}
       {dialog?.kind === 'worktreeAdd' && (
         <AddWorktreeDialog
-          root={root}
+          root={dialog.root ?? root}
           refs={refsSummary}
           onDone={(made) => {
             // Back to the list it came from — unless the new one was opened,
             // which switched workspace and took this pane's root with it.
             if (made) refresh()
-            setDialog({ kind: 'worktrees' })
+            setDialog({ kind: 'worktrees', root: dialog.root ?? root })
           }}
         />
       )}
@@ -2243,9 +2269,9 @@ const CommitDetail = ({
                   </Button>
                 </PatchHeader>
                 {diffs.get(file) === undefined ? (
-                  <Note>Reading the patch…</Note>
+                  <Note inset="patch">Reading the patch…</Note>
                 ) : diffs.get(file) === '' ? (
-                  <Note>No text patch — a binary file, or an empty change.</Note>
+                  <Note inset="patch">No text patch — a binary file, or an empty change.</Note>
                 ) : (
                   <ToolPaneBody>
                     <DiffView diff={diffs.get(file)!} />
@@ -2253,7 +2279,7 @@ const CommitDetail = ({
                 )}
               </>
             ) : (
-              <Note>Select a file to read its patch.</Note>
+              <Note inset="patch">Select a file to read its patch.</Note>
             )}
           </div>
         </div>
