@@ -9660,6 +9660,18 @@ export class AppStore {
           retained = { ...retained, toolOwners: Object.fromEntries(Object.entries(retained.toolOwners).filter(([id]) => !moved.has(id))) }
           this.#layouts = { ...this.#layouts, [source]: retained }
           this.#persistLayouts()
+          // The destination receives only the draft's resources. Other
+          // subjects keep their panes and live terminal processes at source.
+          let adopted = this.#snapshot.workbench
+          for (const { mounted } of mountedViewsIn(adopted)) {
+            if (!moved.has(mounted.id)) adopted = removeAtIn(adopted, mounted.id)
+          }
+          adopted = { ...adopted,
+            toolOwners: Object.fromEntries(Object.entries(adopted.toolOwners).filter(([id]) => moved.has(id))),
+            frameTools: Object.fromEntries(Object.entries(adopted.frameTools).filter(([owner]) => owner === subject)),
+            frameSubjects: Object.fromEntries(Object.entries(adopted.frameSubjects).filter(([owner]) => owner === subject)),
+          }
+          this.#patch({ workbench: adopted, layout: adopted.main })
         }
         this.#patch({ workspace })
         // A destination with saved panes gets them back, with the draft in main.

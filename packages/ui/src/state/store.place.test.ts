@@ -1148,6 +1148,59 @@ it('moves a promoted draft browser out of the source saved layout and keeps othe
   })
 })
 
+it('promotes only the draft’s browsers and terminals into the new worktree (#2566)', async () => {
+  answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
+  answers['session/read'] = (params: { sessionId: string }) => conversation(params.sessionId, params.sessionId === 'promoted-tools' ? TREE : REPO.path)
+  answers['session/resume'] = answers['session/read']
+  await store.openSession(sessionId('source-tools'), { runtime: AGENT })
+  store.openBrowser('https://example.com/source-only')
+  answers['terminal/open'] = { terminalId: 'source-shell', runtime: AGENT }
+  await store.openTerminal()
+  const source = store.getSnapshot().workbench
+  const sourceSubject = store.workSubject()!
+  const sourceResources = mountedViews(source).filter(one => source.toolOwners[one.mounted.id] === sourceSubject)
+  expect(sourceResources.map(one => one.mounted.view.kind).sort()).toEqual(['browser', 'terminal'])
+
+  store.newDraft()
+  store.openBrowser('https://example.com/draft-only')
+  answers['terminal/open'] = { terminalId: 'draft-shell', runtime: AGENT }
+  await store.openTerminal()
+  const draft = store.getSnapshot().workbench
+  const draftSubject = store.workSubject()!
+  const draftResources = mountedViews(draft).filter(one => draft.toolOwners[one.mounted.id] === draftSubject)
+  expect(draftResources.map(one => one.mounted.view.kind).sort()).toEqual(['browser', 'terminal'])
+
+  answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
+  answers['worktree/create'] = LISTED.tree
+  answers['session/create'] = conversation('promoted-tools', TREE)
+  await store.send([{ type: 'text', text: 'Start with my tools' }])
+  const promoted = store.getSnapshot().workbench
+  expect(store.getSnapshot().workspace?.path).toBe(TREE)
+  expect(mountedViews(promoted).map(one => one.mounted.id).sort()).toEqual(draftResources.map(one => one.mounted.id).sort())
+  expect(promoted.frameSubjects).not.toHaveProperty(sourceSubject)
+  expect(promoted.frameTools).not.toHaveProperty(sourceSubject)
+  for (const one of sourceResources) expect(promoted.toolOwners).not.toHaveProperty(one.mounted.id)
+  for (const one of draftResources) expect(promoted.toolOwners[one.mounted.id]).toBe(`session:${sessionKey(AGENT, 'promoted-tools')}`)
+
+  await store.openSession(sessionId('source-tools'), { runtime: AGENT })
+  expect(mountedViews(store.getSnapshot().workbench).map(one => one.mounted.id).sort())
+    .toEqual(sourceResources.map(one => one.mounted.id).sort())
+  await store.openSession(sessionId('promoted-tools'), { runtime: AGENT })
+  expect(mountedViews(store.getSnapshot().workbench).map(one => one.mounted.id).sort())
+    .toEqual(draftResources.map(one => one.mounted.id).sort())
+  expect(calls('terminal/close')).toEqual([])
+  await vi.waitFor(() => {
+    const saved = (calls('app/state/set') as { patch: { layouts?: Record<string, unknown> } }[])
+      .filter(call => call.patch.layouts).at(-1)?.patch.layouts
+    expect(JSON.stringify(saved?.[TREE])).toContain('draft-shell')
+    expect(JSON.stringify(saved?.[TREE])).not.toContain('source-shell')
+    expect(JSON.stringify(saved?.[TREE])).not.toContain('https://example.com/source-only')
+    expect(JSON.stringify(saved?.[REPO.path])).toContain('source-shell')
+    expect(JSON.stringify(saved?.[REPO.path])).not.toContain('draft-shell')
+    expect(JSON.stringify(saved?.[REPO.path])).not.toContain('https://example.com/draft-only')
+  })
+})
+
 describe('the Browser pane of a conversation started in its own worktree (#2328)', () => {
   it('comes back with the conversation after switching away and back', async () => {
     const A = sessionId('worktree-work'), B = sessionId('other-work')
