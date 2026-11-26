@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -27,11 +30,12 @@ import type { CodexSession } from '../src/session.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
 
-const codex = async (t: TestContext, env: Record<string, string>, settleMs?: number) => {
+const codex = async (t: TestContext, env: Record<string, string>, settleMs?: number, codexHome?: string) => {
   const runtime = new CodexRuntime({
     binaryPath: FAKE,
     clientName: 'harnessdesk-test',
     env,
+    ...(codexHome === undefined ? {} : { codexHome }),
     ...(settleMs === undefined ? {} : { settleMs }),
   })
   const events: AgentEvent[] = []
@@ -166,6 +170,8 @@ test('a sandbox Codex never says it took is refused, and so is one it puts anywh
   assert.deepEqual(session.startLike().sandbox, { type: 'readOnly', networkAccess: true })
 })
 
+const emptyHome = () => mkdtempSync(join(tmpdir(), 'codex-home-'))
+
 const modelOf = (session: AgentSession) => session.options().find((option) => option.id === 'model')?.currentValue
 
 test('a conversation runs the model the draft showed when config.toml names one this Codex does not serve', async (t) => {
@@ -173,7 +179,7 @@ test('a conversation runs the model the draft showed when config.toml names one 
   // shows the catalogue's default, so a thread started without a model — a
   // bare Team seat — must be told that model, or Codex runs the configured
   // one and refuses it.
-  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' })
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, emptyHome())
   const draft = await runtime.defaultSessionOptions('/w')
   const shown = draft.find((option) => option.id === 'model')?.currentValue
   assert.equal(shown, 'gpt-5.5')
@@ -199,5 +205,19 @@ test('a routed start does not get the catalogue default injected', async (t) => 
     cwd: '/w',
     route: { id: 'r', name: 'Route', endpoint: 'http://127.0.0.1:1/v1', wireProtocol: 'responses', token: 't' },
   })
+  assert.equal(modelOf(session), 'gpt-6.2-sol')
+})
+
+test('a base URL in the launch environment leaves the model to Codex', async (t) => {
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol', OPENAI_BASE_URL: 'https://proxy.example.com/v1' }, undefined, emptyHome())
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.equal(modelOf(session), 'gpt-6.2-sol')
+})
+
+test('a base URL in config.toml leaves the model to Codex', async (t) => {
+  const home = emptyHome()
+  writeFileSync(join(home, 'config.toml'), 'openai_base_url = "https://proxy.example.com/v1"\n')
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, home)
+  const session = await runtime.createSession({ cwd: '/w' })
   assert.equal(modelOf(session), 'gpt-6.2-sol')
 })

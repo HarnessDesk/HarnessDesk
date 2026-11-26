@@ -1639,6 +1639,10 @@ export class CodexRuntime implements AgentRuntime {
       // Another provider's model is not in the catalogue by design.
       const provider = config.model_provider
       if (provider && provider !== 'openai') return null
+      // Unset or openai can still be redirected (a base URL in the launch
+      // environment or any config layer): then the catalogue may not describe
+      // the endpoint either. Only a provably OpenAI one is told its model.
+      if ((await this.#resolveProvider(cwd)) !== 'openai') return null
       return stateFromConfig(config, catalog, where).model || null
     } catch {
       return null
