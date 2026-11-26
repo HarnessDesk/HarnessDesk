@@ -185,8 +185,8 @@ export interface HostContext {
    */
   personStopping(chat: string): () => void
   /**
-   * The person pressed Stop on a conversation's turn: its browser questions
-   * are withdrawn and a browser handed to the person comes back as cancelled.
+   * A conversation's turn is about to be interrupted, from any door: its
+   * browser questions are withdrawn and a browser handed to the person comes back as cancelled.
    * What was allowed for the turn lapses when the turn ends, not here, so a
    * failed interrupt leaves it in place. Never throws.
    */

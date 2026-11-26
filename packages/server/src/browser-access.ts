@@ -216,9 +216,9 @@ export const browserQuestionWords = (
   }
 }
 
-/** Why an open question was withdrawn: the turn ended, or the person pressed Stop. */
+/** Why an open question was withdrawn: the turn ended, or it was stopped (by the person, a phone, the Lead or a Team). */
 const ENDED = Symbol('turn ended')
-const STOPPED = Symbol('stopped by the person')
+const STOPPED = Symbol('turn stopped')
 
 export class BrowserAccessGate {
   readonly #options: BrowserAccessOptions
@@ -302,7 +302,7 @@ export class BrowserAccessGate {
     throw new BrowserRefusal(
       pending.controller.signal.aborted
         ? pending.controller.signal.reason === STOPPED
-          ? `The person pressed Stop before answering about ${accessWords(question)}.`
+          ? `The turn was stopped before the person answered about ${accessWords(question)}.`
           : `The turn ended before the person answered about ${accessWords(question)}.`
         : `Nobody answered whether you may use ${accessWords(question)}, so it was not used.`,
     )
@@ -339,7 +339,7 @@ export class BrowserAccessGate {
     throw new BrowserRefusal(
       pending.controller.signal.aborted
         ? pending.controller.signal.reason === STOPPED
-          ? 'The person pressed Stop instead of returning control.'
+          ? 'The turn was stopped before the person returned control.'
           : 'The turn ended before the person returned control.'
         : 'The person did not return control in time.',
     )
@@ -395,9 +395,9 @@ export class BrowserAccessGate {
   }
 
   /**
-   * The person pressed Stop: questions still open are withdrawn and the
-   * browser comes back from them as cancelled, so nothing holds the interrupt
-   * up. What was allowed or refused for the turn lapses only when the turn
+   * The turn is being stopped, from any door: questions still open are
+   * withdrawn and the browser comes back from them as cancelled, so nothing
+   * holds the interrupt up. What was allowed or refused for the turn lapses only when the turn
    * really ends, so a stop the agent does not honour leaves it as it was.
    */
   stopTurn(caller: BrowserCaller): void {

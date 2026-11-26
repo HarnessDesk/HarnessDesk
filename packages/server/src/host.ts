@@ -2023,7 +2023,10 @@ export class Host {
       interrupt: async (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         if (record?.live && this.#queueBusy(record) &&
-            this.#runtime({ runtime: seat.session.runtime }).info.capabilities.interrupt) await record.live.interrupt()
+            this.#runtime({ runtime: seat.session.runtime }).info.capabilities.interrupt) {
+          this.#browserTurnStopped(seat.session.runtime, seat.session.sessionId)
+          await record.live.interrupt()
+        }
       },
       laneOf: (seat) => this.#lanes.forSeat(seat.id),
       holdLeadSeat: async (seat, level) => (await this.#holdSeat(seat.session.runtime, seat.session.sessionId, level)).ceiling.hold === 'held',
@@ -2290,7 +2293,10 @@ export class Host {
       clearTimer: options.questionTimers?.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>)),
       interrupt: async (key) => {
         const [runtime, sessionId] = splitQuestionKey(key)
-        await this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live?.interrupt()
+        const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
+        if (!live) return
+        this.#browserTurnStopped(runtime, sessionId)
+        await live.interrupt()
       },
       stop: async (key, reason) => {
         const [runtime, sessionId] = splitQuestionKey(key)
@@ -6492,6 +6498,15 @@ export class Host {
   }
 
   /**
+   * Every interrupt the host sends withdraws the turn's open browser questions
+   * and a waiting hand-off first, so neither holds the interrupt up. What the
+   * turn was allowed lapses only when it really ends. Never throws.
+   */
+  #browserTurnStopped(runtime: string, sessionId: string): void {
+    try { this.#browserSites.stopTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ }
+  }
+
+  /**
    * Interrupts every live turn on a Goal's open Seats — a budget stop, a
    * pause, a new head — keeping whatever each already said. A turn that
    * already ended is nothing to interrupt.
@@ -6501,6 +6516,7 @@ export class Host {
     const results = await Promise.allSettled(seats.map(async (seat) => {
       const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
       if (!record?.live || record.running.size === 0) return
+      this.#browserTurnStopped(seat.session.runtime, seat.session.sessionId)
       await record.live.interrupt().catch((error: unknown) => {
         this.#logger.warn('a trigger Seat’s turn could not be interrupted', { seat: seat.id, error: error instanceof Error ? error.message : String(error) })
         throw error
@@ -7033,7 +7049,7 @@ export class Host {
         close: params => this.leadWork.close(params), setReminder: params => this.leadWork.setReminder(params),
         cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params) },
       personStopping: chat => { try { return this.#leadWork?.stopping(chat, 'person') ?? (() => {}) } catch { return () => {} } },
-      browserTurnStopped: (runtime, sessionId) => { try { this.#browserSites.stopTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ } },
+      browserTurnStopped: (runtime, sessionId) => this.#browserTurnStopped(runtime, sessionId),
       carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision),
         historyChanged: (runtime, sessionId) => this.#carryOn.historyChanged(runtime, sessionId) },
       // Cache only: an allowance question never starts a meter/API refresh or ledger scan.
@@ -8402,6 +8418,7 @@ export class Host {
           this.#consultTurns.delete(key)
           signal.removeEventListener('abort', stop)
           // Best effort: the conversation is discarded next either way.
+          this.#browserTurnStopped(consult.runtime, consult.sessionId)
           void this.#teamLive(runtimeId(consult.runtime), consult.sessionId).then((live) => live.interrupt()).catch(() => undefined)
           reject(signal.reason)
         }
@@ -14137,6 +14154,8 @@ export class Host {
         await admission?.(live)
         admission?.assertDispatch?.()
         effectStarted?.()
+        // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
+        this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         await live.interrupt()
       },
       hasSecret: (text) => leadContainsSecret(text),

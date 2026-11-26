@@ -112,8 +112,19 @@ test('a hand-off waits on the person in the pane, and stopping the turn releases
   const stopped = access.handoff('Enter the code from your phone', identity).then(() => 'returned', (error: Error) => error.message)
   await browserAsk(harness, params, 'handoff')
   await harness.host.call('turn/interrupt', params)
-  assert.equal(await stopped, 'The person pressed Stop instead of returning control.')
+  assert.equal(await stopped, 'The turn was stopped before the person returned control.')
   await until(() => pending(harness, params).length === 0, 5_000, 'the hand-off to be withdrawn')
+})
+
+test("a phone's Stop withdraws a waiting browser question, as the window's does", async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  const waiting = access.admit({ kind: 'site', url: 'https://example.com/' }, identity).then(() => 'allowed', (error: Error) => error.message)
+  await browserAsk(harness, params, 'site')
+  // The Lead's Stop takes the same door to the interrupt as a phone's.
+  await harness.host.call('workspace/stop', { id: `${params.runtime}:${params.sessionId}` })
+  assert.equal(await waiting, 'The turn was stopped before the person answered about example.com.')
+  await until(() => pending(harness, params).length === 0, 5_000, 'the question to be withdrawn')
 })
 
 test('a Stop the agent does not honour keeps what the turn was allowed', async (t) => {

@@ -200,11 +200,11 @@ test('Stop withdraws open questions and the hand-off at once; the turn\'s answer
   const question = await next(2)
   gate.stopTurn(jane)
   assert.equal(question.signal.aborted, true)
-  await assert.rejects(open, refusal(/^The person pressed Stop before answering about acme\.dev\.$/))
+  await assert.rejects(open, refusal(/^The turn was stopped before the person answered about acme\.dev\.$/))
   const handoff = gate.handoff(jane, 'Sign in')
   await next(3)
   gate.stopTurn(jane)
-  await assert.rejects(handoff, refusal(/^The person pressed Stop instead of returning control\.$/))
+  await assert.rejects(handoff, refusal(/^The turn was stopped before the person returned control\.$/))
   // The agent did not stop: what the turn was allowed still holds, unasked.
   await gate.admit(jane, 'site', 'https://example.com/again')
   assert.equal(asked.length, 3)
