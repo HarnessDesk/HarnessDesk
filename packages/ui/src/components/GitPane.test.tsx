@@ -1461,9 +1461,15 @@ it('a merge from the dialog that stops on a conflict says so once, without a toa
     on: { 'git/merge': { summary: 'The merge hit 1 conflict; resolve and commit to conclude it.', conflicts: ['src/a.ts'] } },
   })
   await act(async () => button('Merge').click())
+  // Nothing is preselected (#2444): the person names what to merge.
+  const pick = document.querySelector<HTMLSelectElement>('[role="dialog"] select[aria-label="What to merge"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(pick, 'feat/graph')
+    pick.dispatchEvent(new Event('change', { bubbles: true }))
+  })
   const confirm = [...document.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === 'Merge') as HTMLButtonElement
   await act(async () => confirm.click())
-  expect(request).toHaveBeenCalledWith('git/merge', expect.objectContaining({ root: '/repo/app' }))
+  expect(request).toHaveBeenCalledWith('git/merge', expect.objectContaining({ root: '/repo/app', ref: 'feat/graph' }))
   // A passing line, not a warning that persists over the diff and the
   // editor; the Changes pane it opens carries the conflict until it is over.
   expect(notice).toHaveBeenCalledWith('info', 'The merge hit 1 conflict; resolve and commit to conclude it.')
