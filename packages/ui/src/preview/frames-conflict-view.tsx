@@ -28,8 +28,8 @@ const PINNED = '4be1c0de'.repeat(5)
 
 /** Three conflicts git left in the file; the first is already settled. */
 const TWO_OF_THREE = [
-  "import { request } from './request'",
-  "import { retry } from './retry'",
+  "const endpoint = '/api/checkout'",
+  'const backoffMs = 250',
   '',
   'export const checkout = async (cart: Cart) => {',
   '  const body = JSON.stringify(cart)',
