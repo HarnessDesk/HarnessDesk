@@ -1737,7 +1737,13 @@ duplicates take unused roster tints, including their ranked faces, so the table
 continues to identify the series. Customize's loading tiles are spaced so each mark
 stays whole. Extensions
 is always listed; its page has contents only for a runtime with a store or MCP
-servers to show, which today means Codex alone, and otherwise opens Runtimes. A runtime whose sign-in the desk cannot ask about — an ACP
+servers to show, which today means Codex alone, and otherwise opens Runtimes.
+When an agent reports an MCP server as not started, its row says **Not started
+yet** and **Starts when first used**, retaining the cached tool count. A missing
+connection state remains unreported; a cached catalogue alone never proves
+that a server is connected.
+
+A runtime whose sign-in the desk cannot ask about — an ACP
 runtime with no status command and no stored key — is described by what its own
 answers showed: "Signed in" once a conversation has opened, its declared
 sign-in methods in its own words when it refused one for want of

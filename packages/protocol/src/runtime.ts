@@ -1,4 +1,4 @@
-import type { RuntimeLoadout } from './loadout.js'
+import type { RuntimeItemStatus, RuntimeLoadout } from './loadout.js'
 import type { ApprovalDecision } from './approval.js'
 import type { AttachmentSupport, SessionAttachmentReceipt } from './attachments.js'
 import type { AgentEvent } from './events.js'
@@ -962,6 +962,8 @@ export interface McpServer {
   readonly tools: readonly string[]
   readonly resources: number
   readonly auth: McpAuth
+  /** Absent when the backend cannot report the connection state. */
+  readonly status?: RuntimeItemStatus
 }
 
 /**

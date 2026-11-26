@@ -2174,6 +2174,19 @@ rl.on('line', (line) => {
       return
 
     case 'mcpServerStatus/list':
+      if (process.env.FAKE_CODEX_MCP_STATUS_FILE) {
+        send({ id, result: { data: [
+          { name: 'optional-cached', runtimeStatus: readFileSync(process.env.FAKE_CODEX_MCP_STATUS_FILE, 'utf8').trim(),
+            tools: { read: {} }, toolsError: null, resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'required', runtimeStatus: 'connected', tools: { run: {} }, toolsError: null,
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'broken', runtimeStatus: 'failed', tools: {}, toolsError: 'Tool discovery failed.',
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'unreported', runtimeStatus: null, tools: {}, toolsError: null,
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+        ], nextCursor: null } })
+        return
+      }
       if (process.env.FAKE_CODEX_LOADOUT_MCP === 'thread') {
         const names = params.threadId
           ? nativeServersFor(cwdByThread.get(params.threadId)).filter(name => mcpConfigByThread.get(params.threadId)?.mcp_servers?.[name]?.enabled !== false)

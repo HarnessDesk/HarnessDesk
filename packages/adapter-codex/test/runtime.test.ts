@@ -146,6 +146,37 @@ test('tool reviewers from config/read accompany draft and live reviewer choices 
   assert.equal(notes(await runtime.defaultSessionOptions('/w')), undefined)
 })
 
+test('lazy MCP connection status keeps cached tools and follows the runtime into connected', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-lazy-mcp-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'status')
+  await writeFile(file, 'notStarted')
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_MCP_STATUS_FILE: file })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const live = await runtime.createSession({ cwd: '/w' })
+  const expected = { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' }
+  const servers = await runtime.extensions.mcpServers('/w')
+  const lazy = servers.find(server => server.name === 'optional-cached')!
+  assert.deepEqual((lazy as typeof lazy & { status?: unknown }).status, expected)
+  assert.deepEqual(lazy.tools, ['read'])
+  assert.deepEqual(servers.find(server => server.name === 'required')?.status, { id: 'connected', label: 'Connected' })
+  assert.deepEqual(servers.find(server => server.name === 'broken')?.status,
+    { id: 'failed', label: 'Failed', description: 'Tool discovery failed.' })
+  assert.equal(servers.find(server => server.name === 'unreported')?.status, undefined, 'null is unknown, not notStarted')
+  const report = await runtime.loadout(live.id, '/w')
+  assert.ok(report.mcp.reported)
+  assert.equal(report.mcp.items[0]?.count, 1)
+  assert.deepEqual((report.mcp.items[0] as { status?: unknown }).status, expected)
+  assert.equal(report.mcp.items[0]?.enabled, null, 'not started does not mean disabled')
+  await writeFile(file, 'connected')
+  const connected = (await runtime.extensions.mcpServers()).find(server => server.name === 'optional-cached')!
+  assert.deepEqual((connected as typeof connected & { status?: unknown }).status, { id: 'connected', label: 'Connected' })
+  const active = await runtime.loadout(live.id, '/w')
+  assert.ok(active.mcp.reported)
+  assert.deepEqual((active.mcp.items[0] as { status?: unknown }).status, { id: 'connected', label: 'Connected' })
+})
+
 test('account and rate limits are normalised, including no-credits', async (t) => {
   const runtime = makeRuntime()
   t.after(() => runtime.dispose())
