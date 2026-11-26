@@ -104,4 +104,18 @@ export const worktreeMethods = {
     }
     return ctx.worktrees.mergeBack(params.path, params.base)
   },
+
+  // Branches a conversation's own worktree was cut on and no worktree has
+  // out: what archiving and removal leave behind. Held to repositories
+  // opened here, as every verb above is; the host keeps to session branches
+  // and to `git branch -d`'s refusals unless the person confirmed `force`.
+  'worktree/sessionBranches': async (ctx, params) => {
+    await confineToOpenRepository(params.root, ctx.workspaces.openRoots())
+    return ctx.sessionWorktrees.branches(params.root)
+  },
+
+  'worktree/deleteSessionBranches': async (ctx, params) => {
+    await confineToOpenRepository(params.root, ctx.workspaces.openRoots())
+    return ctx.sessionWorktrees.deleteBranches(params)
+  },
 } satisfies MethodsUnder<'worktree/'>

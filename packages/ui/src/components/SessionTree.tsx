@@ -44,6 +44,7 @@ import { childrenOfSession } from '../lib/subagent-flow'
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
+import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
 import { teamSeats, hasConversation, seatDisplayName, numberRepeatedSeatLabels } from '../lib/team-seats'
@@ -1044,7 +1045,9 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     const shown: SessionSummary[] = []
     const hidden: SessionSummary[] = []
     for (const summary of filtered) {
-      if (!searching && snapshot.foldersGone.has(summary.cwd)) hidden.push(summary)
+      // A conversation's own worktree, removed while it stayed, can be put
+      // back from its branch: it keeps its place under its project (#2443).
+      if (!searching && snapshot.foldersGone.has(summary.cwd) && !recreatableWorktree(summary)) hidden.push(summary)
       else shown.push(summary)
     }
     const forgotten = new Set(snapshot.listPrefs.forgottenFolders ?? [])

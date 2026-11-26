@@ -657,6 +657,29 @@ export interface WorktreeMergeState {
 }
 
 /**
+ * A branch a conversation's own worktree was cut on, read when no worktree
+ * has it checked out any more: what archiving and removal leave behind.
+ */
+export interface SessionBranch {
+  /** The branch's short name (`harnessdesk/…`). */
+  readonly name: string
+  /** The commit it points at, which a deletion must still find there. */
+  readonly tip: string
+  /** The main checkout's branch already has every commit on it. False when the main checkout is detached. */
+  readonly merged: boolean
+  /** The title of a conversation that worked on it, when one is recorded. */
+  readonly conversation: string | null
+}
+
+export interface SessionBranches {
+  /** The main checkout the list was read through. */
+  readonly root: string
+  /** The main checkout's branch, which `merged` is measured against; null when it is detached. */
+  readonly base: string | null
+  readonly branches: readonly SessionBranch[]
+}
+
+/**
  * What merging a worktree back did. `merged`: `base` in the main checkout
  * now has the work, as `commit`. `conflicts`: the two would not merge
  * cleanly, so the main checkout was left as it was and `base` was merged into
@@ -1704,6 +1727,18 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: { readonly changes: WorktreeChanges; readonly stamp: string }
   }
+  /**
+   * Puts back a conversation's own worktree that was removed while the
+   * conversation stayed — History › Worktrees › Remove, or a merged
+   * worktree's Remove — from the branch git kept, at the same path. Only on
+   * the person's word: reading or reopening such a conversation does not
+   * recreate it. Refused, in words, when the worktree is still there or its
+   * branch is gone, and while the conversation is working.
+   */
+  'session/restoreWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: { readonly cwd: string }
+  }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }
@@ -2158,6 +2193,24 @@ export interface HostMethods {
    */
   /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
   'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
+  /**
+   * The branches conversations' own worktrees were cut on that no worktree
+   * has checked out, in a repository opened here. A branch counts only when
+   * a conversation's worktree record names it and it is under the
+   * `harnessdesk/` prefix: a branch the person made is never listed.
+   */
+  'worktree/sessionBranches': { params: { readonly root: string }; result: SessionBranches }
+  /**
+   * Deletes listed session branches, each only if it still points at `tip`,
+   * is still a session branch, and no worktree has it checked out. Without
+   * `force` a branch the main checkout's branch does not already contain is
+   * refused, as `git branch -d` refuses; `force` is the person's confirmed
+   * `-D`. Each refusal is returned in words, never thrown, so the rest go.
+   */
+  'worktree/deleteSessionBranches': {
+    params: { readonly root: string; readonly branches: readonly { readonly name: string; readonly tip: string }[]; readonly force?: boolean }
+    result: { readonly deleted: readonly string[]; readonly refused: readonly { readonly branch: string; readonly reason: string }[] }
+  }
 
   // -- the team: one board and one channel per workspace, host-owned.
   // Agents reach the same state through plugin tools; these methods are the

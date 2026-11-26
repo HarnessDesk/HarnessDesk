@@ -1,4 +1,5 @@
 import { createLeadState } from '../state/lead'
+import { sessionBranchesFixture } from './session-branches-fixture'
 import { GITHUB_SOURCE, githubFile, githubPlan } from './library-github-fixture'
 import { createPhoneState } from '../state/phone'
 import { FRAME } from '../design/frame'
@@ -2416,6 +2417,7 @@ class PreviewStore {
       if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
       if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
       if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'worktree/sessionBranches') return sessionBranchesFixture((params as { root: string }).root)
       if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')
       if (method === 'audit/query') {
