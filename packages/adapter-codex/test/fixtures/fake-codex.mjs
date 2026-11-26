@@ -355,7 +355,9 @@ const settingsState = {
   sandboxMode: 'workspace-write',
   sandboxConfig: { writable_roots: ['/w'], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
   sandboxPolicy: null,
-  model: 'gpt-5.5',
+  // FAKE_CODEX_CONFIGURED_MODEL is `model` in config.toml: what a thread runs
+  // when `thread/start` names no model.
+  model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] ?? 'gpt-5.5',
   serviceTier: null,
   // FAKE_CODEX_CONFIGURED_EFFORT is `model_reasoning_effort` in config.toml.
   effort: process.env['FAKE_CODEX_CONFIGURED_EFFORT'] ?? null,
@@ -2516,7 +2518,7 @@ rl.on('line', (line) => {
     case 'config/read':
       send({
         id,
-        result: { config: { forced_login_method: forcedLoginMethod, ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
+        result: { config: { forced_login_method: forcedLoginMethod, ...(process.env['FAKE_CODEX_CONFIGURED_MODEL'] ? { model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] } : {}), ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
       })
       return
 

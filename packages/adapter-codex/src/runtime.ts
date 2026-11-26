@@ -1362,6 +1362,10 @@ export class CodexRuntime implements AgentRuntime {
     const projection = new ToolProjection()
     const dynamicTools = this.#projectTools(projection, { workspaceRoot: options.cwd }, options.withheldTools)
     const { start, after } = await this.#startParamsFor(options)
+    if (!start.model) {
+      const served = await this.#servedModelFor(options.cwd)
+      if (served) start.model = served
+    }
     const gitCaller = await this.#steerStart(options.cwd, start)
     const response = await this.#server.request('thread/start', {
       cwd: options.cwd,
@@ -1612,6 +1616,29 @@ export class CodexRuntime implements AgentRuntime {
     const held = start.config?.['shell_environment_policy.set']
     start.config = { ...start.config, 'shell_environment_policy.set': { ...(held && typeof held === 'object' && !Array.isArray(held) ? held : {}), ...environment } }
     return caller
+  }
+
+  /**
+   * The model a new thread must be told when it names none, or null when
+   * Codex's own choice already is the one shown. A configuration can name a
+   * model this Codex does not serve; the draft then shows the catalogue's
+   * default (`stateFromConfig`), and a thread left to the configuration would
+   * run the model the draft did not show, which the account refuses. Naming
+   * the shown model keeps what runs equal to what was offered.
+   */
+  async #servedModelFor(cwd: string | undefined): Promise<string | null> {
+    if (this.#idleStopped) return null
+    try {
+      const where = cwd ?? homedir()
+      const [{ config }, catalog] = await Promise.all([
+        this.#server.request('config/read', { cwd: where }), this.#catalog.load(where),
+      ])
+      const configured = config.model
+      if (!configured || catalog.models.some((entry) => entry.id === configured)) return null
+      return stateFromConfig(config, catalog, where).model || null
+    } catch {
+      return null
+    }
   }
 
   /** Resolves the one start-only option into bounded thread config overrides. */

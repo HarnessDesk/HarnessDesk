@@ -165,3 +165,24 @@ test('a sandbox Codex never says it took is refused, and so is one it puts anywh
   await session.setSandbox({ type: 'readOnly', networkAccess: true })
   assert.deepEqual(session.startLike().sandbox, { type: 'readOnly', networkAccess: true })
 })
+
+const modelOf = (session: AgentSession) => session.options().find((option) => option.id === 'model')?.currentValue
+
+test('a conversation runs the model the draft showed when config.toml names one this Codex does not serve', async (t) => {
+  // config.toml says gpt-6.2-sol; the catalogue serves gpt-5.5. The draft
+  // shows the catalogue's default, so a thread started without a model — a
+  // bare Team seat — must be told that model, or Codex runs the configured
+  // one and refuses it.
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' })
+  const draft = await runtime.defaultSessionOptions('/w')
+  const shown = draft.find((option) => option.id === 'model')?.currentValue
+  assert.equal(shown, 'gpt-5.5')
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.equal(modelOf(session), shown)
+})
+
+test('a configured model the catalogue serves is left to Codex', async (t) => {
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-5.5' })
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.equal(modelOf(session), 'gpt-5.5')
+})
