@@ -109,6 +109,13 @@ import type { AttachmentResolution, ResolvedAttachment } from '../attachments/ca
  * is a handler nobody can test alone.
  */
 export interface HostContext {
+  readonly computer?: {
+    state(): Promise<import('@harnessdesk/protocol').ComputerState>
+    configure(settings: import('@harnessdesk/protocol').ComputerSettings): Promise<import('@harnessdesk/protocol').ComputerState>
+    requestPermissions(): Promise<import('@harnessdesk/protocol').ComputerState>
+    openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
+  }
+
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   readonly options: HostOptions
