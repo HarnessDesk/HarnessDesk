@@ -903,15 +903,14 @@ export const markOpen = async (
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), limitMs)
     })
+    // An answer still outstanding from an earlier read is shared, with this
+    // read's own limit: nothing new is started on a mount that never answers.
     let pending = resolving.get(path)
     if (!pending) {
-      // Not open while an earlier answer is still outstanding: nothing new is started.
-      pending = realPath(path).catch(() => null)
-      resolving.set(path, pending)
-      void pending.finally(() => { if (resolving.get(path) === pending) resolving.delete(path) })
-    } else {
-      clearTimeout(timer)
-      return null
+      const started = realPath(path).catch(() => null)
+      pending = started
+      resolving.set(path, started)
+      void started.finally(() => { if (resolving.get(path) === started) resolving.delete(path) })
     }
     try {
       return await Promise.race([pending, late])

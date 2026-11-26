@@ -547,7 +547,8 @@ const Changes = ({
                     <ConflictView
                       path={fromTop(file.path)}
                       repository={{ root: root ?? git?.root ?? '', path: file.path }}
-                      {...(session?.runtime ? { runtime: session.runtime } : {})}
+                      // Another checkout's files are the host's, never a conversation runtime's view.
+                      {...(session?.runtime && ownTurn ? { runtime: session.runtime } : {})}
                       branch={git?.branch ?? null}
                       mergeMessage={mergeMessage}
                       revision={treeDiff}

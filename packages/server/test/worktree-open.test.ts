@@ -45,3 +45,14 @@ test('a path that is still resolving is not resolved again by the next listing (
   await markOpen([entry('/work/app')], ['/mnt/hung'], real, undefined, 20)
   assert.equal(started, 1)
 })
+
+test('two overlapping listings both see a workspace opened through a link as open', async () => {
+  const real = (path: string): Promise<string> => path === '/link/app'
+    ? new Promise<string>((resolve) => setTimeout(() => resolve('/real/app'), 30))
+    : Promise.resolve(path)
+  const [first, second] = await Promise.all([
+    markOpen([entry('/real/app')], ['/link/app'], real, undefined, 1_000),
+    markOpen([entry('/real/app')], ['/link/app'], real, undefined, 1_000),
+  ])
+  assert.deepEqual([first[0]!.open, second[0]!.open], [true, true])
+})
