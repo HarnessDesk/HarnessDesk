@@ -1072,6 +1072,22 @@ test('Claude streams a summary of its thinking unless the person chose a display
   assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
 })
 
+test('a reopened conversation asks for the thinking summary too', async (t) => {
+  // An ordinary resume spawns a fresh Claude Code as well; it took a shorter
+  // road than a read-only one and missed the default.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-display-'), log: () => {} })
+  // No settings files: the default is the only thing that can decide.
+  await agent.resumeSession({ sessionId: 'resumed-display', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
 test('an output style travels as --settings JSON, and never as a slash command', () => {
   // The only road: `/output-style` is refused under stream-json and there is
   // no dedicated flag, so the choice merges into the settings passthrough.

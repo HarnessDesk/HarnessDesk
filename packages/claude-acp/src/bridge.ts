@@ -1158,7 +1158,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
     if (remembered['ceiling'] !== 'read') {
       const claudeCode = withShellApproval(request._meta, request.cwd)
-      return super.resumeSession({ ...request, _meta: { ...request._meta, claudeCode } })
+      return super.resumeSession({ ...request, _meta: await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd) })
     }
     const response = await super.resumeSession({ ...request, _meta: await spawnOptions(request._meta, remembered, new AbortController(), request.cwd) })
     try {
