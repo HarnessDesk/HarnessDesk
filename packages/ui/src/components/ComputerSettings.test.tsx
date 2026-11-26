@@ -70,3 +70,15 @@ it('moves an app between saved lists and requests permissions only from the expl
   await click('Open Screen Recording settings')
   expect(api.openComputerPermissionSettings).toHaveBeenCalledWith('screenRecording')
 })
+it('lets the person turn computer use off when an enabled helper becomes unavailable', async () => {
+  const enabled = { ...state, available: false, settings: { ...state.settings, enabled: true }, reason: 'The computer helper stopped.' }
+  const save = vi.fn(async settings => ({ ...enabled, settings }))
+  await mount({ readComputer: vi.fn(async () => enabled), configureComputer: save })
+  const control = document.querySelector<HTMLElement>('[role="switch"]')!
+  expect(control.getAttribute('aria-checked')).toBe('true')
+  expect(control.getAttribute('aria-disabled')).not.toBe('true')
+  await act(async () => control.click())
+  expect(save).toHaveBeenCalledWith({ ...enabled.settings, enabled: false })
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(control.getAttribute('aria-disabled')).toBe('true')
+})

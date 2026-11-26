@@ -31,12 +31,12 @@ export const ComputerSettingsSection = () => {
   return <FormStack spacing="section">
     <Rows><Row title="Enable computer use" titleChip={<Chip tone="neutral">{state?.settings.enabled ? 'On' : 'Off'}</Chip>}
       desc="Let agents see and operate apps on this Mac. Press Esc to stop while an agent holds control."
-      control={<Switch aria-label="Enable computer use" checked={state?.settings.enabled ?? false} disabled={busy || !state?.available}
+      control={<Switch aria-label="Enable computer use" checked={state?.settings.enabled ?? false} disabled={busy || !state || (!state.settings.enabled && !state.available)}
         onCheckedChange={enabled => { if (state) void run(() => save({ ...state.settings, enabled })) }} />} /></Rows>
     {!state && !error && <Banner>Loading computer use settings…</Banner>}
     {state && !state.available && <Banner tone="warning">{state.reason ?? 'Computer use needs the native helper on macOS.'}</Banner>}
     <div>
-      <SectionHead name="macOS permissions" level="label" action={<Button variant="outline" disabled={busy || !state?.available}
+      <SectionHead name="macOS permissions" level="label" action={<Button variant="outline" size="sm" disabled={busy || !state?.available}
         onClick={() => void run(async () => { setState(await store.requestComputerPermissions()) })}>Request permissions</Button>} />
       <Rows>{(['accessibility', 'screenRecording'] as const).map(permission => {
         const name = permission === 'accessibility' ? 'Accessibility' : 'Screen Recording'
