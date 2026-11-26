@@ -284,3 +284,25 @@ it('reconciles host activation when a folder picker overlaps an automatic folder
   expect(hostWorkspace).toBe(third.path)
   expect(store.getSnapshot().workspace?.path).toBe(third.path)
 })
+
+it('opening a checkout from a menu does not leave the conversation in front (#2342)', async () => {
+  await store.openSession(sessionId('chosen'), { runtime: AGENT })
+  // The workspace switches but the folder has no saved panes to bring back:
+  // the window stays on the conversation, whose folder is another one.
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path } })
+    return true
+  })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+
+  expect(store.getSnapshot().workspace).toMatchObject({ path: '/work/storefront' })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
+it('opening a checkout with no conversation in front only switches the workspace', async () => {
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+  expect(store.getSnapshot().workspace).toMatchObject({ path: '/work/storefront' })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+})

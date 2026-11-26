@@ -134,6 +134,7 @@ const mount = async (script: Script) => {
   const openDetailsTab = vi.fn()
   const notice = vi.fn()
   const openWorkspace = vi.fn(async () => {})
+  const openCheckout = vi.fn(async () => true)
   const newSession = vi.fn(async () => 'claude:new-1')
   // Slow on purpose: `turn/send` does not resolve the instant it is called,
   // and the dialog must not wait on it.
@@ -176,6 +177,7 @@ const mount = async (script: Script) => {
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
+    openCheckout,
     revealWorkspace: vi.fn(async () => {}),
     newSession,
     send,
@@ -205,7 +207,7 @@ const mount = async (script: Script) => {
     snapshot = { ...snapshot, ...next }
     for (const listener of subscribers) listener()
   }
-  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, newSession, send, store, updateSnapshot }
+  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, openCheckout, newSession, send, store, updateSnapshot }
 }
 
 const button = (label: string): HTMLButtonElement => {
@@ -910,7 +912,7 @@ it('a checkout holding only ignored files still says what would be deleted', asy
 })
 
 it('opening a checkout switches workspace, and the one you are in cannot be opened', async () => {
-  const { openWorkspace } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
+  const { openCheckout } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   await act(async () => button('Worktrees').click())
 
   const dialog = document.querySelector('[role="dialog"]')!
@@ -919,7 +921,7 @@ it('opening a checkout switches workspace, and the one you are in cannot be open
 
   const other = dialog.querySelector('[title="/repo/app-feature"]')!.parentElement!
   await act(async () => [...other.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.click())
-  expect(openWorkspace).toHaveBeenCalledWith('/repo/app-feature')
+  expect(openCheckout).toHaveBeenCalledWith('/repo/app-feature')
 })
 
 it('prune is offered only when a record is actually stale', async () => {

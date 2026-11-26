@@ -246,7 +246,7 @@ export const WorktreeDialog = ({
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
   const open = (path: string): void => {
-    void store.openWorkspace(path)
+    void store.openCheckout(path)
     onDone(true)
   }
 

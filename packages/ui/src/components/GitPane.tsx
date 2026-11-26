@@ -1363,7 +1363,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                     ? 'Its folder is gone.'
                     : false
               }
-              onSelect={() => void store.openWorkspace(railTarget.worktree.path)}
+              onSelect={() => void store.openCheckout(railTarget.worktree.path)}
             />
             <MenuItem
               icon={<FileIcon size={16} />}
