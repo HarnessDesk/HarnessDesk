@@ -191,6 +191,31 @@ test('allow once lasts the turn; allow in this conversation outlives it; neither
   await pending
 })
 
+test('Stop withdraws open questions and the hand-off at once; the turn\'s answers lapse only when the turn ends', async () => {
+  const { gate, asked, next } = rig()
+  const allowed = gate.admit(jane, 'site', 'https://example.com/')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await allowed
+  const open = gate.admit(jane, 'site', 'https://acme.dev/')
+  const question = await next(2)
+  gate.stopTurn(jane)
+  assert.equal(question.signal.aborted, true)
+  await assert.rejects(open, refusal(/^The person pressed Stop before answering about acme\.dev\.$/))
+  const handoff = gate.handoff(jane, 'Sign in')
+  await next(3)
+  gate.stopTurn(jane)
+  await assert.rejects(handoff, refusal(/^The person pressed Stop instead of returning control\.$/))
+  // The agent did not stop: what the turn was allowed still holds, unasked.
+  await gate.admit(jane, 'site', 'https://example.com/again')
+  assert.equal(asked.length, 3)
+  // The turn really ends: it lapses.
+  gate.endTurn(jane)
+  const after = gate.admit(jane, 'site', 'https://example.com/')
+  await next(4)
+  gate.endTurn(jane)
+  await assert.rejects(after, refusal(/^The turn ended before the person answered about example\.com\.$/))
+})
+
 test('always allow is kept on disk, listed, and removable', async () => {
   const { gate, path, asked, next } = rig()
   const pending = gate.admit(jane, 'site', 'https://example.com:8443/x')

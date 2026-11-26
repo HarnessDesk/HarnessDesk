@@ -185,9 +185,10 @@ export interface HostContext {
    */
   personStopping(chat: string): () => void
   /**
-   * The person stopped a conversation's turn: its browser questions are
-   * withdrawn, a browser handed to the person comes back as cancelled, and
-   * what was allowed for the turn lapses. Never throws.
+   * The person pressed Stop on a conversation's turn: its browser questions
+   * are withdrawn and a browser handed to the person comes back as cancelled.
+   * What was allowed for the turn lapses when the turn ends, not here, so a
+   * failed interrupt leaves it in place. Never throws.
    */
   browserTurnStopped(runtime: string, sessionId: string): void
   /**

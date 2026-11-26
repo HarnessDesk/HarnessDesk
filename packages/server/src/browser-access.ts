@@ -216,6 +216,10 @@ export const browserQuestionWords = (
   }
 }
 
+/** Why an open question was withdrawn: the turn ended, or the person pressed Stop. */
+const ENDED = Symbol('turn ended')
+const STOPPED = Symbol('stopped by the person')
+
 export class BrowserAccessGate {
   readonly #options: BrowserAccessOptions
   readonly #conversations = new Map<string, Conversation>()
@@ -297,7 +301,9 @@ export class BrowserAccessGate {
     if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`The person did not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
     throw new BrowserRefusal(
       pending.controller.signal.aborted
-        ? `The turn ended before the person answered about ${accessWords(question)}.`
+        ? pending.controller.signal.reason === STOPPED
+          ? `The person pressed Stop before answering about ${accessWords(question)}.`
+          : `The turn ended before the person answered about ${accessWords(question)}.`
         : `Nobody answered whether you may use ${accessWords(question)}, so it was not used.`,
     )
   }
@@ -332,7 +338,9 @@ export class BrowserAccessGate {
     if (answer === BROWSER_CANCELLED) throw new BrowserRefusal('The person cancelled.')
     throw new BrowserRefusal(
       pending.controller.signal.aborted
-        ? 'The turn ended before the person returned control.'
+        ? pending.controller.signal.reason === STOPPED
+          ? 'The person pressed Stop instead of returning control.'
+          : 'The turn ended before the person returned control.'
         : 'The person did not return control in time.',
     )
   }
@@ -383,8 +391,23 @@ export class BrowserAccessGate {
     const conversation = this.#conversations.get(conversationKey(caller))
     if (!conversation) return
     conversation.turn.clear()
-    for (const pending of conversation.asking.values()) pending.controller.abort()
-    conversation.handoff?.controller.abort()
+    this.#withdraw(conversation, ENDED)
+  }
+
+  /**
+   * The person pressed Stop: questions still open are withdrawn and the
+   * browser comes back from them as cancelled, so nothing holds the interrupt
+   * up. What was allowed or refused for the turn lapses only when the turn
+   * really ends, so a stop the agent does not honour leaves it as it was.
+   */
+  stopTurn(caller: BrowserCaller): void {
+    const conversation = this.#conversations.get(conversationKey(caller))
+    if (conversation) this.#withdraw(conversation, STOPPED)
+  }
+
+  #withdraw(conversation: Conversation, reason: symbol): void {
+    for (const pending of conversation.asking.values()) pending.controller.abort(reason)
+    conversation.handoff?.controller.abort(reason)
   }
 
   /** A conversation that closed: nothing it was allowed outlives it but the standing rules. */

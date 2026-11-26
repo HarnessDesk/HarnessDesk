@@ -633,6 +633,11 @@ When a turn ends, finished or stopped:
 - *Allow once* and *Don't allow* answers lapse;
 - the pane's driven-tab "working" state clears.
 
+Pressing Stop does the first two at once, so nothing the person was asked
+holds the interrupt up, and the agent reads "The person pressed Stop …". The
+turn's answers lapse when the turn has actually ended, so a stop the agent
+refuses leaves them as they were.
+
 When a conversation closes, *Allow in this conversation* lapses too, full
 developer access with it. Only the answers in Settings outlive it.
 

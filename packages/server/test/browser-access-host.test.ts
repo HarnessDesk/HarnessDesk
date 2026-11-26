@@ -112,8 +112,28 @@ test('a hand-off waits on the person in the pane, and stopping the turn releases
   const stopped = access.handoff('Enter the code from your phone', identity).then(() => 'returned', (error: Error) => error.message)
   await browserAsk(harness, params, 'handoff')
   await harness.host.call('turn/interrupt', params)
-  assert.equal(await stopped, 'The turn ended before the person returned control.')
+  assert.equal(await stopped, 'The person pressed Stop instead of returning control.')
   await until(() => pending(harness, params).length === 0, 5_000, 'the hand-off to be withdrawn')
+})
+
+test('a Stop the agent does not honour keeps what the turn was allowed', async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  const first = access.admit({ kind: 'site', url: 'https://example.com/' }, identity)
+  const ask = await browserAsk(harness, params, 'site')
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  await first
+  const live = harness.runtime.sessions.get(String(params.sessionId))!
+  live.interrupt = async () => { throw new Error('The agent did not stop.') }
+  await assert.rejects(harness.host.call('turn/interrupt', params), /did not stop/)
+  // The turn is still running, so its "Allow once" still holds, unasked.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const outcome = await Promise.race([
+    access.admit({ kind: 'site', url: 'https://example.com/next' }, identity).then(() => 'allowed', (error: Error) => error.message),
+    new Promise<string>((resolve) => { timer = setTimeout(() => resolve('asked again'), 1_000) }),
+  ]).finally(() => clearTimeout(timer))
+  assert.equal(outcome, 'allowed')
+  assert.equal(pending(harness, params).length, 0)
 })
 
 test("an agent's browser call with no conversation behind it is refused with a reason, never waved on", async (t) => {

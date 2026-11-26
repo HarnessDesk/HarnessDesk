@@ -7033,7 +7033,7 @@ export class Host {
         close: params => this.leadWork.close(params), setReminder: params => this.leadWork.setReminder(params),
         cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params) },
       personStopping: chat => { try { return this.#leadWork?.stopping(chat, 'person') ?? (() => {}) } catch { return () => {} } },
-      browserTurnStopped: (runtime, sessionId) => { try { this.#browserSites.endTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ } },
+      browserTurnStopped: (runtime, sessionId) => { try { this.#browserSites.stopTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ } },
       carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision),
         historyChanged: (runtime, sessionId) => this.#carryOn.historyChanged(runtime, sessionId) },
       // Cache only: an allowance question never starts a meter/API refresh or ledger scan.
