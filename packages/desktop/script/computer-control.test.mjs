@@ -1,0 +1,190 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createComputerControl } from '../electron/computer-control.mjs'
+
+/**
+ * `load` decides what each window's page load does: by default it resolves at
+ * once; a test can hold it open or fail it.
+ */
+function rig({ registered = true, displays = null, load = async () => {}, readyMs } = {}) {
+  const windows = [], shortcuts = new Map(), calls = [], listeners = new Map()
+  class Window {
+    constructor(options) {
+      this.options = options
+      this.handlers = {}
+      // Electron reports 'closed' after any close, ours included.
+      this.webContents = { on: (event, handler) => { this.handlers[event] = handler } }
+      windows.push(this)
+    }
+    once(event, handler) { this.handlers[event] = handler }
+    isDestroyed() { return this.destroyed === true }
+    setIgnoreMouseEvents(...args) { calls.push(['ignoreMouse', ...args]) }
+    setContentProtection(value) { calls.push(['protected', value]) }
+    setAlwaysOnTop(...args) { calls.push(['top', ...args]) }
+    setVisibleOnAllWorkspaces(...args) { calls.push(['spaces', ...args]) }
+    loadURL(url) { this.url = url; return load(this) }
+    showInactive() { this.shown = true; calls.push(['showInactive']) }
+    close() { this.destroyed = true; calls.push(['close']); this.handlers.closed?.() }
+    /** Closed by something other than the indicator itself. */
+    vanish() { this.destroyed = true; this.handlers.closed?.() }
+    crash() { this.handlers['render-process-gone']?.() }
+  }
+  const globalShortcut = {
+    register(key, callback) { calls.push(['register', key]); if (registered) shortcuts.set(key, callback); return registered },
+    unregister(key) { shortcuts.delete(key); calls.push(['unregister', key]) },
+  }
+  const screen = {
+    getCursorScreenPoint: () => ({ x: 1400, y: 500 }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 1200, y: 20, width: 1000, height: 800 } }),
+    ...(displays ? { getAllDisplays: () => displays } : {}),
+    on: (event, handler) => listeners.set(event, handler),
+    removeListener: event => listeners.delete(event),
+  }
+  let stopped = 0
+  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: () => stopped++, ...(readyMs ? { readyMs } : {}) })
+  return { control, windows, shortcuts, calls, listeners, stopped: () => stopped }
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve))
+const agent = { conversationId: 'demo', agentName: 'Example Agent' }
+
+test('control is visible, mouse transparent, on the active display and Esc exists only during a lease', async () => {
+  const r = rig()
+  assert.equal(r.shortcuts.size, 0)
+  await r.control.show(agent)
+  assert.equal(r.windows.length, 1)
+  assert.equal(r.windows[0].shown, true)
+  assert.equal(r.windows[0].options.focusable, false)
+  assert.equal(r.windows[0].options.webPreferences.sandbox, true)
+  assert.ok(r.windows[0].options.x >= 1200)
+  assert.equal(r.windows[0].options.title, 'HarnessDesk Computer Control')
+  assert.ok(r.calls.some(c => c[0] === 'ignoreMouse' && c[1] === true))
+  assert.ok(r.calls.some(c => c[0] === 'protected' && c[1] === true))
+  assert.match(decodeURIComponent(r.windows[0].url), /Example Agent is using your computer/)
+  r.shortcuts.get('Escape')()
+  assert.equal(r.stopped(), 1)
+  assert.equal(r.shortcuts.size, 0)
+  assert.equal(r.windows[0].destroyed, true)
+})
+
+test('agent names are text, a release before the page loads refuses control, and repeated release is safe', async () => {
+  const r = rig()
+  const shown = r.control.show({ conversationId: 'demo', agentName: '<img src=x onerror=alert(1)>' })
+  const url = decodeURIComponent(r.windows[0].url)
+  assert.ok(url.includes('&lt;img'))
+  assert.ok(!url.includes('<img'))
+  r.control.show(null)
+  r.control.show(null)
+  await assert.rejects(shown, /stopped before its indicator appeared/)
+  assert.equal(r.calls.filter(c => c[0] === 'showInactive').length, 0)
+  assert.equal(r.shortcuts.size, 0)
+})
+
+test('failure to reserve Esc refuses control without leaving a window or shortcut', () => {
+  const r = rig({ registered: false })
+  assert.throws(() => r.control.show(agent), /Esc to stop/)
+  assert.equal(r.windows.length, 0)
+  assert.equal(r.shortcuts.size, 0)
+})
+
+test('control is granted only once every display shows the indicator', async () => {
+  const pending = []
+  const r = rig({
+    displays: [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1200, height: 800 } }],
+    load: () => new Promise(resolve => pending.push(resolve)),
+  })
+  let granted = false
+  const shown = r.control.show(agent).then(() => { granted = true })
+  pending[0]()
+  await settled()
+  assert.equal(granted, false)
+  assert.equal(r.windows.filter(w => w.shown).length, 0)
+  pending[1]()
+  await shown
+  assert.equal(r.windows.filter(w => w.shown).length, 2)
+})
+
+test('a page that never loads refuses control and leaves no window or shortcut', async () => {
+  const r = rig({ load: () => new Promise(() => {}), readyMs: 10 })
+  await assert.rejects(r.control.show(agent), /did not appear/)
+  assert.ok(r.windows.every(w => w.destroyed && !w.shown))
+  assert.equal(r.shortcuts.size, 0)
+  assert.equal(r.listeners.size, 0)
+})
+
+test('a display change keeps the indicator up until its replacement shows', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1200, height: 800 } }]
+  let held = null
+  const r = rig({ displays, load: () => held ? new Promise(resolve => held.push(resolve)) : Promise.resolve() })
+  await r.control.show(agent)
+  assert.equal(r.windows.length, 2)
+  assert.ok(r.windows[0].options.x < 1000)
+  assert.ok(r.windows[1].options.x >= 1000)
+  displays.push({ workArea: { x: -1000, y: 0, width: 1000, height: 800 } })
+  held = []
+  r.listeners.get('display-added')()
+  assert.equal(r.windows.length, 5)
+  await settled()
+  // The old pair is still on screen while the new set loads.
+  assert.ok(r.windows.slice(0, 2).every(w => w.shown && !w.destroyed))
+  for (const resolve of held) resolve()
+  await settled()
+  assert.ok(r.windows.slice(0, 2).every(w => w.destroyed))
+  assert.ok(r.windows.slice(2).every(w => w.shown && !w.destroyed))
+  assert.equal(r.stopped(), 0)
+  r.control.dispose()
+  assert.equal(r.listeners.size, 0)
+  assert.ok(r.windows.every(w => w.destroyed))
+})
+
+test('a replacement that cannot show takes control away rather than act unseen', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }]
+  let fail = false
+  const r = rig({ displays, load: async () => { if (fail) throw new Error('load failed') } })
+  await r.control.show(agent)
+  fail = true
+  displays.push({ workArea: { x: 1000, y: 0, width: 1000, height: 800 } })
+  r.listeners.get('display-added')()
+  await settled()
+  assert.equal(r.stopped(), 1)
+  assert.equal(r.shortcuts.size, 0)
+  assert.ok(r.windows.every(w => w.destroyed))
+})
+
+test('a shown indicator that closes or whose page dies takes control away', async () => {
+  for (const loss of ['vanish', 'crash']) {
+    const r = rig({ displays: [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1000, height: 800 } }] })
+    await r.control.show(agent)
+    r.windows[1][loss]()
+    assert.equal(r.stopped(), 1, loss)
+    assert.equal(r.shortcuts.size, 0, loss)
+    assert.equal(r.windows[0].destroyed, true, loss)
+    assert.equal(r.listeners.size, 0, loss)
+  }
+})
+
+test('closing the indicator ourselves never counts as losing it', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }]
+  const r = rig({ displays })
+  await r.control.show(agent)
+  displays.push({ workArea: { x: 1000, y: 0, width: 1000, height: 800 } })
+  r.listeners.get('display-added')()
+  await settled()
+  assert.equal(r.windows[0].destroyed, true)
+  r.control.show(null)
+  await r.control.show(agent)
+  r.control.dispose()
+  assert.equal(r.stopped(), 0)
+})
+
+test('a page that dies before it shows refuses control', async () => {
+  let resolve
+  const r = rig({ load: () => new Promise(done => { resolve = done }) })
+  const shown = r.control.show(agent)
+  r.windows[0].crash()
+  resolve()
+  await assert.rejects(shown, /was closed, so control was not granted/)
+  assert.equal(r.windows[0].shown, undefined)
+  assert.equal(r.stopped(), 0)
+  assert.equal(r.shortcuts.size, 0)
+})

@@ -1,4 +1,7 @@
 import { LeadLifetime } from './lead/lifetime.js'
+import type { ComputerControl } from './computer-control.js'
+import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
+import type { ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -576,6 +579,7 @@ export const reportedProvider = async (runtime: AgentRuntime, cwd: string, throu
 export type QuestionTimers = Pick<QuestionPort, 'setTimer' | 'clearTimer'>
 
 export interface HostOptions {
+  readonly computer?: ComputerControl
   /** Global logical UTF-8 budget for retained transcript recovery descriptors. */
   readonly transcriptDescriptorBudgetBytes?: number
   /** Inject the same gateway for isolated local-remote rigs. */
@@ -949,6 +953,8 @@ export class Host {
    * whatever it says of sub-agents. See `subagentsOnly` in `#foldEvent`.
    */
   readonly #turnSinceIdle = new Set<string>()
+  /** Object identity is an irreversible computer-authority epoch, even if completion arrives late. */
+  readonly #computerTurns = new Map<string, { readonly turnId: TurnId }>()
   readonly #broadcasters = new Set<Broadcast>()
   readonly #runtimeNoticeWrites = new Set<Promise<void>>()
   readonly #state: StateStore
@@ -2021,6 +2027,7 @@ export class Host {
       },
       // A trigger's run interrupts each Seat it lets go, closed or not: no turn it started outlives it.
       interrupt: async (seat) => {
+        this.options.computer?.engine.stop(JSON.stringify([String(seat.session.runtime), String(seat.session.sessionId)]))
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         if (record?.live && this.#queueBusy(record) &&
             this.#runtime({ runtime: seat.session.runtime }).info.capabilities.interrupt) {
@@ -2293,6 +2300,7 @@ export class Host {
       clearTimer: options.questionTimers?.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>)),
       interrupt: async (key) => {
         const [runtime, sessionId] = splitQuestionKey(key)
+        this.options.computer?.engine.stop(JSON.stringify([runtime, sessionId]))
         const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
         if (!live) return
         this.#browserTurnStopped(runtime, sessionId)
@@ -4142,6 +4150,8 @@ export class Host {
   async dispose(): Promise<void> {
     // Set before anything below can yield: see the guard where `start()` makes the roster's watch.
     this.#disposed = true
+    this.#computerTurns.clear()
+    this.options.computer?.engine.dispose()
     const featuresClosed = this.#features.close()
     this.#leadLifetime?.seal()
     this.#mobileService?.service.seal()
@@ -5566,6 +5576,11 @@ export class Host {
   // ------------------------------------------------------------------ methods
 
   async call<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>> {
+    if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
+      const target = params as { runtime: RuntimeId; sessionId: SessionId }
+      const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
+      this.options.computer?.engine.stop(conversation)
+    }
     if (method.startsWith('lead/')) {
       const features = this.#features.read()
       if (!features.problem && features.lead && this.#leadEnabled && this.#leadReady && !this.#disposed)
@@ -6517,6 +6532,7 @@ export class Host {
       const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
       if (!record?.live || record.running.size === 0) return
       this.#browserTurnStopped(seat.session.runtime, seat.session.sessionId)
+      this.options.computer?.engine.stop(JSON.stringify([String(record.runtime), String(record.session.id)]))
       await record.live.interrupt().catch((error: unknown) => {
         this.#logger.warn('a trigger Seat’s turn could not be interrupted', { seat: seat.id, error: error instanceof Error ? error.message : String(error) })
         throw error
@@ -6893,6 +6909,8 @@ export class Host {
   #buildContext(): HostContext {
     return {
       options: this.options,
+      computerStop: (runtime, id) => this.options.computer?.engine.stop(JSON.stringify([String(runtime), String(id)])),
+      ...(this.options.computer ? { computer: this.options.computer } : {}),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
       registry: this.registry,
@@ -8419,6 +8437,7 @@ export class Host {
           signal.removeEventListener('abort', stop)
           // Best effort: the conversation is discarded next either way.
           this.#browserTurnStopped(consult.runtime, consult.sessionId)
+          this.options.computer?.engine.stop(JSON.stringify([String(consult.runtime), String(consult.sessionId)]))
           void this.#teamLive(runtimeId(consult.runtime), consult.sessionId).then((live) => live.interrupt()).catch(() => undefined)
           reject(signal.reason)
         }
@@ -8887,6 +8906,47 @@ export class Host {
       this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ??
       runtime
     )
+  }
+
+  /** Only an active host-owned conversation can lend authority to a computer tool. */
+  computerInvocation(scope: ScopeQuery): ComputerInvocation | undefined {
+    if (this.#disposed || scope.runtime === undefined || scope.sessionId === undefined) return undefined
+    const record = this.registry.get(scope.runtime, scope.sessionId)
+    if (!record?.live || record.running.size === 0) return undefined
+    const turnLifetime = `${scope.runtime}\u0000${scope.sessionId}`
+    const epoch = this.#computerTurns.get(turnLifetime)
+    if (!epoch || !record.running.has(epoch.turnId) || scope.turnId !== undefined && epoch.turnId !== scope.turnId) return undefined
+    const agentName = this.#runtimes.get(scope.runtime)?.info.presentation.name
+    if (!agentName) return undefined
+    const live = record.live
+    return { conversationId: JSON.stringify([String(scope.runtime), String(scope.sessionId)]), agentName,
+      isActive: () => !this.#disposed && record.live === live && record.running.has(epoch.turnId) && this.#computerTurns.get(turnLifetime) === epoch,
+    }
+  }
+
+  async approveComputer(input: { conversationId: string; app: ComputerApp; tier: ComputerTier; signal?: AbortSignal }): Promise<'allowed' | 'denied' | 'unanswered'> {
+    const [runtime, sessionId] = JSON.parse(input.conversationId) as [string, string]
+    const scope = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+    if (!this.computerInvocation(scope)) return 'unanswered'
+    const tier = input.tier === 'view' ? 'View only' : input.tier === 'click' ? 'Click only' : 'Full'
+    const limits = input.tier === 'view' ? 'Use the browser tools for web pages. This grant allows viewing only.' : input.tier === 'click' ? 'Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.' : 'This agent can see and operate this app on your Mac.'
+    const answer = await this.#askHeld(runtime, sessionId, {
+      gateway: true,
+      summary: `Allow computer use of ${input.app.name}?`,
+      reason: `${limits} Access lasts for this conversation.`,
+      facts: [{ label: 'App', value: input.app.bundleId }, { label: 'Access', value: tier }],
+      options: [{ id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
+    }, undefined, input.signal)
+    if (!this.computerInvocation(scope)) return 'unanswered'
+    return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
+  }
+
+  async stopComputerUse(conversationId?: string): Promise<void> {
+    this.options.computer?.engine.stop()
+    if (!conversationId) return
+    const [runtime, sessionId] = JSON.parse(conversationId) as [string, string]
+    const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
+    await record?.live?.interrupt().catch(() => {})
   }
 
   async #askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'> {
@@ -11322,6 +11382,8 @@ export class Host {
 
   /** Closed bodies live in SQLite only after recovery facts are reserved. */
   async #releaseSessionBody(record: SessionRecord, ownsOperation = false): Promise<void> {
+    this.#computerTurns.delete(`${record.runtime}\u0000${record.session.id}`)
+    this.options.computer?.engine.close(JSON.stringify([String(record.runtime), String(record.session.id)]))
     const quiet = () => !record.live && !record.detached && record.running.size === 0 &&
       record.approvals.size === 0 && record.queue.messages.length === 0 &&
       !record.tasks.some(task => task.state === 'running') && !this.#queueBusy(record) &&
@@ -11855,6 +11917,23 @@ export class Host {
     if (this.#disposed) return
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
+    const computerKey = id === undefined ? null : `${runtime}\u0000${id}`
+    const priorComputerTurn = computerKey === null ? undefined : this.#computerTurns.get(computerKey)
+    if (computerKey !== null) {
+      if (event.type === 'turn/started') {
+        if (priorComputerTurn && priorComputerTurn.turnId !== event.turn.id)
+          this.options.computer?.engine.release(JSON.stringify([String(runtime), String(event.sessionId)]))
+        if (priorComputerTurn?.turnId !== event.turn.id)
+          this.options.computer?.engine.startTurn(JSON.stringify([String(runtime), String(event.sessionId)]))
+        this.#computerTurns.set(computerKey, { turnId: event.turn.id })
+      }
+      else if (event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'session/status' && event.status.type === 'idle' ||
+        event.type === 'turn/completed' && priorComputerTurn?.turnId === event.turn.id) this.#computerTurns.delete(computerKey)
+    }
+    if (event.type === 'session/closed' || event.type === 'session/detached')
+      this.options.computer?.engine.close(JSON.stringify([String(runtime), String(event.sessionId)]))
+    else if (event.type === 'turn/completed' && (!priorComputerTurn || priorComputerTurn.turnId === event.turn.id) || event.type === 'session/status' && event.status.type === 'idle')
+      this.options.computer?.engine.release(JSON.stringify([String(runtime), String(event.sessionId)]))
     if (id && event.type === 'approval/requested' && !this.registry.get(runtime, id)?.live) {
       const pending = this.#pendingReopenApprovals(runtime, id, source)
       if (pending) { pending.set(String(event.approval.id), event.approval); return }
@@ -14156,6 +14235,7 @@ export class Host {
         effectStarted?.()
         // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
+        this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
         await live.interrupt()
       },
       hasSecret: (text) => leadContainsSecret(text),

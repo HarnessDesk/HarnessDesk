@@ -1,3 +1,4 @@
+import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
 import type {
@@ -87,7 +88,10 @@ import type {
 //    asks the parent for every browser placement, and for `browser/handoff`.
 // 18 adds `agents/ask` — `{ scope, agent, question, context }` — one
 //    read-only question to another agent, answered once (`ctx.agents`).
-// 19 adds `browser/access` — `{ invocation, kind, url }`, where kind
+// 19 adds `computer/call` — `{ invocation, call }` — and the parent-minted
+//    `computerInvocations` an invocation carries, which name the calls a
+//    plugin granted `computer` may make for that invocation only.
+// 20 adds `browser/access` — `{ invocation, kind, url }`, where kind
 //    `browser` is the whole browser — and `browser/takeover` —
 //    `{ invocation, reason }`: the person's say over the site an agent's call
 //    acts on, and the browser handed to the person. The parent answers both
@@ -95,7 +99,7 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-export const EXTENSION_PROTOCOL_VERSION = 19
+export const EXTENSION_PROTOCOL_VERSION = 20
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -210,12 +214,12 @@ export interface PluginHostMethods {
     result: null
   }
   'command/run': {
-    params: { readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly handled: boolean }
   }
   'tool/invoke': {
     params: {
-      readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>
+      readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>
       readonly capabilityLease?: string
       readonly id: string
       readonly args: unknown
@@ -224,21 +228,21 @@ export interface PluginHostMethods {
     }
     result: ToolResult
   }
-  'hooks/run': { params: { readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly invocation: HookInvocation }; result: HookVerdict }
+  'hooks/run': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly invocation: HookInvocation }; result: HookVerdict }
   /**
    * One hook, by its id in this process. The parent orders every installed
    * plugin's hooks by priority and asks each process for one verdict at a
    * time, so the first `deny` or `ask` decides across plugins as it does
    * within one.
    */
-  'hooks/runOne': { params: { readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict }
+  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict }
   'context/resolve': {
-    params: { readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly query: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly query: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly { readonly label: string; readonly text: string }[]
   }
   /** One provider, because the user attached its chip. */
   'context/resolveOne': {
-    params: { readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly ref?: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly ref?: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly label: string; readonly text: string } | null
   }
   'workspace/set': {
@@ -298,6 +302,7 @@ export interface CdpEventWire {
  * child that pays for events no plugin ever reads. Draining on demand keeps
  * one direction and one buffer, and a turn that never asks costs nothing.
  */
+export type ComputerCall = { [M in keyof ComputerCapability]: { readonly method: M; readonly args: Parameters<ComputerCapability[M]> } }[keyof ComputerCapability]
 export type IosCall = { [M in keyof IosCapability]: { readonly method: M; readonly args: Parameters<IosCapability[M]> } }[keyof IosCapability]
 /**
  * A plugin's own reach — files, the network, programs, Android devices — as
@@ -323,6 +328,7 @@ export interface CapabilityHttpInit {
 
 export interface ChildToHostMethods {
   'capability/call': { params: { readonly lease?: string; readonly call: CapabilityCall }; result: unknown }
+  'computer/call': { params: { readonly invocation: string; readonly call: ComputerCall }; result: unknown }
   'ios/call': { params: { readonly invocation: string; readonly call: IosCall }; result: unknown }
   'browser/ensure': { params: { readonly invocation: string }; result: null }
   'browser/send': {

@@ -467,6 +467,8 @@ export interface PluginPermissions {
   readonly ui: { readonly contribute: boolean }
   /** Open and drive a visible browser on this machine, via `ctx.browser`. */
   readonly browser: boolean
+  /** See and operate native Mac apps on this machine, via `ctx.computer`. */
+  readonly computer: boolean
   /** Control the iOS Simulator on this machine, via `ctx.ios`. */
   readonly ios: boolean
   /** Control Android devices and emulators through adb, via `ctx.android`. */
@@ -503,6 +505,7 @@ export const NO_PERMISSIONS: PluginPermissions = {
   agents: { invoke: false },
   ui: { contribute: false },
   browser: false,
+  computer: false,
   ios: false,
   android: false,
   editor: false,

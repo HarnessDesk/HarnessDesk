@@ -1260,6 +1260,15 @@ class PreviewStore {
 
   getSnapshot = (): AppSnapshot => this.#snapshot
 
+  private computerState: import('@harnessdesk/protocol').ComputerState = {
+    available: true, settings: { enabled: false, alwaysAllow: ['com.apple.TextEdit'], alwaysDeny: ['com.acme.Private'] },
+    permissions: { accessibility: true, screenRecording: false },
+  }
+  async readComputer() { return this.computerState }
+  async configureComputer(settings: import('@harnessdesk/protocol').ComputerSettings) { this.computerState = { ...this.computerState, settings }; return this.computerState }
+  async requestComputerPermissions() { return this.computerState }
+  async openComputerPermissionSettings(_permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {}
+
   async loadFeatures(): Promise<void> {}
   async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     const features = this.#snapshot.features ?? { lead: false, mobile: false }

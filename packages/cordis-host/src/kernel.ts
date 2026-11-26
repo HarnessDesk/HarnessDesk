@@ -36,6 +36,8 @@ import { EditorService } from './editor.js'
 import { TeamService } from './team.js'
 import { AgentsService } from './agents.js'
 import { ForgeService } from './forge.js'
+import { ComputerService } from './computer.js'
+import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
@@ -106,6 +108,7 @@ export interface KernelLogger {
 }
 
 export interface KernelOptions {
+  readonly computerEngine?: ComputerCapability
   readonly iosEngine?: IosCapability
   readonly logger?: KernelLogger
   /** Plugins listed here run fully trusted. Reserved for HarnessDesk's own features. */
@@ -136,6 +139,7 @@ export const mergePermissions = (
   agents: { invoke: requested?.agents?.invoke ?? false },
   ui: { contribute: requested?.ui?.contribute ?? false },
   browser: requested?.browser ?? false,
+  computer: requested?.computer ?? false,
   ios: requested?.ios ?? false,
   android: requested?.android ?? false,
   editor: requested?.editor ?? false,
@@ -233,6 +237,9 @@ export class ExtensionKernel implements CapabilityRegistry {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }
+    })
+    this.#install(class extends ComputerService {
+      constructor(ctx: Context) { super(ctx, runtime, options.computerEngine) }
     })
     this.#install(class extends IosService {
       constructor(ctx: Context) {

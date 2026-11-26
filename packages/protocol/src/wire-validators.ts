@@ -58,6 +58,18 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  * code, the socket is a loopback port that other local processes can reach.
  */
 
+/** Exact native application identities; these are never shell text or launch paths. */
+const computerBundleId: Validator<string> = (value, path = '') => {
+  const id = isString(value, path)
+  if (id.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(id)) throw new ValidationError(path, 'expected an app bundle id')
+  return id
+}
+const computerApps: Validator<readonly string[]> = (value, path = '') => {
+  const apps = arrayOf(computerBundleId)(value, path)
+  if (apps.length > 256) throw new ValidationError(path, 'expected at most 256 apps')
+  return apps
+}
+
 const projectCommand: Validator<string | null> = (value, path = '') => {
   const command = nullableString(value, path)
   if (command !== null && (command.length > 16_384 || command.includes('\0'))) throw new ValidationError(path, 'a command of at most 16384 characters without NUL')
@@ -1883,6 +1895,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'runtime/imports/detect': shape({ runtime: isString, cwd: optional(isString) }),
   'runtime/imports/apply': shape({ runtime: isString, items: arrayOf(isUnknown) }),
 
+  'computer/state': isObject,
+  'computer/configure': shape({ settings: shape({ enabled: isBoolean, alwaysAllow: computerApps, alwaysDeny: computerApps }) }),
+  'computer/requestPermissions': isObject,
+  'computer/openPermissionSettings': shape({ permission: literalUnion('accessibility', 'screenRecording') }),
   'app/features/repair': isObject,
   'app/features/read': isObject,
   'app/features/set': shape({ feature: literalUnion('lead', 'mobile'), enabled: isBoolean }),

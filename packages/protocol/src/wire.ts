@@ -1,3 +1,4 @@
+import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
 import type { DeskFeatureState } from './features.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
@@ -3192,6 +3193,10 @@ export interface HostMethods {
     result: null
   }
 
+  'computer/state': { params: Record<string, never>; result: ComputerState }
+  'computer/configure': { params: { settings: ComputerSettings }; result: ComputerState }
+  'computer/requestPermissions': { params: Record<string, never>; result: ComputerState }
+  'computer/openPermissionSettings': { params: { permission: ComputerPermission }; result: void }
   'app/features/repair': { params: Record<string, never>; result: DeskFeatureState }
   'app/features/read': { params: Record<string, never>; result: DeskFeatureState }
   'app/features/set': { params: { feature: 'lead' | 'mobile'; enabled: boolean }; result: DeskFeatureState }

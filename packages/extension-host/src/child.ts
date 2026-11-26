@@ -1,3 +1,5 @@
+import { withComputerRemoteInvocations, currentComputerRemoteInvocation } from '@harnessdesk/cordis-host'
+import type { ComputerCapability } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -8,7 +10,7 @@ import {
   ExtensionKernel,
   install,
   uninstall,
-  iosReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
+  iosReplyTimeoutMs, computerReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
   setBrowserEngine,
   setBrowserSettings,
   setSystemHandOff,
@@ -149,7 +151,15 @@ const remoteIos: IosCapability = {
   tap: (...args) => askHost('ios/call', { invocation: currentIosInvocation(), call: { method: 'tap', args: iosArguments(args) } }) as ReturnType<IosCapability['tap']>,
   interact: (...args) => askHost('ios/call', { invocation: currentIosInvocation(), call: { method: 'interact', args: iosArguments(args) } }) as ReturnType<IosCapability['interact']>,
 }
+const remoteComputer: ComputerCapability = {
+  apps:(...args)=>askHost('computer/call',{invocation:currentComputerRemoteInvocation(),call:{method:'apps',args:iosArguments(args)}}) as ReturnType<ComputerCapability['apps']>,
+  open:(...args)=>askHost('computer/call',{invocation:currentComputerRemoteInvocation(),call:{method:'open',args:iosArguments(args)}}) as ReturnType<ComputerCapability['open']>,
+  screenshot:(...args)=>askHost('computer/call',{invocation:currentComputerRemoteInvocation(),call:{method:'screenshot',args:iosArguments(args)}}) as ReturnType<ComputerCapability['screenshot']>,
+  read:(...args)=>askHost('computer/call',{invocation:currentComputerRemoteInvocation(),call:{method:'read',args:iosArguments(args)}}) as ReturnType<ComputerCapability['read']>,
+  interact:(...args)=>askHost('computer/call',{invocation:currentComputerRemoteInvocation(),call:{method:'interact',args:iosArguments(args)}}) as ReturnType<ComputerCapability['interact']>,
+}
 const kernel = new ExtensionKernel({
+  computerEngine: remoteComputer,
   iosEngine: remoteIos,
   logger: {
     debug: (message, details) => log('debug', message, details),
@@ -198,8 +208,11 @@ const askHost = <M extends keyof ChildToHostMethods>(
   new Promise((resolve, reject) => {
     const id = ++nextHostRequest
     const ios = method === 'ios/call' ? params as ChildToHostMethods['ios/call']['params'] : undefined
+    const computer = method === 'computer/call' ? params as ChildToHostMethods['computer/call']['params'] : undefined
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    // A computer call can wait for the person's approval before it works, so
+    // it is held to its own end-to-end bound rather than the generic one.
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))
@@ -494,12 +507,12 @@ const handlers: Handlers = {
   },
   'command/run': async (params) => ({
     handled: await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => kernel.runCommand(params.name, params.argument, params.scope)))),
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope))))),
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null)))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => kernel.runHooks(params.invocation))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
   'hooks/runOne': (params) => {
     // The host routes only hooks this process announced. One it no longer
     // has was lost with a reload, and the kernel would read it as `allow`:
@@ -508,12 +521,12 @@ const handlers: Handlers = {
       plugin.contributions.some((entry) => entry.kind === 'hook' && entry.id === params.id))
     if (!known) throw new Error('This plugin no longer has that hook.')
     return withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => kernel.runHook(params.id as never, params.invocation)))
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation))))
   },
   'context/resolve': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => kernel.resolveContext(params.query)))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.resolveContext(params.query))))),
   'context/resolveOne': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => kernel.resolveOne(params.id as never, params.ref, params.scope)))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.resolveOne(params.id as never, params.ref, params.scope))))),
   'scopes/resolved': (params) => {
     kernel.resolveWorkspaceRoots(params.roots)
     return null

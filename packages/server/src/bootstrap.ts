@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { runtimeId, sessionId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { IosEngine, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -42,6 +42,9 @@ import type { UsageMeter } from './usage/meter.js'
 import { Logger } from './log.js'
 import { StateStore, defaultStateDir } from './state.js'
 import { UpdateChecker } from './updates.js'
+import { ComputerControl } from './computer-control.js'
+import { ComputerSettingsStore } from './computer-settings.js'
+import { ComputerRegistry } from './computer-registry.js'
 
 /**
  * The standard wiring: a host with the Codex runtime registered.
@@ -233,6 +236,9 @@ export interface BootstrapOptions {
    * `BrowserEngine` in `@harnessdesk/cordis-host`.
    */
   readonly iosHelperPath?: string
+  readonly macHelperPath?: string
+  /** Shows or withdraws the stop indicator; control waits for a returned promise. */
+  readonly onComputerControl?: (control: ComputerLease | null) => unknown
   readonly browserEngine?: BrowserEngine
 }
 
@@ -280,11 +286,20 @@ export const createDefaultHost = (
   // installed runs in the supervised plugin host child — third-party code never
   // shares a process with the window, the wire server, or a credential.
   const iosEngine = new IosEngine(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {})
+  const computerSettings = new ComputerSettingsStore(join(stateDir, 'computer-use.json'))
+  const computerEngine = new ComputerEngine({
+    helper: new ComputerHelper(options.macHelperPath ? { executable: options.macHelperPath } : {}),
+    getSettings: () => computerSettings.read(),
+    approve: request => host.approveComputer(request),
+    ...(options.onComputerControl ? { onControl: options.onComputerControl } : {}),
+  })
+  const computer = new ComputerControl(computerEngine, computerSettings, options.accountOpenExternal)
   const extensions = new SupervisedExtensionHost(
-    new ExtensionKernel({ logger: logger.child('extensions'), iosEngine }),
+    new ExtensionKernel({ logger: logger.child('extensions'), iosEngine, computerEngine }),
     {
       logger: logger.child('plugin-host'),
       iosEngine,
+      computerEngine,
       // Installed plugins' browser tools reach the same page the built-ins do.
       ...(options.browserEngine ? { browserEngine: options.browserEngine } : {}),
       // Each installed plugin's process runs under the Node permission model
@@ -294,7 +309,7 @@ export const createDefaultHost = (
   )
   // Every runtime sees the same capability surface; the gate consults the
   // host only when a tool is invoked, after the host below exists.
-  const gated = new GatedRegistry(extensions, () => host.ceilingGate)
+  const gated = new GatedRegistry(new ComputerRegistry(extensions, scope => host.computerInvocation(scope)), () => host.ceilingGate)
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.
@@ -688,6 +703,7 @@ export const createDefaultHost = (
   })
 
   const host: Host = new Host({
+    computer,
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),

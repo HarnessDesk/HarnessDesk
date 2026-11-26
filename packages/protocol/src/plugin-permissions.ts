@@ -33,6 +33,7 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   if (permissions.browser) {
     out.push('Open and control a browser on this machine, and read its pages, console and network activity')
   }
+  if (permissions.computer) out.push('See and operate apps on this Mac')
   if (permissions.ios) out.push('Control the iOS Simulator on this machine')
   if (permissions.android) out.push('Control Android devices and emulators (adb)')
   // The editor grant is a surface, not a write — and the line says exactly

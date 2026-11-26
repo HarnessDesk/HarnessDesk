@@ -82,6 +82,7 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   agents: grant({ agents: { invoke: true } }),
   ui: grant({ ui: { contribute: true } }),
   browser: grant({ browser: true }),
+  computer: grant({ computer: true }),
   ios: grant({ ios: true }),
   android: grant({ android: true }),
   editor: grant({ editor: true }),
