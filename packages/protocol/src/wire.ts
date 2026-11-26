@@ -369,6 +369,13 @@ export interface GitStatus {
    * exists — so a surface that offers a narrower commit needs to know.
    */
   readonly concluding?: GitConclusion | null
+  /**
+   * The commit a merge underway is bringing in (`MERGE_HEAD`); `null` with
+   * no merge underway. With `branch`, it is the merge as it stopped, which
+   * `git/mergeAbort` names — so a surface that finds a merge it did not
+   * start can still offer to abort exactly that one. Absent from an older host.
+   */
+  readonly mergeHead?: string | null
 }
 
 /** One commit as the history table shows it. Times are epoch milliseconds. */
