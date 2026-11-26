@@ -1429,6 +1429,23 @@ test('a relayed steer reaches Claude Code as synthetic; the person\'s own stays 
   assert.ok(users.filter(one => one.text === 'bridge wait for steer').every(one => !one.isSynthetic && one.origin === 'human'))
 })
 
+test('a relayed steer\'s fallback prompt reaches Claude Code as synthetic; an ordinary prompt stays human', async t => {
+  const log = join(scratch('claude-acp-steer-fallback-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  // What the adapter sends when a relayed steer finds the turn already over.
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'relayed after the turn' }], _meta: { harnessdesk: { synthetic: true } } })
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'the person after the turn' }] })
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual([said('relayed after the turn')?.isSynthetic, said('relayed after the turn')?.origin], [true, null])
+  assert.deepEqual([said('the person after the turn')?.isSynthetic, said('the person after the turn')?.origin], [false, 'human'])
+})
+
 test('a synthetic steer drops the human origin and leaves other messages alone', async () => {
   const { asSyntheticSteer } = await import('../src/bridge.js')
   assert.deepEqual(asSyntheticSteer({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'x' } }), { type: 'user', isSynthetic: true, message: { role: 'user', content: 'x' } })
@@ -1494,6 +1511,39 @@ test('a skill\'s shell command meets the read ceiling and the bypass mode the wa
   await runtime.connectionFor(open.id).request('session/set_mode', { sessionId: open.id, modeId: 'bypassPermissions' })
   assert.equal(await ask(runtime, open, 'skill-shell {"skill":"build","command":"make all"}', tape), 'skill command ran: make all')
   assert.equal(approvals, 0, 'bypass runs it without asking, as it would a shell call')
+})
+
+test('an ordinarily resumed conversation gets the skill-shell hook too', { timeout: 30_000 }, async () => {
+  const log = join(scratch('claude-acp-skill-resume-'), 'fake.log')
+  const env = { FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332', CLAUDE_CONFIG_DIR: scratch('claude-skill-config-'), CLAUDE_ACP_STATE_DIR: scratch('claude-skill-state-') }
+  const first = make(env, undefined, undefined, undefined, true)
+  const firstTape = record(first)
+  let sessionId: AgentSession['id']
+  await first.start()
+  try {
+    const session = await first.createSession({ cwd: WORKDIR })
+    sessionId = session.id
+    await ask(first, session, 'hello', firstTape)
+  } finally {
+    await first.dispose()
+  }
+  const registrations = () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    .map(line => JSON.parse(line.slice('skill-shell-hooks '.length)) as unknown[])
+  const second = make(env, undefined, undefined, undefined, true)
+  await second.start()
+  try {
+    // The adapter reopens with session/load; session/resume is the bridge's
+    // other door (without a read ceiling it keeps the options it was sent),
+    // so it is driven directly here.
+    const other = await second.createSession({ cwd: WORKDIR })
+    const before = registrations().length
+    await second.connectionFor(other.id).request('session/resume', { sessionId: String(sessionId!), cwd: WORKDIR, mcpServers: [] })
+    const after = registrations()
+    assert.equal(after.length, before + 1, 'the resume started a Claude Code')
+    assert.deepEqual(after.at(-1), [{ count: 1, timeout: 86_400 }], 'and registered the hook with it')
+  } finally {
+    await second.dispose()
+  }
 })
 
 for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as const) {

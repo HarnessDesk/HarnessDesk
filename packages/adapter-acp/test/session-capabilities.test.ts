@@ -223,6 +223,29 @@ test('steering promptRequired races fall back to a tracked prompt', async t => {
   assert.equal((await runtime.readSession(session.id)).turns.length, 2)
 })
 
+test('a relayed steer that races the turn\'s end keeps its mark on the fallback prompt; the person\'s own does not gain one', async t => {
+  const prompts = join(mkdtempSync(join(tmpdir(), 'acp-steer-race-')), 'prompts.jsonl')
+  const runtime = make({ FAKE_ACP_STEER: 'race', FAKE_ACP_PROMPT_REQUESTS: prompts })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const events: AgentEvent[] = []
+  runtime.subscribe(event => events.push(event))
+  const session = await runtime.createSession({ cwd: '/tmp' })
+  const completed = (count: number) => until(() => events.filter(event => event.type === 'turn/completed').length === count)
+  await session.send([{ type: 'text', text: 'wait for steer' }])
+  await until(() => events.some(event => event.type === 'item/started'))
+  await session.steer([{ type: 'text', text: 'relayed after the end' }], { relayed: true })
+  await completed(2)
+  await session.send([{ type: 'text', text: 'wait for steer' }])
+  await until(() => events.filter(event => event.type === 'item/started').length >= 3)
+  await session.steer([{ type: 'text', text: 'mine after the end' }])
+  await completed(4)
+  const sent = readFileSync(prompts, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { text: string; _meta: unknown })
+  assert.deepEqual(sent.find(one => one.text === 'relayed after the end')?._meta, { harnessdesk: { synthetic: true } })
+  assert.equal(sent.find(one => one.text === 'mine after the end')?._meta, null)
+  assert.ok(sent.filter(one => one.text === 'wait for steer').every(one => one._meta === null))
+})
+
 test('goals negotiate the versioned control and project set and clear updates', async t => {
   const runtime = make({ FAKE_ACP_GOALS: '1' })
   t.after(() => runtime.dispose())

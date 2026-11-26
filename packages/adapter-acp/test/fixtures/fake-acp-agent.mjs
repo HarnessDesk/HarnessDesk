@@ -1690,7 +1690,10 @@ const handlers = {
     }
     reply(id, {})
   },
-  'session/prompt': (id, params) => void runPrompt(id, params),
+  'session/prompt': (id, params) => {
+    if (process.env.FAKE_ACP_PROMPT_REQUESTS) appendFileSync(process.env.FAKE_ACP_PROMPT_REQUESTS, `${JSON.stringify({ text: params.prompt.map(block => block.text ?? '').join(' '), _meta: params._meta ?? null })}\n`)
+    void runPrompt(id, params)
+  },
   'session/list': async (id, params) => {
     if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {

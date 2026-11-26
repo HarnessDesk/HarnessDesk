@@ -5656,7 +5656,7 @@ class AcpSession implements AgentSession {
     return this.#send(input, opts)
   }
 
-  async #send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }, control?: { method: string; params: Record<string, unknown> }): Promise<TurnId> {
+  async #send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }, control?: { method: string; params: Record<string, unknown> }, promptMeta?: Record<string, unknown>): Promise<TurnId> {
     // A stop still closing and reopening the session: the prompt goes to the reopened one.
     if (this.#reopening) await this.#reopening
     // Nothing is awaited from here to the prompt going out: a send withdrawn before it starts sends nothing.
@@ -5708,7 +5708,7 @@ class AcpSession implements AgentSession {
     // on acceptance. Fire, return, and settle the turn when the agent does —
     // including when it dies, which must fail the turn, never strand it.
     this.#turnCompletion = this.#host.connectionFor(this.id)
-      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt })
+      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt, ...(promptMeta ? { _meta: promptMeta } : {}) })
       .then(async (response) => {
         // A structured goal control may start its own prompt if the original
         // prompt ended while that request was in flight. Keep its updates in
@@ -5793,7 +5793,11 @@ class AcpSession implements AgentSession {
     })
     if (response.outcome === 'promptRequired') {
       await completion?.catch(() => {})
-      await this.send(input, { recordAs })
+      // The turn ended first, so the words open a turn of their own. Relayed
+      // words stay relayed there: the prompt carries the same mark, as
+      // `_meta.harnessdesk.synthetic`, and an agent that tells the two apart
+      // never reads them as the person's.
+      await this.#send(input, { recordAs }, undefined, relayed ? { harnessdesk: { synthetic: true } } : undefined)
       return
     }
     if (response.outcome !== 'injected') throw new Error('The agent did not confirm steering the running turn.')

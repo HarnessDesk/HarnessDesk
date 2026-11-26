@@ -84,6 +84,11 @@ export const asSyntheticSteer = <T extends { readonly type?: unknown }>(message:
   const { origin: _origin, ...rest } = message as T & { origin?: unknown }
   return { ...rest, isSynthetic: true } as unknown as T
 }
+/** Whether a prompt's `_meta` marks it as words no person typed here: a relayed steer that arrived as the turn ended. */
+export const promptSynthetic = (params: unknown): boolean => {
+  const meta = (params as { _meta?: { harnessdesk?: { synthetic?: unknown } } } | null)?._meta
+  return meta?.harnessdesk?.synthetic === true
+}
 const goalRequest = (raw: unknown): Parameters<ClaudeAcpAgent['goal']>[0] => {
   const params = raw as Parameters<ClaudeAcpAgent['goal']>[0] | null
   if (!params || typeof params.sessionId !== 'string' || !params.sessionId ||
@@ -445,6 +450,24 @@ export const claudeCodeVersionFor = (environment: NodeJS.ProcessEnv = process.en
   return bundled()
 }
 
+/**
+ * Appends the skill-shell hook beside the PreToolUse guards: a skill's shell
+ * lines never reach canUseTool, so this is the only place they can be asked
+ * about. No `onFailure: 'block'` — a Claude Code older than the option fails
+ * the whole query at startup with it. The hook itself never throws: every
+ * failure inside it is a deny.
+ */
+export const withSkillShellHook = (options: Record<string, unknown>, skillShell: SkillShellHook): void => {
+  const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
+  options['hooks'] = {
+    ...hooks,
+    PreSkillShellCommand: [
+      ...((hooks['PreSkillShellCommand'] as unknown[] | undefined) ?? []),
+      { hooks: [skillShell], timeout: SKILL_SHELL_HOOK_TIMEOUT_SECONDS },
+    ],
+  }
+}
+
 export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
   const claudeCode = withShellApproval(meta, cwd)
   const { options } = claudeCode
@@ -501,21 +524,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
     options['hooks'] = { ...hooks, PreToolUse: [...((hooks['PreToolUse'] as unknown[] | undefined) ?? []), { hooks: [(input: Parameters<typeof gitSteeringHook>[0]) => gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)] }] }
   }
-  if (skillShell) {
-    // Beside the PreToolUse guards: a skill's shell lines never reach
-    // canUseTool, so this is the only place they can be asked about. No
-    // `onFailure: 'block'` — a Claude Code older than the option fails the
-    // whole query at startup with it. The hook itself never throws: every
-    // failure inside it is a deny.
-    const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
-    options['hooks'] = {
-      ...hooks,
-      PreSkillShellCommand: [
-        ...((hooks['PreSkillShellCommand'] as unknown[] | undefined) ?? []),
-        { hooks: [skillShell], timeout: SKILL_SHELL_HOOK_TIMEOUT_SECONDS },
-      ],
-    }
-  }
+  if (skillShell) withSkillShellHook(options, skillShell)
   const next: Record<string, unknown> = { ...(meta ?? {}), claudeCode: { ...claudeCode, emitRawSDKMessages: true } }
   if (values['ceiling'] === 'read') {
     const harnessdesk = (next['harnessdesk'] ?? {}) as Record<string, unknown>
@@ -1041,12 +1050,23 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #askPermission: AcpClient['requestPermission']
   /** Per conversation, the skill commands the person said not to ask about again (skill, then command). */
   readonly #skillShellAllowed = new Map<string, Set<string>>()
+  /** The `events` of turns whose prompt is a relayed steer's fallback. */
+  readonly #syntheticTurns = new WeakSet<object>()
+  readonly #watchedInputs = new WeakSet<object>()
   /** Whether the Claude Code this bridge runs knows PreSkillShellCommand; decided once, at start. */
   readonly #skillShellGuarded: boolean
   constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}) {
     const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`))
     const logger: Logger = { log: (...args) => log(String(args[0] ?? '')), error: (...args) => log(String(args[0] ?? '')) }
     super(client as never, logger)
+    // Every session the adapter underneath registers gets its input watched
+    // (see `startTurn`), including one a sign-out respawn swaps in mid-prompt.
+    this.sessions = new Proxy(this.sessions, {
+      set: (target, key, value) => {
+        this.#watchInput(value)
+        return Reflect.set(target, key, value)
+      },
+    })
     const requestPermission = client.requestPermission.bind(client)
     this.#askPermission = requestPermission
     client.requestPermission = async (params, signal) => {
@@ -1157,6 +1177,34 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     try { return super.steer(params) } finally {
       if (own) input.push = push
       else delete (input as { push?: unknown }).push
+    }
+  }
+  /**
+   * A relayed steer that found the turn already over comes back from the
+   * adapter as a fresh prompt marked `_meta.harnessdesk.synthetic`. Its user
+   * message must reach Claude Code as synthetic too, never as the person's.
+   * The turn this call queues is known by its `events` object, which the
+   * upstream turn carries; the session's input wrapper (`#watchInput`) marks
+   * the one message whose uuid is that turn's prompt.
+   */
+  override startTurn(...args: Parameters<ClaudeAcpAgent['startTurn']>): ReturnType<ClaudeAcpAgent['startTurn']> {
+    const [params, events] = args
+    if (promptSynthetic(params) && events && typeof events === 'object') this.#syntheticTurns.add(events)
+    return super.startTurn(...args)
+  }
+  /** Wraps a session's input once, so a synthetic turn's own prompt is marked as it is pushed, whichever session object pushes it. */
+  #watchInput(session: unknown): void {
+    const live = session as { input?: { push(message: unknown): unknown }; turnQueue?: readonly { promptUuid?: unknown; events?: unknown }[] } | null
+    const input = live?.input
+    if (!input || this.#watchedInputs.has(input)) return
+    this.#watchedInputs.add(input)
+    const push = input.push
+    input.push = (message: unknown) => {
+      const turn = live.turnQueue?.at(-1)
+      const own = typeof message === 'object' && message !== null && (message as { type?: unknown }).type === 'user' &&
+        turn !== undefined && (message as { uuid?: unknown }).uuid === turn.promptUuid &&
+        typeof turn.events === 'object' && turn.events !== null && this.#syntheticTurns.has(turn.events)
+      return push.call(input, own ? asSyntheticSteer(message as { type?: unknown }) : message)
     }
   }
   override canUseTool(sessionId: string): CanUseTool {
@@ -1348,7 +1396,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (recovery) request = { ...recovery, ...request, _meta: request._meta ?? recovery._meta }
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
     if (remembered['ceiling'] !== 'read') {
+      // An ordinary resume keeps the options it was sent, but it starts a
+      // Claude Code like any other path, so it carries the skill-shell guard
+      // too — bound, like every other, to this conversation's own abort
+      // controller, which is how the hook finds the conversation.
       const claudeCode = withShellApproval(request._meta, request.cwd)
+      if (this.#skillShellGuarded) {
+        const abort = new AbortController()
+        claudeCode.options['abortController'] = abort
+        withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
+      }
       return super.resumeSession({ ...request, _meta: { ...request._meta, claudeCode } })
     }
     const response = await super.resumeSession({ ...request, _meta: this.#withOptions(request._meta, remembered, request.cwd) })
