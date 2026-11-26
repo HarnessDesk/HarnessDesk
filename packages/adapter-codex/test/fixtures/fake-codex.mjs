@@ -893,6 +893,23 @@ const playLimit = () => {
   notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
 }
 
+// Moderation may first arrive on completion, after the original was streamed.
+// Keep the same completed items for both full turn completion and history.
+const playModeration = (items) => {
+  for (const message of turnOpening()) send(message)
+  for (const item of items) {
+    notify('item/started', { threadId: THREAD, turnId: TURN, item: { ...item, text: '', moderation: null } })
+    notify('item/agentMessage/delta', { threadId: THREAD, turnId: TURN, itemId: item.id, delta: item.text })
+    notify('item/completed', { threadId: THREAD, turnId: TURN, item })
+  }
+  const turn = pastTurn(TURN, [openingUserItem(), ...items], turnStartedAt)
+  const history = historyOf(THREAD)
+  history.stored = true
+  history.turns = [turn]
+  notify('turn/completed', { threadId: THREAD, turn })
+  notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
+}
+
 const playTurn = (openingAlreadySent = false) => {
   const nativeCommand = process.env.FAKE_CODEX_GIT_APPROVAL ? "/bin/zsh -lc 'git push origin x'" : 'ls -la'
   if (!openingAlreadySent) {
@@ -2612,6 +2629,11 @@ rl.on('line', (line) => {
       workingThreads.add(THREAD)
       lastInput = params.input ?? null
       const response = { id, result: { turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null } } }
+      if (process.env.FAKE_CODEX_MODERATION_ITEMS) {
+        send(response)
+        setImmediate(() => playModeration(JSON.parse(process.env.FAKE_CODEX_MODERATION_ITEMS)))
+        return
+      }
       const said = (params.input ?? [])
         .filter((part) => part.type === 'text')
         .map((part) => part.text)

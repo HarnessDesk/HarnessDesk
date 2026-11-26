@@ -28,6 +28,7 @@ import { CodexRuntime, type CodexRuntimeOptions } from '../src/index.js'
 import { CODEX_PROFILE_OPTION_ID } from '../src/profiles.js'
 import { nameFromMessage, mapSummary, stripContext } from '../src/mapping/session.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
+import { moderationCases } from './fixtures/items.js'
 
 /**
  * End-to-end through a real child process: spawn, handshake, thread start, turn
@@ -601,6 +602,35 @@ test('reading a session brings every turn item', async (t) => {
     items.map((item) => item.type),
     ['userMessage', 'assistantMessage'],
   )
+})
+
+test('moderation replaces streamed text and survives completed turns and history reads', async (t) => {
+  const runtime = makeRuntime({
+    FAKE_CODEX_VERSION: '0.172.0',
+    FAKE_CODEX_MODERATION_ITEMS: JSON.stringify(moderationCases.map(({ item }) => item)),
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'Exercise moderation displays.' }])
+  await tape.until(events => events.some(event => event.type === 'turn/completed'))
+
+  for (const { name, item, expected } of moderationCases) {
+    const completion = tape.events.findIndex(event => event.type === 'item/completed' && event.item.id === item.id)
+    assert.ok(completion >= 0, name)
+    const before = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(before?.type === 'assistantMessage' && before.text, item.text, `${name}: deltas really showed the original`)
+    const after = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion + 1)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(after?.type === 'assistantMessage' && after.text, expected, `${name}: completion replaces the deltas`)
+  }
+
+  const expected = moderationCases.map(({ expected }) => expected)
+  const texts = (session: Session) => allItems(session).flatMap(item => item.type === 'assistantMessage' ? [item.text] : [])
+  assert.deepEqual(texts(reduceAll(baseSession(String(session.id)), tape.events)), expected)
+  assert.deepEqual(texts(await runtime.readSession(session.id)), expected)
 })
 
 test('a full turn streams through as an ordered event sequence', async (t) => {
