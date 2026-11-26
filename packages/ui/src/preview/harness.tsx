@@ -2390,6 +2390,8 @@ class PreviewStore {
         const path = (params as { path?: string } | undefined)?.path ?? ''
         if (path.endsWith('README.md')) return { kind: 'text', content: '# Storefront\n\nRecorded checkout work.', truncated: false, hash: 'fixture-readme' }
         if (path.endsWith('preview.html')) return { kind: 'text', content: '<!doctype html><html><body><h1>Storefront preview</h1><p>Synthetic checkout recovery · 長い記録</p></body></html>', truncated: false, hash: 'fixture-preview' }
+        if (path.endsWith('orders.csv')) return { kind: 'text', content: 'order,customer,note,total\r\n1001,Jane Doe,"Gift wrap, please",42.50\r\n1002,Sam Roe,"Two lines\nsecond line",18.00\r\n1003,Alex Poe,"Says ""hello""",7.25\r\n1004,<b>Tag</b> Test,,0.00\r\n', truncated: false, hash: 'fixture-orders' }
+        if (path.endsWith('release-notes.md')) return { kind: 'text', content: '# Release notes\n\nA short **Markdown** file for the Source / Preview switch.\n\n- Faster checkout\n- Fewer retries\n', truncated: false, hash: 'fixture-notes' }
         if (path.endsWith('lib/brands.ts'))
           return { kind: 'text', content: editorSource, truncated: false, hash: `len-${editorSource.length}` }
         return { kind: 'missing' }
