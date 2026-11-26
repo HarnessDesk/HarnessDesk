@@ -7,7 +7,7 @@ import { AgentHistory } from './History'
 import { RuntimeResources } from './RuntimeResources'
 import { RuntimeFace } from './RuntimeFace'
 import { AccountNameDialog } from './AccountNameDialog'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type {
   Account,
@@ -1792,6 +1792,12 @@ const AccountDetail = ({
 /* --- one agent ----------------------------------------------------------- */
 
 /** One list of declared options as rows — the same rendering wherever a page has some. */
+/** A row's description, with each adapter note on a line of its own rather than run into the sentence. */
+const optionDesc = (text: string, notes: readonly string[] | undefined): ReactNode => {
+  if (!notes?.length) return text || undefined
+  return <>{text}{notes.map((note, index) => <Fragment key={index}>{text || index > 0 ? <br /> : null}{note}</Fragment>)}</>
+}
+
 const OptionRows = ({
   options,
   onSet,
@@ -1813,7 +1819,7 @@ const OptionRows = ({
           <Row
             key={option.id}
             title={option.label}
-            desc={[...new Set([option.description, option.disabled, ...(showNotes ? option.notes ?? [] : [])].filter(Boolean))].join(' ') || undefined}
+            desc={optionDesc([...new Set([option.description, option.disabled].filter(Boolean))].join(' '), showNotes ? option.notes : undefined)}
             control={
               option.type === 'boolean' ? (
                 <Switch
