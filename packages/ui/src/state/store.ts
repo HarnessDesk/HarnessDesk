@@ -3025,6 +3025,36 @@ export class AppStore {
     if (this.#snapshot.promptLinkDraft) this.#patch({ promptLinkDraft: null })
   }
 
+  /**
+   * Switches the window to a checkout from a menu: that folder is the
+   * workspace, and the middle shows its new-session page. Opening the
+   * workspace alone changed only the sidebar's selection while a conversation
+   * was in front: the conversation keeps its own folder, so nothing on screen
+   * moved. With no conversation in front, or when the folder's own saved panes
+   * came back, there is nothing to add.
+   */
+  async openCheckout(path: string): Promise<boolean> {
+    // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
+    // conversation docked beside a draft that is already the new-session page.
+    // A conversation or a room is set aside; a new-session page is left alone.
+    const shown = (): boolean => {
+      const layout = this.#snapshot.layout
+      const focused = findPane(layout, layout.focused)
+      const pane = focused && focused.view.kind === 'conversation' ? focused : panes(layout.root).find(one => one.view.kind === 'conversation')
+      if (pane) return pane.view.kind === 'conversation' && pane.view.session !== null
+      return focused?.view.kind === 'room'
+    }
+    const before = this.#snapshot.layout
+    const wasShown = shown()
+    const opened = await this.openWorkspace(path)
+    if (!opened || this.#snapshot.workspace?.path !== path) return opened
+    // Only the view the switch left untouched is set aside: when the
+    // destination brought back its own saved panes, those are the new view,
+    // even if they hold the same conversation.
+    if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
+    return opened
+  }
+
   /** One click on a workspace group's +: that folder, a fresh draft. */
   async startSessionIn(path: string): Promise<void> {
     if (this.#snapshot.workspace?.path !== path) await this.openWorkspace(path)

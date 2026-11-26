@@ -2727,6 +2727,40 @@ test('a folder whose .git file names a repository elsewhere is refused by the wo
   })
 })
 
+test('git/worktrees marks a checkout open when only a link to it is (#2571)', async (t) => {
+  // A workspace or conversation reached through a link names the same folder
+  // git lists by its real path. The host compares real paths and says so.
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), 'hd-worktree-open-')))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const main = join(scratch, 'main')
+  const linked = join(scratch, 'linked')
+  const idle = join(scratch, 'idle')
+  await mkdir(main)
+  await gitIn(main, 'init', '-q', '-b', 'main')
+  await gitIn(main, 'commit', '-q', '--allow-empty', '-m', 'root commit')
+  await gitIn(main, 'worktree', 'add', '-q', '-b', 'linked', linked)
+  await gitIn(main, 'worktree', 'add', '-q', '-b', 'idle', idle)
+  const alias = join(scratch, 'alias')
+  await symlink(linked, alias)
+  await client.call('workspace/open', { path: main })
+  await client.call('workspace/open', { path: alias })
+
+  const rows = (await client.call('git/worktrees', { root: main })) as readonly { path: string; open?: boolean }[]
+  assert.deepEqual(
+    rows.map((row) => [row.path, row.open]),
+    [
+      [main, true],
+      [idle, false],
+      [linked, true],
+    ],
+  )
+})
+
 test('a database that cannot be read refuses with the try-again sentence, not as a repository that is not open', { skip: process.getuid?.() === 0 }, async (t) => {
   // A folder admitted only by the repository rule is judged by where git says
   // its database is. When git cannot say (here, the one open root that could

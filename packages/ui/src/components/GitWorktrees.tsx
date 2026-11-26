@@ -98,10 +98,13 @@ type RowAsk =
 
 /** Git's list is not authority to read through an unopened checkout. Continue
  * only through a surviving folder already represented by an open workspace or
- * conversation; the host still applies its real-path and repository checks. */
+ * conversation; the host still applies its real-path and repository checks.
+ * `open` is the host's own answer, compared by real path, so a conversation
+ * opened through a link still counts; the spelled paths cover a listing that
+ * does not carry it. */
 const survivor = (worktrees: readonly GitWorktree[], gone: string, opened: readonly string[]): string | undefined => {
-  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && opened.some((path) =>
-    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`)))
+  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && (entry.open === true || opened.some((path) =>
+    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`))))
   return (admitted.find((entry) => entry.isMain) ?? admitted[0])?.path
 }
 
@@ -243,7 +246,7 @@ export const WorktreeDialog = ({
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
   const open = (path: string): void => {
-    void store.openWorkspace(path)
+    void store.openCheckout(path)
     onDone(true)
   }
 
@@ -667,7 +670,7 @@ export const AddWorktreeDialog = ({
       .request('git/worktreeAdd', { root, path: where, checkout })
       .then((made) => {
         store.notice('info', `Made ${folderOf(made.path)}${made.branch ? ` on ${made.branch}` : ''}.`)
-        if (andOpen) void store.openWorkspace(made.path)
+        if (andOpen) void store.openCheckout(made.path)
         onDone(true)
       })
       .catch((raised: unknown) => {

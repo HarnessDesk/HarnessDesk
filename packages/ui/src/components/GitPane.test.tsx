@@ -134,6 +134,7 @@ const mount = async (script: Script) => {
   const openDetailsTab = vi.fn()
   const notice = vi.fn()
   const openWorkspace = vi.fn(async () => {})
+  const openCheckout = vi.fn(async () => true)
   const newSession = vi.fn(async () => 'claude:new-1')
   // Slow on purpose: `turn/send` does not resolve the instant it is called,
   // and the dialog must not wait on it.
@@ -176,6 +177,7 @@ const mount = async (script: Script) => {
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
+    openCheckout,
     revealWorkspace: vi.fn(async () => {}),
     newSession,
     send,
@@ -205,7 +207,7 @@ const mount = async (script: Script) => {
     snapshot = { ...snapshot, ...next }
     for (const listener of subscribers) listener()
   }
-  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, newSession, send, store, updateSnapshot }
+  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, openCheckout, newSession, send, store, updateSnapshot }
 }
 
 const button = (label: string): HTMLButtonElement => {
@@ -635,6 +637,50 @@ it('a branch row answers with the SourceTree menu, and delete asks in red first'
   expect(request).toHaveBeenCalledWith('git/deleteBranch', { root: '/repo/app', name: 'feat/graph' })
 })
 
+it('Create pull request… is grey with its reason when the remote is not a forge (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: null } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(item.textContent).toContain('The remote is not a forge this can open a pull request on.')
+})
+
+it('Create pull request… asks again each time the menu opens (#2342)', async () => {
+  let forge = false
+  const { request } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    on: { 'git/pullRequestUrl': () => ({ url: forge ? 'https://github.com/acme/app/compare/feat/graph' : null }) },
+  })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  const item = (): HTMLElement => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  await rightClick(row)
+  expect(item().textContent).toContain('not a forge')
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+
+  forge = true
+  await rightClick(row)
+  expect(request.mock.calls.filter(([method]) => method === 'git/pullRequestUrl')).toHaveLength(2)
+  expect(item().textContent).not.toContain('not a forge')
+})
+
+it('Create pull request… stays enabled on a forge remote (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: 'https://github.com/acme/app/compare/feat/graph' } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(false)
+  expect(item.textContent).not.toContain('not a forge')
+})
+
 it('a branch’s Review… opens the front door bound to that branch, without checking it out', async () => {
   const { store, request } = await mount({ log: [commit('aaaa1111111', 'tip')] })
   const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
@@ -886,7 +932,7 @@ it('a checkout holding only ignored files still says what would be deleted', asy
 })
 
 it('opening a checkout switches workspace, and the one you are in cannot be opened', async () => {
-  const { openWorkspace } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
+  const { openCheckout } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   await act(async () => button('Worktrees').click())
 
   const dialog = document.querySelector('[role="dialog"]')!
@@ -895,7 +941,7 @@ it('opening a checkout switches workspace, and the one you are in cannot be open
 
   const other = dialog.querySelector('[title="/repo/app-feature"]')!.parentElement!
   await act(async () => [...other.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.click())
-  expect(openWorkspace).toHaveBeenCalledWith('/repo/app-feature')
+  expect(openCheckout).toHaveBeenCalledWith('/repo/app-feature')
 })
 
 it('prune is offered only when a record is actually stale', async () => {

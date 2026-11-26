@@ -2411,6 +2411,9 @@ class PreviewStore {
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
       if (method === 'git/status') return gitStatus()
+      // A forge remote, so the branch menu's Create pull request… is live; a
+      // remote that is not one answers `{ url: null }` and greys the row.
+      if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
       if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
       if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
       if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)

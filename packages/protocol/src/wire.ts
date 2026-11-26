@@ -491,6 +491,13 @@ export interface GitWorktree {
    * is gone — which is not the same fact as a clean tree.
    */
   readonly dirty: number | null
+  /**
+   * An open workspace or conversation already stands on this checkout, compared
+   * by real path on the host (a folder opened through `/tmp` is the one git
+   * lists as `/private/tmp`). Only `git/worktrees` fills it. The pane reads it
+   * to know which surviving checkout it may keep reading through.
+   */
+  readonly open?: boolean
 }
 
 /**

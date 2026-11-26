@@ -14,6 +14,7 @@ import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@ha
 import { changes, mainEntryFolder, repositoryRoot, worktreeHome, WorktreeDirtyError, samePath } from './worktree.js'
 
 import { parsePorcelain } from './porcelain.js'
+import { isWithinPath } from './path-confinement.js'
 import { holdRoots, rootHeld } from './workspace.js'
 
 /**
@@ -876,4 +877,53 @@ export const move = async (
     fail('Could not move the worktree', error)
   }
   return { path: target }
+}
+
+/**
+ * Marks each checkout something open already stands on, by real path: a
+ * folder inside it, or one it sits inside. Containment follows the platform's
+ * own path rules (`\` on Windows), never a hard-coded separator.
+ */
+// One resolution per path stays in flight until it settles: a timed-out
+// `realpath` cannot be cancelled, so asking again on a stalled mount would pile
+// up work on libuv's fixed pool of fs workers.
+const resolving = new Map<string, Promise<string | null>>()
+
+export const markOpen = async (
+  listed: readonly GitWorktree[],
+  openRoots: readonly string[],
+  realPath: (path: string) => Promise<string>,
+  within: (root: string, path: string) => boolean = isWithinPath,
+  limitMs = 2_000,
+): Promise<GitWorktree[]> => {
+  // Remembered folders include ones on a mount that may never answer: one
+  // that does not within the limit is simply not counted as open.
+  const bounded = async (path: string): Promise<string | null> => {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), limitMs)
+    })
+    let pending = resolving.get(path)
+    if (!pending) {
+      // Not open while an earlier answer is still outstanding: nothing new is started.
+      pending = realPath(path).catch(() => null)
+      resolving.set(path, pending)
+      void pending.finally(() => { if (resolving.get(path) === pending) resolving.delete(path) })
+    } else {
+      clearTimeout(timer)
+      return null
+    }
+    try {
+      return await Promise.race([pending, late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const opened = (await Promise.all(openRoots.map(bounded))).filter((path): path is string => path !== null)
+  return Promise.all(
+    listed.map(async (entry) => {
+      const real = (await bounded(entry.path)) ?? entry.path
+      return { ...entry, open: opened.some((path) => within(real, path) || within(path, real)) }
+    }),
+  )
 }
