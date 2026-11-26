@@ -10,7 +10,7 @@ import {
   ExtensionKernel,
   install,
   uninstall,
-  iosReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
+  iosReplyTimeoutMs, computerReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
   setBrowserEngine,
   setBrowserSettings,
   setSystemHandOff,
@@ -190,8 +190,11 @@ const askHost = <M extends keyof ChildToHostMethods>(
   new Promise((resolve, reject) => {
     const id = ++nextHostRequest
     const ios = method === 'ios/call' ? params as ChildToHostMethods['ios/call']['params'] : undefined
+    const computer = method === 'computer/call' ? params as ChildToHostMethods['computer/call']['params'] : undefined
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : capability ? capabilityReplyTimeoutMs(capability) : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    // A computer call can wait for the person's approval before it works, so
+    // it is held to its own end-to-end bound rather than the generic one.
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))

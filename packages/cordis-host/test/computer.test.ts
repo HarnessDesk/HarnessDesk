@@ -332,6 +332,22 @@ test('an unanswered app approval is retryable and distinct from an explicit deni
   await f.run(()=>engine.read('TextEdit'))
   assert.equal(approvals,2)
 })
+test('an approval nobody answers stops at the bound, withdraws the question and can be asked again',async()=>{
+  const f=fixture();let approvals=0;let withdrawn=false
+  const engine=new ComputerEngine({approvalMs:20,getSettings:()=>f.settings,helper:{request:async q=>q.operation==='resolve'?{app}:q.operation==='permissions'?{accessibility:true,screenRecording:true}:{outline:'window ref_1'}},approve:({signal})=>{
+    approvals++
+    if(approvals>1)return Promise.resolve('allowed')
+    // A host card that would wait far longer than the bound.
+    return new Promise(resolve=>{signal.addEventListener('abort',()=>{withdrawn=true},{once:true});setTimeout(()=>resolve('allowed'),5_000).unref()})
+  }})
+  const started=Date.now()
+  await assert.rejects(f.run(()=>engine.read('TextEdit')),/approval.*(unanswered|timed out)/i)
+  assert.ok(Date.now()-started<2_000)
+  assert.equal(withdrawn,true)
+  assert.equal(f.controls.length,0)
+  await f.run(()=>engine.read('TextEdit'))
+  assert.equal(approvals,2)
+})
 test('app names, queries and text use the same UTF8 byte bounds as native control',async()=>{
   const f=fixture()
   await assert.rejects(f.run(()=>f.engine.open('é'.repeat(257))),/512.*bytes/)

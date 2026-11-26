@@ -88,7 +88,10 @@ import type {
 //    asks the parent for every browser placement, and for `browser/handoff`.
 // 18 adds `agents/ask` — `{ scope, agent, question, context }` — one
 //    read-only question to another agent, answered once (`ctx.agents`).
-export const EXTENSION_PROTOCOL_VERSION = 18
+// 19 adds `computer/call` — `{ invocation, call }` — and the parent-minted
+//    `computerInvocations` an invocation carries, which name the calls a
+//    plugin granted `computer` may make for that invocation only.
+export const EXTENSION_PROTOCOL_VERSION = 19
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {

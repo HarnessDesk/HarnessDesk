@@ -94,3 +94,15 @@ test('locked recovery retains its release flag and never sends the requested ope
     assert.deepEqual((await helper.request({operation:'apps'})).seen,['releaseInput','releaseInput','apps'])
   }finally{helper.dispose()}
 })
+
+test('below macOS 14 the helper is never started and computer use says why', async () => {
+  let spawned=0
+  const spawn=(()=>{spawned++;throw new Error('must not spawn')}) as never
+  for(const release of ['22.6.0','21.1.0','']) {
+    const helper=new ComputerHelper({executable:process.execPath,args:['-e',script],spawn,platform:'darwin',release})
+    try {await assert.rejects(helper.request({operation:'permissions'}),{message:'Computer use needs macOS 14 or later.'})} finally {helper.dispose()}
+  }
+  assert.equal(spawned,0)
+  const current=new ComputerHelper({executable:process.execPath,args:['-e',script],platform:'darwin',release:'23.0.0'})
+  try {assert.deepEqual(await current.request({operation:'apps'}),{operation:'apps'})} finally {current.dispose()}
+})

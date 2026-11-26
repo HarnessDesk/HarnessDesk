@@ -5,6 +5,12 @@ its windows and operate its controls. The Computer plugin supplies these tools
 through the same gateway as the browser. Native apps belong here; web pages
 belong to the browser tools.
 
+Computer use needs macOS 14 or later, while the app itself runs on macOS 13.
+The native helper captures apps with ScreenCaptureKit's screenshot API, which
+arrived in macOS 14, and is built for that floor. On macOS 13 the host never
+starts the helper: Settings › Computer use says "Computer use needs macOS 14 or
+later." and keeps the switch off, and every computer tool returns that sentence.
+
 ## Why it exists
 
 A native app has no browser page to drive. HarnessDesk already provides the
@@ -62,7 +68,12 @@ The first touch of an app asks through the existing approval card:
 **Allow for this conversation** or **Deny**. The card names the app and its tier.
 An approval is held for that conversation, including across turns. Closing the
 conversation clears it. An unanswered approval expires without recording a denial,
-so the next call asks again. Only an explicit Deny is remembered. The always-allow
+so the next call asks again. The engine waits at most sixty seconds for an
+answer and then withdraws the question, whatever the card would otherwise wait.
+That bound makes a computer call finite end to end — its checks, the approval
+and the operation — and an installed plugin's process and the host's deadline
+for the plugin's tool call both wait for exactly that long, so a person taking
+their time over the card never times the plugin out. Only an explicit Deny is remembered. The always-allow
 and always-deny lists use exact bundle ids; a deny wins, and editing settings
 releases current control.
 

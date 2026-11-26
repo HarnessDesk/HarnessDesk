@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { release as osRelease } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 
@@ -7,6 +8,16 @@ export interface ComputerHelperTransport {
   request(request: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
   dispose?(): void
 }
+/**
+ * The helper captures apps with ScreenCaptureKit's screenshot API, which
+ * arrived in macOS 14 (Darwin 23), and is built for that floor. On an older
+ * Mac it is never started, so computer use reports itself unavailable there
+ * while the rest of the app keeps its own floor. Elsewhere there is no
+ * bundled helper, and the missing executable says so.
+ */
+export const COMPUTER_USE_UNSUPPORTED = 'Computer use needs macOS 14 or later.'
+export const belowComputerUseFloor = (platform: string = process.platform, release: string = osRelease()): boolean =>
+  platform === 'darwin' && !(Number.parseInt(release, 10) >= 23)
 export const computerHelperTimeoutMs=(operation:string):number=>['open','read','screenshot'].includes(operation)?30_000:15_000
 interface Pending { operation:string; resolve(value: Record<string, unknown>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 /** Bounded NDJSON v1; only this child receives cancellation. Diagnostics and input are never logged. */
@@ -19,7 +30,7 @@ export class ComputerHelper implements ComputerHelperTransport {
   #disposed = false
   #needsReleaseInput = false
   #retiring:Promise<void> = Promise.resolve()
-  constructor(private readonly options: { executable?: string; args?: readonly string[]; timeoutMs?: number; spawn?: typeof spawn } = {}) {}
+  constructor(private readonly options: { executable?: string; args?: readonly string[]; timeoutMs?: number; spawn?: typeof spawn; platform?: string; release?: string } = {}) {}
   #stop(child: ChildProcessWithoutNullStreams, error: Error): void {
     if (this.#child !== child) return
     if([...this.#pending.values()].some(pending=>pending.operation==='drag'))this.#needsReleaseInput=true
@@ -36,6 +47,7 @@ export class ComputerHelper implements ComputerHelperTransport {
   }
   #ensure(): ChildProcessWithoutNullStreams {
     if (this.#child) return this.#child
+    if (belowComputerUseFloor(this.options.platform, this.options.release)) throw new Error(COMPUTER_USE_UNSUPPORTED)
     const executable = this.options.executable ?? fileURLToPath(new URL(`../native/darwin-${process.arch}/hd-mac-control`, import.meta.url))
     if (!existsSync(executable)) throw new Error('Computer use is unavailable. This Mac needs the bundled native control helper.')
     const child = (this.options.spawn ?? spawn)(executable, [...(this.options.args ?? [])], { stdio: ['pipe','pipe','pipe'], windowsHide: true })

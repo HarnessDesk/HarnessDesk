@@ -108,7 +108,8 @@ export { currentIosInvocation, withIosInvocation, withIosInputSignal } from './i
 export { ComputerService } from './computer.js'
 export { ComputerEngine, validateComputerAction, type ComputerEngineDependencies, type ComputerApproval, type ComputerControl } from './computer-engine.js'
 export { ComputerHelper, type ComputerHelperTransport } from './computer-helper.js'
+export { COMPUTER_APPROVAL_MS, computerCallTimeoutMs, computerReplyTimeoutMs } from './computer-deadlines.js'
 export { withComputerInvocation, currentComputerInvocation, type ComputerInvocation } from './computer-invocation.js'
 export type { ComputerAction, ComputerApp, ComputerCapability, ComputerFrame, ComputerModifier, ComputerPermission, ComputerPermissions, ComputerSettings, ComputerState, ComputerTier } from '@harnessdesk/protocol'
 
-export { withComputerRemoteInvocations, withComputerCaller, currentComputerRemoteInvocation, withComputerInputSignal } from './computer-invocation.js'
+export { withComputerRemoteInvocations, withComputerCaller, currentComputerRemoteInvocation, withComputerInputSignal, currentComputerInputSignal } from './computer-invocation.js'

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { ComputerAction, ComputerApp, ComputerCapability, ComputerFrame, ComputerPermissions, ComputerSettings, ComputerState, ComputerTier } from '@harnessdesk/protocol'
 import { currentComputerInputSignal, currentComputerInvocation } from './computer-invocation.js'
 import { ComputerHelper, type ComputerHelperTransport } from './computer-helper.js'
+import { COMPUTER_APPROVAL_MS } from './computer-deadlines.js'
 
 interface PolicyEntry { bundleId: string; tier: 'deny' | ComputerTier; reason: string; prefix?: boolean }
 // Both the helper and host consume this single table. A missing table refuses
@@ -30,6 +31,8 @@ export interface ComputerEngineDependencies {
   readonly getSettings?: () => ComputerSettings
   readonly approve?: (request: ComputerApproval) => Promise<ComputerApprovalDecision | boolean>
   readonly onControl?: (control: ComputerControl | null) => void
+  /** How long an approval may wait for the person; tests shorten it. */
+  readonly approvalMs?: number
 }
 const defaultSettings = (): ComputerSettings => ({ enabled: false, alwaysAllow: [], alwaysDeny: [] })
 const stopped = () => new Error('Stopped by the person.')
@@ -155,7 +158,7 @@ export class ComputerEngine implements ComputerCapability {
       decision = Promise.resolve().then(async () => {
         if(owner.signal.aborted)throw stopped()
         currentComputerInvocation()
-        const answer=settings.alwaysAllow.some(value => value.toLowerCase() === id) ? 'allowed' : await this.dependencies.approve?.({ conversationId: owner.conversationId, app, tier, signal: owner.signal }) ?? 'unanswered'
+        const answer=settings.alwaysAllow.some(value => value.toLowerCase() === id) ? 'allowed' : await this.#ask({ conversationId: owner.conversationId, app, tier, signal: owner.signal })
         // Cancelling a question is not the person's choice to deny the app.
         if(owner.signal.aborted)throw stopped()
         currentComputerInvocation()
@@ -175,6 +178,20 @@ export class ComputerEngine implements ComputerCapability {
     if (this.#settings().alwaysDeny.some(value => value.toLowerCase() === id)) throw new Error('Computer use for this app is denied in Settings.')
     if (owner.signal.aborted) throw stopped()
     return {app,...this.#claim(owner)}
+  }
+  /**
+   * The person's answer, or 'unanswered' once the approval bound passes. The
+   * question is withdrawn then too, so a computer call's end-to-end deadline
+   * never depends on how long the host would have kept its card open.
+   */
+  async #ask(request: ComputerApproval): Promise<ComputerApprovalDecision | boolean> {
+    const approve = this.dependencies.approve
+    if (!approve) return 'unanswered'
+    const expired = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const unanswered = new Promise<'unanswered'>(resolve => { timer = setTimeout(() => { expired.abort(); resolve('unanswered') }, this.dependencies.approvalMs ?? COMPUTER_APPROVAL_MS); timer.unref?.() })
+    try { return await Promise.race([approve({ ...request, signal: AbortSignal.any([request.signal, expired.signal]) }), unanswered]) }
+    finally { clearTimeout(timer) }
   }
   async #frame(app: ComputerApp, signal: AbortSignal): Promise<ComputerFrame> {
     return frameFrom(await this.#request({ operation: 'screenshot', app: app.bundleId }, signal), app.bundleId)

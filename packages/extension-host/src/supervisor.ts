@@ -1,5 +1,5 @@
 import { answerComputerCall } from './computer.js'
-import { currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
@@ -228,7 +228,7 @@ export interface PluginHostOptions {
 export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
 
 export class PluginHostProcess {
-  readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void}>()
+  readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
   readonly #iosInvocations = new Map<string, { owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
   /**
@@ -847,12 +847,23 @@ export class PluginHostProcess {
         const lease=this.#computerInvocations.get(params?.invocation)
         const plugin=this.#plugins.find(p=>String(p.instanceId)===lease?.owner)
         if (!await this.#computerGranted() || this.#child!==child || !lease || lease.signal.aborted || this.#computerInvocations.get(params.invocation)!==lease || !plugin?.enabled || !plugin.permissions.computer || !this.#options.computerEngine) throw new Error('This computer request has no live invocation with a computer permission grant.')
+        // The invocation's deadline waits while the person answers an approval
+        // and the helper works, up to the call's own end-to-end bound; past it
+        // the call is stopped and refused rather than left holding the computer.
+        const timeoutMs=computerCallTimeoutMs(params.call)*(this.#options.requestTimeoutScale ?? 1)
         const release=lease.hold()
+        let timer:ReturnType<typeof setTimeout>|undefined
         try {
-          const result=await withComputerInvocation(lease.invocation,()=>withComputerInputSignal(lease.signal,()=>answerComputerCall(this.#options.computerEngine!,params.call)))
+          const expired=new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>{reject(new Error('The computer operation exceeded its bounded work deadline.'));lease.abort()},timeoutMs)
+            timer.unref?.()
+          })
+          const work=withComputerInvocation(lease.invocation,()=>withComputerInputSignal(lease.signal,()=>answerComputerCall(this.#options.computerEngine!,params.call)))
+          work.catch(()=>{})
+          const result=await Promise.race([work,expired])
           if(lease.signal.aborted)throw new Error('Stopped by the person.')
           reply({response:request.request,result:result===undefined?null:result});return
-        } finally {release()}
+        } finally {clearTimeout(timer);release()}
       }
       if (request.method === 'ios/call') {
         const child = this.#child
@@ -1568,7 +1579,7 @@ export class PluginHostProcess {
       if(computerGranted && computerInvocation)for(const owner of computerOwners){
         const token=randomUUID()
         computerInvocations[this.#reportedInstanceId??String(owner.instanceId)]=token
-        this.#computerInvocations.set(token,{owner:String(owner.instanceId),invocation:computerInvocation,signal:computerController.signal,hold:()=>lifetime.hold()})
+        this.#computerInvocations.set(token,{owner:String(owner.instanceId),invocation:computerInvocation,signal:computerController.signal,hold:()=>lifetime.hold(),abort:()=>computerController.abort()})
       }
       const { iosInvocations: _untrusted, computerInvocations: _forgedComputer, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; computerInvocations?:unknown; capabilityLease?: unknown }
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
