@@ -219,4 +219,20 @@ describe('session branches left behind (#2447)', { concurrency: 4 }, () => {
     const back = await f.host.call('session/archive', { ...dropped.pointer, archived: false } as never) as { warning?: string } | null
     assert.ok(back?.warning)
   })
+
+  test('a merged branch another open conversation still uses stays, even when its worktree was removed by hand', async t => {
+    const f = await fixture(t)
+    await f.host.call('app/state/set', { patch: { archiveWorktree: 'removeAndDeleteMerged' } })
+    const first = await worked(f, 'Shared task', true)
+    const second = await f.host.call('session/create', { runtime: f.runtime.info.id, options: { cwd: first.tree.path } })
+    const other = { runtime: f.runtime.info.id, sessionId: second.id }
+    await rowOf(f.host, other, one => one.worktree?.state === 'present')
+    git(f.repo, 'worktree', 'remove', first.tree.path)
+    await archive(f, first.pointer)
+    assert.notEqual(git(f.repo, 'branch', '--list', first.tree.branch!), '', 'the other conversation still needs it to come back')
+    assert.equal((await rowOf(f.host, other, () => true)).worktree?.branch, first.tree.branch)
+    // Once no open conversation uses it, the setting applies.
+    await archive(f, other)
+    assert.equal(git(f.repo, 'branch', '--list', first.tree.branch!), '')
+  })
 })

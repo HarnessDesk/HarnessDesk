@@ -53,13 +53,21 @@ export class SessionWorktrees {
       await this.#remember(runtime, id).catch(() => { unreadInventory = true })
       const record = this.index.worktree(runtime, id)
       if (!record) return unreadInventory ? 'The worktree stayed because its inventory could not be read.' : undefined
-      if (record.state === 'removed') return
+      if (record.state === 'removed') {
+        // Removed while another conversation shared it: the last one archived settles the branch.
+        if (dropMerged && record.branch && !this.index.worktreeInUse(record.path) && !await access(record.path).then(() => true, () => false)) {
+          await this.#dropMerged(record.root, record.branch)
+        }
+        return
+      }
       // Removed by hand while the conversation stayed (History › Worktrees ›
       // Remove): nothing is left to keep, and the branch is, so it is in the
       // state Archive itself would leave, and a return puts it back.
       if (!await access(record.path).then(() => true, () => false)) {
         this.index.worktreeState(record.path, 'removed')
-        if (dropMerged && record.branch) await this.#dropMerged(record.root, record.branch)
+        // A conversation still open on this worktree keeps its branch, and
+        // with it the way back (Recreate), however merged it is.
+        if (dropMerged && record.branch && !this.index.worktreeInUse(record.path)) await this.#dropMerged(record.root, record.branch)
         return
       }
       if (this.index.worktreeInUse(record.path) || this.working(record.path)) {
