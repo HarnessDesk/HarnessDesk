@@ -9558,6 +9558,7 @@ export class Host {
     // so one declared under an id of its own cannot put the old model back.
     const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
+    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, 'model' | 'thought_level'> } | null = null
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -9573,26 +9574,28 @@ export class Host {
           // A model the agent no longer offers is the one pick the person
           // would otherwise find out about from a different reply.
           if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
-            const was = remembered.labels[optionId] ?? String(value)
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
             const now = current?.type === 'select'
               ? current.choices.find(choice => choice.value === current.currentValue)?.label ?? String(current.currentValue) : null
-            this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
-              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
-            // Said once: forget the stale control and remember its replacement,
-            // or clear the entry when the agent no longer exposes a model.
-            // A legacy entry is migrated as it is rewritten: what is kept is classified once.
-            const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
-            if (!remembered.categories) for (const key of Object.keys(remembered.picks)) categories[key] = isModel(key) ? 'model' : 'thought_level'
-            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
-            delete next.picks[optionId]; delete next.labels[optionId]; delete next.categories[optionId]
-            if (current?.type === 'select') {
-              next.picks[current.id] = String(current.currentValue)
-              next.labels[current.id] = now!
-              next.categories[current.id] = 'model'
+            // Said once per reopen, however many stale model controls the entry
+            // holds, and written once: every removal lands in the same rewrite.
+            if (!rewrite) {
+              const was = remembered.labels[optionId] ?? String(value)
+              this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
+                message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
+              // A legacy entry is migrated as it is rewritten: what is kept is classified once.
+              const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
+              if (!remembered.categories) for (const key of Object.keys(remembered.picks)) categories[key] = isModel(key) ? 'model' : 'thought_level'
+              rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
             }
-            void this.#lastPicks.set(runtime.info.id, id, next)
-              .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
+            // Forget the stale control and remember its replacement, or clear
+            // the entry when the agent no longer exposes a model.
+            delete rewrite.picks[optionId]; delete rewrite.labels[optionId]; delete rewrite.categories[optionId]
+            if (current?.type === 'select') {
+              rewrite.picks[current.id] = String(current.currentValue)
+              rewrite.labels[current.id] = now!
+              rewrite.categories[current.id] = 'model'
+            }
           }
           continue
         }
@@ -9600,6 +9603,8 @@ export class Host {
         check()
       }
     } finally {
+      if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
+        .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
       try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
     }
   }

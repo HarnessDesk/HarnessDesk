@@ -371,6 +371,23 @@ test('a legacy pick without categories on a removed custom model control is repo
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })
 
+test('two stale legacy model controls raise one notice and one rewrite that forgets both', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-legacy-two-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    await asLegacy(stateDir, { picks: { engine: 'fake-gone', brain: 'fake-also-gone' }, labels: { engine: 'Gone', brain: 'Also gone' } })
+    const launched = await launch(stateDir)
+    try {
+      await launched.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await until(() => noticesAbout(launched.host, id) >= 1)
+      await new Promise(resolve => setTimeout(resolve, 150))
+      assert.equal(noticesAbout(launched.host, id), 1)
+    } finally { await launched.quit() }
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+    assert.deepEqual(Object.keys(saved.entries[0]?.picks ?? {}), ['model'], 'neither stale control is left')
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
 test('a legacy effort pick on a removed control does not raise the model notice', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-legacy-effort-'))
   try {
