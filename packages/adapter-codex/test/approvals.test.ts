@@ -244,7 +244,7 @@ test('a user-verification elicitation (0.155.0) is cancelled and said, never dra
     respond: (result) => answers.push(result),
     fail: () => assert.fail('a verification is answered, not refused'),
   }
-  const from = { threadId: 't1', turnId: 'turn-1', serverName: 'payments' }
+  const from = { threadId: 't1', turnId: 'turn-1', serverName: 'payments', environmentId: null }
   const handled = router.handle(
     {
       id: 7,

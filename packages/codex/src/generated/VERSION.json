@@ -1,5 +1,5 @@
 {
-  "codexCliVersion": "0.167.1",
+  "codexCliVersion": "0.172.0",
   "generatedFrom": "codex app-server generate-ts --experimental",
-  "fileCount": 926
+  "fileCount": 970
 }

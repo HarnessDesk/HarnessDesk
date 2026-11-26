@@ -23,6 +23,7 @@ export const userMessage: ThreadItem = {
 
 export const agentCommentary: ThreadItem = {
   type: 'agentMessage',
+  moderation: null,
   id: 'item-2',
   text: 'I will start by listing the directory.',
   phase: 'commentary',
@@ -33,6 +34,7 @@ export const agentCommentary: ThreadItem = {
 
 export const agentFinal: ThreadItem = {
   type: 'agentMessage',
+  moderation: null,
   id: 'item-3',
   text: 'The directory holds a README and a source folder.',
   phase: null,
@@ -96,6 +98,7 @@ export const fileChange: ThreadItem = {
 
 export const mcpToolCall: ThreadItem = {
   type: 'mcpToolCall',
+  environmentId: null,
   id: 'call-mcp-1',
   server: 'xcodebuildmcp',
   tool: 'session_show_defaults',
@@ -116,6 +119,7 @@ export const mcpToolCall: ThreadItem = {
 
 export const mcpToolCallFailed: ThreadItem = {
   type: 'mcpToolCall',
+  environmentId: null,
   id: 'call-mcp-2',
   server: 'github',
   tool: 'list_issues',
