@@ -955,12 +955,15 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         if (draftSubmissions.get(store) === mine) draftSubmissions.delete(store)
       }
       try {
-        await deliver(mode, release)
+        // While Stopping, ⌘↵ and ⌘-click queue like a plain send: a message
+        // added to the turn being cancelled would go down with it, after the
+        // box had already let go of it.
+        await deliver(stopping ? 'auto' : mode, release)
       } finally {
         release()
       }
     },
-    [deliver, key, store],
+    [deliver, key, stopping, store],
   )
 
   /**
@@ -1201,7 +1204,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [record, busy, canSteer, awaitingConversation, session, stopping, waiting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
-  const steering = chord && busy && canSteer && canSend
+  const steering = chord && busy && canSteer && canSend && !stopping
   // Whether pressing send delivers now or hands the message to the queue.
   // A running turn is the usual reason; a queue held behind a stopped turn
   // is the other, and both put this message behind something.

@@ -794,6 +794,22 @@ describe('holding ⌘ over a message the running turn can take', () => {
     expect(calls.steer).toHaveBeenCalled()
     expect(calls.queue).not.toHaveBeenCalled()
   })
+
+  it('queues ⌘↵ and ⌘-click while Stopping, rather than adding to the turn being cancelled', async () => {
+    calls.interrupt.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    mount({ busy: true, steer: true })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
+    type('after the stop')
+    await act(async () => { enter({ meta: true }); await Promise.resolve() })
+    type('and this too')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Queue"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+      await Promise.resolve()
+    })
+    expect(calls.steer).not.toHaveBeenCalled()
+    expect(calls.queue).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('the composer when the turn is over and its sub-agents are not', () => {
