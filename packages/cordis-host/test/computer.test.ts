@@ -270,3 +270,18 @@ test('per-call expiry aborts unawaited native work while retaining the conversat
   assert.deepEqual(f.controls,[{conversationId:'conversation-a',agentName:'Assistant'}])
   engine.release('conversation-a')
 })
+
+test('an aborted in-flight action reports person-stop even when host liveness changed first',async()=>{
+  let live=true,entered=()=>{}
+  const pending=new Promise<void>(resolve=>{entered=resolve})
+  const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:[app.bundleId],alwaysDeny:[]}),helper:{request:async(q,signal)=>{
+    if(q.operation==='resolve')return {app}
+    if(q.operation==='permissions')return {accessibility:true,screenRecording:true}
+    entered()
+    return new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('native stopped')),{once:true}))
+  }}})
+  const work=withComputerInvocation({conversationId:'a',agentName:'Assistant',isActive:()=>live},()=>engine.read('TextEdit'))
+  await pending
+  live=false;engine.stop('a')
+  await assert.rejects(work,{message:'Stopped by the person.'})
+})

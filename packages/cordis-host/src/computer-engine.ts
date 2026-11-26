@@ -68,16 +68,16 @@ export class ComputerEngine implements ComputerCapability {
     return { conversationId: invocation.conversationId, signal: signals.length>1 ? AbortSignal.any(signals) : this.#owner.controller.signal }
   }
   async #request(request: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    if(signal)currentComputerInvocation()
     if (signal?.aborted) throw stopped()
+    if(signal)currentComputerInvocation()
     try {
       const result = await this.#helper.request(request, signal)
-      if(signal)currentComputerInvocation()
       if (signal?.aborted) throw stopped()
+      if(signal)currentComputerInvocation()
       return result
     } catch (error) {
-      if(signal)currentComputerInvocation()
       if (signal?.aborted) throw stopped()
+      if(signal)currentComputerInvocation()
       throw error
     }
   }
@@ -123,8 +123,8 @@ export class ComputerEngine implements ComputerCapability {
       // Store the pending decision before yielding: parallel tool calls must
       // ask once and share the person's answer, including a refusal.
       decision = Promise.resolve().then(async () => {
-        currentComputerInvocation()
         if(owner.signal.aborted)throw stopped()
+        currentComputerInvocation()
         const answer=settings.alwaysAllow.some(value => value.toLowerCase() === id) || await this.dependencies.approve?.({ conversationId: owner.conversationId, app, tier, signal: owner.signal }) === true
         // Cancelling a question is not the person's choice to deny the app.
         if(owner.signal.aborted)throw stopped()
@@ -136,8 +136,8 @@ export class ComputerEngine implements ComputerCapability {
     let granted:boolean
     try {granted=await decision}
     catch(error){if(grants.get(id)===decision)grants.delete(id);throw error}
-    currentComputerInvocation()
     if (owner.signal.aborted) throw stopped()
+    currentComputerInvocation()
     if (!granted) throw new Error('Computer use for this app was denied for this conversation.')
     // Settings can change while a person is considering an approval.
     this.#enabled()

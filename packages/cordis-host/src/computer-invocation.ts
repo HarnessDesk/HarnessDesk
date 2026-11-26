@@ -30,8 +30,9 @@ export function withComputerInvocation<T>(value: ComputerInvocation, run: () => 
 }
 export function currentComputerInvocation(): ComputerInvocation {
   const value = invocation.getStore()
+  if (value?.signal?.aborted) throw new Error('Stopped by the person.')
   if (!value?.conversationId || value.isActive?.()===false) throw new Error('Computer use requires a live conversation invocation.')
-  if (value.signal?.aborted || value.inputSignal?.aborted) throw new Error('Stopped by the person.')
+  if (value.inputSignal?.aborted) throw new Error('Stopped by the person.')
   return value
 }
 
