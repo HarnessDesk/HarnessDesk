@@ -14,19 +14,22 @@ export const CSV_PREVIEW_ROWS = 1000
 
 /** A delimited file as a table. The first record is the header; cells are text, never markup. */
 export const CsvView = ({ text, delimiter = ',', maxRows = CSV_PREVIEW_ROWS }: CsvViewProps) => {
-  const table = useMemo(() => parseDelimited(text, delimiter, maxRows), [text, delimiter, maxRows])
+  // Parse and sanitize once per file, not on every render: sanitizing parses markup, so per-cell work in render stalls a wide table.
+  const { table, cells } = useMemo(() => {
+    const table = parseDelimited(text, delimiter, maxRows)
+    const cells = table.rows.map(row => Array.from({ length: table.columns }, (_, index) => sanitizeText(row[index] ?? '')))
+    return { table, cells }
+  }, [text, delimiter, maxRows])
   if (table.rows.length === 0) return <ToolPaneMessage>This file is empty.</ToolPaneMessage>
-  const [head = [], ...body] = table.rows
-  const columns = Array.from({ length: table.columns }, (_, index) => index)
-  const cell = (row: readonly string[], index: number) => sanitizeText(row[index] ?? '')
+  const [head = [], ...body] = cells
   return <>
     <Table variant="panel" aria-label="File contents as a table">
       <TableHeader>
-        <TableRow>{columns.map(index => <TableHead key={index} variant="panel">{cell(head, index)}</TableHead>)}</TableRow>
+        <TableRow>{head.map((value, index) => <TableHead key={index} variant="panel">{value}</TableHead>)}</TableRow>
       </TableHeader>
       <TableBody>
-        {body.map((row, at) => <TableRow key={at}>{columns.map(index =>
-          <TableCell key={index} variant="panel">{cell(row, index)}</TableCell>)}</TableRow>)}
+        {body.map((row, at) => <TableRow key={at}>{row.map((value, index) =>
+          <TableCell key={index} variant="panel">{value}</TableCell>)}</TableRow>)}
       </TableBody>
     </Table>
     {table.omittedColumns > 0 && <ToolPaneMessage>{`Showing the first ${table.columns.toLocaleString()} columns. Some rows have up to ${table.omittedColumns.toLocaleString()} more in the source.`}</ToolPaneMessage>}
