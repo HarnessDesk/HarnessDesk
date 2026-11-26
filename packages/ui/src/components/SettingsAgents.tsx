@@ -1795,9 +1795,11 @@ const AccountDetail = ({
 const OptionRows = ({
   options,
   onSet,
+  showNotes,
 }: {
   options: readonly ConfigOption[]
   onSet: (id: string, value: OptionValue) => void
+  showNotes?: boolean
 }) => {
   const { ask, dialog } = useOptionConfirm()
   return (
@@ -1811,7 +1813,7 @@ const OptionRows = ({
           <Row
             key={option.id}
             title={option.label}
-            desc={[...new Set([option.description, option.disabled].filter(Boolean))].join(' ') || undefined}
+            desc={[...new Set([option.description, option.disabled, ...(showNotes ? option.notes ?? [] : [])].filter(Boolean))].join(' ') || undefined}
             control={
               option.type === 'boolean' ? (
                 <Switch
@@ -1921,7 +1923,7 @@ export const NewSessionDefaults = ({
           />
         </Rows>
       ) : (
-        <OptionRows options={listed} onSet={pick} />
+        <OptionRows options={listed} onSet={pick} showNotes={info.capabilities?.optionNotes} />
       )}
     </>
   )
@@ -2290,7 +2292,7 @@ const AgentDetail = ({
       {options.length > 0 && (
         <>
           <SectionHead level="label" name="Settings" />
-          <OptionRows options={options} onSet={setOption} />
+          <OptionRows options={options} onSet={setOption} showNotes={info.capabilities?.optionNotes} />
         </>
       )}
 

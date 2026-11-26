@@ -205,6 +205,7 @@ const CAPABILITIES = {
   skills: true,
   plans: true,
   reasoning: true,
+  optionNotes: true,
   metered: true,
   account: true,
   goals: true,
@@ -805,8 +806,9 @@ export class CodexRuntime implements AgentRuntime {
     const where = cwd ?? homedir()
     let snapshot = this.#lastDefaults.get(where)
     if (!this.#idleStopped) {
-      const [{ config }, catalog] = await Promise.all([
-        this.#server.request('config/read', { cwd: where }), this.#catalog.load(where),
+      const reading = this.#server.request('config/read', { cwd: where }).then(response => response.config)
+      const [config, catalog] = await Promise.all([
+        reading, this.#catalog.load(where, reading),
       ])
       snapshot = { config, catalog }
       this.#lastDefaults.set(where, snapshot)

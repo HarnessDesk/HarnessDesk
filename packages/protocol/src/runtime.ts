@@ -238,6 +238,8 @@ export interface RuntimeCapabilities {
   readonly skills: boolean
   readonly plans: boolean
   readonly reasoning: boolean
+  /** Reports read-only facts alongside its declared session options. */
+  readonly optionNotes?: boolean
   /** Reports quota or credit balance. Runtimes on a local model do not. */
   readonly metered: boolean
   /** Has an account to sign in to at all. */

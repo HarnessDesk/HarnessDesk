@@ -2516,7 +2516,9 @@ rl.on('line', (line) => {
     case 'config/read':
       send({
         id,
-        result: { config: { forced_login_method: forcedLoginMethod, ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
+        result: { config: { forced_login_method: forcedLoginMethod,
+          ...(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE ? JSON.parse(readFileSync(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE, 'utf8')) : {}),
+          ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
       })
       return
 

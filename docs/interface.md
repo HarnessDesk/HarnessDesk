@@ -1717,6 +1717,11 @@ turned off). An account with more than half of a window unused and that window
 about to refill, close meaning inside a quarter of the window's length, carries
 a **Use it first** chip whose hover gives the figure and the reset.
 
+An agent that reports tool-specific approval reviewers lists them beside
+**Reviewed by**, in Settings and the conversation's Permissions menu. These
+are read-only facts from the agent's configuration; changing the session
+reviewer leaves them in place, and managed policy still applies.
+
 It has a page per runtime (health, update, the runtime's own options) or per account;
 an agent's page leads with who it signs in as — its accounts, then the defaults
 for new sessions, then its options, update and processes;

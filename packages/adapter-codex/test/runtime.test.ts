@@ -16,6 +16,7 @@ import {
   runtimeId,
   type Session,
   type SessionOptions,
+  type ConfigOption,
   wrapContext,
   deskContextContent,
   splitContextContent,
@@ -108,6 +109,41 @@ test('models exclude hidden entries and carry reasoning efforts', async (t) => {
   )
   assert.equal(models[0]?.supportsImages, true)
   assert.equal(models[0]?.supportsFast, true)
+})
+
+test('tool reviewers from config/read accompany draft and live reviewer choices and refresh', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-tool-reviewers-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = join(dir, 'config.json')
+  await writeFile(config, JSON.stringify({ apps: {
+    _default: { approvals_reviewer: 'auto_review' },
+    calendar: { approvals_reviewer: 'auto_review', tools: {
+      create_event: { approvals_reviewer: 'user' },
+      list_events: { approvals_reviewer: 'auto_review' },
+      inherited: { approvals_reviewer: null },
+    }, links: { account: { approvals_reviewer: 'auto_review' } } },
+    files: { tools: { write: { approvals_reviewer: 'guardian_subagent' } } },
+  } }))
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_TOOL_REVIEWERS_FILE: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const notes = (options: readonly ConfigOption[]) =>
+    (options.find(option => option.id === 'approvalsReviewer') as ConfigOption & { notes?: readonly string[] })?.notes
+  const expected = [
+    'Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    'calendar / create_event: You',
+    'calendar / list_events: Automatic review',
+    'files / write: Guardian sub-agent',
+  ]
+  assert.deepEqual(notes(await runtime.defaultSessionOptions('/w')), expected)
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.deepEqual(notes(session.options()), expected)
+  await session.setOption('approvalsReviewer', 'auto_review')
+  assert.deepEqual(notes(session.options()), expected, 'changing the session default does not replace tool reviewers')
+  await writeFile(config, '{}')
+  await runtime.refreshCatalog()
+  assert.equal(notes(session.options()), undefined, 'a refresh removes deleted tool overrides')
+  assert.equal(notes(await runtime.defaultSessionOptions('/w')), undefined)
 })
 
 test('account and rate limits are normalised, including no-credits', async (t) => {
