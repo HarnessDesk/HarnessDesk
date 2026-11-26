@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { ExtensionKernel, type PluginManifest } from '@harnessdesk/cordis-host'
 import type { AgentEvent } from '@harnessdesk/protocol'
 
+import { ToolProjection } from '../src/capabilities.js'
 import { CodexRuntime } from '../src/index.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
 
@@ -91,6 +92,25 @@ test('plugin tools are declared to Codex when a thread starts', async (t) => {
 
   const declared = notices(events).find((m) => m.startsWith('TOOLS_DECLARED'))
   assert.match(declared ?? '', /hd_demo\/shout/, 'namespaced by plugin, with the instance suffix stripped')
+})
+
+test('a namespace is described by its plugin’s toolsDescription, or says whose tools they are', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const said = "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost."
+  const tool = (name: string) => (ctx: Ctx) => ctx.tools.register({
+    name, description: `${name} does one thing.`, inputSchema: { type: 'object' }, execute: () => 'done',
+  })
+  await kernel.load({ manifest: { id: 'pages', name: 'Pages', toolsDescription: said }, plugin: { name: 'pages', inject: ['tools'], apply: (ctx: Ctx) => { tool('pages_open')(ctx); tool('pages_read')(ctx) } } })
+  await kernel.load({ manifest: { id: 'quiet', name: 'Quiet' }, plugin: { name: 'quiet', inject: ['tools'], apply: tool('hush') } })
+  await settle()
+
+  const declared = new ToolProjection().build(kernel, {})
+  const described = Object.fromEntries(declared.map((spec) => [spec.name, spec.type === 'namespace' ? spec.description : null]))
+  assert.deepEqual(described, {
+    hd_pages: said,
+    hd_quiet: 'Tools contributed by the quiet#2 plugin.',
+  })
 })
 
 test('a plugin whose id is a namespace Codex reserves still gets its tools declared', async (t) => {

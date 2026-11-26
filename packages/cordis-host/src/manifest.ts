@@ -110,6 +110,9 @@ export const parseManifest = (
     id,
     name,
     ...(typeof raw['description'] === 'string' ? { description: raw['description'] } : {}),
+    ...(typeof raw['toolsDescription'] === 'string' && raw['toolsDescription'].trim()
+      ? { toolsDescription: raw['toolsDescription'].trim() }
+      : {}),
     ...(typeof raw['version'] === 'string' ? { version: raw['version'] } : {}),
     source: context.source,
     permissions: readPermissions(raw['permissions']),

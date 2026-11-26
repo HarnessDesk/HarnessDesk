@@ -69,6 +69,10 @@ export const browserPlugin: HarnessPlugin = {
     name: 'Browser',
     description:
       'Open, see, click and type in a real browser — read its page, console and network, and drive it in the DevTools protocol.',
+    // Said to the agent above these tools. It claims the job outright, because
+    // an agent that knows of another browser would otherwise have to guess.
+    toolsDescription:
+      "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost.",
     permissions: { browser: true },
   },
   plugin: {

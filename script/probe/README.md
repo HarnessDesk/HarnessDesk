@@ -311,3 +311,37 @@ The desk reads the account the moment it resolves a seat, which just after a
 start of the process is inside that window, so the notice lands on a read in
 flight ([decision](../../docs/decisions.md#an-account-change-hands-the-reads-in-flight-to-a-fresh-read)).
 The scripted Codex plays it with `FAKE_CODEX_ACCOUNT_NOTICE`.
+
+## `vendor-plugins-off.mjs`
+
+Do a thread's `config` overrides turn the Codex app's bundled browser and
+computer-use plugins off for that thread only? The script builds a throwaway
+home whose `config.toml` enables `browser`, `chrome`, `computer-use` and
+`unified-computer-use` from the `openai-bundled` marketplace, copies the
+plugins into it from the bundled cache, and asks each thread for its own tool
+servers (`mcpServerStatus/list` with a `threadId`). It runs no turn and calls
+no model. The real agent home is only read.
+
+```bash
+node script/probe/vendor-plugins-off.mjs [--codex <binary>] [--cache <dir>]
+```
+
+It needs the Codex app's bundled plugins installed
+(`~/.codex/plugins/cache/openai-bundled` unless `--cache` names another).
+Measured on 0.172.0 and 0.160.0, 9/9 on each:
+
+```text
+overrides: plugins.<id>.enabled = false for browser@openai-bundled, chrome@openai-bundled, ...
+ok   a home without these plugins takes the overrides
+     thread/start, no overrides     cua_repl (unified-computer-use@openai-bundled; tools: js, js_reset, turn_ended)
+ok   thread/start with overrides: nothing from the four loads
+ok   the thread beside it keeps its plugins
+ok   thread/resume with overrides: nothing from the four loads
+ok   thread/fork with overrides: nothing from the four loads
+ok   config.toml was never written
+```
+
+Resume and fork read a synthetic rollout in a fresh process each, as a
+conversation reopened after a restart does. The adapter sends exactly these
+overrides on every thread it opens
+([decision](../../docs/decisions.md#one-browser-in-a-conversation-the-agents-own-are-off--2026-11-26)).

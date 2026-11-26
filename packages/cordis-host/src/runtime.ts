@@ -40,6 +40,8 @@ export interface RegisteredPlugin {
   readonly instanceId: PluginInstanceId
   readonly permissions: PluginPermissions
   readonly gate: PermissionGate
+  /** The manifest's `toolsDescription`: what this plugin's tools are for, said to the agent. */
+  readonly toolsDescription?: string
 }
 
 export class HostRuntime {
@@ -84,11 +86,13 @@ export class HostRuntime {
   register(
     instanceId: PluginInstanceId,
     permissions: PluginPermissions,
+    toolsDescription?: string,
   ): { entry: RegisteredPlugin; meta: Record<symbol, unknown> } {
     const entry: RegisteredPlugin = {
       instanceId,
       permissions,
       gate: new PermissionGate(permissions, () => this.workspace.root, () => this.inOtherCheckout),
+      ...(toolsDescription ? { toolsDescription } : {}),
     }
     this.#byInstance.set(instanceId, entry)
     return { entry, meta: { [OWNER]: instanceId } }

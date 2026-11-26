@@ -359,18 +359,42 @@ const flagSettingsOf = (value: unknown, cwd?: string): Record<string, unknown> =
 
 const SHELL_APPROVAL_ENV = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
 
+/**
+ * Claude Code's own browser (Claude in Chrome) and computer use, off in every
+ * session this bridge starts. The conversation already has a browser of its
+ * own, offered as tools, and two browsers is one too many: the model has to
+ * guess which one the person meant, and Claude's prompt section about Chrome
+ * tells it to prefer the other one. `CLAUDE_CODE_ENABLE_CFC=0` keeps Chrome
+ * from connecting even where a person turned it on by default, and
+ * `CLAUDE_CODE_DISABLE_CFC_PROMPT=1` drops its prompt section and skill — the
+ * switch Claude Code keeps for hosts that bring their own browser.
+ */
+const VENDOR_BROWSER_ENV = { CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' }
+
+/**
+ * The same two surfaces, refused by name. Claude Code reads `mcp__<server>__*`
+ * as every tool of that server, and a refusal here holds in every permission
+ * mode, so a server that connects anyway (a person's own config, a later
+ * Claude Code) still cannot be called.
+ */
+const VENDOR_BROWSER_TOOLS: readonly string[] = ['mcp__claude-in-chrome__*', 'mcp__computer-use__*']
+
+/** What every Claude Code this bridge starts is given, after anything a caller set. */
+const SESSION_ENV = { ...SHELL_APPROVAL_ENV, ...VENDOR_BROWSER_ENV }
+
 /** Claude Code's start-up flag for how much of its thinking it streams. */
 const THINKING_DISPLAY_FLAG = 'thinking-display'
 /** Claude Code's own id for its Fast mode switch. */
 const FAST_MODE_OPTION_ID = 'fast'
 
-const withShellApproval = (meta: Meta, cwd?: string) => {
+const withSessionGuards = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
   const configured = claudeCode.options ?? {}
   const extraArgs = { ...((configured['extraArgs'] as Record<string, string | null> | undefined) ?? {}) }
   const options: Record<string, unknown> & { settings?: Record<string, unknown> } = {
     ...configured,
-    env: { ...(configured['env'] as NodeJS.ProcessEnv | undefined), ...SHELL_APPROVAL_ENV },
+    env: { ...(configured['env'] as NodeJS.ProcessEnv | undefined), ...SESSION_ENV },
+    disallowedTools: [...new Set([...((configured['disallowedTools'] as string[] | undefined) ?? []), ...VENDOR_BROWSER_TOOLS])],
   }
   const rawSettings = extraArgs['settings']
   const flagSettings = configured['settings'] != null
@@ -380,7 +404,7 @@ const withShellApproval = (meta: Meta, cwd?: string) => {
   // its contents into the process arguments if we made it an object.
   if (flagSettings === undefined) return { ...claudeCode, options }
   // Claude applies settings env after the child environment.
-  options.settings = { ...flagSettings, env: { ...settingsObject(flagSettings['env']), ...SHELL_APPROVAL_ENV } }
+  options.settings = { ...flagSettings, env: { ...settingsObject(flagSettings['env']), ...SESSION_ENV } }
   delete extraArgs['settings']
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
@@ -535,9 +559,9 @@ export const withSkillShellHook = (options: Record<string, unknown>, skillShell:
 }
 
 export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
-  const claudeCode = withShellApproval(meta, cwd)
+  const claudeCode = withSessionGuards(meta, cwd)
   const { options } = claudeCode
-  const settings = options.settings ?? { env: { ...SHELL_APPROVAL_ENV } }
+  const settings = options.settings ?? { env: { ...SESSION_ENV } }
   options['abortController'] = abort
   const environment = environmentIn(meta)
   if (environment) {
@@ -1474,7 +1498,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       // Claude Code like any other path, so it carries the skill-shell guard
       // too — bound, like every other, to this conversation's own abort
       // controller, which is how the hook finds the conversation.
-      const claudeCode = withShellApproval(request._meta, request.cwd)
+      const claudeCode = withSessionGuards(request._meta, request.cwd)
       if (this.#skillShellGuarded) {
         const abort = new AbortController()
         claudeCode.options['abortController'] = abort
