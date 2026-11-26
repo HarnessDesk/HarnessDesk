@@ -245,6 +245,35 @@ it('counts a step from when it started, not from when the view opened', () => {
   }
 })
 
+it('counts a pause after a streamed answer from the pause, not from the step before it', () => {
+  vi.useFakeTimers()
+  try {
+    // A command that ended five minutes ago, then an answer streamed since.
+    const command = {
+      id: 'command-old', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+      startedAt: Date.now() - 301_000, completedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const answer = { id: 'answer-old', type: 'assistantMessage', text: 'Long answer', phase: 'final' } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-after'), items: [command, answer], status: 'inProgress', startedAt: Date.now() - 302_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[command]} root="/work" /></StoreProvider>)
+    })
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    // The answer stops growing; the pause that follows is new.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(11_000) })
+    expect(trail()).toBe('· 11s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('survives a running turn that ends with nothing to show', () => {
   const snapshot = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore

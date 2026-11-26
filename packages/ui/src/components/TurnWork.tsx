@@ -152,7 +152,10 @@ export const TurnWork = ({
   const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
   // A hook, so before the early return below: hooks run in the same order
   // on every render.
-  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now, liveActivitySince(work))
+  // From the whole turn, not the fold: an answer streamed after the last step
+  // is outside `work`, and a pause after it began when it ended, not when
+  // that step did.
+  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now, liveActivitySince(turn.items))
 
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in
