@@ -38,6 +38,10 @@ import type { AppStore } from '../state/store'
 import type { LayoutNode } from '../state/layout'
 import { dockViews, emptyWorkbench, fixedSubject, normalizeFixedWorkbench } from '../state/workbench'
 import { Workbench } from '../panels/Workbench'
+import { MountProvider } from '../panels/mount'
+import { BrowserPane } from '../components/BrowserPane'
+import { BrowserStretch } from '../components/BrowserStretch'
+import { browserQuestion, browserStretchTurn } from './browser-work-fixture'
 
 const COLUMNS = libraryColumnsFor(LIBRARY.runtimes)
 const base = store.getSnapshot()
@@ -61,6 +65,12 @@ const waitingStore = previewStore({
   } as never]]),
   approvals: [{ key: PREVIEW_SESSION_KEY, approval: { id: 'coverage-held-approval', sessionId: active.id, itemId: 'coverage-held', requestedAt: Date.now(), type: 'permission', summary: 'curl -s https://example.com', options: [] } }] as never,
 })
+// An agent that handed the browser to the person: the pane carries the bar.
+const handoffStore = previewStore({
+  ...base,
+  approvals: [browserQuestion(PREVIEW_SESSION_KEY, active, 'handoff', base.runtimes.find((entry) => entry.id === base.activeRuntime)?.presentation.name ?? 'The agent')],
+})
+const browserStretchItems = browserStretchTurn().items.filter((item) => item.type !== 'userMessage')
 const noticeBase = store.getSnapshot()
 const noticeWorkbench = (() => {
   const workbench = emptyWorkbench()
@@ -310,6 +320,18 @@ export const CoverageFrames = () => {
       </Frame>
       <Frame id="coverage-session-background" title="Session — background work and deliverables">
         <StoreProvider store={coverageStore}><div className="p-4"><JobsBar /><Deliverables /></div></StoreProvider>
+      </Frame>
+      <Frame id="coverage-browser-stretch" title="Browser — a finished stretch of calls as one card">
+        <div className="p-4"><BrowserStretch items={browserStretchItems} running={false} root={PREVIEW_ROOT} register="light" /></div>
+      </Frame>
+      <Frame id="coverage-browser-handoff" title="Browser — the agent handed the browser to the person">
+        <StoreProvider store={handoffStore}>
+          <div className="h-[320px]">
+            <MountProvider scope={{ area: 'main', id: 'coverage-browser-handoff', view: { kind: 'browser', tabs: [{ id: 'tab-1', url: 'about:blank' }], active: 'tab-1', driven: 'tab-1', person: true } }}>
+              <BrowserPane />
+            </MountProvider>
+          </div>
+        </StoreProvider>
       </Frame>
       <Frame id="coverage-session-held" title="Session — a command held by the agent's permission request">
         <StoreProvider store={waitingStore}><div className="p-4"><JobsBar /></div></StoreProvider>
