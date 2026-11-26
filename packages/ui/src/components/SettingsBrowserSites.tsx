@@ -72,7 +72,7 @@ export const BrowserSitesSection = () => {
       <SectionHead level="label" name="Sites" />
       {view?.reset && (
         <Banner tone="warning" title="The standing answers were reset" onDismiss={() => void change({ dismissReset: true })}>
-          {`The list of sites could not be read, so every site will be asked about again. The old file was kept as ${sanitizeText(view.reset.file)}.`}
+          {`The list of sites could not be read, so every site will be asked about again, local ones included. The old file was kept as ${sanitizeText(view.reset.file)}.`}
         </Banner>
       )}
       <Rows aria-label="Sites">

@@ -589,12 +589,14 @@ export class BrowserAccessGate {
     if (stored) return stored
     // A file this desk cannot read is never taken as the defaults in silence:
     // it is set aside, kept, and said — in the log and in Settings, until the
-    // person dismisses it. It holds no standing allow until then.
+    // person dismisses it. It holds no standing allow until then, the local
+    // default included: the damaged file may have been the one that turned it
+    // off, so the person turns it back on.
     const at = this.#now()
     const aside = `${this.#options.path}.corrupt-${at}`
     await rename(this.#options.path, aside)
     this.#options.log?.('browser sites file could not be read; it was set aside and the standing answers were reset', { file: aside })
-    const reset: StoredRules = { version: 1, allowLocal: true, rules: [], reset: { at, file: basename(aside) } }
+    const reset: StoredRules = { version: 1, allowLocal: false, rules: [], reset: { at, file: basename(aside) } }
     await this.#write(reset)
     return reset
   }

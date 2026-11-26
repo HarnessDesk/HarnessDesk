@@ -497,7 +497,9 @@ conversation reads the same one. A file that cannot be read, or that does not
 have the list's shape, is never read as the defaults in silence: it is moved
 aside to `browser-sites.json.corrupt-<time>`, the host logs it, and the Sites
 page shows a banner — *The standing answers were reset* — naming the kept file
-until the person dismisses it. Every site is asked about again.
+until the person dismisses it. Every site is asked about again, local ones
+included: the local-sites switch starts off, because the damaged file may have
+been the one that turned it off.
 
 The question goes down the same path as every other approval — the same card,
 the same queue, the same "waiting on you" on the conversation's row

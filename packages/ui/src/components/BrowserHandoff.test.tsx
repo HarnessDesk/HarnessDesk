@@ -170,6 +170,10 @@ const renderWithPane = (store: AppStore, pane: 'none' | 'shown' | 'hidden' | 'ot
 const handoffCard = (): HTMLElement | null =>
   [...container.querySelectorAll<HTMLElement>('[role="dialog"]')].find((node) => node.textContent?.includes('needs you')) ?? null
 
+/** The bar in the Browser pane, which only the pane the person is to use may draw. */
+const handoffBar = (): HTMLElement | null =>
+  [...container.querySelectorAll<HTMLElement>('[role="status"]')].find((node) => !node.closest('[role="dialog"]') && node.textContent?.includes('needs you')) ?? null
+
 describe('where a hand-off is answered', () => {
   beforeEach(() => {
     ;(window as { harnessdesk?: Partial<DesktopBridge> }).harnessdesk = {
@@ -185,8 +189,7 @@ describe('where a hand-off is answered', () => {
 
   it("in the conversation's own pane, on screen: the bar beside the page, and no card", () => {
     renderWithPane(storeWith([{ key: KEY, approval: handoff('Enter the code from your phone.') }]), 'shown')
-    const bar = [...container.querySelectorAll<HTMLElement>('[role="status"]')].find((node) => node.textContent?.includes('Agent A needs you'))
-    expect(bar?.textContent).toContain('Return control')
+    expect(handoffBar()?.textContent).toContain('Return control')
     expect(handoffCard()).toBeNull()
   })
 
@@ -195,6 +198,7 @@ describe('where a hand-off is answered', () => {
     renderWithPane(store, 'shown')
     const card = handoffCard()
     expect(card).not.toBeNull()
+    expect(handoffBar()).toBeNull()
     expect(card!.textContent).toContain('Enter the code from your phone.')
     const returned = [...card!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Return control'))
     expect(returned).toBeDefined()
@@ -207,6 +211,7 @@ describe('where a hand-off is answered', () => {
     const approvals = [{ key: KEY, approval: handoff('Sign in, then return control.') }]
     renderWithPane(storeWith(approvals, 'window'), 'shown')
     expect(handoffCard()).not.toBeNull()
+    expect(handoffBar()).toBeNull()
     renderWithPane(storeWith(approvals), 'none')
     expect(handoffCard()).not.toBeNull()
     renderWithPane(storeWith(approvals), 'hidden')
@@ -219,6 +224,7 @@ describe('where a hand-off is answered', () => {
     delete (window as { harnessdesk?: DesktopBridge }).harnessdesk
     renderWithPane(storeWith([{ key: KEY, approval: handoff('Sign in, then return control.') }]), 'shown')
     expect(handoffCard()).not.toBeNull()
+    expect(handoffBar()).toBeNull()
   })
 })
 

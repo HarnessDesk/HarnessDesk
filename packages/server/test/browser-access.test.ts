@@ -497,15 +497,22 @@ test('an unreadable rules file is set aside, said, and never read as the default
     JSON.stringify({ version: 1, allowLocal: true, rules: [{ site: 'example.com', label: 'example.com', kind: 'everything', decision: 'allow', at: 1 }] }),
   ]
   for (const damaged of damagedFiles) {
-    const { gate, dir, path, logged } = rig({ now: () => 1_764_190_000_000 })
+    const { gate, dir, path, logged, next } = rig({ now: () => 1_764_190_000_000 })
     await writeFile(path, damaged)
     const view = await gate.view()
-    assert.deepEqual(view, { allowLocal: true, rules: [], reset: { at: 1_764_190_000_000, file: 'browser-sites.json.corrupt-1764190000000' } })
+    // Nothing standing survives, the local default included: the damaged file may have turned it off.
+    assert.deepEqual(view, { allowLocal: false, rules: [], reset: { at: 1_764_190_000_000, file: 'browser-sites.json.corrupt-1764190000000' } })
     // Kept beside it, as it was, for whoever wants to look.
     assert.equal(await readFile(join(dir, 'browser-sites.json.corrupt-1764190000000'), 'utf8'), damaged)
     assert.deepEqual((await readdir(dir)).sort(), ['browser-sites.json', 'browser-sites.json.corrupt-1764190000000'])
     assert.equal(logged.length, 1)
     assert.match(logged[0]!, /could not be read; it was set aside/)
+    // A local site is asked about like any other until the switch is turned back on.
+    const local = gate.admit(jane, 'site', 'http://localhost:5173/')
+    const question = await next()
+    assert.deepEqual(question.question, { kind: 'site', site: { key: 'localhost:5173', label: 'localhost:5173', local: true } })
+    question.answer(BROWSER_REFUSE)
+    await assert.rejects(local, refusal(/did not allow/))
     // Said until the person dismisses it; dismissing keeps what they chose since.
     await gate.change({ add: { site: 'acme.dev', kind: 'site', decision: 'block' } })
     assert.ok((await gate.view()).reset)

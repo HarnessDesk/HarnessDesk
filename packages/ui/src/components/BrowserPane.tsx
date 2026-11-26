@@ -2044,7 +2044,9 @@ const BrowserPaneContent = () => {
           </>
         )}
       </ContextMenu>
-      {handoff && <BrowserHandoffBar handoff={handoff} />}
+      {/* Only where the card stood aside for it: in any other placement this pane
+          is not the browser the person is asked to use, and the card answers. */}
+      {handoff && handoffHere && <BrowserHandoffBar handoff={handoff} />}
       <ToolPaneBody bleed className={`${styles.body} relative overflow-hidden`}>
         {tabs.map((entry) => (
           <BrowserTabPage
