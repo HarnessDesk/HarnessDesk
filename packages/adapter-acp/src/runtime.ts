@@ -5187,6 +5187,21 @@ const questionOf = (
   }
 }
 
+/**
+ * A skill's shell command, as the bridge's PreSkillShellCommand hook claims
+ * it. Trusted only from a bridge HarnessDesk ships, which strips the same
+ * claim from every request it relays; the title never confers it.
+ */
+const skillShellOf = (request: AcpPermissionRequest): { readonly skill: string; readonly command: string } | null => {
+  const marker = request._meta?.['harnessdesk'] as { skillShell?: unknown } | undefined
+  const value = marker?.skillShell
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const shaped = value as { skill?: unknown; command?: unknown }
+  return typeof shaped.skill === 'string' && shaped.skill.trim() && typeof shaped.command === 'string' && shaped.command.trim()
+    ? { skill: shaped.skill.trim(), command: shaped.command }
+    : null
+}
+
 /** Reads only the bridge's structured claim; titles and raw tool text never confer provenance. */
 const flowBoardToolOf = (request: AcpPermissionRequest): { readonly server: 'harnessdesk'; readonly tool: string } | null => {
   const marker = request._meta?.['harnessdesk'] as { flowBoardTool?: unknown } | undefined
@@ -6629,6 +6644,7 @@ class AcpSession implements AgentSession {
       })
     }
     const flowBoardTool = this.#host.trustsBridgeProvenance ? flowBoardToolOf(request) : null
+    const skillShell = this.#host.trustsBridgeProvenance ? skillShellOf(request) : null
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -6636,8 +6652,13 @@ class AcpSession implements AgentSession {
       itemId: itemId(request.toolCall.toolCallId),
       requestedAt: Date.now(),
       type: 'permission',
-      summary: request.toolCall.title ?? 'The agent asks permission to continue.',
+      summary: skillShell
+        ? `Run a command for the skill \u201c${skillShell.skill}\u201d?`
+        : request.toolCall.title ?? 'The agent asks permission to continue.',
       ...(flowBoardTool ? { flowBoardTool } : {}),
+      // A skill's shell line, asked by the bridge's own hook before the skill
+      // reaches the model: which skill, and the exact command it would run.
+      ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the

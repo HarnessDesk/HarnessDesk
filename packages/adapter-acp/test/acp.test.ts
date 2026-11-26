@@ -1459,6 +1459,44 @@ test('a bridge-proven desk tool permission keeps its structured provenance on th
   }
 })
 
+const askForSkillShell = async (runtime: AcpRuntime) => {
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'run the skill shell line' }])
+  const requested = await tape.until((event) => event.type === 'approval/requested')
+  const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+  await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+  await tape.until((event) => event.type === 'turn/completed')
+  return approval
+}
+
+test('a skill shell command from a shipped bridge is presented as the skill\'s, with the skill and the command as facts', async () => {
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], trustsBridgeProvenance: true })
+  try {
+    const approval = await askForSkillShell(runtime)
+    assert.equal(approval.type, 'permission')
+    if (approval.type !== 'permission') return
+    assert.equal(approval.summary, 'Run a command for the skill \u201cnotes\u201d?')
+    assert.deepEqual(approval.facts, [{ label: 'Skill', value: 'notes' }, { label: 'Command', value: 'git log -1' }])
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a skill shell claim from a peer that is not a shipped bridge earns no facts', async () => {
+  const runtime = make()
+  try {
+    const approval = await askForSkillShell(runtime)
+    assert.equal(approval.type, 'permission')
+    if (approval.type !== 'permission') return
+    assert.equal(approval.facts, undefined)
+    assert.equal(approval.summary, 'Run a command for the skill \u201cnotes\u201d')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a permission request with null/non-object blocks in content does not throw and becomes an approval', async () => {
   const runtime = make()
   await runtime.start()

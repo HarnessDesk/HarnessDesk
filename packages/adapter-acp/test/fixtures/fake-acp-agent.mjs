@@ -598,6 +598,17 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  if (text.includes('run the skill shell line')) {
+    const { outcome } = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'tc-skill-shell', title: 'Run a command for the skill \u201cnotes\u201d', kind: 'execute', rawInput: { command: 'git log -1' } },
+      options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }],
+      _meta: { harnessdesk: { skillShell: { skill: 'notes', command: 'git log -1', invokedBy: 'user' } } },
+    })
+    say(outcome.outcome === 'selected' && outcome.optionId === 'yes' ? 'allowed.' : 'denied.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('use the Gemini board tool')) {
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,

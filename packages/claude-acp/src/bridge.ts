@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { connect } from 'node:net'
+import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -374,7 +375,31 @@ const withShellApproval = (meta: Meta, cwd?: string) => {
   return { ...claudeCode, options }
 }
 
-export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string): Record<string, unknown> => {
+/**
+ * What Claude Code hands a `PreSkillShellCommand` hook: a shell command a
+ * skill's text runs while the skill loads (its `!` lines), before the model
+ * sees the skill. It names no tool call, and only a hook's own decision can
+ * keep it from running — `allow` adds nothing, and the CLI never asks.
+ */
+export interface SkillShellInput {
+  readonly hook_event_name?: unknown
+  readonly session_id?: unknown
+  readonly tool_name?: unknown
+  readonly tool_input?: unknown
+  readonly tool_use_id?: unknown
+  readonly command_name?: unknown
+  readonly command_source?: unknown
+  readonly invoked_by?: unknown
+}
+export type SkillShellHook = (input: SkillShellInput, toolUseId: string | undefined, options: { signal: AbortSignal }) => Promise<Record<string, unknown>>
+/**
+ * How long Claude Code waits on the hook, in seconds. The hook waits on the
+ * person, so this is a day, not the CLI's default minute: a timed-out hook is
+ * a failure the CLI reports and then runs the command anyway.
+ */
+export const SKILL_SHELL_HOOK_TIMEOUT_SECONDS = 86_400
+
+export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
   const claudeCode = withShellApproval(meta, cwd)
   const { options } = claudeCode
   const settings = options.settings ?? { env: { ...SHELL_APPROVAL_ENV } }
@@ -429,6 +454,21 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
   if (steering === 'ask' || steering === 'redirect') {
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
     options['hooks'] = { ...hooks, PreToolUse: [...((hooks['PreToolUse'] as unknown[] | undefined) ?? []), { hooks: [(input: Parameters<typeof gitSteeringHook>[0]) => gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)] }] }
+  }
+  if (skillShell) {
+    // Beside the PreToolUse guards: a skill's shell lines never reach
+    // canUseTool, so this is the only place they can be asked about. No
+    // `onFailure: 'block'` — a Claude Code older than the option fails the
+    // whole query at startup with it. The hook itself never throws: every
+    // failure inside it is a deny.
+    const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
+    options['hooks'] = {
+      ...hooks,
+      PreSkillShellCommand: [
+        ...((hooks['PreSkillShellCommand'] as unknown[] | undefined) ?? []),
+        { hooks: [skillShell], timeout: SKILL_SHELL_HOOK_TIMEOUT_SECONDS },
+      ],
+    }
   }
   const next: Record<string, unknown> = { ...(meta ?? {}), claudeCode: { ...claudeCode, emitRawSDKMessages: true } }
   if (values['ceiling'] === 'read') {
@@ -491,6 +531,54 @@ export const readCeilingDecision = (
   if (match && DESK_READ_TOOLS.has(match[1] ?? '')) return undefined
   return { permissionDecision: 'deny', permissionDecisionReason: 'The read ceiling blocks this tool.' }
 }
+
+/** The person's three answers to a skill's shell command. */
+export const SKILL_SHELL_OPTIONS = [
+  { optionId: 'skill_shell_allow', name: 'Yes', kind: 'allow_once' },
+  { optionId: 'skill_shell_allow_always', name: "Yes, and don't ask again for this command in this conversation", kind: 'allow_always' },
+  { optionId: 'skill_shell_reject', name: 'No', kind: 'reject_once' },
+] as const
+
+export const skillShellDecision = (decision: 'allow' | 'deny', reason?: string): Record<string, unknown> => ({
+  hookSpecificOutput: {
+    hookEventName: 'PreSkillShellCommand',
+    permissionDecision: decision,
+    ...(reason ? { permissionDecisionReason: reason } : {}),
+  },
+})
+
+/** The skill and command a hook input carries, or null when it carries no command to judge. */
+export const skillShellCommand = (input: SkillShellInput): { readonly skill: string; readonly command: string; readonly invokedBy: string } | null => {
+  const toolInput = input.tool_input
+  const command = typeof toolInput === 'object' && toolInput !== null ? (toolInput as { command?: unknown }).command : undefined
+  if (typeof command !== 'string' || command.trim().length === 0) return null
+  const skill = typeof input.command_name === 'string' && input.command_name.trim() ? input.command_name.trim() : 'unnamed'
+  const invokedBy = input.invoked_by === 'user' || input.invoked_by === 'claude' ? input.invoked_by : 'other'
+  return { skill, command, invokedBy }
+}
+
+/**
+ * The permission request that asks the person about a skill's shell command.
+ * It goes out as an ordinary `session/request_permission` for an execute
+ * call, so it meets every rule a shell call meets on the way; the bridge's
+ * `skillShell` claim is what lets the adapter present it as a skill's.
+ */
+export const skillShellRequest = (
+  sessionId: string,
+  toolCallId: string,
+  shell: { readonly skill: string; readonly command: string; readonly invokedBy: string },
+): Record<string, unknown> => ({
+  sessionId,
+  toolCall: {
+    toolCallId,
+    title: `Run a command for the skill \u201c${shell.skill}\u201d`,
+    kind: 'execute',
+    status: 'pending',
+    rawInput: { command: shell.command },
+  },
+  options: SKILL_SHELL_OPTIONS.map((option) => ({ ...option })),
+  _meta: { harnessdesk: { skillShell: { skill: shell.skill, command: shell.command, invokedBy: shell.invokedBy } } },
+})
 
 export const gitSteeringHook = async (input: { readonly tool_name: string; readonly tool_input: unknown }, environment: NodeJS.ProcessEnv = process.env) => {
   const command = input.tool_name === 'Bash' && input.tool_input && typeof input.tool_input === 'object' ? (input.tool_input as Record<string, unknown>)['command'] : undefined
@@ -659,8 +747,10 @@ export const withFlowBoardToolProvenance = (
   const harnessdesk = typeof suppliedMeta === 'object' && suppliedMeta !== null && !Array.isArray(suppliedMeta)
     ? suppliedMeta as Record<string, unknown>
     : {}
-  const { flowBoardTool: _untrustedFlowBoardTool, ...cleanHarnessdesk } = harnessdesk
-  const cleanRequest = Object.hasOwn(harnessdesk, 'flowBoardTool')
+  // A skill's shell claim is the bridge's own, added only to the requests its
+  // PreSkillShellCommand hook makes; one arriving from upstream is stripped.
+  const { flowBoardTool: _untrustedFlowBoardTool, skillShell: _untrustedSkillShell, ...cleanHarnessdesk } = harnessdesk
+  const cleanRequest = Object.hasOwn(harnessdesk, 'flowBoardTool') || Object.hasOwn(harnessdesk, 'skillShell')
     ? { ...request, _meta: { ...requestMeta, harnessdesk: cleanHarnessdesk } }
     : request
   const toolCall = request['toolCall']
@@ -901,11 +991,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #attachments = new Map<string, { input: AttachmentInput; staged: StagedAttachments }>()
   readonly #stateDir: string
   readonly #log: (line: string) => void
+  /** The client's own permission ask, before the tool-call provenance wrapper; the skill-shell hook adds its own claim. */
+  readonly #askPermission: AcpClient['requestPermission']
+  /** Per conversation, the skill commands the person said not to ask about again (skill, then command). */
+  readonly #skillShellAllowed = new Map<string, Set<string>>()
   constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}) {
     const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`))
     const logger: Logger = { log: (...args) => log(String(args[0] ?? '')), error: (...args) => log(String(args[0] ?? '')) }
     super(client as never, logger)
     const requestPermission = client.requestPermission.bind(client)
+    this.#askPermission = requestPermission
     client.requestPermission = async (params, signal) => {
       const capture = captureToolCall(params, this.#toolCalls)
       const sessionId = typeof (params as { sessionId?: unknown } | null)?.sessionId === 'string'
@@ -1071,11 +1166,72 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
   }
 
+  /** `withOptions` with this conversation's own abort controller, and the skill-shell guard bound to it. */
+  #withOptions(meta: Meta, values: Record<string, string>, cwd?: string): Record<string, unknown> {
+    const abort = new AbortController()
+    return withOptions(meta, values, abort, cwd, this.#skillShellGuard(abort, values))
+  }
+
+  /**
+   * The PreSkillShellCommand hook for one conversation. A skill's shell line
+   * is decided the way a shell tool call is: the read ceiling's allowlist,
+   * then the conversation's permission mode, then what the person already
+   * said for this command, and otherwise the person is asked. Anything that
+   * goes wrong is a deny — Claude Code runs the command unless a hook refuses.
+   */
+  #skillShellGuard(abort: AbortController, values: Record<string, string>): SkillShellHook {
+    return async (input, _toolUseId, { signal }) => {
+      try {
+        return await this.#decideSkillShell(abort, values, input, signal)
+      } catch (error) {
+        return skillShellDecision('deny', `The command was not run: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
+  async #decideSkillShell(abort: AbortController, values: Record<string, string>, input: SkillShellInput, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const shell = skillShellCommand(input)
+    if (!shell) return skillShellDecision('deny', 'The skill gave no command to run.')
+    if (signal.aborted || abort.signal.aborted) return skillShellDecision('deny', 'The turn was stopped before the command was decided.')
+    // The conversation is found by the abort controller this hook was built
+    // with, which the adapter underneath keeps on the session it creates: the
+    // Claude session id in the input can differ from the conversation's id.
+    const claimed = typeof input.session_id === 'string' ? input.session_id : ''
+    const sessionId = this.sessions[claimed]?.abortController === abort
+      ? claimed
+      : Object.entries(this.sessions).find(([, session]) => session.abortController === abort)?.[0]
+    if (!sessionId) return skillShellDecision('deny', 'No open conversation owns this command.')
+    if (values['ceiling'] === 'read' || this.#controls.get(sessionId)?.values?.['ceiling'] === 'read') {
+      return readOnlyShellCommand(shell.command)
+        ? skillShellDecision('allow')
+        : skillShellDecision('deny', 'The read ceiling allows only the narrow read-only shell command list.')
+    }
+    const mode = this.sessions[sessionId]?.modes?.currentModeId
+    if (mode === 'bypassPermissions') return skillShellDecision('allow')
+    if (mode === 'dontAsk') return skillShellDecision('deny', 'This conversation does not ask, and the command was not approved beforehand.')
+    const key = `${shell.skill}\u0000${shell.command}`
+    if (this.#skillShellAllowed.get(sessionId)?.has(key)) return skillShellDecision('allow')
+    const toolUseId = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : `skill-shell-${randomUUID()}`
+    const response = await this.#askPermission(skillShellRequest(sessionId, toolUseId, shell), signal) as
+      | { outcome?: { outcome?: unknown; optionId?: unknown } }
+      | null
+      | undefined
+    const outcome = response?.outcome
+    const chosen = outcome?.outcome === 'selected' ? SKILL_SHELL_OPTIONS.find((option) => option.optionId === outcome.optionId) : undefined
+    if (chosen?.kind === 'allow_always') {
+      const allowed = this.#skillShellAllowed.get(sessionId) ?? new Set<string>()
+      allowed.add(key)
+      this.#skillShellAllowed.set(sessionId, allowed)
+    }
+    if (chosen?.kind === 'allow_once' || chosen?.kind === 'allow_always') return skillShellDecision('allow')
+    return skillShellDecision('deny', `The person did not allow the skill \u201c${shell.skill}\u201d to run this command.`)
+  }
+
   override async newSession(request: NewSessionRequest): Promise<NewSessionResponse> {
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
     const values = optionsIn(params._meta)
-    const response = await super.newSession({ ...params, _meta: withOptions(params._meta, values, new AbortController(), params.cwd) })
+    const response = await super.newSession({ ...params, _meta: this.#withOptions(params._meta, values, params.cwd) })
     await this.#forceReadPermissionMode(response.sessionId, values)
     this.#suppliedMcpServers.set(response.sessionId, params.mcpServers?.map((server) => server.name) ?? [])
     this.#deletedSessions.delete(response.sessionId)
@@ -1109,7 +1265,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
-      response = await super.loadSession({ ...params, _meta: withOptions(params._meta, remembered, new AbortController(), params.cwd) })
+      response = await super.loadSession({ ...params, _meta: this.#withOptions(params._meta, remembered, params.cwd) })
     } finally {
       this.#loading.delete(request.sessionId)
     }
@@ -1137,7 +1293,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       const claudeCode = withShellApproval(request._meta, request.cwd)
       return super.resumeSession({ ...request, _meta: { ...request._meta, claudeCode } })
     }
-    const response = await super.resumeSession({ ...request, _meta: withOptions(request._meta, remembered, new AbortController(), request.cwd) })
+    const response = await super.resumeSession({ ...request, _meta: this.#withOptions(request._meta, remembered, request.cwd) })
     try {
       await this.#forceReadPermissionMode(request.sessionId, remembered)
     } catch (error) {
@@ -1173,7 +1329,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const prepared = withInstructions(params)
     const { params: filtered, input, staged } = withAttachments(prepared, (key) => this.#stagingRoot(key))
     // Apply the source's read ceiling BEFORE upstream starts the fork's query.
-    const result = await super.unstable_forkSession({ ...filtered, _meta: withOptions(filtered._meta, inherited, new AbortController(), params.cwd) })
+    const result = await super.unstable_forkSession({ ...filtered, _meta: this.#withOptions(filtered._meta, inherited, params.cwd) })
     // The branch already exists. Persist its ceiling before any further SDK
     // call can fail, and keep the same controls in memory for mode requests.
     this.#writeControls(result.sessionId, inherited)
@@ -1517,7 +1673,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd ?? creation?.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
+      _meta: this.#withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
     })
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
@@ -1543,7 +1699,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, new AbortController(), stored.cwd),
+      _meta: this.#withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
     })
     await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)

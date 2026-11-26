@@ -31,6 +31,17 @@ the bridge onto 0.3.332 as well. There is still one SDK instance; the package
 contract test checks the override and the resolved version. Drop the override
 once a bridge this layer can build on pins 0.3.332 or later itself.
 
+SDK 0.3.332 is also the first with the `PreSkillShellCommand` hook: a skill's
+`!` shell lines run while the skill loads, never reach `canUseTool`, and run
+unless a hook refuses them. The bridge registers one beside its PreToolUse
+guards and decides each line the way a shell call is decided — the read
+ceiling's allowlist, then bypass or don't-ask mode, then the person's earlier
+"don't ask again" for that skill and command, and otherwise a permission
+request the adapter shows as the skill's, with the skill and command as facts.
+It does not set `onFailure: 'block'`, which fails the query at startup on an
+older Claude Code; on a Claude Code too old to fire the hook, skill shell lines
+still run unasked.
+
 ## Version and capability check — 2026-11-06
 
 The wrapper now matches the official 0.101.0 package's exact ACP and Claude

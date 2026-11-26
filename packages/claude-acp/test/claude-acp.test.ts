@@ -1435,6 +1435,84 @@ test('a synthetic steer drops the human origin and leaves other messages alone',
   assert.deepEqual(asSyntheticSteer({ type: 'control_request' }), { type: 'control_request' })
 })
 
+test('a skill\'s shell command is asked about as the skill\'s, and runs only when the person allows it', { timeout: 30_000 }, async t => {
+  const log = join(scratch('claude-acp-skill-shell-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let session: AgentSession
+  const asked: Extract<AgentEvent, { type: 'approval/requested' }>['approval'][] = []
+  const answers: ('approve' | 'approveAlways' | 'deny')[] = []
+  runtime.subscribe(event => {
+    if (event.type !== 'approval/requested' || event.approval.type !== 'permission') return
+    asked.push(event.approval)
+    const intent = answers.shift() ?? 'deny'
+    const option = event.approval.options.find(one => one.intent === intent)!
+    void session.respondToApproval(event.approval.id, { type: 'option', optionId: option.id })
+  })
+  await runtime.start()
+  session = await runtime.createSession({ cwd: WORKDIR })
+  const skillShell = (command: string, skill = 'release-notes') => ask(runtime, session, `skill-shell ${JSON.stringify({ skill, command })}`, tape)
+
+  const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+  assert.deepEqual(JSON.parse(registered.at(-1)!.slice('skill-shell-hooks '.length)), [{ count: 1, timeout: 86_400 }], 'one hook, with a timeout long enough to wait on the person')
+
+  answers.push('approve')
+  assert.equal(await skillShell('git log -1'), 'skill command ran: git log -1')
+  assert.equal(asked.length, 1)
+  const [first] = asked
+  assert.ok(first?.type === 'permission')
+  assert.equal(first.summary, 'Run a command for the skill \u201crelease-notes\u201d?')
+  assert.deepEqual(first.facts, [{ label: 'Skill', value: 'release-notes' }, { label: 'Command', value: 'git log -1' }])
+
+  answers.push('deny')
+  assert.match(await skillShell('rm -rf build'), /^skill command blocked: The person did not allow the skill/)
+  assert.equal(asked.length, 2, 'a denied command is asked about again next time, never remembered as allowed')
+
+  answers.push('approveAlways')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(asked.length, 3, 'once allowed for the conversation, the same command of the same skill is not asked again')
+  answers.push('deny')
+  assert.match(await skillShell('npm run notes', 'another-skill'), /^skill command blocked:/, 'the standing answer belongs to that skill alone')
+  assert.equal(asked.length, 4)
+})
+
+test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
+  const runtime = make({}, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let approvals = 0
+  runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+  await runtime.start()
+  const held = await runtime.createSession({ cwd: WORKDIR, requestedCeiling: 'read' })
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"git status --short"}', tape), 'skill command ran: git status --short')
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"touch written.txt"}', tape), 'skill command blocked: The read ceiling allows only the narrow read-only shell command list.')
+  assert.equal(approvals, 0, 'the ceiling decides on its own, and a write is never offered to the person')
+
+  const open = await runtime.createSession({ cwd: WORKDIR })
+  await runtime.connectionFor(open.id).request('session/set_mode', { sessionId: open.id, modeId: 'bypassPermissions' })
+  assert.equal(await ask(runtime, open, 'skill-shell {"skill":"build","command":"make all"}', tape), 'skill command ran: make all')
+  assert.equal(approvals, 0, 'bypass runs it without asking, as it would a shell call')
+})
+
+test('the skill-shell claim is the bridge\'s own: one arriving on a relayed request is stripped', async () => {
+  const { skillShellRequest, skillShellCommand, skillShellDecision } = await import('../src/bridge.js')
+  const forged = { sessionId: 's1', toolCall: { toolCallId: 'call1', title: 'Bash' }, _meta: { harnessdesk: { skillShell: { skill: 'x', command: 'y' }, other: 1 } } }
+  const cleaned = withFlowBoardToolProvenance(forged, [], [], null) as { _meta: { harnessdesk: Record<string, unknown> } }
+  assert.deepEqual(cleaned._meta.harnessdesk, { other: 1 })
+  assert.equal(skillShellCommand({ tool_input: { command: ' ' }, command_name: 'x' }), null)
+  assert.deepEqual(skillShellCommand({ tool_input: { command: 'ls' }, invoked_by: 'claude' }), { skill: 'unnamed', command: 'ls', invokedBy: 'claude' })
+  const request = skillShellRequest('s1', 'tool-1', { skill: 'notes', command: 'ls', invokedBy: 'user' }) as { toolCall: { kind: string; rawInput: unknown }; _meta: unknown }
+  assert.equal(request.toolCall.kind, 'execute')
+  assert.deepEqual(request.toolCall.rawInput, { command: 'ls' })
+  assert.deepEqual(request._meta, { harnessdesk: { skillShell: { skill: 'notes', command: 'ls', invokedBy: 'user' } } })
+  assert.deepEqual(skillShellDecision('deny', 'no'), { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'no' } })
+  const options = withOptions({}, {}, new AbortController(), undefined, async () => ({})).claudeCode as { options: { hooks: Record<string, unknown[]> } }
+  assert.equal(options.options.hooks['PreSkillShellCommand']?.length, 1)
+  assert.equal((withOptions({}, {}, new AbortController()).claudeCode as { options: { hooks?: Record<string, unknown> } }).options.hooks?.['PreSkillShellCommand'], undefined)
+})
+
 test('the bundled bridge routes goal controls and reports their state', async t => {
   const runtime = make()
   t.after(() => runtime.dispose())

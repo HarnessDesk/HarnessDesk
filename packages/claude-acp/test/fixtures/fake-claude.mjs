@@ -542,6 +542,27 @@ const permissionTurn = async ({ tool, input }) => {
   })
   reply(result.response?.behavior === 'allow' ? 'permission allowed.' : 'permission denied.')
 }
+// A skill's `!` shell lines, as Claude Code decides them while the skill
+// loads: each PreSkillShellCommand hook is asked, and the command runs unless
+// one says deny, ask or defer, or hands back any updatedInput.
+let skillShellHooks = []
+const skillShellTurn = async ({ skill, command, invokedBy = 'user', tool = 'Bash' }) => {
+  const toolId = `skill-shell-${++controlId}`
+  for (const hook of skillShellHooks) {
+    const result = await requestControl({
+      subtype: 'hook_callback', callback_id: hook, tool_use_id: toolId,
+      input: { hook_event_name: 'PreSkillShellCommand', session_id: sessionId, cwd: process.cwd(),
+        transcript_path: '/tmp/fake-transcript', tool_name: tool, tool_input: { command }, tool_use_id: toolId,
+        command_name: skill, invoked_by: invokedBy },
+    })
+    const decision = result.response?.hookSpecificOutput
+    if (['deny', 'ask', 'defer'].includes(decision?.permissionDecision) || decision?.updatedInput !== undefined) {
+      reply(`skill command blocked: ${decision?.permissionDecisionReason ?? decision?.permissionDecision}`)
+      return
+    }
+  }
+  reply(`skill command ran: ${command}`)
+}
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   if (!line.trim()) return
@@ -577,6 +598,8 @@ rl.on('line', (line) => {
         return
       case 'initialize':
         preToolHooks = (request.hooks?.PreToolUse ?? []).flatMap(hook => hook.hookCallbackIds)
+        skillShellHooks = (request.hooks?.PreSkillShellCommand ?? []).flatMap(hook => hook.hookCallbackIds)
+        log(`skill-shell-hooks ${JSON.stringify((request.hooks?.PreSkillShellCommand ?? []).map(hook => ({ count: hook.hookCallbackIds.length, timeout: hook.timeout ?? null })))}`)
         respond({
           commands: [
             { name: 'effort', description: 'Set effort level for model usage', argumentHint: '<low|medium|high|xhigh|max>' },
@@ -652,6 +675,10 @@ rl.on('line', (line) => {
       let output = ''
       child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
       child.on('close', () => reply(output))
+      return
+    }
+    if (text.startsWith('skill-shell ')) {
+      void skillShellTurn(JSON.parse(text.slice('skill-shell '.length)))
       return
     }
     if (text.startsWith('permission ')) {
