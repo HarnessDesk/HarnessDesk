@@ -437,8 +437,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    */
   const [forgeOf, setForgeOf] = useState<{ readonly branch: string; readonly forge: boolean } | null>(null)
   const menuBranch = railTarget?.kind === 'branch' ? railTarget.branch.name : null
+  // A new point per opening, so each opening asks again: the remote may have changed since.
+  const menuAt = railMenu.at
   useEffect(() => {
-    if (!menuBranch || !root) return
+    if (!menuBranch || !root || !menuAt) return
+    setForgeOf(null)
     let live = true
     void request('git/pullRequestUrl', { root, branch: menuBranch })
       .then((answer) => live && setForgeOf({ branch: menuBranch, forge: Boolean(answer?.url) }))
@@ -446,7 +449,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     return () => {
       live = false
     }
-  }, [menuBranch, root, request])
+  }, [menuBranch, menuAt, root, request])
 
   const compose = (text: string): void => {
     if (pane) store.focusPane(pane.paneId.split(':')[0]!)

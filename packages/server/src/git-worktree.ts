@@ -14,6 +14,7 @@ import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@ha
 import { changes, mainEntryFolder, repositoryRoot, worktreeHome, WorktreeDirtyError, samePath } from './worktree.js'
 
 import { parsePorcelain } from './porcelain.js'
+import { isWithinPath } from './path-confinement.js'
 import { holdRoots, rootHeld } from './workspace.js'
 
 /**
@@ -876,4 +877,24 @@ export const move = async (
     fail('Could not move the worktree', error)
   }
   return { path: target }
+}
+
+/**
+ * Marks each checkout something open already stands on, by real path: a
+ * folder inside it, or one it sits inside. Containment follows the platform's
+ * own path rules (`\` on Windows), never a hard-coded separator.
+ */
+export const markOpen = async (
+  listed: readonly GitWorktree[],
+  openRoots: readonly string[],
+  realPath: (path: string) => Promise<string>,
+  within: (root: string, path: string) => boolean = isWithinPath,
+): Promise<GitWorktree[]> => {
+  const opened = await Promise.all(openRoots.map((entry) => realPath(entry)))
+  return Promise.all(
+    listed.map(async (entry) => {
+      const real = await realPath(entry.path)
+      return { ...entry, open: opened.some((path) => within(real, path) || within(path, real)) }
+    }),
+  )
 }

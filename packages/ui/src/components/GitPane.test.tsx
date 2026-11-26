@@ -649,6 +649,26 @@ it('Create pull request… is grey with its reason when the remote is not a forg
   expect(item.textContent).toContain('The remote is not a forge this can open a pull request on.')
 })
 
+it('Create pull request… asks again each time the menu opens (#2342)', async () => {
+  let forge = false
+  const { request } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    on: { 'git/pullRequestUrl': () => ({ url: forge ? 'https://github.com/acme/app/compare/feat/graph' : null }) },
+  })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  const item = (): HTMLElement => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  await rightClick(row)
+  expect(item().textContent).toContain('not a forge')
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+
+  forge = true
+  await rightClick(row)
+  expect(request.mock.calls.filter(([method]) => method === 'git/pullRequestUrl')).toHaveLength(2)
+  expect(item().textContent).not.toContain('not a forge')
+})
+
 it('Create pull request… stays enabled on a forge remote (#2342)', async () => {
   await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: 'https://github.com/acme/app/compare/feat/graph' } } })
   const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
