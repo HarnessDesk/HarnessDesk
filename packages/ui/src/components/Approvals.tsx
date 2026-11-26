@@ -119,7 +119,8 @@ const PermissionBody = ({ approval, hideSummary = false }: {
   hideSummary?: boolean
 }) => (
   <>
-    {!hideSummary && !approval.facts?.length && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary)}</ApprovalReason>}
+    {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
+    {!hideSummary && !approval.facts?.length && !approval.browser && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary)}</ApprovalReason>}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -266,6 +267,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const mine = useMemo(
     () => approvals.filter((entry) => {
       if (entry.key !== key) return false
+      // A hand-off is answered in the browser pane, where the page is, not here.
+      if (entry.approval.type === 'permission' && entry.approval.browser?.kind === 'handoff') return false
       const gateway = entry.approval.type === 'permission' && entry.approval.gateway === true
       return gatewayOnly ? gateway : placement === 'overlay' ? !gateway : true
     }),
@@ -273,7 +276,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   )
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
-  const title = approval?.type === 'permission' && approval.facts?.length ? approval.summary : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
+  const title = approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? approval.summary : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [typed, setTyped] = useState<Record<string, string>>({})
   const scope = useRef<HTMLDivElement>(null)

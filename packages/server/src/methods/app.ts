@@ -48,6 +48,10 @@ export const appMethods = {
 
   'app/mcpStarts/set': (ctx, params) => ctx.mcpStarts.set(params.revision, params),
 
+  'app/browserSites/get': (ctx) => ctx.browserSites.view(),
+
+  'app/browserSites/set': (ctx, params) => ctx.browserSites.change(params),
+
   'app/inbox/keepInfo': async (ctx, params) => {
     const patch = keepRuntimeInboxEntry(ctx.state.state.preferences, params.entry)
     if (patch) await ctx.state.setPreferences(patch)

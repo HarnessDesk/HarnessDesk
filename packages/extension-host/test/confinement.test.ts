@@ -119,6 +119,8 @@ const harness = async (t: TestContext, confine: boolean, runtimes?: readonly Plu
     async ensure() {
       return {
         async send(method: string, params?: Record<string, unknown>) {
+          // Where the page is, asked before an agent's call acts in it.
+          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: 'http://localhost:5173/' }] }
           if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
           if (method === 'Runtime.evaluate') return { result: { objectId: 'input-1' } }
           if (method === 'DOM.setFileInputFiles') uploaded.push([...(params?.['files'] as string[])])

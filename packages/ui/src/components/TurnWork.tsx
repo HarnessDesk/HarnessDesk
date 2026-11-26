@@ -21,6 +21,7 @@ import { elapsedSince } from '../lib/clock'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
+import { BrowserStretch } from './BrowserStretch'
 import { SubagentCard } from './SubagentFlow'
 import styles from './TurnWork.module.css'
 
@@ -208,6 +209,8 @@ export const TurnWork = ({
             {groupItems(shown).map((node) =>
               node.kind === 'group' ? (
                 <StepGroup key={node.id} items={node.items} running={node.running} root={root} register="light" />
+              ) : node.kind === 'browser' ? (
+                <BrowserStretch key={node.id} items={node.items} running={node.running} root={root} register="light" />
               ) : node.kind === 'agents' ? (
                 <SubagentCard key={node.id} items={node.items} />
               ) : (

@@ -11,7 +11,18 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 
-import { browserProfileSession, currentTurn, sessionBrowserProfile, sessionKey as makeSessionKey, splitSessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
+import {
+  BROWSER_CANCELLED,
+  BROWSER_RETURNED,
+  browserProfileSession,
+  currentTurn,
+  sessionBrowserProfile,
+  sessionKey as makeSessionKey,
+  splitSessionKey,
+  type Approval,
+  type RuntimeInfo,
+  type SessionKey,
+} from '@harnessdesk/protocol'
 
 import {
   ANNOTATE_ALIVE,
@@ -27,6 +38,7 @@ import { browserLoadFailureMessage } from '../lib/browser-load-error'
 import { noteKey, wrapContext } from '../lib/context-envelope'
 import { browserPartition, desktop, hasInlineBrowser, openExternal } from '../lib/desktop'
 import { bareToolName, toolsOfPlugin, toolWords } from '../lib/tool-names'
+import { sanitizeText } from '../lib/sanitize'
 import { useIsFocusedPane, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
 import { focusedMount } from '../state/workbench'
@@ -66,6 +78,8 @@ import {
 } from './Icons'
 import { RuntimeMark } from './BrandIcons'
 import {
+  Banner,
+  BannerAction,
   Bar,
   Button,
   Chip,
@@ -76,6 +90,7 @@ import {
   MenuItem,
   MenuSeparator,
   MenuToggle,
+  NoticeHost,
   Popover,
   SortableAnnouncer,
   Spinner,
@@ -679,6 +694,9 @@ const useDriving = (): Driving | null => {
         const item = turn.items[index]
         if (!item || item.type !== 'toolCall' || item.status !== 'inProgress') continue
         const bare = bareToolName(item.tool)
+        // A hand-off is the person holding the page, not the agent: the pane
+        // says so in its own bar (`useHandoff`), not as a step being driven.
+        if (bare === HANDOFF_TOOL) return null
         // The prefix is the fallback, not the rule: a host that has not yet
         // reported its contributions would otherwise leave this pane saying it
         // is idle while an agent has both hands on the page.
@@ -743,6 +761,74 @@ const useDriving = (): Driving | null => {
   }, [active, snapshot.sessions, snapshot.plugins, snapshot.contributions, snapshot.runtimes])
 }
 
+const HANDOFF_TOOL = 'browser_handoff'
+
+interface Handoff {
+  readonly key: SessionKey
+  readonly approval: Extract<Approval, { type: 'permission' }>
+}
+
+/**
+ * An agent's `browser_handoff` waiting on the person, for this pane.
+ *
+ * It is a held approval like any other, so the conversation's row says the
+ * conversation is waiting on the person; it is answered here, beside the page
+ * the person is to use, rather than as a card in the conversation. A named
+ * profile is one conversation's; the shared pane takes whoever asked.
+ */
+const useHandoff = (profile: string | null): Handoff | null => {
+  const { approvals } = useSnapshot()
+  return useMemo(() => {
+    for (const entry of approvals) {
+      const approval = entry.approval
+      if (approval.type !== 'permission' || approval.browser?.kind !== 'handoff') continue
+      const { runtime, id } = splitSessionKey(entry.key)
+      if (profile !== null && sessionBrowserProfile(runtime, id) !== profile) continue
+      return { key: entry.key, approval }
+    }
+    return null
+  }, [approvals, profile])
+}
+
+/**
+ * The bar that says the agent has handed the person the browser, and the two
+ * ways to give it back. A notice, not a dialog: the page underneath is the
+ * thing the person is meant to be using.
+ */
+export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
+  const store = useStore()
+  const [answering, setAnswering] = useState(false)
+  const answer = (optionId: string): void => {
+    setAnswering(true)
+    void store
+      .respondToApproval(handoff.key, handoff.approval.id, { type: 'option', optionId })
+      .finally(() => setAnswering(false))
+  }
+  const reason = handoff.approval.browser?.kind === 'handoff' ? handoff.approval.browser.reason : handoff.approval.reason ?? ''
+  return (
+    <NoticeHost size="compact" inset>
+      <Banner
+        tone="info"
+        role="status"
+        measure="container"
+        title={sanitizeText(handoff.approval.summary)}
+        actions={
+          <>
+            <BannerAction disabled={answering} onClick={() => answer(BROWSER_RETURNED)}>
+              Return control
+            </BannerAction>
+            <BannerAction variant="secondary" disabled={answering} onClick={() => answer(BROWSER_CANCELLED)}>
+              Cancel
+            </BannerAction>
+          </>
+        }
+      >
+        {sanitizeText(reason)}
+      </Banner>
+    </NoticeHost>
+  )
+}
+
 export const BrowserPane = () => {
   const snapshot = useSnapshot()
   const mount = useMount()
@@ -767,6 +853,7 @@ const BrowserPaneContent = () => {
   const inline = hasInlineBrowser()
   const prefs = snapshot.browserPrefs
   const observedDriving = useDriving()
+  const handoff = useHandoff(profile)
   // A named profile belongs to one conversation, so only that conversation
   // driving counts; the shared default pane is driven by whoever calls the tool.
   const drivenKey = observedDriving?.key ?? null
@@ -1947,6 +2034,7 @@ const BrowserPaneContent = () => {
           </>
         )}
       </ContextMenu>
+      {handoff && <BrowserHandoffBar handoff={handoff} />}
       <ToolPaneBody bleed className={`${styles.body} relative overflow-hidden`}>
         {tabs.map((entry) => (
           <BrowserTabPage
@@ -2000,7 +2088,7 @@ const BrowserPaneContent = () => {
       </ToolPaneBody>
       {/* What the pane is, said once at the bottom: whether a turn has the
           wheel, and that the profile is never the one your own browser uses. */}
-      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : driving ? <><Dot state="signin" pulse /> Being driven</> : ''}
+      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : handoff ? 'Yours until you return control' : driving ? <><Dot state="signin" pulse /> Being driven</> : ''}
         right="" />
     </ToolPane>
   )

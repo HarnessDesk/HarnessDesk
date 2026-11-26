@@ -343,6 +343,9 @@ const fakeEngine = () => {
             }
             case 'Page.captureScreenshot':
               return { data: 'iVBORw0KGgo=' }
+            // Where the page is, asked before an agent's call acts in it.
+            case 'Page.getNavigationHistory':
+              return { currentIndex: 0, entries: [{ url: 'http://fake/' }] }
             default:
               return {}
           }
@@ -379,7 +382,7 @@ test('a child plugin\'s browser tools drive the page the parent provides', async
     assert.equal(parsed.value, 2)
     // Every DevTools call crossed the process boundary to the parent's engine.
     assert.deepEqual(
-      fake.calls.filter((call) => call !== 'Runtime.evaluate'),
+      fake.calls.filter((call) => call !== 'Runtime.evaluate' && call !== 'Page.getNavigationHistory'),
       ['Page.navigate', 'Input.dispatchMouseEvent', 'Input.dispatchMouseEvent', 'Input.dispatchMouseEvent', 'Page.captureScreenshot'],
     )
     assert.ok(fake.ensured() >= 1)

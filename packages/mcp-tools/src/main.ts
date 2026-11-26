@@ -137,6 +137,16 @@ const gateway = (): Socket => {
   return socket
 }
 
+/**
+ * A browser tool can wait on the person: the first time it acts on a site it
+ * asks them, and `browser_handoff` waits until they hand the browser back.
+ * The host holds each of those to its own deadline, so this one only has to
+ * outlast it; a gateway that goes away still fails the call at once.
+ */
+const PERSON_WAIT_MS = 35 * 60_000
+const waitsOnPerson = (tool: { readonly namespace: string; readonly name: string }): boolean =>
+  tool.namespace === 'browser' || tool.name.startsWith('browser_')
+
 const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> => {
   const id = ++nextId
   gateway().write(`${JSON.stringify({ id, method, params })}\n`)
@@ -289,7 +299,7 @@ const handleLine = async (line: string): Promise<void> => {
           name: tool.name,
           args: params?.['arguments'] ?? {},
           ...(CALLER ? { caller: CALLER } : {}),
-        })
+        }, waitsOnPerson(tool) ? PERSON_WAIT_MS : undefined)
         respond(id, toMcpContent(result))
         return
       }

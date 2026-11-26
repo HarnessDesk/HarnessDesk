@@ -127,6 +127,13 @@ export interface HarnessContext {
     /** Any DevTools method at all — the ceiling this service does not impose. */
     cdp(method: string, params?: Record<string, unknown>): Promise<unknown>
     events(options?: { method?: string; limit?: number }): Promise<readonly CdpEvent[]>
+    /**
+     * Gives the browser to the person — a sign-in, a CAPTCHA, a code, a
+     * payment — and waits until they hand it back: what the agent is told
+     * then. Rejects when they cancel, or the turn ends first. An agent's call
+     * only.
+     */
+    handoff(reason: string): Promise<string>
     close(): Promise<void>
   }
   /**

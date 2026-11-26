@@ -475,7 +475,12 @@ export class ExtensionKernel implements CapabilityRegistry {
       // cause travels with the call and `ctx.editor` can refuse a write that
       // is really an agent's. See `provenance.ts` and the editor-plane decision.
       const profile = inherited === undefined ? this.#browserResolver(scope) : inherited?.profile
-      const identity = inherited ?? (profile ? { invocation: randomUUID(), profile } : null)
+      // The conversation is the host's word, from the call's own scope: the
+      // site gate asks the person on that conversation's behalf.
+      const caller = scope.runtime !== undefined && scope.sessionId !== undefined
+        ? { caller: { runtime: String(scope.runtime), sessionId: String(scope.sessionId) } }
+        : {}
+      const identity = inherited ?? (profile ? { invocation: randomUUID(), profile, ...caller } : null)
       // Every workspace capability follows the calling conversation's checkout, exactly as context resolution does
       // below: `ctx.fs` paths and their boundary, `ctx.workspace` (whose branch is unknown for any checkout but the
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read

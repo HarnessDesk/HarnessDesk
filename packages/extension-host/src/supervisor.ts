@@ -47,6 +47,7 @@ import {
   placedBrowserEngine,
   handPageToSystem,
   pdfName,
+  browserAccess,
 } from '@harnessdesk/cordis-host'
 import {
   choosePluginRuntime,
@@ -234,6 +235,8 @@ export class PluginHostProcess {
   #nextId = 0
   readonly #pending = new Map<number, Pending>()
   readonly #browserInvocations = new BrowserInvocations()
+  /** How a browser request that waits on the person holds its call's deadline, by invocation. */
+  readonly #browserHolds = new Map<string, () => () => void>()
   #plugins: readonly PluginInstance[] = []
   #contributions: readonly CapabilityContribution[] = []
   /**
@@ -1311,6 +1314,39 @@ export class PluginHostProcess {
       ) {
         throw new Error('This plugin no longer has a browser grant.')
       }
+      // The person's say over a site, and the browser handed to them: asked
+      // here, for the conversation this call's own lease names, with the
+      // call's deadline held while the person decides.
+      if (request.method === 'browser/access' || request.method === 'browser/takeover') {
+        const gate = browserAccess()
+        const release = this.#browserHolds.get(String(invocation))?.()
+        try {
+          const signal = this.#browserInvocations.signal(invocation)
+          if (request.method === 'browser/access') {
+            const { kind, url } = request.params as { kind?: unknown; url?: unknown }
+            if (!['site', 'download', 'upload', 'devtools'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384) {
+              refuse('An access request names its kind and the address it acts on.')
+              return
+            }
+            await gate?.admit({ kind: kind as 'site', url }, identity, signal)
+            reply({ response: request.request, result: null })
+            return
+          }
+          const reason = (request.params as { reason?: unknown }).reason
+          if (typeof reason !== 'string' || reason.length > 1_000) {
+            refuse('A hand-off says why, in a sentence.')
+            return
+          }
+          if (!gate) {
+            refuse('This desk cannot hand the browser to the person.')
+            return
+          }
+          reply({ response: request.request, result: await gate.handoff(reason, identity, signal) })
+          return
+        } finally {
+          release?.()
+        }
+      }
       // A confined process can start no browser of its own, so every
       // placement it is set to is served here, by the same settings.
       const engine = this.#confined ? placedBrowserEngine(this.#options.browserEngine ?? null) : this.#options.browserEngine
@@ -1505,9 +1541,15 @@ export class PluginHostProcess {
           (entry) => entry.id === namespaced && scopeApplies(entry.scope, input.scope),
         )
       ) {
-        const identity = this.#browserInvocations.begin(input.browser.profile, String(owner.instanceId))
+        // The conversation is the host's word, from the call's own scope: a
+        // site the plugin's page reaches is asked about on its behalf.
+        const caller = input.scope.runtime !== undefined && input.scope.sessionId !== undefined
+          ? { runtime: String(input.scope.runtime), sessionId: String(input.scope.sessionId) }
+          : undefined
+        const identity = this.#browserInvocations.begin(input.browser.profile, String(owner.instanceId), caller)
         browserInvocation = identity.invocation
-        params = { ...params, browser: identity } as PluginHostMethods[M]['params']
+        // The child is not told the caller: it asks the parent, which knows.
+        params = { ...params, browser: { invocation: identity.invocation, profile: identity.profile } } as PluginHostMethods[M]['params']
       } else if (input.browser) {
         const { browser: _browser, ...plain } = params as PluginHostMethods['tool/invoke']['params']
         params = plain as PluginHostMethods[M]['params']
@@ -1553,6 +1595,7 @@ export class PluginHostProcess {
     const inputScope = (params as { scope?: ScopeQuery; query?: ScopeQuery }).scope ?? (params as { query?: ScopeQuery }).query ?? {}
     const lifetime: ForgeLease = { controller, resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
       scope: { ...inputScope, actor: method === 'command/run' ? 'human' : method.startsWith('context/') ? 'context' : 'agent' } }
+    if (browserInvocation) this.#browserHolds.set(browserInvocation, () => lifetime.hold())
     for (const key of armKeys) {
       const lifetimes = this.#forgeLifetimes.get(key) ?? new Set<ForgeLease>()
       lifetimes.add(lifetime); this.#forgeLifetimes.set(key, lifetimes)
@@ -1567,7 +1610,10 @@ export class PluginHostProcess {
       if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
       iosController.abort()
       for (const value of Object.values(iosInvocations)) if (typeof value === 'string') this.#iosInvocations.delete(value)
-      if (browserInvocation) this.#browserInvocations.end(browserInvocation)
+      if (browserInvocation) {
+        this.#browserInvocations.end(browserInvocation)
+        this.#browserHolds.delete(browserInvocation)
+      }
       controller.abort()
       for (const key of armKeys) {
         const lifetimes = this.#forgeLifetimes.get(key)

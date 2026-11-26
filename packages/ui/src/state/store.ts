@@ -119,6 +119,8 @@ import {
   type TriggerHistoryPage,
   type TriggerPreferences,
   type McpStartsView,
+  type BrowserSitesChange,
+  type BrowserSitesView,
   type TriggerProjectView,
   type TriggerView,
   type FlowDryRun,
@@ -902,6 +904,25 @@ export class AppStore {
       return await this.transport.request('app/mcpStarts/set', { revision, ...patch })
     } catch (error) {
       this.resultNotice('error', `Letting MCP clients start work could not be saved. ${describe(error)}`)
+      return null
+    }
+  }
+
+  /** Settings › Browser › Sites: the local default and the standing rules. `null` when the desk cannot say. */
+  async loadBrowserSites(): Promise<BrowserSitesView | null> {
+    try {
+      return await this.transport.request('app/browserSites/get', {})
+    } catch {
+      return null
+    }
+  }
+
+  /** One change to the browser's sites. `null` when it was not saved, with a notice saying why. */
+  async changeBrowserSites(change: BrowserSitesChange): Promise<BrowserSitesView | null> {
+    try {
+      return await this.transport.request('app/browserSites/set', change)
+    } catch (error) {
+      this.resultNotice('error', `The browser's sites could not be saved. ${describe(error)}`)
       return null
     }
   }

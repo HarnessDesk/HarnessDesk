@@ -647,12 +647,25 @@ const inFlightDownloads = new Set()
 const watchDownloads = (guestSession, profile) => {
   if (watchedSessions.has(guestSession)) return
   watchedSessions.add(guestSession)
-  guestSession.on('will-download', (_event, item) => {
+  guestSession.on('will-download', (_event, item, contents) => {
     const dir = app.getPath('downloads')
     const name = uniqueName(dir, item.getFilename(), (candidate) => existsSync(candidate) || inFlightDownloads.has(candidate))
     const path = join(dir, name)
     inFlightDownloads.add(path)
     item.setSavePath(path)
+    // A download an agent's call set off waits for the person's word on its
+    // site; one the person started is theirs and is never asked about. The
+    // path is set first, here, because only this callback may set it.
+    const page = contents && !contents.isDestroyed() ? contents.getURL() : ''
+    let asking = null
+    try { asking = host?.browserDownloadAllowed(profile, page || item.getURL()) ?? null } catch { asking = null }
+    if (asking) {
+      item.pause()
+      void asking.then(
+        (allowed) => { if (item.getState() === 'progressing') allowed ? item.resume() : item.cancel() },
+        () => { if (item.getState() === 'progressing') item.cancel() },
+      )
+    }
     item.once('done', (_done, state) => {
       inFlightDownloads.delete(path)
       const outcome = downloadOutcome({ name, path, state, bytes: item.getReceivedBytes() })

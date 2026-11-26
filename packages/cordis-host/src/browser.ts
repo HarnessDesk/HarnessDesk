@@ -1,4 +1,4 @@
-import { browserProfileStorageName } from '@harnessdesk/protocol'
+import { browserProfileStorageName, type BrowserAccessKind } from '@harnessdesk/protocol'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { PAGE_HELPERS, callHelper } from './browser-page.js'
 import {
   BrowserScopes,
   currentBrowserIdentity,
+  currentInvocationSignal,
   drainBrowserInvocations,
   type BrowserIdentity,
 } from './browser-scopes.js'
@@ -262,6 +263,36 @@ export const setBrowserSettings = (next: Partial<BrowserSettings>): void => {
 
 export const browserSettings = (): BrowserSettings => settings
 
+/**
+ * The person's say over the sites an agent's browser calls reach.
+ *
+ * The Browser permission says an agent may drive the browser at all; this is
+ * asked per site. The host installs it, because only the host can ask the
+ * person and knows which conversation a call belongs to. Without one every
+ * call goes through, as it did before. Only an agent's calls are held to it:
+ * a command the person runs, and a context read, are not.
+ * `docs/browser-control.md`.
+ */
+export interface BrowserAccess {
+  /** Resolves when the call may go on; rejects with a sentence the agent can read when it may not. */
+  admit(request: { readonly kind: BrowserAccessKind; readonly url: string }, identity: BrowserIdentity, signal?: AbortSignal): Promise<void>
+  /**
+   * Gives the browser to the person until they hand it back. Resolves with
+   * what the agent is told when they return it; rejects when they cancel or
+   * the turn ends first.
+   */
+  handoff(reason: string, identity: BrowserIdentity, signal?: AbortSignal): Promise<string>
+}
+
+let access: BrowserAccess | null = null
+
+export const setBrowserAccess = (next: BrowserAccess | null): void => {
+  access = next
+}
+
+/** The gate this process installed: how a plugin host's parent answers for a confined call. */
+export const browserAccess = (): BrowserAccess | null => access
+
 /** The engine the setting asks for, or the nearest thing this process has. */
 export const browserSettingsForProfile = (settings: BrowserSettings, profile: string): BrowserSettings =>
   profile === 'default'
@@ -291,6 +322,29 @@ const engine = (state = scopes.current()): BrowserEngine => {
       // closest thing to "in HarnessDesk" that such a process can offer.
       return installedEngine ?? chromeFor(state)
   }
+}
+
+/**
+ * The address of the page a call is about to act in: the committed entry, so
+ * a navigation still on its way does not count as arrived. A page that will
+ * not say where it is is not acted in.
+ */
+const pageAddress = async (cdp: CdpSender): Promise<string> => {
+  try {
+    const history = (await cdp.send('Page.getNavigationHistory')) as
+      | { currentIndex?: number; entries?: readonly { url?: unknown }[] }
+      | undefined
+    const url = history?.entries?.[history.currentIndex ?? -1]?.url
+    if (typeof url === 'string') return url
+  } catch {
+    /* Asked of the page itself below. */
+  }
+  const result = (await cdp.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }).catch(() => null)) as
+    | { result?: { value?: unknown } }
+    | null
+  const value = result?.result?.value
+  if (typeof value === 'string') return value
+  throw new Error('Could not tell which site the page is on, so nothing was done. Try again once it has loaded.')
 }
 
 const closeAllBrowsers = async (): Promise<void> => {
@@ -491,6 +545,38 @@ export class BrowserService extends Service {
     }
   }
 
+  /**
+   * Gives the browser to the person: a sign-in, a CAPTCHA, a code or a
+   * payment is theirs to do. Resolves when they hand it back.
+   */
+  async handoff(reason: string): Promise<string> {
+    this.runtime.owner(this.ctx).gate.assertBrowser()
+    if (currentActor() !== 'agent') throw new Error('Only an agent hands the browser to the person.')
+    const identity = currentBrowserIdentity(true)!
+    if (!access) throw new Error('This desk cannot hand the browser to the person.')
+    // The page is up before the person is asked to use it.
+    if (settingsFor(scopes.current()).placement !== 'system') await this.reach()
+    return access.handoff(reason, identity, currentInvocationSignal())
+  }
+
+  /** The person's say over one kind of access to an address, for an agent's call. */
+  private async admit(kind: BrowserAccessKind, url: string): Promise<void> {
+    if (!access || currentActor() !== 'agent') return
+    await access.admit({ kind, url }, currentBrowserIdentity(true)!, currentInvocationSignal())
+  }
+
+  /**
+   * The page, for a call that acts in it: an agent's call is admitted for the
+   * site the page is on before anything is sent to it.
+   */
+  private async acting(...kinds: readonly BrowserAccessKind[]): Promise<CdpSender> {
+    const cdp = await this.reach()
+    if (!access || currentActor() !== 'agent') return cdp
+    const url = await pageAddress(cdp)
+    for (const kind of kinds) await this.admit(kind, url)
+    return cdp
+  }
+
   /** The gate, then the page — the two lines every call below starts with. */
   private async reach(): Promise<CdpSender> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
@@ -521,6 +607,10 @@ export class BrowserService extends Service {
     // The system browser is a hand-off, not a session: there is nothing to
     // wait for and nothing to ask afterwards, so say so plainly.
     currentBrowserIdentity(currentActor() === 'agent')
+    // An address that runs code is not a page, and it would act on whatever
+    // site is open without that site ever being asked about.
+    if (/^\s*javascript:/i.test(url)) throw new Error('A javascript: address runs code in the page. Use browser_evaluate for that.')
+    await this.admit('site', url)
     const state = scopes.current()
     if (settingsFor(state).placement === 'system') {
       await systemHandOff(url)
@@ -549,7 +639,7 @@ export class BrowserService extends Service {
 
   /** A PNG of the viewport — or the document, or one element — as a data: URL. */
   async screenshot(options: ScreenshotOptions = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const params: Record<string, unknown> = { format: 'png' }
     if (options.ref) {
       const box = await this.locate(cdp, options.ref)
@@ -586,7 +676,7 @@ export class BrowserService extends Service {
    * rather than "wasn't found".
    */
   async pdf(options: { landscape?: boolean; printBackground?: boolean } = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const result = (await cdp
       .send('Page.printToPDF', {
         printBackground: options.printBackground ?? true,
@@ -646,21 +736,21 @@ export class BrowserService extends Service {
 
   /** A full click — move, press, release — at the screenshot's own pixels. */
   async click(x: number, y: number, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const ratio = await deviceRatio(cdp)
     await this.pointerAt(cdp, x / ratio, y / ratio, options)
   }
 
   /** The same click, aimed by a reference the page handed out — already CSS pixels. */
   async clickRef(ref: string, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const box = await this.locate(cdp, ref)
     await this.pointerAt(cdp, box.x, box.y, options)
   }
 
   /** Moves the pointer without pressing — menus and tooltips open on this alone. */
   async hover(target: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const point = await this.aim(cdp, target)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' })
     await settle(200)
@@ -672,7 +762,7 @@ export class BrowserService extends Service {
    * `scrollTop`.
    */
   async scroll(deltaX: number, deltaY: number, target?: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const point = target ? await this.aim(cdp, target) : await this.centre(cdp)
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
@@ -686,7 +776,7 @@ export class BrowserService extends Service {
 
   /** Press at one point, move in steps, release at another. */
   async drag(from: PointerTarget, to: PointerTarget): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const start = await this.aim(cdp, from)
     const end = await this.aim(cdp, to)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y, button: 'none' })
@@ -721,7 +811,7 @@ export class BrowserService extends Service {
 
   /** Presses a key (`Enter`, `ArrowLeft`, a single character…) `count` times. */
   async key(key: string, count = 1, modifiers: readonly string[] = []): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const mask = modifierMask(modifiers)
     const spec = namedKey(key)
     for (let i = 0; i < Math.min(count, 50); i += 1) {
@@ -782,9 +872,9 @@ export class BrowserService extends Service {
       // text silently and the field stayed empty. Clicking is what a person
       // does, and it is what makes the caret real.
       await this.clickRef(options.ref)
-      await this.evaluateHelper(await this.reach(), `__hd.focus(${JSON.stringify(options.ref)})`)
+      await this.evaluateHelper(await this.acting('site'), `__hd.focus(${JSON.stringify(options.ref)})`)
     }
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     await cdp.send('Input.insertText', { text })
     await settle(120)
     if (options.submit) await this.key('Enter')
@@ -792,13 +882,13 @@ export class BrowserService extends Service {
 
   /** Sets a form control's value the way the page's own framework expects. */
   async fill(ref: string, value: string | boolean): Promise<unknown> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     return this.evaluateHelper(cdp, `__hd.fill(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
   }
 
   /** Hands a file input real files, which only the browser can do. */
   async upload(ref: string, files: readonly string[]): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site', 'upload')
     const missing = hostFiles ? await hostFiles.missing(files) : files.filter((file) => !existsSync(file))
     if (missing.length) throw new Error(`No file at ${missing.join(', ')}.`)
     await cdp.send('DOM.enable')
@@ -815,7 +905,7 @@ export class BrowserService extends Service {
 
   /** Evaluates an expression in the page; the JSON value comes back. */
   async evaluate(expression: string): Promise<unknown> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('devtools')
     return evaluateValue(cdp, expression)
   }
 
@@ -824,7 +914,7 @@ export class BrowserService extends Service {
    * `ref_N` handles — the question a model asks before every other one.
    */
   async readPage(options: ReadPageOptions = {}): Promise<string> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const call =
       options.format === 'text'
         ? `__hd.text(${JSON.stringify({ maxChars: options.maxChars })})`
@@ -838,7 +928,7 @@ export class BrowserService extends Service {
 
   /** Back, forward, or reload — the three buttons a browser has. */
   async history(direction: 'back' | 'forward' | 'reload'): Promise<BrowserPage> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     if (direction === 'reload') {
       await cdp.send('Page.reload')
     } else {
@@ -862,7 +952,7 @@ export class BrowserService extends Service {
    * engine and it cannot miss an event that fired before the wait began.
    */
   async waitFor(options: WaitOptions = {}): Promise<boolean> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     const deadline = Date.now() + (options.timeoutMs ?? 10_000)
     const call = `__hd.settled(${JSON.stringify({
       selector: options.selector,
@@ -878,7 +968,7 @@ export class BrowserService extends Service {
 
   /** Device metrics, user agent, colour scheme, and being offline. */
   async emulate(options: EmulateOptions = {}): Promise<void> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     if (options.reset) {
       await cdp.send('Emulation.clearDeviceMetricsOverride')
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' })
@@ -922,7 +1012,7 @@ export class BrowserService extends Service {
 
   /** What the page has logged, including what the browser logged about it. */
   async console(options: { limit?: number; onlyErrors?: boolean; pattern?: string } = {}): Promise<readonly ConsoleEntry[]> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'console messages')
     const state = scopes.current()
     let entries = consoleFrom(state.events)
@@ -939,7 +1029,7 @@ export class BrowserService extends Service {
   async network(
     options: { limit?: number; urlPattern?: string; requestId?: string } = {},
   ): Promise<readonly NetworkEntry[] | { body: string; base64: boolean }> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'network requests')
     if (options.requestId) {
       const body = (await cdp.send('Network.getResponseBody', { requestId: options.requestId })) as {
@@ -968,7 +1058,7 @@ export class BrowserService extends Service {
    * consent string says in those words.
    */
   async cdp(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('devtools')
     const result = await cdp.send(method, params)
     await pump(cdp)
     return result ?? null
@@ -976,7 +1066,7 @@ export class BrowserService extends Service {
 
   /** The raw event stream, for a domain the methods above do not model. */
   async events(options: { method?: string; limit?: number } = {}): Promise<readonly CdpEvent[]> {
-    const cdp = await this.reach()
+    const cdp = await this.acting('devtools')
     this.assertSubscribable(cdp, 'protocol events')
     const state = scopes.current()
     let kept = state.events
@@ -991,6 +1081,9 @@ export class BrowserService extends Service {
   async close(): Promise<void> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
     const identity = currentBrowserIdentity(currentActor() === 'agent')
+    // Closing reaches no site, but the browser is not the agent's to close
+    // while the person has it.
+    await this.admit('site', 'about:blank')
     const state = scopes.current()
     state.events = []
     await chromeFor(state).close()

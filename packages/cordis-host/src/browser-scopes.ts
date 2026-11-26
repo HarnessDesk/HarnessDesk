@@ -2,9 +2,20 @@ import { browserProfileStorageName, isBrowserProfile } from '@harnessdesk/protoc
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
+/** The conversation an agent's tool call came from, as the host knows it. */
+export interface BrowserCaller {
+  readonly runtime: string
+  readonly sessionId: string
+}
+
 export interface BrowserIdentity {
   readonly invocation: string
   readonly profile: string
+  /**
+   * Whose tool call this is, for the person's say over the sites it reaches.
+   * Set by the host from the call's own scope, never by a plugin.
+   */
+  readonly caller?: BrowserCaller
 }
 
 const scope = new AsyncLocalStorage<BrowserIdentity>()
@@ -68,10 +79,14 @@ export async function drainBrowserInvocations(): Promise<void> {
 export class BrowserInvocations {
   readonly #live = new Map<string, { identity: BrowserIdentity; plugin: string; controller: AbortController }>()
 
-  begin(profile: string, plugin: string): BrowserIdentity {
+  begin(profile: string, plugin: string, caller?: BrowserCaller): BrowserIdentity {
     validProfile(profile)
     if (!plugin) throw refused()
-    const identity = Object.freeze({ invocation: randomUUID(), profile })
+    const identity: BrowserIdentity = Object.freeze({
+      invocation: randomUUID(),
+      profile,
+      ...(caller ? { caller: Object.freeze({ runtime: caller.runtime, sessionId: caller.sessionId }) } : {}),
+    })
     this.#live.set(identity.invocation, { identity, plugin, controller: new AbortController() })
     return identity
   }

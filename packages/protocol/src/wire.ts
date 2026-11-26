@@ -3216,6 +3216,10 @@ export interface HostMethods {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: McpStartsView
   }
+  /** Window only. Which sites an agent's browser tools may use without asking, and which never. */
+  'app/browserSites/get': { params: Record<string, never>; result: import('./browser-access.js').BrowserSitesView }
+  /** Window only. One change to Settings › Browser › Sites: the local default, or one rule added or removed. */
+  'app/browserSites/set': { params: import('./browser-access.js').BrowserSitesChange; result: import('./browser-access.js').BrowserSitesView }
   /** What a paired phone reads of mention triage: every decision, newest first, read only. */
   'phone/triage/list': { params: { readonly limit?: number }; result: PhoneTriageList }
 

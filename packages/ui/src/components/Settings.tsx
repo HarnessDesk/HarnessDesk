@@ -57,6 +57,7 @@ import { CeilingsSection } from './SettingsCeilings'
 import { QuestionWaitSection } from './SettingsQuestionWait'
 import { CarryOnSection } from './SettingsCarryOn'
 import { ClientAnswersSection } from './SettingsClientAnswers'
+import { BrowserSitesSection } from './SettingsBrowserSites'
 import { RemoveWorktree } from './RemoveWorktree'
 import {
   Dot,
@@ -1267,6 +1268,8 @@ const BrowserSection = () => {
           </Rows>
         </>
       )}
+
+      <BrowserSitesSection />
     </>
   )
 }

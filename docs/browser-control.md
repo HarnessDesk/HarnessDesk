@@ -2,8 +2,10 @@
 
 An agent can open a page, look at it, click it, type into it, read what it
 logged and what it fetched, and reach any DevTools method the tools do not
-model — in a pane inside the window, or in your own Chrome. Fourteen
-tools, one service, two engines behind the same interface.
+model — in a pane inside the window, or in your own Chrome. Fifteen
+tools, one service, two engines behind the same interface. The person keeps
+the say over which sites it may use, and takes the browser over for the steps
+only they should do.
 
 ## Why it exists
 
@@ -42,6 +44,7 @@ turn.
 | `browser_evaluate {expression}` | reads page state (a score, a DOM fact) | JSON text |
 | `browser_cdp {method, params}` | any DevTools method at all; `events: true` reads the raw stream | JSON text (or text for events) |
 | `browser_close` | closes the driven browser | text |
+| `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
 
 **Every interaction tool returns a fresh screenshot**, because the next thing
 an agent does after acting is look. Folding the look into the act halves the
@@ -182,7 +185,7 @@ browser on this machine, and read its pages, console and network activity".
 
 The browser service only ever spoke DevTools Protocol, so the transport is a
 `BrowserEngine` (`packages/cordis-host/src/browser.ts`) with two
-implementations. The fourteen tools do not know which one is behind them.
+implementations. The fifteen tools do not know which one is behind them.
 
 **The pane's `<webview>`, over `webContents.debugger`** — the desktop shell
 (`packages/desktop/electron/browser-engine.mjs`). The pane names its guest by id
@@ -370,12 +373,12 @@ These are **application** preferences, stored beside `listPrefs` in `app/state`,
 not layout state: which pages are open belongs to a workspace, but whether this
 app keeps cookies is a standing answer.
 
-Three things this menu deliberately does not offer. There is no site
-allowlist: browser access is gated at the plugin permission, and a second,
-different security model in a pane menu would be a claim the app does not
-implement. There is no auto-verify toggle, because nothing here behaves that
-way. And there is no **Open file…** picker, because the address bar already
-takes `file:///…`, which is the capability.
+Two things this menu deliberately does not offer. There is no auto-verify
+toggle, because nothing here behaves that way. And there is no **Open file…**
+picker, because the address bar already takes `file:///…`, which is the
+capability. The list of sites an agent may use is not here either: it lives in
+**Settings › Browser › Sites**, beside the other standing answers, and is
+described under [Sites](#which-sites-an-agent-may-use) below.
 
 ### What persists
 
@@ -383,6 +386,145 @@ takes `file:///…`, which is the capability.
 replaces `{ kind: 'browser', url }` in the layout, per workspace. A layout
 written by the old shape is read as a single tab on that URL, so no one loses
 their page to the upgrade.
+
+## The person's say: sites, hand-offs, and one card
+
+Until 2026-11-26 the pane said it had no site allowlist, and that was true:
+access was gated once, at the plugin permission, and after that an agent's
+browser tools reached any site. What the person saw depended on the agent. One
+agent asked about every single call — forty asks to check a page — and the
+others asked about none. Neither is a say over *where* the agent goes. So the
+host now asks about sites, once each, for every agent alike, and the per-call
+asks are gone.
+
+### Which sites an agent may use
+
+The first time a conversation's browser tool acts on a site, the person is
+asked once: **"Allow *agent* to use example.com?"** Acting is everything that
+touches a page: opening it, clicking, typing, filling, keys, the pointer, the
+page actions, reading it and taking a screenshot. The answers:
+
+| Answer | Lasts |
+| --- | --- |
+| Allow once | until this turn ends |
+| Allow in this conversation | until the conversation closes |
+| Always allow this site | until the person removes it in Settings |
+| Don't allow | this turn; the call fails with "The person did not allow example.com." |
+
+Later calls on an allowed site go straight through. Two calls that reach a new
+site at the same moment share one question.
+
+**A site is its host and port.** `http` and `https` are one site. A name in
+another script is shown and kept in its ASCII form (`xn--…`), so a lookalike
+cannot pass for the name it imitates. Files on this computer are one site.
+`about:blank` and `data:` pages reach no site and are not asked about; a
+`blob:` page belongs to the site that made it. A `javascript:` address is
+refused outright.
+
+**Local sites are allowed without asking.** `localhost`, `127.0.0.1`, `[::1]`,
+`*.localhost`, `*.test` and files are what an agent is usually checking: the
+thing it just built. The default is a switch in Settings, not a rule hidden in
+code. Turn it off and local sites are asked about like any other.
+
+**Three things are asked about on their own,** with the same four answers,
+even on a site already allowed:
+
+- a **download** the agent starts (one the person starts in the pane is theirs,
+  and is never asked about);
+- a **file upload** (`browser_page {action:"upload"}`);
+- **full developer access**: `browser_evaluate` and `browser_cdp`, which can
+  read anything the page holds, secret fields included.
+
+Allowing full developer access on a site also allows the site. Blocking a site
+blocks every kind of access to it.
+
+**Settings › Browser › Sites** lists what has been answered for good: every
+site always allowed and every site blocked, each with a *Remove* button, a box
+to add one by hand, and the local-sites switch. The host keeps the list in
+`browser-sites.json` in its state folder, so every window and every
+conversation reads the same one. A damaged file reads as the defaults, never as
+an allow.
+
+The question goes down the same path as every other approval — the same card,
+the same queue, the same "waiting on you" on the conversation's row
+(`BrowserAccessGate` in `packages/server/src/browser-access.ts`). The gate sits
+in the browser service itself, so it holds for every way a tool call arrives:
+the host's own tools, a confined plugin process (its parent answers for it),
+and both of the routes below.
+
+### What each agent asked before, and asks now
+
+| Agent | Before | Now |
+| --- | --- | --- |
+| Codex | nothing; its dynamic tools ran without an ask | the site question |
+| Claude Code | every `mcp__harnessdesk__browser_*` call, in its default mode, as a card: Allow, Always allow (this tool), Reject | the site question; its per-call ask is answered by the host |
+| Cursor | nothing; `--approve-mcps` | the site question |
+| other ACP agents | whatever the agent's own policy says | the site question, and the agent's own asks unchanged |
+
+The per-call ask is answered with the agent's own **one-call** approval, never
+"always allow", and only for the `harnessdesk` server's browser tools. Each
+answer is written to the audit log under the rule *desk browser tool: the site
+is asked about instead*. No agent setting the person controls is changed: a
+person who runs an agent in a stricter mode keeps it for every other tool.
+
+An agent whose own client gives up on a tool call before a person could answer
+is told to call again, and the question stays up. Cursor's client gives up
+after about a minute, so a question it raises is held for 50 seconds per call.
+
+### Handing the browser to the person
+
+`browser_handoff {reason}` gives the browser to the person. The pane comes to
+the front with a bar across its top: **"*Agent* needs you"**, the agent's
+reason under it, and two buttons, **Return control** and **Cancel**. It is a
+notice, not a dialog: the page underneath is the thing the person is meant to
+use.
+
+The call waits until the person presses one, and the agent is told "The
+person returned control." or "The person cancelled." While the person has the
+browser, every other browser tool refuses with a sentence saying so. The
+conversation's row shows it as waiting on the person, the same as an approval.
+The tool's description tells the model to use it for a sign-in, a CAPTCHA, a
+two-factor code or a payment, and never to ask for a password, a code or card
+details in chat.
+
+The bar is not an approval card. The question is held like one, so the row and
+the queue read it correctly, but it is drawn only in the pane, beside the page.
+
+### One card for a stretch of work
+
+An agent working a page makes a dozen small calls, and drawn one row each they
+bury the sentences either side of them. In the conversation, consecutive
+browser calls in a turn fold into **one card**:
+
+- the latest screenshot as a thumbnail (only a picture the result carried
+  inline; a link is never fetched for a thumbnail);
+- the page's title, or its host;
+- the number of steps;
+- while a step runs, what it is doing: *Typing*, *Reading the page*, *Waiting
+  for you*.
+
+Once the stretch is over the card reads as a short headline: **"Opened
+localhost:5173 · 6 steps"**, and how many steps failed, if any did. Opening it
+shows every call exactly as it is drawn anywhere else. The card stays folded
+while it runs, because a running stretch is the one most likely to grow.
+
+Page titles and addresses are the page's words, so the card sanitizes them
+before drawing them (`packages/ui/src/lib/sanitize.ts`). The reading is
+`readBrowserStretch` in `packages/ui/src/lib/browser-stretch.ts`, and the card
+is `StepGroup` with a mark, a summary and a detail
+(`packages/ui/src/components/BrowserStretch.tsx`).
+
+### When a turn ends
+
+When a turn ends, finished or stopped:
+
+- a hand-off still waiting is released, as cancelled, and its bar goes;
+- questions still open are withdrawn;
+- *Allow once* and *Don't allow* answers lapse;
+- the pane's driven-tab "working" state clears.
+
+When a conversation closes, *Allow in this conversation* lapses too. Only the
+answers in Settings outlive it.
 
 ## Which agents actually get the tools
 

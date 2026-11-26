@@ -7,6 +7,59 @@ the rule is the last line of its section.
 
 ---
 
+## The person's say over the browser is per site, and the host asks it — 2026-11-26
+
+The desk's browser tools used to be gated once, at the Browser plugin's
+permission; after that an agent reached any site, and the pane said plainly
+that there was no site allowlist, because the person could watch the pane.
+What the person was asked then depended on the runtime. Claude Code, in its
+default mode, raised a card on every `mcp__harnessdesk__browser_*` call —
+dozens to check one page, each answerable only per tool. Codex's dynamic tools
+and Cursor (`--approve-mcps`) asked about none. Neither asked the one question
+that carries information: *where* the agent may go. And the pane is often not
+watched — a background conversation, a Team, a phone.
+
+So the host's browser service asks it (`BrowserAccessGate`,
+`packages/server/src/browser-access.ts`), for every runtime alike and for
+every route a call arrives by: the first time a conversation's browser tool
+acts on a site, **Allow once** (the turn), **Allow in this conversation**,
+**Always allow this site** (saved in `browser-sites.json`, listed in Settings ›
+Browser › Sites) or **Don't allow** (the turn, and a sentence the agent can
+read). A download, a file upload and developer access (`browser_evaluate`,
+`browser_cdp`) each ask on their own. Local sites — localhost, loopback,
+`*.localhost`, `*.test`, files — are allowed by a default the person can see
+and switch off. The question is an ordinary held approval, so the card, the
+queue and the row's "waiting on you" are the ones every approval uses.
+
+Claude Code's own per-call ask for the `harnessdesk` server's browser tools is
+answered by the host with that agent's one-call approval and written to the
+audit log; its mode and allowed tools are untouched, and every other tool
+still asks.
+
+Three things came with it, because each is the same say:
+
+- **`browser_handoff {reason}`** gives the browser to the person: the pane
+  comes forward with a bar, **Return control** and **Cancel**, and the call
+  waits. It is a held approval drawn only in the pane — never a card over the
+  page the person needs to use. Other browser tools refuse while it waits.
+- **One card per stretch** of browser calls in the transcript: the page's
+  picture, title and step count, folded, past tense once done.
+- **The turn's end** cancels a waiting hand-off, ends the turn's answers and
+  clears the driven-tab state, so nothing granted for one request outlives it.
+
+Rejected:
+
+- **Keeping the per-call asks, with a better "always allow".** An answer per
+  tool says nothing about where the agent goes, and forty asks teach a person
+  to press Allow without reading.
+- **Changing the agent's permission mode or allowed tools.** That is the
+  person's setting, and it would loosen every tool, not only these.
+- **Blocking every unlisted site.** Local development is the main use, and a
+  task that silently stops on a new site is worse than one question.
+- **A dialog for the hand-off.** It would cover the page the person was handed.
+
+**Rule:** a browser tool reaches a page only through the host's site gate, and no runtime raises its own ask for the desk's browser tools.
+
 ## One browser in a conversation: the agents' own are off — 2026-11-26
 
 Codex and Claude Code each bring a browser and computer use of their own. In

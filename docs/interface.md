@@ -1060,6 +1060,21 @@ by what their labels carry:
   hand; a failed or stopped turn folds the same way, its warning and counts on
   the line. A declined step is not counted as run; it is said as "declined".
 
+**Browser work is one card per stretch.** Calls to the desk's browser tools
+that follow one another gather into a single card, whichever agent made them:
+a small picture of the page as the agent last saw it, the page's title (its
+site when it has none) and a step count. While the stretch runs the card stays
+folded and names the step under way as a verb — **Clicking**, **Filling in
+fields**, **Waiting for you** — and the live line under the conversation uses
+the same words. Finished, it reads back in the past tense, "Opened
+localhost:5173 · 6 steps", with "1 failed" beside it when a step failed; in a
+finished turn it sits inside the turn's own fold. Opening it shows every call
+as it is drawn anywhere else. Reasoning between two browser calls stays inside
+the card; a message, a command or any other step ends the stretch, and the
+next browser call starts a new card. The picture is only ever the image the
+tool returned with its result, so drawing the card fetches nothing, and the
+page's title and text are agent output that go through the sanitizer.
+
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
 full standing order; other housekeeping notices stay on their plain rows.
@@ -1146,6 +1161,28 @@ card only from outside a field, so digits typed into one stay text. Enter in
 the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
+
+### The browser's questions
+
+A site the agent has not been allowed to use opens the ordinary docked
+approval, titled with the question itself: **Allow *agent* to use
+example.com?**, where the name is the runtime's presentation name. The answers
+are **Allow once**, which lasts for the turn, **Allow in this conversation**,
+**Always allow this site**, which is saved and listed in Settings › Browser ›
+Sites, and **Don't allow**, which lasts for the turn and reaches the agent as a
+sentence it can read, so it can ask in chat instead. A download, a file upload
+and developer access (running its own code in the page, or a raw protocol call)
+each ask their own question in the same card, with the same four answers. The
+browser tools ask nothing else: no card appears per call, whichever agent is
+calling. See [browser-control.md](browser-control.md#which-sites-an-agent-may-use).
+
+A hand-off is not a card. When the agent hands the browser to the person — to
+sign in, enter a code or pass a check only a person should — the conversation's
+Browser pane comes to the front with a bar over the page, ***Agent* needs you**
+and the agent's reason, and two buttons: **Return control** and **Cancel**. The
+agent waits until one is pressed or the turn stops, its other browser tools
+refuse in the meantime, and the conversation's row reads as waiting on you, as
+it does for any question.
 
 ### A skill's shell command
 
@@ -2221,6 +2258,17 @@ closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
 tab closes the panel too. A blank page offers **Reopen closed page** when one
 was closed, else **Enter an address**, which puts the caret in the address bar.
+
+While an agent has handed the browser to the person, the pane shows the
+hand-off bar described under [The browser's questions](#the-browsers-questions)
+above the page; the app brings the pane forward once per hand-off. Settings ›
+Browser › **Sites** holds the person's say over sites: **Allow local sites
+without asking** first (on by default: localhost, 127.0.0.1, `*.localhost`,
+`*.test` and files on this computer), then each site always allowed or blocked
+— and each download, upload or developer-access rule — with its state as a chip
+on the label's line and **Remove**, then **Add a site**, which reads a site
+typed the way an address bar takes it and offers **Allow** and **Block**.
+Answers that last for a turn or a conversation are not listed; they end with it.
 
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail

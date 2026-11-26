@@ -1,5 +1,6 @@
 import type { ApprovalId, ItemId, SessionId, TurnId } from './ids.js'
 import type { CommandAction, FileChange } from './items.js'
+import type { BrowserAsk } from './browser-access.js'
 
 /**
  * Approvals — the moments a runtime stops and asks the user.
@@ -69,6 +70,11 @@ export interface PermissionApproval extends ApprovalBase {
   readonly facts?: readonly { readonly label: string; readonly value: string }[]
   /** Structured provenance added by the desk's Claude bridge for its board server. */
   readonly flowBoardTool?: { readonly server: 'harnessdesk'; readonly tool: string }
+  /**
+   * Set only on a question the host asks itself about the browser: which site and
+   * what for. A `handoff` is drawn as a bar in the browser pane, never as this card.
+   */
+  readonly browser?: BrowserAsk
   readonly filesystem?: readonly string[]
   readonly network?: readonly string[]
   readonly options: readonly ApprovalOption[]

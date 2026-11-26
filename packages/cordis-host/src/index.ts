@@ -68,6 +68,9 @@ export {
   placedBrowserEngine,
   handPageToSystem,
   setBrowserSettings,
+  setBrowserAccess,
+  browserAccess,
+  type BrowserAccess,
   type BrowserEngine,
   type BrowserPage,
   type BrowserPlacement,
@@ -94,6 +97,7 @@ export {
   currentInvocationSignal,
   runBrowserInvocation,
   withBrowserIdentity,
+  type BrowserCaller,
   type BrowserIdentity,
 } from './browser-scopes.js'
 export { validateForgeArgs, type ForgeVerb, type ForgeAssociatedPullRequest, type ForgePush, type ForgeCreate, type ForgeUpdate, type ForgeMerge, type ForgeReview, type ForgeComment, type ForgeRecordQuery, type ForgeAttribute, type ForgeRequester, type ForgeGitEntry, type ForgeWriteResult, type ForgeThreadsQuery, type ForgeReviewThreads, type ForgeThreadSettle, type ForgeThreadSettled, FORGE_READS, ForgeService, setForgeEngine, type ForgeEngine, type ForgeIdentity, type ForgeScope, type ForgeSeat } from './forge.js'

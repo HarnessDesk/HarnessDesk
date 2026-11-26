@@ -3,6 +3,7 @@ import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { McpStarts } from '../mcp-starts.js'
+import type { BrowserAccessGate } from '../browser-access.js'
 import type { ConversationLoadouts } from '@harnessdesk/protocol'
 import type { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 import type {
@@ -120,6 +121,8 @@ export interface HostContext {
   readonly audit: AuditLog
   /** Whether MCP clients may start work, and today's count. The window sets it; the client door admits against it. */
   readonly mcpStarts: McpStarts
+  /** Settings › Browser › Sites: the local default and the standing rules. */
+  readonly browserSites: Pick<BrowserAccessGate, 'view' | 'change'>
   readonly loadouts: {
     observe(runtime: AgentRuntime, session: SessionId, cwd: string): void
     read(session: string, runtime?: RuntimeId): Promise<ConversationLoadouts>
@@ -181,6 +184,12 @@ export interface HostContext {
    * by the ledger. The returned function takes the record back when the interrupt fails. Does nothing while no Lead runs.
    */
   personStopping(chat: string): () => void
+  /**
+   * The person stopped a conversation's turn: its browser questions are
+   * withdrawn, a browser handed to the person comes back as cancelled, and
+   * what was allowed for the turn lapses. Never throws.
+   */
+  browserTurnStopped(runtime: string, sessionId: string): void
   /**
    * Conversations stuck at a usage limit: what is live, for a reconnecting window, and the person's answer to one.
    * `decide` refuses with `CarryOnStaleError` when the incident is no longer asking or the target is no longer offered.

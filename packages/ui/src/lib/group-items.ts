@@ -2,6 +2,7 @@ import { editedPathOf, toolCallVerb } from '@harnessdesk/protocol'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
+import { isBrowserCall } from './browser-stretch'
 import { planOf } from './todos'
 
 /**
@@ -225,6 +226,18 @@ export type DisplayNode =
     }
   | {
       /**
+       * Consecutive browser calls, drawn as one card: the page, its latest
+       * picture and a count of steps, with every call one click away
+       * (`readBrowserStretch`). A stretch ends at anything that is not a
+       * browser call or silent thought.
+       */
+      readonly kind: 'browser'
+      readonly id: string
+      readonly items: readonly AgentItem[]
+      readonly running: boolean
+    }
+  | {
+      /**
        * Every sub-agent call in this stretch, drawn as one card where the
        * first was made. A spawn, the messages to its children and the wait
        * on them are one story about the same children, and a card that keeps
@@ -277,7 +290,24 @@ export const groupItems = (
     }
   }
 
+  // The open browser stretch, while it lasts: its card is placed where the
+  // first call was made and filled as the calls arrive.
+  let browser: AgentItem[] | null = null
   for (const item of condenseItems(items)) {
+    if (isBrowserCall(item)) {
+      if (!browser) {
+        flush()
+        browser = []
+        nodes.push({ kind: 'browser', id: `browser-${String(item.id)}`, items: browser, running: false })
+      }
+      browser.push(item)
+      continue
+    }
+    if (browser && isSilentReasoning(item)) {
+      browser.push(item)
+      continue
+    }
+    browser = null
     if (item.type === 'subagent') {
       // The card stands where its stretch's first call was made; later calls
       // only update it, and do not break the burst they were made in.
@@ -304,6 +334,15 @@ export const groupItems = (
   // A burst that ends in thought is a burst, then thought: the trailing silent
   // line belongs to whatever comes next, not inside the group.
   return nodes.flatMap((node) => {
+    if (node.kind === 'browser') {
+      const members = [...node.items]
+      const trailing: DisplayNode[] = []
+      while (members.length > 0 && isSilentReasoning(members[members.length - 1] as AgentItem)) {
+        trailing.unshift({ kind: 'item', item: members.pop() as AgentItem })
+      }
+      const running = members.some((item) => 'status' in item && item.status === 'inProgress')
+      return [{ ...node, items: members, running }, ...trailing]
+    }
     if (node.kind !== 'group') return [node]
     const trailing: DisplayNode[] = []
     const members = [...node.items]

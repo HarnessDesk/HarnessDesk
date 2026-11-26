@@ -13,6 +13,7 @@ import {
   setBrowserSettings,
   setSystemHandOff,
   setBrowserFiles,
+  setBrowserAccess,
   currentBrowserIdentity,
   setEditorEngine,
   setTeamEngine,
@@ -171,6 +172,14 @@ const notify = (notification: PluginHostNotification): void => {
 const hostPending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
 let nextHostRequest = 0
 const HOST_REQUEST_TIMEOUT_MS = 30_000
+/**
+ * The two browser requests that wait on the person, not on the parent: an
+ * answer about a site, and the browser handed back. The parent holds each to
+ * its own deadline and holds the call's open meanwhile; this one only has to
+ * outlast it.
+ */
+const PERSON_METHODS: ReadonlySet<string> = new Set(['browser/access', 'browser/takeover'])
+const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
 let requestTimeoutScale = 1
 
 const askHost = <M extends keyof ChildToHostMethods>(
@@ -181,7 +190,7 @@ const askHost = <M extends keyof ChildToHostMethods>(
     const id = ++nextHostRequest
     const ios = method === 'ios/call' ? params as ChildToHostMethods['ios/call']['params'] : undefined
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : capability ? capabilityReplyTimeoutMs(capability) : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))
@@ -429,6 +438,14 @@ const handlers: Handlers = {
     } else if (params.inlineBrowser) {
       setBrowserEngine(remoteBrowserEngine)
     }
+    // Which sites an agent's call may act on is the parent's to ask, for the
+    // conversation its own lease names; this process never learns which.
+    setBrowserAccess({
+      admit: async ({ kind, url }, identity) => {
+        await askHost('browser/access', { invocation: identity.invocation, kind, url })
+      },
+      handoff: (reason, identity) => askHost('browser/takeover', { invocation: identity.invocation, reason }),
+    })
     requestTimeoutScale = params.requestTimeoutScale ?? 1
     // A restarted child is told again, because it starts on the defaults.
     if (params.browser) setBrowserSettings(params.browser)

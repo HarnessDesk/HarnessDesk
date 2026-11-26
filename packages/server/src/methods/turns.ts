@@ -73,6 +73,8 @@ async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt
   const live = await ctx.sessions.live(params)
   let undo: unknown
   try { undo = ctx.personStopping(`${params.runtime}:${params.sessionId}`) } catch { /* A stop is never held up by the ledger. */ }
+  // A browser handed to the person, or a question about a site, ends with the turn it belongs to.
+  ctx.browserTurnStopped(String(params.runtime), String(params.sessionId))
   try { await live.interrupt() } catch (error) {
     try { if (typeof undo === 'function') undo() } catch { /* As above. */ }
     throw error

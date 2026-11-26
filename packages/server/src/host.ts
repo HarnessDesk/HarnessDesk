@@ -68,7 +68,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { BrowserSettings } from '@harnessdesk/cordis-host'
+import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessdesk/cordis-host'
 import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
@@ -76,6 +76,13 @@ import {
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
+  BROWSER_ALLOW_ALWAYS,
+  BROWSER_ALLOW_CONVERSATION,
+  BROWSER_ALLOW_TURN,
+  BROWSER_CANCELLED,
+  BROWSER_REFUSE,
+  BROWSER_RETURNED,
+  DESK_TOOL_CEILINGS,
   deskContextContent,
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
@@ -211,6 +218,7 @@ import { holdCeiling, type SeatHold } from './ceilings/hold.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
+import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 import { CatalogRefresher } from './catalog-refresher.js'
 import { isProgramFailure, RuntimeCache, type CachedRuntime } from './runtime-cache.js'
 import {
@@ -282,7 +290,7 @@ import {
 import { SessionNames } from './names.js'
 import { SessionPicks } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
-import { waitFor } from './flow.js'
+import { toolCallCeilingSec, waitFor } from './flow.js'
 import { Flows, runCheck } from './flows.js'
 import { CONSULT_CLEANUP_MS, CONSULT_CLOSED_REFUSAL, ConsultPlane, type OpenedConsult } from './consult.js'
 import { goalViewForWire } from './goals/wire.js'
@@ -485,6 +493,10 @@ const HELD_REFUSE = 'refuse'
 // caller attribution and the flow Seat's ceiling. Keep external person
 // notifications out of this list, and never match another MCP server.
 const FLOW_BOARD_TOOLS = new Set(FLOW_BOARD_TOOL_NAMES.map((tool) => `mcp__harnessdesk__${tool}`))
+// The desk's own browser tools, as an agent that asks before each MCP call
+// names them. The desk asks about the site itself, once per site, so an
+// agent's per-call ask for one of these is answered for it, once.
+const DESK_BROWSER_TOOLS = new Set(Object.keys(DESK_TOOL_CEILINGS['browser'] ?? {}).map((tool) => `mcp__harnessdesk__${tool}`))
 const HELD_WAIT_SEC = 45
 /**
  * How long a send may count as busy without the agent having accepted it.
@@ -996,6 +1008,8 @@ export class Host {
   readonly #audit: AuditLog
   /** Whether MCP clients may start work, and today's count (`client-starts.json`). */
   readonly #mcpStarts: McpStarts
+  /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
+  readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
   readonly #historyImport: HistoryImport
   #cacheEvictionTimer: ReturnType<typeof setTimeout> | undefined
@@ -1358,6 +1372,16 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
+    this.#browserSites = new BrowserAccessGate({
+      path: join(this.#state.directory, 'browser-sites.json'),
+      ask: (caller, question, signal, waitMs) => this.#askBrowser(caller, question, signal, waitMs),
+      // An agent whose own client gives up on a tool call sooner than a
+      // person answers is told to call again, and the question stays up.
+      callCeilingMs: (caller) => {
+        const ceiling = toolCallCeilingSec(caller.runtime)
+        return ceiling === undefined ? undefined : ceiling * 1000
+      },
+    })
     this.#transcripts = new TranscriptStore(join(this.#state.directory, 'transcripts'), (message, details) =>
       this.#logger.warn(message, details),
       () => this.#scheduleCacheEviction(),
@@ -6852,6 +6876,7 @@ export class Host {
       harnessDeskAccount: this.#harnessDeskAccount,
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
+      browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,
       sessionIndex: {
@@ -6998,6 +7023,7 @@ export class Host {
         close: params => this.leadWork.close(params), setReminder: params => this.leadWork.setReminder(params),
         cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params) },
       personStopping: chat => { try { return this.#leadWork?.stopping(chat, 'person') ?? (() => {}) } catch { return () => {} } },
+      browserTurnStopped: (runtime, sessionId) => { try { this.#browserSites.endTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ } },
       carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision),
         historyChanged: (runtime, sessionId) => this.#carryOn.historyChanged(runtime, sessionId) },
       // Cache only: an allowance question never starts a meter/API refresh or ledger scan.
@@ -8817,6 +8843,8 @@ export class Host {
     runtime: string
     sessionId: string
     answer: (answer: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution) => void
+    /** A question whose asker reads the option itself, not a verdict made of it: the browser's. */
+    choose?: (optionId: string) => void
   }>()
   readonly #heldOptions = new Map<string, readonly string[]>()
   /** Recent Stop settlements: a delayed runtime reply cannot replace abandonment. */
@@ -8979,8 +9007,110 @@ export class Host {
     if (!held || !this.registry.hasApproval(runtimeId(runtime), makeSessionId(sessionId), makeApprovalId(approvalId))) return false
     if (decision.type === 'option' && !this.#heldOptions.get(approvalKey(runtime, sessionId, approvalId))?.includes(decision.optionId)) return false
     onDelivering?.()
+    if (held.choose && decision.type === 'option') {
+      held.choose(decision.optionId)
+      return true
+    }
     held.answer(decision.type === 'option' && decision.optionId === HELD_ALLOW ? 'allowed' : decision.type === 'option' && (decision.optionId === 'standing' || decision.optionId === 'own') ? 'standing' : 'refused')
     return true
+  }
+
+  /**
+   * A browser question put to the person as a held permission, on the same
+   * queue, card and conversation-row wait as every other held question: the
+   * option they chose, or null when nobody answered — the wait ran out, the
+   * turn ended, or the conversation closed. A hand-off is the same question
+   * drawn in the browser pane instead of a card.
+   */
+  async #askBrowser(caller: BrowserCaller, question: BrowserQuestion, signal: AbortSignal, waitMs: number): Promise<string | null> {
+    const record = this.registry.get(runtimeId(caller.runtime), makeSessionId(caller.sessionId))
+    if (!record?.live || this.#disposed || signal.aborted) return null
+    const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
+    const turnId = [...record.running].at(-1)
+    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question)
+    const approval: Approval = {
+      id,
+      sessionId: record.session.id,
+      ...(turnId !== undefined ? { turnId } : {}),
+      requestedAt: Date.now(),
+      type: 'permission',
+      summary: words.summary,
+      reason: words.reason,
+      browser: question.kind === 'handoff' ? { kind: 'handoff', reason: question.reason } : { kind: question.kind, site: question.site.label },
+      options: words.options,
+    }
+    const key = approvalKey(caller.runtime, caller.sessionId, id)
+    this.#heldOptions.set(key, approval.options.map(option => option.id))
+    const requested: AgentEvent = { type: 'approval/requested', approval }
+    this.#audit.record(record.runtime, requested, () => record.session.cwd)
+    this.registry.apply(record.runtime, requested)
+    this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
+    const handoff = question.kind === 'handoff'
+    return new Promise<string | null>((resolve) => {
+      const settle = (chosen: string | null, resolution: ApprovalResolution): void => {
+        if (!this.#heldAnswers.delete(key)) return
+        this.#heldOptions.delete(key)
+        signal.removeEventListener('abort', abort)
+        clearTimeout(timer)
+        if (record.approvals.has(String(id))) this.#onEvent(record.runtime, { type: 'approval/resolved', sessionId: record.session.id, approvalId: id, resolution })
+        resolve(chosen)
+      }
+      const choose = (optionId: string): void => settle(optionId, { outcome: 'decided', decision: { type: 'option', optionId } })
+      // A verdict from a path that does not read options (a Flow's stop, the desk closing) is read as the plain answer it is.
+      const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
+        if (said === 'unanswered') return settle(null, resolution ?? { outcome: 'timedOut' })
+        const optionId = said === 'refused' ? (handoff ? BROWSER_CANCELLED : BROWSER_REFUSE) : handoff ? BROWSER_RETURNED : said === 'standing' ? BROWSER_ALLOW_CONVERSATION : BROWSER_ALLOW_TURN
+        settle(optionId, resolution ?? { outcome: 'decided', decision: { type: 'option', optionId } })
+      }
+      const abort = (): void => settle(null, { outcome: 'abandoned', reason: 'The turn ended before anyone answered.' })
+      const timer = setTimeout(() => settle(null, { outcome: 'timedOut' }), waitMs)
+      timer.unref?.()
+      this.#heldAnswers.set(key, { runtime: caller.runtime, sessionId: caller.sessionId, answer, choose })
+      signal.addEventListener('abort', abort, { once: true })
+    })
+  }
+
+  /** What an agent is called when the person is asked about it: its seat's name, or its agent's. */
+  #agentName(runtime: string, sessionId: string): string {
+    const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
+    return this.#team.nameOf(runtime, sessionId) ?? record?.seatedAs?.name ?? this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'The agent'
+  }
+
+  /** The conversation a browser call belongs to: the host's own word for it, never the plugin's. */
+  #browserCaller(identity: BrowserIdentity): BrowserCaller | null {
+    if (identity.caller) return identity.caller
+    const owner = browserProfileSession(identity.profile)
+    return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
+  }
+
+  /**
+   * The site gate an agent's browser calls go through, installed for the
+   * browser service in this process (and answered for plugin processes by
+   * their parent). A call no conversation owns has nobody to ask and goes
+   * through, as every call did before.
+   */
+  readonly browserAccess: BrowserAccess = {
+    admit: async ({ kind, url }, identity, signal) => {
+      const caller = this.#browserCaller(identity)
+      if (caller) await this.#browserSites.admit(caller, kind, url, signal)
+    },
+    handoff: async (reason, identity, signal) => {
+      const caller = this.#browserCaller(identity)
+      if (!caller) throw new BrowserRefusal('Only an agent in a conversation can hand the browser to the person.')
+      return this.#browserSites.handoff(caller, reason, signal)
+    },
+  }
+
+  /**
+   * A download in a conversation's browser, from the desktop shell. Null
+   * when nothing is asked — a download the person starts is theirs — and
+   * otherwise whether it may go on: asked only when that conversation's agent
+   * was acting a moment ago.
+   */
+  browserDownloadAllowed(profile: string, url: string): Promise<boolean> | null {
+    const owner = browserProfileSession(profile)
+    if (!owner) return null
+    return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url)
   }
 
   #settleHeld(runtime: string, sessionId?: string): void {
@@ -12106,6 +12236,8 @@ export class Host {
       }
     }
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
+    // What the person allowed for a turn, and a browser handed to them, end with it.
+    if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       const live = this.registry.get(runtime, event.sessionId)?.live
       if (live) this.#unfinalizedApprovals.delete(live)
@@ -12117,6 +12249,7 @@ export class Host {
     if (event.type === 'approval/requested') {
       if (this.#declineConsultApproval(runtime, event.approval)) return
       if (this.#answerFlowBoardTool(runtime, event.approval)) return
+      if (this.#answerDeskBrowserTool(runtime, event.approval)) return
       const approval = event.approval
       if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
         const write = parseGitCommand(approval.type === 'command' ? approval.command : approval.summary)
@@ -12178,7 +12311,10 @@ export class Host {
         : []
     // The Team wait captures a running turn; settle it before detach clears
     // that turn from the registry's live status.
-    if (event.type === 'session/closed' || event.type === 'session/detached') this.#settleHeld(runtime, event.sessionId)
+    if (event.type === 'session/closed' || event.type === 'session/detached') {
+      this.#settleHeld(runtime, event.sessionId)
+      this.#browserSites.endConversation({ runtime: String(runtime), sessionId: String(event.sessionId) })
+    }
     if (event.type === 'session/detached') {
       this.#team.onSessionDetached(runtime, String(event.sessionId), 'The conversation process stopped before the message was read.')
     }
@@ -12735,6 +12871,19 @@ export class Host {
   }
 
   /**
+   * An agent's own ask before one of the desk's browser tools. The desk asks
+   * about the site itself, once per site, as the call runs
+   * (`BrowserAccessGate`), so asking again per call says nothing new. This
+   * answers the agent's ask with its one-call approval and changes none of
+   * the agent's own permission settings.
+   */
+  #answerDeskBrowserTool(runtime: RuntimeId, approval: Approval): boolean {
+    if (approval.type !== 'permission' || approval.flowBoardTool?.server !== 'harnessdesk' || !DESK_BROWSER_TOOLS.has(approval.flowBoardTool.tool)) return false
+    const option = approval.options.find((entry) => entry.intent === 'approve')
+    return option ? this.#answerForPerson(runtime, approval, option.id, 'desk browser tool: the site is asked about instead') : false
+  }
+
+  /**
    * A flow cannot do its job if its own board tools stop for a person. The
    * tool server still checks attribution and the Seat's ceiling, so answer
    * only its explicitly named tools and only with the one-call approval.
@@ -12743,14 +12892,23 @@ export class Host {
     if (approval.type !== 'permission' || approval.flowBoardTool?.server !== 'harnessdesk' || !FLOW_BOARD_TOOLS.has(approval.flowBoardTool.tool)) return false
     if (!this.#flows.governs(String(runtime), String(approval.sessionId))) return false
     const option = approval.options.find((entry) => entry.intent === 'approve')
+    return option ? this.#answerForPerson(runtime, approval, option.id, 'flow board tool') : false
+  }
+
+  /**
+   * Answers an agent's own permission ask with one of its options, audited
+   * under `rule`; when the answer cannot be delivered the ask goes to the
+   * person after all.
+   */
+  #answerForPerson(runtime: RuntimeId, approval: Approval, optionId: string, rule: string): boolean {
     const record = this.registry.get(runtime, approval.sessionId)
-    if (!option || !record?.live) return false
+    if (!record?.live) return false
     const live = record.live
 
     void Promise.resolve()
       .then(async () => {
         if (!this.#canAnswer(runtime, approval.sessionId, live)) return
-        await live.respondToApproval(approval.id, { type: 'option', optionId: option.id })
+        await live.respondToApproval(approval.id, { type: 'option', optionId })
         this.#audit.append({
           at: Date.now(),
           runtime,
@@ -12759,12 +12917,12 @@ export class Host {
           kind: 'approval/autoDecided',
           approvalType: approval.type,
           decision: 'approve',
-          rule: 'flow board tool',
+          rule,
         })
       })
       .catch((error: unknown) => {
         if (!this.#canAnswer(runtime, approval.sessionId, live)) return
-        this.#logger.warn('failed to answer a flow board tool permission, falling back to human approval', {
+        this.#logger.warn(`failed to answer a ${rule} permission, falling back to human approval`, {
           runtime,
           approvalId: approval.id,
           error: error instanceof Error ? error.message : String(error),
