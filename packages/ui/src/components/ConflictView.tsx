@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { WORKSPACE_TEXT_LIMIT_BYTES, type RuntimeId } from '@harnessdesk/protocol'
 
-import { Button, CodeText, Note, PatchHeader, Text } from '../design'
+import { Button, CodeBlock, ListRow, ListRowDetail, ListRows, Note, PatchHeader, Text } from '../design'
 import { conflictSides, parseConflicts, resolveConflict, type ConflictBlock, type ConflictChoice } from '../lib/conflict-markers'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
 import { useStore } from '../state/context'
 import { ChevronIcon } from './Icons'
-import styles from './ConflictView.module.css'
 
 /**
  * A conflicted file, read as its conflicts rather than as raw markers (#2340).
@@ -120,9 +119,9 @@ export const ConflictView = ({ path, runtime, branch, mergeMessage, revision, on
 
   const held = busy || writing
   return (
-    <div className={styles.view} data-slot="conflict-view">
+    <div data-slot="conflict-view">
       <PatchHeader level="block">
-        <Text role="meta" className={styles.count} aria-live="polite">
+        <Text role="meta" aria-live="polite">
           {blocks.length === 1 ? '1 conflict' : `${current + 1} of ${blocks.length} conflicts`}
         </Text>
         <Button variant="ghost" size="icon-xs" disabled={current <= 0} onClick={() => go(current - 1)} aria-label="Previous conflict" title="Previous conflict">
@@ -132,42 +131,45 @@ export const ConflictView = ({ path, runtime, branch, mergeMessage, revision, on
           <ChevronIcon size={11} style={{ transform: 'rotate(90deg)' }} />
         </Button>
       </PatchHeader>
-      {blocks.map((block) => {
-        const sides = conflictSides(block, { branch, mergeMessage })
-        return (
-          <section
-            key={`${block.start}:${block.index}`}
-            ref={(element) => { if (element) blocksRef.current.set(block.index, element); else blocksRef.current.delete(block.index) }}
-            className={styles.block}
-            aria-label={`Conflict ${block.index + 1}, line ${block.line}`}
-            {...(block.index === current ? { 'data-current': '' } : {})}
-          >
-            <PatchHeader level="block">
-              <Text role="meta" numeric>Line {block.line}</Text>
-              <span className={styles.actions}>
-                {CHOICES.map(({ choice, label, title }) => (
+      <ListRows>
+        {blocks.map((block) => {
+          const sides = conflictSides(block, { branch, mergeMessage })
+          return (
+            <section
+              key={`${block.start}:${block.index}`}
+              ref={(element) => { if (element) blocksRef.current.set(block.index, element); else blocksRef.current.delete(block.index) }}
+              aria-label={`Conflict ${block.index + 1}, line ${block.line}`}
+              {...(block.index === current ? { 'data-current': '' } : {})}
+            >
+              <ListRow
+                density="compact"
+                selected={block.index === current}
+                title={`Line ${block.line}`}
+                trail={CHOICES.map(({ choice, label, title }) => (
                   <Button key={choice} type="button" variant="ghost" size="xs" disabled={held} title={title} onClick={() => { setAt(block.index); void keep(block, choice) }}>
                     {label}
                   </Button>
                 ))}
-              </span>
-            </PatchHeader>
-            <Side word="Current" name={sides.current} text={block.current} />
-            {block.base !== null && <Side word="Base" name={null} text={block.base} />}
-            <Side word="Incoming" name={sides.incoming} text={block.incoming} />
-          </section>
-        )
-      })}
+              />
+              <ListRowDetail inset="title" holds="text">
+                <Side word="Current" name={sides.current} text={block.current} />
+                {block.base !== null && <Side word="Base" name={null} text={block.base} />}
+                <Side word="Incoming" name={sides.incoming} text={block.incoming} />
+              </ListRowDetail>
+            </section>
+          )
+        })}
+      </ListRows>
     </div>
   )
 }
 
 /** One side of a block: what it is, whose it is, and its lines as they stand. */
 const Side = ({ word, name, text }: { word: string; name: string | null; text: string }) => (
-  <div className={styles.side} data-side={word.toLowerCase()}>
-    <Text role="meta" ink="secondary">{name ? `${word} · ${name}` : word}</Text>
+  <>
+    <Text role="meta" ink="secondary" data-side={word.toLowerCase()}>{name ? `${word} · ${name}` : word}</Text>
     {text.length > 0
-      ? <CodeText as="pre" block wrap>{text.replace(/\r?\n$/, '')}</CodeText>
+      ? <CodeBlock>{text.replace(/\r?\n$/, '')}</CodeBlock>
       : <Text as="p" role="meta">No lines on this side.</Text>}
-  </div>
+  </>
 )
