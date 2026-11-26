@@ -9,19 +9,13 @@ the rule is the last line of its section.
 
 ## Nothing leaves the machine by itself, and a gate holds it — 2026-11-25
 
-`docs/data-boundaries.md` promised that the app sends nothing on its own, and that an agent's sign-in stays with the agent. That held, but only because nobody had broken it yet: nothing would have stopped one added dependency, a new host in a fetch, or a helper that passed a sign-in's account id to the HarnessDesk account service. A desktop app that reads every agent's credential files has to be trusted on exactly that point, and trust that depends on a reviewer noticing is the kind that fails quietly.
+HarnessDesk sends no usage analytics, and an agent's sign-in stays with that agent. That was true but held only by review: one added dependency, or one import that let a sign-in reader reach the account service, would have passed every test. An app that reads every agent's credential files has to be trusted on exactly this, so `script/check-data-boundaries.mjs` now holds it in `pnpm verify` and CI, with two rules: no analytics or telemetry SDK anywhere in the manifests or the lockfile; and only the modules it lists may name an agent's sign-in files, each only its own vendor's, none of them reaching the account, picture, push or relay client through imports (or the reverse), and any of them that hashes saying what it derives.
 
-`script/check-data-boundaries.mjs` now runs in `pnpm verify` and CI. Three rules, each one cheap to state and to check:
+It reads source, so it is a fence rather than a proof: crossing it means editing one of its lists in the same diff, where a reviewer sees it.
 
-- **No analytics or telemetry SDK**, in any workspace manifest or anywhere in the lockfile, since a dependency of a dependency ships too. The names are a list in the script.
-- **Every host the shipping code names is in a table in the doc**, with whether the app requests it, only links to it, or only names it, and which credential may travel there. A stale row fails as well, so the table stays true in both directions. Loopback and the reserved example names are exempt.
-- **A sign-in file is named only by modules listed as its readers**, each for its own vendor's files, and no reader reaches the account, picture, push or relay client through its imports, nor they a reader. A reader may name only hosts whose row carries its own vendor, and one that reads an environment variable able to move an endpoint must say what it does with it: a sign-in may follow the agent's own setting to the address the agent itself uses, and nowhere else. A reader that hashes must say what it derives and where that stays: a hashed account id is still the account id. Two do, and both stay on this machine.
+Rejected: an inventory of every host the code names. It was built and dropped: a long list to keep in step with every link, for a promise that two short rules already carry.
 
-It reads source, not running code, so it is a fence rather than a proof: a value could still be smuggled through a parameter. What it buys is that every one of these changes has to touch the doc or the script's lists in the same diff, where a reviewer reads it, instead of arriving as one line in a long change.
-
-Rejected: a runtime network allowlist in the host (it would refuse what the agents themselves do, which is theirs to do, and a desk that silently drops a request is worse than one that never made it); listing allowed hosts in the script rather than the doc (the doc is what a person reads, and two lists drift); and a data-flow analysis of each credential value (far more code than the import fence, for a guarantee that is still not a proof).
-
-**Rule:** a new dependency, host or sign-in reader comes with its line in `docs/data-boundaries.md` or the gate's lists, in the same change; the gate is never told to skip one.
+**Rule:** a new dependency or a new sign-in reader passes the gate on its own merits; the gate is never told to skip one.
 
 ## A running background task reads the log it will keep — 2026-11-22
 

@@ -35,7 +35,7 @@ export const GATES = [
   gate('check-half-applied-fixes', [packages], 'package source'),
   gate('check-secrets', [/./], 'every publishable changed file'),
   gate('check-reachable', [/^packages\/(?:protocol|ui|desktop|client|cli)\//], 'wire declarations and their callers'),
-  gate('check-data-boundaries', [packages, /^package\.json$/, /^pnpm-lock\.yaml$/, /^docs\/data-boundaries\.md$/], 'manifests, the lockfile, shipping source and the host inventory'),
+  gate('check-data-boundaries', [packages, /^package\.json$/, /^pnpm-lock\.yaml$/], 'manifests, the lockfile and shipping source'),
   gate('check-claims', [packages, /^script\/recorded-claims\.json$/], 'recorded claims and the tests they name'),
   gate('check-doc-paths', [/./], 'documents and the paths they name'),
   gate('check-notices', [/^THIRD_PARTY_NOTICES\.md$/, /^licenses\//, /^packages\/[^/]+\/package\.json$/, /^package\.json$/, /^pnpm-lock\.yaml$/], 'licences and dependency manifests'),
