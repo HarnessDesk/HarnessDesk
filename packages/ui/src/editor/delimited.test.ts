@@ -34,4 +34,19 @@ describe('parseDelimited', () => {
   it('does not treat a quote inside an unquoted field as the start of a quoted one', () => {
     expect(parseDelimited('ab"c,d').rows).toEqual([['ab"c', 'd']])
   })
+  it('counts columns over kept rows only and caps them', () => {
+    const wide = Array(5000).fill('x').join(',')
+    const later = parseDelimited(`a,b\n1,2\n${wide}`, ',', 2)
+    expect(later.columns).toBe(2)
+    expect(later.omitted).toBe(1)
+    const capped = parseDelimited(`${wide}\n1`, ',', 10, 200)
+    expect(capped.columns).toBe(200)
+    expect(capped.rows[0]).toHaveLength(200)
+    expect(capped.omittedColumns).toBe(4800)
+  })
+  it('bounds the total number of cells', () => {
+    const table = parseDelimited(Array(100).fill('a,b,c,d').join('\n'), ',', 1000, 200, 40)
+    expect(table.rows).toHaveLength(10)
+    expect(table.omitted).toBe(90)
+  })
 })

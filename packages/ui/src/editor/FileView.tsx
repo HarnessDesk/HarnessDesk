@@ -148,8 +148,14 @@ export const FileView = (props: FileViewProps) => {
   const [frameError, setFrameError] = useState<string | null>(null)
   const [frameGeneration, setFrameGeneration] = useState(0)
   const mode = props.view ?? chosen
+  // Saved preferences can arrive after a restored pane mounts; they apply until the person picks a view here.
+  const picked = useRef(false)
+  const savedMarkdownView = snapshot.editorPrefs.markdownView
+  useEffect(() => {
+    if (!picked.current && !callbacks.current.view && /\.(md|markdown)$/i.test(path)) setChosen(savedMarkdownView)
+  }, [savedMarkdownView, path])
   const changeView = (view: FileViewMode) => {
-    setChosen(view); callbacks.current.onViewChange?.(view)
+    picked.current = true; setChosen(view); callbacks.current.onViewChange?.(view)
     // The Markdown switch is remembered for every Markdown file, with the other editor preferences.
     if (/\.(md|markdown)$/i.test(path) && (view === 'preview' || view === 'source') && view !== snapshot.editorPrefs.markdownView) store.setEditorPrefs({ markdownView: view })
   }
@@ -226,7 +232,7 @@ export const FileView = (props: FileViewProps) => {
     const latest = callbacks.current.readLiveDocument?.()
     const saved = latest === undefined ? callbacks.current.liveDocument === undefined ? callbacks.current.document : callbacks.current.liveDocument : latest
     update(() => saved ? withDocument(blank(), saved) : blank())
-    setChosen(callbacks.current.view ?? initialMode(path, store.getSnapshot().editorPrefs.markdownView)); modifiedAt.current = null
+    picked.current = false; setChosen(callbacks.current.view ?? initialMode(path, store.getSnapshot().editorPrefs.markdownView)); modifiedAt.current = null
     if (!pdf) void load(identity)
     store.reportEditor?.({ kind: 'opened', path, at: Date.now() })
     return () => { ++epoch.current; ++headRevision.current; diskRead.current = null; headQueued.current = false; store.reportEditor?.({ kind: 'closed', path, at: Date.now() }) }

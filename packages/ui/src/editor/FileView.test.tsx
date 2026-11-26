@@ -475,3 +475,17 @@ it('previews CSV as a table, switches to editable source, and does not remember 
   await click('Source'); expect(container.querySelector('textarea')?.readOnly).toBe(false)
   expect(store.setEditorPrefs).not.toHaveBeenCalled()
 })
+
+it('applies a saved Markdown choice that arrives after the pane mounted, unless the person already picked', async () => {
+  let current: any = snapshot
+  const listeners = new Set<() => void>()
+  store = { ...store, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => current } as unknown as AppStore
+  await render('/work/late.md'); expect(button('Edit')).toBeTruthy()
+  current = { ...snapshot, editorPrefs: { ...snapshot.editorPrefs, markdownView: 'source' } }
+  await act(async () => listeners.forEach(fn => fn())); await settle()
+  expect(container.querySelector('textarea')).toBeTruthy()
+  await click('Preview'); expect(button('Edit')).toBeTruthy()
+  current = { ...snapshot, editorPrefs: { ...snapshot.editorPrefs, markdownView: 'source' as const, tabSize: 4 } }
+  await act(async () => listeners.forEach(fn => fn())); await settle()
+  expect(button('Edit')).toBeTruthy()
+})

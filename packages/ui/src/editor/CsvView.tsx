@@ -29,6 +29,7 @@ export const CsvView = ({ text, delimiter = ',', maxRows = CSV_PREVIEW_ROWS }: C
           <TableCell key={index} variant="panel">{cell(row, index)}</TableCell>)}</TableRow>)}
       </TableBody>
     </Table>
+    {table.omittedColumns > 0 && <ToolPaneMessage>{`Showing the first ${table.columns.toLocaleString()} columns. Some rows have up to ${table.omittedColumns.toLocaleString()} more in the source.`}</ToolPaneMessage>}
     {table.omitted > 0 && <ToolPaneMessage>{`Showing the first ${table.rows.length.toLocaleString()} rows. ${table.omitted.toLocaleString()} more ${table.omitted === 1 ? 'row is' : 'rows are'} in the source.`}</ToolPaneMessage>}
   </>
 }
