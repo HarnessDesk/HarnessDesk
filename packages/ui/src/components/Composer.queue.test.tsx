@@ -643,6 +643,31 @@ describe('stopping a running turn', () => {
     expect(calls.interrupt).not.toHaveBeenCalled()
   })
 
+  it('leaves Escape to an expanded side-by-side tile, which it closes', () => {
+    container.setAttribute('data-slot', 'side-by-side-tile')
+    container.setAttribute('data-expanded', '')
+    mount({ busy: true })
+    act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(calls.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('keeps one conversation’s Stopping out of the next, whose Stop is pressable at once', () => {
+    calls.interrupt.mockImplementationOnce(() => new Promise<void>(() => {}))
+    mount({ busy: true })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
+    const other = sessionKey('alpha', 's2')
+    act(() => {
+      mountedSnapshot = { ...mountedSnapshot, activeSessionKey: other,
+        sessions: new Map([...mountedSnapshot.sessions, [other, session(true, [], 's2', false)]]) }
+      mountedListeners.forEach((listener) => listener())
+    })
+    const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
+    expect(stop?.disabled).toBe(false)
+    act(() => stop!.click())
+    expect(calls.interrupt).toHaveBeenLastCalledWith(other)
+  })
+
   it('says it is stopping and takes no second press until the host answers', async () => {
     let settle = (): void => {}
     calls.interrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))

@@ -75,6 +75,13 @@ export const optionsBySlot = (options: readonly ConfigOption[] | undefined): Com
     }
     slots[slotForCategory(option.category)].push(option)
   }
+  // A faster lane with no model to sit beside — the list not loaded yet, or
+  // a runtime with no model setting — stays reachable in More.
+  if (!slots.model.some((option) => option.category === 'model')) {
+    const lanes = slots.model.filter((option) => option.category === '_speed')
+    slots.model = slots.model.filter((option) => option.category !== '_speed')
+    slots.more.push(...lanes)
+  }
   return slots
 }
 

@@ -208,6 +208,21 @@ it('says Thinking through a silent stretch between steps, and how long once it i
   }
 })
 
+it('survives a running turn that ends with nothing to show', () => {
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const empty: Turn = { id: turnId('turn-empty'), items: [], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+  const draw = (shown: Turn) => act(() => {
+    root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+  })
+  draw(empty)
+  expect(container.querySelector('[data-testid="turn-work"]')).not.toBeNull()
+  // The section disappears; every hook still ran in the same order.
+  expect(() => draw({ ...empty, status: 'completed' })).not.toThrow()
+  expect(container.querySelector('[data-testid="turn-work"]')).toBeNull()
+  expect(() => draw(empty)).not.toThrow()
+})
+
 it("draws a turn's own ACP plan as a checklist, priority chip included", () => {
   const turn = {
     id: turnId('turn-plan'),

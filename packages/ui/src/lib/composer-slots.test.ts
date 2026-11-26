@@ -116,6 +116,14 @@ describe('a faster lane', () => {
     expect(slotForCategory('_speed')).toBe('model')
   })
 
+  it('stays in More when there is no model to sit beside', () => {
+    const lane = { id: 'fast', type: 'boolean', label: 'Fast', category: '_speed', currentValue: false } as ConfigOption
+    expect(optionsBySlot([lane]).more).toEqual([lane])
+    expect(optionsBySlot([lane]).model).toEqual([])
+    const model = { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'a', choices: [{ value: 'a', label: 'A' }] } as ConfigOption
+    expect(optionsBySlot([model, lane]).model).toEqual([model, lane])
+  })
+
   it.each([
     [{ type: 'boolean', label: 'Fast', currentValue: true }, 'Fast'],
     [{ type: 'boolean', label: 'Fast', currentValue: false }, null],

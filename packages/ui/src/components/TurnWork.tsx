@@ -139,16 +139,19 @@ export const TurnWork = ({
   const revealed = useFindReveal(work)
   const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
 
+  // Text arriving this second wears its own caret; anything else, with no
+  // step in progress, is the agent thinking between steps.
+  const writing = turn.items[turn.items.length - 1]?.type === 'assistantMessage'
+  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
+  // A hook, so before the early return below: hooks run in the same order
+  // on every render.
+  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now)
+
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in
   // the same turn to fold or describe.
   if (work.length === 0 && !running && !inlinePlan) return null
 
-  // Text arriving this second wears its own caret; anything else, with no
-  // step in progress, is the agent thinking between steps.
-  const writing = turn.items[turn.items.length - 1]?.type === 'assistantMessage'
-  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
-  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now)
   // The live line already says "Thinking"; the quiet line under it would say
   // it twice. Once the turn ends the record keeps the thought.
   const shown =

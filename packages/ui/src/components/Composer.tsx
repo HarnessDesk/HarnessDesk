@@ -387,20 +387,25 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      exact place Send just was, so the second click of a double-click on Send
      — or a click that was already on its way — lands on it; the turn that
      click started is not the person's to lose. */
-  const [stopping, setStopping] = useState(false)
+  // Held by conversation: one composer serves every conversation its pane
+  // opens, and another conversation's Stop is not this one's.
+  const [stoppingKey, setStoppingKey] = useState<typeof key>(null)
+  const stopping = key !== null && stoppingKey === key
   // Only a Stop that appears under the pointer is settled; one already
-  // standing when the conversation opened is pressable at once.
+  // standing when the conversation opened — or was switched to — is
+  // pressable at once.
   const stopShownAt = useRef(0)
-  const wasStoppable = useRef(stoppable)
+  const wasStoppable = useRef({ key, stoppable })
   useEffect(() => {
-    if (stoppable && !wasStoppable.current) stopShownAt.current = Date.now()
-    if (!stoppable) setStopping(false)
-    wasStoppable.current = stoppable
-  }, [stoppable])
+    const was = wasStoppable.current
+    if (stoppable && !was.stoppable && was.key === key) stopShownAt.current = Date.now()
+    if (!stoppable && key !== null) setStoppingKey((current) => (current === key ? null : current))
+    wasStoppable.current = { key, stoppable }
+  }, [key, stoppable])
   const stop = useCallback(() => {
     if (!key || stopping) return
-    setStopping(true)
-    void store.interrupt(key).finally(() => setStopping(false))
+    setStoppingKey(key)
+    void store.interrupt(key).finally(() => setStoppingKey((current) => (current === key ? null : current)))
   }, [key, stopping, store])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
@@ -1067,7 +1072,10 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       // Escape stops what is running, the key the agents' own terminals
       // stop on, so a hand never has to leave the keyboard for the corner.
       // The draft stays where it is: stopping is not discarding.
-      if (event.key === 'Escape' && stoppable && key && !event.nativeEvent.isComposing) {
+      // In an expanded side-by-side tile, Escape is how a person leaves the
+      // tile; it never also ends the run they were reading.
+      if (event.key === 'Escape' && stoppable && key && !event.nativeEvent.isComposing
+        && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
         event.preventDefault()
         stop()
         return
