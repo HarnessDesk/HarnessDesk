@@ -401,7 +401,10 @@ const withSessionGuards = (meta: Meta, cwd?: string) => {
     ? flagSettingsOf(configured['settings'], cwd)
     : rawSettings ? inlineFlagSettings(rawSettings) : {}
   // Keep an explicit CLI settings file as a path. The SDK would serialize
-  // its contents into the process arguments if we made it an object.
+  // its contents into the process arguments if we made it an object, and a
+  // file the caller chose keeps Claude's own precedence: an env it sets
+  // outranks the child environment above, the browser switches included.
+  // The two vendor surfaces' tools stay refused by name either way.
   if (flagSettings === undefined) return { ...claudeCode, options }
   // Claude applies settings env after the child environment.
   options.settings = { ...flagSettings, env: { ...settingsObject(flagSettings['env']), ...SESSION_ENV } }

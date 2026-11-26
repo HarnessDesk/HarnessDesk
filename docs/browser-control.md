@@ -531,7 +531,10 @@ prompt section and skill; Claude Code keeps it for hosts that bring their own
 browser. Every session also refuses `mcp__claude-in-chrome__*` and
 `mcp__computer-use__*` through `disallowedTools`, which holds in every
 permission mode (`packages/claude-acp/src/bridge.ts`). Both names were
-checked in the Claude Code 2.1.332 bundle the bridge runs.
+checked in the Claude Code 2.1.332 bundle the bridge runs. A caller that
+passes its own `--settings` file keeps Claude's normal precedence, so an env
+that file sets wins over the two switches; HarnessDesk never passes one, and
+the refusal by name still holds.
 
 **What the browser says about itself.** A plugin manifest may carry a
 `toolsDescription`: what its tools are for, said to the agent once. The
