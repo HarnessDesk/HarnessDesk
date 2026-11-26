@@ -664,10 +664,10 @@ export class HarnessDeskAccount {
         const session = await this.#session(this.#generation)
         if (session) this.#parse(Ok, await this.#request('/desks/revoke', { deskId: await idFromPub(this.#identity.pub) }, session.token))
       } catch (error) {
-        if (!(error instanceof CloudError && [401, 404].includes(error.status))) {
-          if (error instanceof CloudError && error.status >= 500) throw new CloudUnreachableError()
-          throw error
-        }
+        // A service that is down or unreachable cannot keep this desk signed in: it signs out here and stays
+        // listed on the account until it is removed from another device.
+        const unreachable = error instanceof CloudUnreachableError || (error instanceof CloudError && error.status >= 500)
+        if (!unreachable && !(error instanceof CloudError && [401, 404].includes(error.status))) throw error
       }
     }
     return this.#clearLocal()
