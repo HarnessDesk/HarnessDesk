@@ -1803,6 +1803,12 @@ export interface HostMethods {
       readonly runtime: RuntimeId
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
+      /**
+       * The host's own callers set this when the words are not the person's:
+       * relayed for someone else, or written by the desk. See
+       * `AgentSession.steer`. A window never sets it.
+       */
+      readonly relayed?: boolean
     }
     result: null
   }

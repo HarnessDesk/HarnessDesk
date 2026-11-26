@@ -186,6 +186,29 @@ test('steering injects into one running turn and keeps its input and completion'
   await assert.rejects(session.steer([{ type: 'text', text: 'idle' }]), /running turn/)
 })
 
+test('steering marks relayed words synthetic and leaves the person\'s own unmarked', async t => {
+  const requests = join(mkdtempSync(join(tmpdir(), 'acp-steer-')), 'steer.jsonl')
+  const runtime = make({ FAKE_ACP_STEER: '1', FAKE_ACP_STEER_REQUESTS: requests })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const events: AgentEvent[] = []
+  runtime.subscribe(event => events.push(event))
+  const session = await runtime.createSession({ cwd: '/tmp' })
+  const own = await session.send([{ type: 'text', text: 'wait for steer' }])
+  await until(() => events.some(event => event.type === 'item/started' && event.turnId === own))
+  await session.steer([{ type: 'text', text: 'my own words' }])
+  await until(() => events.some(event => event.type === 'turn/completed' && event.turn.id === own))
+  const relayed = await session.send([{ type: 'text', text: 'wait for steer' }])
+  await until(() => events.some(event => event.type === 'item/started' && event.turnId === relayed))
+  await session.steer([{ type: 'text', text: 'from another agent' }], { relayed: true })
+  await until(() => events.some(event => event.type === 'turn/completed' && event.turn.id === relayed))
+  const sent = readFileSync(requests, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { _meta?: { steering?: Record<string, unknown> } })
+  assert.deepEqual(sent.map(one => one._meta?.steering), [
+    { idleBehavior: 'promptRequired' },
+    { idleBehavior: 'promptRequired', synthetic: true },
+  ])
+})
+
 test('steering promptRequired races fall back to a tracked prompt', async t => {
   const runtime = make({ FAKE_ACP_STEER: 'race' })
   t.after(() => runtime.dispose())

@@ -1413,7 +1413,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
 
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
-  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
+  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
   'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent }),
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),

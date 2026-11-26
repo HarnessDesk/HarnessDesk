@@ -5759,17 +5759,22 @@ class AcpSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[]): Promise<void> {
-    return this.#steer(input, 'user')
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
+    return this.#steer(input, 'user', opts?.relayed === true)
   }
 
-  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice'): Promise<void> {
+  /**
+   * `relayed` rides on the steering request's `_meta.steering.synthetic`:
+   * words no person typed into this conversation. An agent that tells the
+   * two apart marks them so; one that does not ignores the key.
+   */
+  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false): Promise<void> {
     if (!this.#host.info.capabilities.steer) throw new Error(`${this.#host.agentName} cannot steer a running turn; interrupt it instead.`)
     const turn = this.#currentTurn
     if (!turn || !this.busy) throw new Error('There is no running turn to steer.')
     const completion = this.#turnCompletion
     const response = await this.#host.connectionFor(this.id).request<{ outcome: string }>(ACP_STEER, {
-      sessionId: this.id, prompt: this.#prompt(input), _meta: { steering: { idleBehavior: 'promptRequired' } },
+      sessionId: this.id, prompt: this.#prompt(input), _meta: { steering: { idleBehavior: 'promptRequired', ...(relayed ? { synthetic: true } : {}) } },
     })
     if (response.outcome === 'promptRequired') {
       await completion?.catch(() => {})

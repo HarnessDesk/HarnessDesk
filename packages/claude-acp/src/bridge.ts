@@ -56,10 +56,31 @@ import { USAGE_READ, USAGE_CAPABILITY, UsageReader } from './usage.js'
 const steerRequest = (raw: unknown): Parameters<ClaudeAcpAgent['steer']>[0] => {
   const params = raw as Parameters<ClaudeAcpAgent['steer']>[0] | null
   if (!params || typeof params.sessionId !== 'string' || !params.sessionId || !Array.isArray(params.prompt) || !params.prompt.length ||
-    params._meta?.steering?.idleBehavior !== undefined && params._meta.steering.idleBehavior !== 'promptRequired') {
+    params._meta?.steering?.idleBehavior !== undefined && params._meta.steering.idleBehavior !== 'promptRequired' ||
+    steeringSynthetic(params) === null) {
     throw RequestError.invalidParams('Steering requires a session id, prompt, and a supported idle behavior.')
   }
   return params
+}
+/**
+ * HarnessDesk's `_meta.steering.synthetic`: the words are relayed for someone
+ * else (another agent, the Lead) or written by the desk, not typed by the
+ * person into this conversation. Null when the key holds something else.
+ */
+const steeringSynthetic = (params: { readonly _meta?: unknown }): boolean | null => {
+  const steering = (params._meta as { steering?: { synthetic?: unknown } } | null | undefined)?.steering
+  const value = steering?.synthetic
+  return value === undefined ? false : typeof value === 'boolean' ? value : null
+}
+/**
+ * Claude Code 2.1.332 reads a message injected mid-turn as the person's own
+ * unless it says `isSynthetic`. A relayed one says so, and no longer claims
+ * the human origin the upstream conversion stamps on every ACP prompt.
+ */
+export const asSyntheticSteer = <T extends { readonly type?: unknown }>(message: T): T => {
+  if (message?.type !== 'user') return message
+  const { origin: _origin, ...rest } = message as T & { origin?: unknown }
+  return { ...rest, isSynthetic: true } as unknown as T
 }
 const goalRequest = (raw: unknown): Parameters<ClaudeAcpAgent['goal']>[0] => {
   const params = raw as Parameters<ClaudeAcpAgent['goal']>[0] | null
@@ -971,6 +992,24 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+  }
+  /**
+   * A relayed steer goes in marked synthetic. The upstream steer builds its
+   * message and pushes it onto the session's input in one synchronous section
+   * after it finds the running turn (a sign-out respawn, its only earlier
+   * wait, happens only when no turn runs, and then nothing is pushed), so the
+   * push is wrapped for exactly the length of that call.
+   */
+  override steer(params: Parameters<ClaudeAcpAgent['steer']>[0]): ReturnType<ClaudeAcpAgent['steer']> {
+    const input = steeringSynthetic(params) === true ? this.sessions[params.sessionId]?.input : undefined
+    if (!input) return super.steer(params)
+    const own = Object.hasOwn(input, 'push')
+    const push = input.push
+    input.push = (message) => push.call(input, asSyntheticSteer(message))
+    try { return super.steer(params) } finally {
+      if (own) input.push = push
+      else delete (input as { push?: unknown }).push
+    }
   }
   override canUseTool(sessionId: string): CanUseTool {
     return recordToolCalls(super.canUseTool(sessionId), sessionId, this.#toolCalls, () => this.#controls.get(sessionId)?.values?.['ceiling'] === 'read')

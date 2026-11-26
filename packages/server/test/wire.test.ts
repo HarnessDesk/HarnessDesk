@@ -937,6 +937,20 @@ test('interrupt and steer route to the live session', async (t) => {
   )
 })
 
+test('turn/steer passes the relayed mark through, and a window\'s steer stays the person\'s', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
+  await client.call('turn/steer', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'mine' }] })
+  await client.call('turn/steer', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'passed on' }], relayed: true })
+  await assert.rejects(client.call('turn/steer', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'bad' }], relayed: 'yes' } as never))
+  const live = harness.runtime.sessions.get(session.id) as FakeSession
+  assert.deepEqual(live.steers.map(one => [one.input[0]?.type === 'text' ? one.input[0].text : '', one.relayed]), [['mine', false], ['passed on', true]])
+})
+
 test('resuming a session carries its settings, not just its transcript', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))

@@ -1681,7 +1681,8 @@ export class Host {
           async (live) => {
             this.#assertDispatchable({ runtime, sessionId: makeSessionId(id) })
             const input: readonly UserContent[] = from ? [deskContextContent(text)] : [{ type: 'text', text }]
-            await live.steer(input)
+            // A Team message: another agent's words, never the person's.
+            await live.steer(input, { relayed: true })
             if (from) this.#markRunningTurn(runtime, id, this.#messageCause(from))
           },
         ))
@@ -4724,7 +4725,7 @@ export class Host {
             await journal.secondLookAttempt(runId, decision.key, Date.now())
             if (!authorized()) return
             await this.call('turn/steer', { runtime: runtimeId(seat!.session.runtime), sessionId: makeSessionId(seat!.session.sessionId),
-              input: [{ type: 'text', text: `From the desk: ${decision.message}` }] })
+              input: [{ type: 'text', text: `From the desk: ${decision.message}` }], relayed: true })
           }
           await journal.offerCard({ version: 1, id: decision.key, revision: 1, type: 'second-look', contractDigest: contract.digest,
             logicalGoalId: ledger.logicalGoalId, runId, stopKey: decision.key, said: decision.said, found: decision.found, did: decision.did })
@@ -4991,7 +4992,7 @@ export class Host {
         if (!board) return false
         for (const seat of this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed)) {
           try {
-            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }] })
+            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
             return true
           } catch { /* Not in a turn, or gone: try the next seat. */ }
         }
@@ -10385,6 +10386,7 @@ export class Host {
       if (!sending || sending.id !== id) return
       this.#pushQueue(record)
       try {
+        // The person's own waiting message: steered as theirs, never as relayed.
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input))
       } catch (error) {
         record.queue = {

@@ -638,6 +638,7 @@ rl.on('line', (line) => {
     send(message)
     log('echoed user')
     const text = textOf(message.message).trim()
+    log(`user ${JSON.stringify({ text, isSynthetic: message.isSynthetic === true, origin: message.origin?.kind ?? null, priority: message.priority ?? null })}`)
     if (text === 'bridge shell head start') {
       reply(`shell-head-start=${process.env.CLAUDE_CODE_DISABLE_SHELL_HEAD_START ?? 'unset'}`)
       return

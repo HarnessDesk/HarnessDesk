@@ -1405,6 +1405,36 @@ test('the bundled bridge routes negotiated steering into the running SDK turn', 
   assert.match(JSON.stringify((await runtime.readSession(session.id)).turns), /follow the new direction/)
 })
 
+test('a relayed steer reaches Claude Code as synthetic; the person\'s own stays human', async t => {
+  const log = join(scratch('claude-acp-steer-log-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const own = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === own)
+  await session.steer([{ type: 'text', text: 'the person said this' }])
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === own)
+  const relayed = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === relayed)
+  await session.steer([{ type: 'text', text: 'another agent said this' }], { relayed: true })
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === relayed)
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null; priority: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual(said('the person said this'), { text: 'the person said this', isSynthetic: false, origin: 'human', priority: 'now' })
+  assert.deepEqual(said('another agent said this'), { text: 'another agent said this', isSynthetic: true, origin: null, priority: 'now' })
+  // The prompts that opened each turn are the person's, and stay so.
+  assert.ok(users.filter(one => one.text === 'bridge wait for steer').every(one => !one.isSynthetic && one.origin === 'human'))
+})
+
+test('a synthetic steer drops the human origin and leaves other messages alone', async () => {
+  const { asSyntheticSteer } = await import('../src/bridge.js')
+  assert.deepEqual(asSyntheticSteer({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'x' } }), { type: 'user', isSynthetic: true, message: { role: 'user', content: 'x' } })
+  assert.deepEqual(asSyntheticSteer({ type: 'control_request' }), { type: 'control_request' })
+})
+
 test('the bundled bridge routes goal controls and reports their state', async t => {
   const runtime = make()
   t.after(() => runtime.dispose())

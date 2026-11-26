@@ -1633,6 +1633,7 @@ const handlers = {
   '_session/steering': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state || !process.env.FAKE_ACP_STEER) return fail(id, 'steering unavailable')
+    if (process.env.FAKE_ACP_STEER_REQUESTS) appendFileSync(process.env.FAKE_ACP_STEER_REQUESTS, `${JSON.stringify(params)}\n`)
     if (params._meta?.steering?.idleBehavior !== 'promptRequired') return fail(id, 'host must own the idle fallback')
     if (process.env.FAKE_ACP_STEER === 'goal-failure-race' && state.waitingGoal !== undefined) {
       fail(state.waitingGoal, 'the earlier goal turn failed')
