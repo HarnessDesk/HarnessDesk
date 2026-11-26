@@ -151,14 +151,25 @@ with three messages in it.
 
 Each row carries a grip handle for dragging, its position number (or a spinner
 while being handed to the agent), what was typed, counts for any attached
-files, images or context blocks, and a timing badge: **next** on the first row,
-**then** on the second (rows beyond the second rely on their number), and
-**held** on every row when the queue is paused.
+files, images or context blocks, and **held** on every row when the queue is
+paused. The order is the numbers; no word repeats it.
 
-Row controls appear on hover — four buttons on every row would read as more
-chrome than the message. A row being delivered shows a spinner and loses its
-controls, so there is nothing to fight over. Held, the header turns amber,
-names the reason, and gains **Send now**.
+Every waiting row has a **Send now** button, always visible: it is the one
+control a person reaches for mid-turn, and a hidden one is the reason
+interrupting felt like a keyboard trick. What it does depends on the turn and
+the agent, and its hover says which:
+
+- **Nothing running, or the queue held:** that message goes first, and the rest
+  follow it as usual.
+- **A turn running, on an agent that can be steered:** the message is added to
+  the running turn, and the rest still wait for the turn to end.
+- **A turn running, on one that cannot:** the turn is stopped and that message
+  opens the next one. This stop is the person making room, so unlike Stop it
+  does not hold the queue.
+
+Edit and remove appear on hover. A row being delivered shows a spinner and
+loses its controls, so there is nothing to fight over. Held, the header turns
+amber and names the reason.
 
 Every control is a *request* to the host, and the rows redraw from the queue
 event that answers it. That is what keeps two windows on the same conversation
@@ -192,17 +203,18 @@ and editing never changes the composer or its draft.
   the previous one.
 - `packages/protocol/src/wire.ts` — `turn/queue`, `turn/queue/cancel`,
   `turn/queue/update`, `turn/queue/move`, `turn/queue/flush`,
-  `turn/queue/clear`, and `queues` on the `sync` notification.
+  `turn/queue/now`, `turn/queue/clear`, and `queues` on the `sync` notification.
 - `packages/server/src/registry.ts` — `SessionRecord.queue` and its mutators;
   `QUEUE_LIMIT` (25), `QUEUE_CHAR_LIMIT` (100,000).
 - `packages/server/src/methods/turns.ts` — handlers for `turn/queue`,
   `turn/queue/cancel`, `turn/queue/update`, `turn/queue/move`,
-  `turn/queue/flush`, `turn/queue/clear`.
-- `packages/server/src/host.ts` — `#drain`, `#queueBusy`, `#sendNow`, holding
+  `turn/queue/flush`, `turn/queue/now`, `turn/queue/clear`.
+- `packages/server/src/host.ts` — `#drain`, `#queueBusy`, `#sendNow`,
+  `#sendQueuedNow` (and the one stop it lets through without holding), holding
   on uncompleted turns, and holding on runtime detach.
 - `packages/ui/src/lib/queue.ts` — `describeQueued`, `queuedLabel`.
 - `packages/ui/src/components/MessageQueue.tsx` — the strip (drag-and-drop,
-  arrow buttons, editing into note chips, discard, flush).
+  arrow buttons, editing into note chips, discard, Send now per row).
 - `packages/ui/src/components/Composer.tsx` — Enter and ⌘↵ / Ctrl+↵ dispatch,
   placeholder text, Stop and Queue buttons.
 
@@ -216,6 +228,10 @@ and editing never changes the composer or its draft.
   whether it waits — it sends at once on an idle conversation — so the
   renderer and the host cannot disagree about the state at the moment Enter was
   pressed.
+- **Send now is per message, and works mid-turn.** One button on the row a
+  person means, on every runtime: steering where the agent can take it, a stop
+  and a send where it cannot. A stop pressed on its own still holds the queue;
+  only the stop this button makes is followed by the message it made room for.
 - **A full queue is an error, not a drop.** A cap that silently swallowed the
   message would be the original bug wearing a different hat.
 - **An agent going down holds rather than clears.** A runtime that went down

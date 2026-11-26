@@ -726,11 +726,15 @@ field: one row two lines tall and two rows one, which reads as a rendering fault
 rather than a distinction. A fact that half the rows lack is not a column; it is
 a ragged edge, and it belongs on hover until every row can fill it.
 
-These two requirements are captured by one predicate, `describesEveryChoice` in
-`packages/ui/src/lib/options.ts`: a select shows its descriptions when every
-choice has one **and** no two are the same. It is judged on the runtime's
-complete list, not on what a filter box is showing, so typing three letters
-cannot change how the remaining rows look.
+**The composer's menus carry no second line at all.** Model, effort, mode,
+permissions, More, the agent menu and the worktree row are lists of names, the
+way a model picker on a phone is: what a choice means, what a switch does, which
+build the list came from and what a hand-off starts all ride on the row's or the
+submenu's `title`. A runtime that describes every choice well still gets one
+line per row, because the person opening the menu already knows what they came
+to pick, and a menu that explains itself on every row has explained nothing. The
+lines that stay are not explanations: a refusal (the reason a row is greyed),
+"Nothing matches" in a filter, and a model the agent can no longer serve.
 
 ### An earned line has to arrive whole
 
@@ -813,15 +817,24 @@ Two of this app's row vocabularies are involved:
   shape by hand: a `title` on the `<button>`, and an `optionHint` element under
   the label only when one is earned.
 
+### The pass of 2026-11-25
+
+Every composer menu, in every runtime, became names only. Choice descriptions,
+switch descriptions, preset descriptions, the note over the model list, the
+build line at its foot, the route consequence and endpoint, the agent row's
+attachments, the hand-off sentence and the armed worktree's origin all went to
+hover. "Manage models…" moved down beside "Refresh models", so the foot of the
+model menu is its upkeep and the top is the models.
+
 ### The pass of 2026-08-29
 
 Fifteen visible lines went to hover, one became a chip, one became a count, and
 one group of three collapsed to a single note. Nothing was deleted — every
 sentence remains either as an earned visible hint or on the row's `title`.
 
-The last five rows below were not edited one at a time. They are what the rule
-does once it is written down as a predicate (`describesEveryChoice`) that the
-renderer applies to every select, in every runtime, on its own.
+The last five rows below were not edited one at a time. They were what the rule
+did once it was written down as a predicate that the renderer applied to every
+select; the pass of 2026-11-25 below retired that predicate.
 
 | Row | Was | Now |
 | --- | --- | --- |

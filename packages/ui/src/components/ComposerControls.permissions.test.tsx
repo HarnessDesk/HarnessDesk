@@ -83,23 +83,24 @@ const claudeModes = {
     { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
   ],
 } as ConfigOption
-it('names the current mode on the chip and says what each mode allows when the agent describes every one', () => {
+it('names the current mode on the chip and says what each mode allows on hover', () => {
   draw(claudeModes)
   expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('Auto')
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual([
-    'ManualAsks before every edit and command.',
-    'Accept editsEdits files without asking; commands still ask.',
-    'AutoClaude decides which actions need your approval.',
-    'Bypass permissionsRuns everything without asking.',
+  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Auto', 'Bypass permissions'])
+  expect(rows.map(row => row.title)).toEqual([
+    'Asks before every edit and command.',
+    'Edits files without asking; commands still ask.',
+    'Claude decides which actions need your approval.',
+    'Runs everything without asking.',
   ])
 })
 it('keeps the second line off a permission list that is not mode-shaped', () => {
   draw({ ...claudeModes, collaboration: undefined } as ConfigOption)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissionsRuns everything without asking.'])
+  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissions'])
 })
 it('does not hang a permission level\'s sentence on Act or Plan', () => {
   draw(claudeModes)
