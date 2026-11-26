@@ -889,11 +889,25 @@ export const markOpen = async (
   openRoots: readonly string[],
   realPath: (path: string) => Promise<string>,
   within: (root: string, path: string) => boolean = isWithinPath,
+  limitMs = 2_000,
 ): Promise<GitWorktree[]> => {
-  const opened = await Promise.all(openRoots.map((entry) => realPath(entry)))
+  // Remembered folders include ones on a mount that may never answer: one
+  // that does not within the limit is simply not counted as open.
+  const bounded = async (path: string): Promise<string | null> => {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), limitMs)
+    })
+    try {
+      return await Promise.race([realPath(path).catch(() => null), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const opened = (await Promise.all(openRoots.map(bounded))).filter((path): path is string => path !== null)
   return Promise.all(
     listed.map(async (entry) => {
-      const real = await realPath(entry.path)
+      const real = (await bounded(entry.path)) ?? entry.path
       return { ...entry, open: opened.some((path) => within(real, path) || within(path, real)) }
     }),
   )

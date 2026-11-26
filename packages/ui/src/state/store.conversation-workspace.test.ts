@@ -306,3 +306,19 @@ it('opening a checkout with no conversation in front only switches the workspace
   expect(store.getSnapshot().workspace).toMatchObject({ path: '/work/storefront' })
   expect(store.getSnapshot().activeSessionKey).toBeNull()
 })
+
+it('opening a checkout leaves a new-session page in main alone when a conversation is only docked (#2342)', async () => {
+  const draft = vi.spyOn(store, 'newDraft')
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path } })
+    return true
+  })
+  // Main already shows the new-session page; a conversation is active elsewhere.
+  Object.assign(store.getSnapshot(), {
+    layout: only(store.getSnapshot().layout, { kind: 'conversation', session: null }),
+    activeSessionKey: sessionKey(AGENT, 'docked'),
+  })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+  expect(draft).not.toHaveBeenCalled()
+})
