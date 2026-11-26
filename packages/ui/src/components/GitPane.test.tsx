@@ -1316,6 +1316,45 @@ it('a cherry-pick with nothing left conflicted still holds the bar until a commi
   const strip = document.body.querySelector('[role="status"]')!
   expect(strip.textContent).toContain('A cherry-pick is underway; commit to conclude it.')
   expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  // Only a commit is left, which is not a conflict to hand an agent.
+  expect(strip.textContent).not.toContain('Ask a runtime to fix this')
+})
+
+/** Re-read the tree as `status` says it is now, the way the window coming back does. */
+const reread = async (store: { transport: { request: unknown } }, status: GitStatus): Promise<void> => {
+  ;(store.transport.request as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
+    if (method === 'git/status') return status
+    if (method === 'git/log') return { commits: [commit('aaaa1111111', 'tip')], hasMore: false }
+    if (method === 'git/refs') return REFS
+    if (method === 'git/worktrees') return []
+    throw new Error(`unscripted ${method}`)
+  })
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+}
+
+it('a bar dismissed before the read after a pull lands stays dismissed for that merge (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
+  })
+  await act(async () => button('Pull').click())
+  const dismiss = document.body.querySelector('[role="status"] button[aria-label="Dismiss"]') as HTMLButtonElement
+  await act(async () => dismiss.click())
+  await reread(store, { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' })
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('a merge that ended under the bar takes its Abort merge with it when another operation starts (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' },
+  })
+  expect(button('Abort merge')).toBeTruthy()
+  await reread(store, { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/b.ts', status: 'conflicted', staged: false }], concluding: 'cherry-pick', mergeHead: null })
+  expect(document.body.querySelector('[role="status"]')!.textContent).toContain('A cherry-pick is underway')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
 })
 
 it('a bar dismissed stays dismissed while the tree is the same, and the next read does not raise it again (#2442)', async () => {

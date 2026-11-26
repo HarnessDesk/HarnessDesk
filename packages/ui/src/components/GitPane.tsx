@@ -235,8 +235,15 @@ const underway = (status: GitStatus, root: string): Conflicted | null => {
   }
 }
 
-/** One state of the tree, as far as dismissing its bar goes: which operation, and which merge. */
-const underwayKey = (found: Conflicted): string => `${found.attempt}:${found.stopped?.mergeHead ?? ''}`
+/**
+ * One state of the tree, as far as dismissing its bar goes: a merge by the
+ * commit it is merging (a pull's bar and the read after it are one merge), any
+ * other operation by its name. A merge whose head is not known yet matches any.
+ */
+const underwayKey = (found: Pick<Conflicted, 'attempt' | 'merge' | 'stopped'>): string =>
+  found.merge ? `merge:${found.stopped?.mergeHead ?? ''}` : `${found.attempt}:`
+const sameUnderway = (dismissed: string, key: string): boolean =>
+  dismissed === key || (dismissed === 'merge:' && key.startsWith('merge:'))
 
 export const GitPane = () => {
   const mount = useMount()
@@ -334,14 +341,17 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       // words stand while its conflicts do; past them, the tree's words.
       if (status) {
         const found = underway(status, root)
-        seen.current = found && underwayKey(found)
         if (found === null) dismissed.current = null
-        setConflicted((current) =>
-          found === null ? null
-            : current !== null && !current.found && found.conflicts.length > 0 ? { ...current, conflicts: found.conflicts }
-            : current === null && dismissed.current === underwayKey(found) ? null
-            : { ...found, merge: found.merge || current?.merge === true, stopped: found.stopped ?? current?.stopped ?? null },
-        )
+        setConflicted((current) => {
+          if (found === null) return null
+          if (current !== null && !current.found && found.conflicts.length > 0) return { ...current, conflicts: found.conflicts }
+          if (current === null && dismissed.current !== null && sameUnderway(dismissed.current, underwayKey(found))) return null
+          // What the bar knew of a merge carries over only while the read is
+          // still that merge: once another operation is underway, an Abort
+          // merge for the one that ended would act on stale state.
+          const still = current !== null && current.merge && found.merge
+          return { ...found, merge: found.merge, stopped: found.stopped ?? (still ? current.stopped : null) }
+        })
       }
       setLoading(false)
     })
@@ -516,9 +526,8 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
    * does not.
    */
   const [conflicted, setConflicted] = useState<Conflicted | null>(null)
-  // What the last read found underway, and what the person dismissed: the
-  // next read of the same tree must not raise a bar they just put away.
-  const seen = useRef<string | null>(null)
+  // What the person dismissed, as the bar showed it: the next read of the
+  // same tree must not raise a bar they just put away.
   const dismissed = useRef<string | null>(null)
   const [asking, setAsking] = useState<GitTrouble | null>(null)
 
@@ -956,10 +965,13 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             {elsewhere && <span title={root ?? undefined}>{shown}: </span>}
             {conflicted.said}
           </Text>
-          <Button variant="secondary" size="sm" onClick={() => setAsking(conflicted)}>
-            <AgentIcon size={13} />
-            Ask a runtime to fix this
-          </Button>
+          {/* With no file left conflicted only a commit remains, which is not a repair to hand an agent. */}
+          {conflicted.conflicts.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => setAsking(conflicted)}>
+              <AgentIcon size={13} />
+              Ask a runtime to fix this
+            </Button>
+          )}
           <Button variant="secondary" size="sm" onClick={() => store.openChangesFor(conflicted.root)}>
             Open Changes
           </Button>
@@ -988,7 +1000,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             aria-label="Dismiss"
             title="Dismiss — the conflicts stay in the tree either way"
             onClick={() => {
-              dismissed.current = seen.current
+              dismissed.current = underwayKey(conflicted)
               setConflicted(null)
             }}
           >

@@ -291,7 +291,10 @@ const Changes = ({
   // conversation's turn is about its own folder, and stays out of it (#2442).
   const pinned = changesRoot(useMount()?.view)
   const root = pinned ?? session?.cwd ?? snapshot.workspace?.path ?? null
-  const ownTurn = pinned === undefined || pinned === session?.cwd
+  // History names a checkout by its top level, so a conversation in one of
+  // its subfolders is still at home there.
+  const cwd = session?.cwd
+  const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
   const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
   const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
