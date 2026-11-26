@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A session's branch is listed by its conversation's title.** The merge dialog, the composer's place menu, the Worktrees dialog and the History branch list showed `harnessdesk/session-<id>`; they now show the conversation's title, with the branch name on hover. The merge dialog preselects the branch of the conversation you are in, or nothing, instead of whichever branch came first.
 - **Open as the workspace switches the window when a conversation is open.** From the Git pane's worktree menu or the Worktrees dialog, opening a checkout used to change only the sidebar while the conversation stayed in front; the window now lands on that checkout's new-session page.
 - **Create pull request… is grey, with its reason, when the remote is not a forge.** The branch menu used to offer it and refuse only after the click; it now says up front that the remote is not a forge a pull request can open on.
 - **The Worktrees dialog keeps working after a removal when your open conversation sits behind a symlinked folder.** A surviving checkout that a conversation opened through a link (such as `/tmp` for `/private/tmp`) now counts as open, so the dialog reads on through it instead of showing its stranded state.

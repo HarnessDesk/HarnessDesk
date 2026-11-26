@@ -36,6 +36,7 @@ import {
   WorktreeIcon,
 } from './Icons'
 import { shortSha } from '../lib/git-refs'
+import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
 
@@ -393,7 +394,8 @@ const WorktreeRow = ({
 }) => {
   const gone = entry.prunable !== null
   const dirty = entry.dirty ?? 0
-  const name = entry.branch ?? (entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet')
+  const sessions = useSessionBranches()
+  const name = entry.branch ? sessions.label(entry.branch) : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet'
 
   return (
     <Card
@@ -408,7 +410,7 @@ const WorktreeRow = ({
         <Text role="meta" className={styles.rowIcon}>
           {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
         </Text>
-        <Text role="row" truncate>{gone ? <s>{name}</s> : name}</Text>
+        <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
         {entry.isCurrent && (
           <Chip tone="brand" emphasis>Here</Chip>
         )}
