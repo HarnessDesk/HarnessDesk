@@ -1324,7 +1324,8 @@ steering — the others state that they cannot, so the shortcut is offered by
 capability rather than tried and apologised for. Holding ⌘ for a beat over a
 message the running turn can take turns the send button into **Add to this
 turn**, so the steer is visible before the click; ⌘-clicking it steers. Escape
-in the composer stops the running turn and keeps the draft. Stop ignores the
+in the composer stops the running turn and keeps the draft — except in an
+expanded side-by-side tile, where Escape closes the tile. Stop ignores the
 second click of a double-click and the tail of the click that sent the
 message, and reads **Stopping** — disabled — until the host answers, while
 the placeholder says the next message is sent once the turn has stopped.
