@@ -117,7 +117,9 @@ The manifest supplies the native-app namespace description. This base did not
 have that field; it was added to the existing manifest and contribution shape,
 then projected into namespace descriptions and MCP tool descriptions.
 
-Automated checks use fake agents, fake helpers and isolated settings. They cover
+The dated [verification record](verification/2026-11-26-computer-use.md) lists
+commands, results and environment ceilings. Automated checks use fake agents,
+fake helpers and isolated settings. They cover
 request bounds, secure-field redaction, tiers and deny decisions, scaling,
 helper framing and cancellation, conversation ownership, approvals, release on
 turn end/Stop/close, tool schemas, settings and preview fixtures. The safe native
