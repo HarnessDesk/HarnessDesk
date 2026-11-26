@@ -716,6 +716,25 @@ test("the commit that concludes a stopped merge starts from git's own message, w
   await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n; Conflicts:\n;\ta.txt\n# kept\n")
   assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept")
 
+  // A comment string of more than one character (git 2.45+), under either name, is stripped whole.
+  await git(dir, 'config', 'core.commentString', '//')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n// Conflicts:\n//\ta.txt\n# kept\n/ kept too\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept\n/ kept too")
+  await git(dir, 'config', '--unset', 'core.commentString')
+  await git(dir, 'config', 'core.commentChar', ';;')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n;; Conflicts:\n;;\ta.txt\n; kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n; kept")
+  // The two names are one setting to git, so the one set last is the one it uses.
+  await git(dir, 'config', 'core.commentString', '%%')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n%% Conflicts:\n;; kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n;; kept")
+  // `auto` leaves the merge's comment lines in git's default `#`.
+  await git(dir, 'config', '--unset', 'core.commentChar')
+  await git(dir, 'config', 'core.commentString', 'auto')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n# Conflicts:\n#\ta.txt\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
+  await git(dir, 'config', '--unset', 'core.commentString')
+
   // Concluded, there is nothing to start from.
   await writeFile(join(dir, 'a.txt'), 'settled\n')
   await commitAll(dir, 'settle the merge')
