@@ -137,9 +137,22 @@ reads "No conflicts left. Commit to conclude the merge." The commit that
 concludes a merge, cherry-pick or revert starts from git's own message for it
 (its comment lines left out), unless something was already typed. A conflict
 raises no lasting notice: the Git pane's conflict bar says it in git's words
-and goes on the next read once nothing is conflicted, after the merge is
-concluded or aborted; a merge started from the Merge dialog says its outcome
-once, as a passing line, and opens Changes.
+and goes on the next read once nothing is conflicted and no merge,
+cherry-pick or revert is waiting to be concluded; a merge started from the
+Merge dialog says its outcome once, as a passing line, and opens Changes.
+
+The bar follows the checkout, not the pane's own verbs: History opened on a
+checkout that is mid-merge — a merge run in a terminal, by an agent, or before
+a reload — raises it on its first read, with **Ask a runtime to fix this**,
+**Open Changes** and, for a merge, **Abort merge**. With nothing left
+conflicted it reads "A merge is underway; commit to conclude it." When the
+checkout is not the folder of the conversation in front, the bar starts with
+that folder. Dismissed, it stays away until the checkout is clean or a
+different merge is underway. **Open Changes** — on the bar, and the
+uncommitted-changes row above the commits — opens Changes on the folder
+History shows, which need not be the conversation's; that Changes leaves out
+the conversation's turn, and opening Changes from anywhere else points it back
+at the conversation. A reload also points it back.
 
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an

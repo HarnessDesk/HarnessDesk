@@ -4,16 +4,23 @@ import { sessionKey, type GitFileStatus, type GitStatus } from '@harnessdesk/pro
 
 import { ConflictView } from '../components/ConflictView'
 import { ChangesView } from '../components/Details'
+import { GitPane } from '../components/GitPane'
+import { MountProvider } from '../panels/mount'
 import { Text } from '../design'
 import { PaneProvider, StoreProvider, useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 import { useTheme } from '../state/theme'
+import { gitLog, gitRefs } from './git-fixture'
 
 /**
  * A merge that stopped on conflicts, as Changes shows it (#2340): the real
  * `ChangesView` and `ConflictView` over a scripted repository whose files
  * live in memory, so Keep current / Keep incoming / Keep both and Mark
  * resolved write and re-read as they do on a desk.
+ *
+ * And History opened on another checkout that is mid-merge (#2442): the bar
+ * is raised by the read of the tree, not by a merge this pane ran, and names
+ * the folder because it is not the conversation's.
  *
  * `?conflict-view` shows every frame; `?conflict-view=<frame id>` one of
  * them; `&theme=dark` the dark theme.
@@ -180,10 +187,50 @@ const FileScene = ({ content }: { content: string }) => {
   )
 }
 
+/**
+ * History on a second checkout of the repository, found mid-merge: a merge
+ * someone ran in a terminal there. The conversation works in `ROOT`.
+ */
+const HistoryScene = () => {
+  const page = useStore()
+  const snapshot = useSnapshot()
+  const store = useMemo(() => {
+    const checkout = `${ROOT}-hotfix`
+    const status: GitStatus = {
+      root: checkout, branch: BRANCH, ahead: 0, behind: 0, files: MERGE_FILES, concluding: 'merge', mergeHead: PINNED,
+    }
+    const request = async (method: string): Promise<unknown> => {
+      switch (method) {
+        case 'git/status': return status
+        case 'git/log': return gitLog()
+        case 'git/refs': return gitRefs()
+        case 'git/worktrees': return []
+        default: return null
+      }
+    }
+    const seen = { ...snapshot, workspace: { path: ROOT, name: 'storefront', lastOpenedAt: 1 } }
+    const own: Record<PropertyKey, unknown> = { getSnapshot: () => seen, transport: { request } }
+    // Everything else — provenance, notices, the panel verbs — is the page's.
+    return new Proxy(page, {
+      get: (target, key) => key in own ? own[key] : typeof Reflect.get(target, key) === 'function' ? (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target) : Reflect.get(target, key),
+    }) as AppStore
+  }, [page, snapshot])
+  return (
+    <StoreProvider store={store}>
+      <MountProvider scope={{ area: 'main', id: 'conflict-history', view: { kind: 'git', root: `${ROOT}-hotfix` } }}>
+        <div className="flex h-[520px] w-[900px] flex-col bg-(--hd-background)">
+          <GitPane />
+        </div>
+      </MountProvider>
+    </StoreProvider>
+  )
+}
+
 export const CONFLICT_VIEW_FRAMES = [
   ['pane', 'A merge stopped on a conflict: two of three left, the merged files beside it', () => <PaneScene />],
   ['diff3', 'A diff3 conflict, with the common ancestor between the sides', () => <FileScene content={DIFF3} />],
   ['settled', 'No markers left: mark the file resolved', () => <FileScene content={SETTLED} />],
+  ['history', 'History on another checkout found mid-merge: the bar names the folder and offers the way out', () => <HistoryScene />],
 ] as const
 
 export const ConflictViewFrames = ({ selected }: { selected: string | null }) => {

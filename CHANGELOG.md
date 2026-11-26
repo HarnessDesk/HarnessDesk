@@ -11,6 +11,8 @@ move is real work and is not news to a person weighing an upgrade.
 - **A merge's other files stay in Changes while it is stopped on a conflict.** The files the merge staged are listed under Staged for the merge beside the conflicts, instead of the pane reading as if one file had changed (#2340).
 - **The commit that concludes a merge starts from git's own message.** Committing after a merge, cherry-pick or revert opens with the message git prepared for it, unless you already typed one (#2340).
 - **The merge-conflict notice no longer stays after the merge.** A merge or pull that stops on a conflict no longer leaves a warning over the diff and the editor; the conflict bar and Changes show it until the merge is concluded or aborted (#2446).
+- **History shows the conflict bar on a checkout that is already mid-merge.** Opening History on a checkout where a merge, cherry-pick or revert is stopped — started in a terminal, by an agent, or before a reload — now shows the bar with Open Changes, Ask a runtime to fix this and, for a merge, Abort merge. When the checkout is not your conversation's folder, the bar names it (#2442).
+- **Open Changes from History opens the folder History is showing.** The conflict bar's Open Changes and the uncommitted-changes row now open Changes on that repository, instead of on the focused conversation's folder (#2442).
 - **Sign out works while your account is unreachable.** If the account service is down or offline, Sign out still signs this desk out instead of failing; the desk stays listed on your account until you remove it from another device, and the confirmation says so before you click.
 
 ## 0.7.2 — 2026-11-24
