@@ -330,6 +330,11 @@ const flagSettingsOf = (value: unknown, cwd?: string): Record<string, unknown> =
 
 const SHELL_APPROVAL_ENV = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
 
+/** Claude Code's start-up flag for how much of its thinking it streams. */
+const THINKING_DISPLAY_FLAG = 'thinking-display'
+/** Claude Code's own id for its Fast mode switch. */
+const FAST_MODE_OPTION_ID = 'fast'
+
 const withShellApproval = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
   const configured = claudeCode.options ?? {}
@@ -371,6 +376,16 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
   const autocompact = values[AUTOCOMPACT_OPTION_ID]
   if (autocompact && autocompact !== DEFAULT) extraArgs['autocompact'] = autocompact
   else delete extraArgs['autocompact']
+  // Recent Claude models think in silence unless asked to show it: the API's
+  // default display is "omitted", so a minute of thought at a high effort
+  // reached the window as nothing at all. A summary costs nothing extra (the
+  // thinking is billed the same) and is what the reasoning row is for. A
+  // person who chose a display — the variable the bridge reads, or the flag
+  // itself — keeps theirs.
+  const childEnv = { ...process.env, ...(options['env'] as NodeJS.ProcessEnv | undefined) }
+  if (!Object.hasOwn(extraArgs, THINKING_DISPLAY_FLAG) && !childEnv['CLAUDE_CODE_THINKING_DISPLAY']) {
+    extraArgs[THINKING_DISPLAY_FLAG] = 'summarized'
+  }
   const style = values[OUTPUT_STYLE_OPTION_ID]
   if (style === DEFAULT) delete settings['outputStyle']
   else if (style) {
@@ -754,6 +769,9 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
           collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue } },
       } }
     }
+    // Fast mode is a lane of the model, not a setting of the conversation:
+    // it is shown beside the model, where the person chose what it speeds up.
+    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed' }
     if (option.id !== 'model' || option.type !== 'select' || !Array.isArray(option.options)) return option
     const decorateChoice = (choice: (typeof option.options)[number]): (typeof option.options)[number] => {
       if ('value' in choice) {

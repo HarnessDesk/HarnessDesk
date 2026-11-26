@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, itemId, approvalId, turnId, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
@@ -169,6 +169,43 @@ it('says a running turn is running in its ink, its live line, and its fold', () 
   // the same colour (`--hd-foreground` is the app's own default ink).
   expect(label()?.className).toContain('text-(--hd-foreground)')
   expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
+})
+
+it('says Thinking through a silent stretch between steps, and how long once it is long', () => {
+  vi.useFakeTimers()
+  try {
+    const command = {
+      id: 'command-9', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+    } as unknown as AgentItem
+    // The step finished and nothing has arrived since: a model at a high
+    // effort is thinking, with no text to stream.
+    const turn: Turn = { id: turnId('turn-9'), items: [command], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    const draw = (shown: Turn) => act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+    })
+    draw(turn)
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(9_000) })
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(3_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBe('· 12s')
+    // The answer starting to arrive is not thinking: its caret says so.
+    const answer = { id: 'answer-9', type: 'assistantMessage', text: 'Here', phase: 'final' } as unknown as AgentItem
+    const writing: Turn = { ...turn, items: [command, answer] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={writing} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it("draws a turn's own ACP plan as a checklist, priority chip included", () => {

@@ -31,6 +31,8 @@ real keystrokes and mouse clicks.
 | Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓ |
 | **⌘↵** / **Ctrl+↵** where the agent can steer | Steers into the running turn: no new turn, nothing queued ✓ (Codex) |
 | **⌘↵** / **Ctrl+↵** where it cannot | Queues, exactly like Enter. The placeholder never offers what the runtime refuses ✓ |
+| Holding **⌘** / **Ctrl** for 150 ms where the agent can steer | The queue button becomes **Add to this turn**; releasing the key turns it back. ⌘-clicking it steers ✓ |
+| **Escape** while a turn runs | Stops the turn; the draft stays in the composer ✓ |
 | Queueing beyond the cap (25 messages, or 100k characters total) | Refused out loud; your words and chips remain in the conversation's Restore list |
 
 ### Delivery
@@ -114,6 +116,7 @@ runtime's declared capability rather than its name:
 | Idle existing conversation | *Type a reply — / for commands, @ for files* |
 | Busy, agent can steer | *Type the next message — ↵ queues it, ⌘↵ adds it to this turn* |
 | Busy, agent cannot | *Type the next message — it is sent when this turn ends* |
+| Busy, Stop pressed and not yet answered | *Type the next message — it is sent once this turn has stopped* |
 | Messages waiting (queue held or idle) | *Adds to the 1 message already waiting* / *Adds to the N messages already waiting* |
 | A wrapped Team's conversation | *This Team is wrapped* |
 

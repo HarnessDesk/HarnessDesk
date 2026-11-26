@@ -1271,6 +1271,13 @@ in [extending.md](extending.md).
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
+  A model's faster lane — a service tier, a fast mode, a wider window billed
+  higher — is chosen in the model menu, below effort, because it belongs to the
+  model it speeds up; adapters declare it with the `_speed` category. The model
+  control names a lane after the model and effort only while it is in use,
+  since that is when it costs more. More keeps what belongs to the
+  conversation: profiles, output style, compaction, sub-agent choice and
+  experimental switches.
   **Permissions** has one slot for every runtime, filled with its own permission
   levels. **Collaboration mode** is separate: plan first or act directly. When
   a runtime mixes planning into its permission list, adapter metadata splits the
@@ -1314,7 +1321,14 @@ in [message-queue.md](message-queue.md). Enter *queues*: the host holds the
 message and sends it when the turn ends, one message per turn, in the order
 they were typed. ⌘↵ steers the running turn for runtimes that support mid-turn
 steering — the others state that they cannot, so the shortcut is offered by
-capability rather than tried and apologised for. Stop and the queue button sit
+capability rather than tried and apologised for. Holding ⌘ for a beat over a
+message the running turn can take turns the send button into **Add to this
+turn**, so the steer is visible before the click; ⌘-clicking it steers. Escape
+in the composer stops the running turn and keeps the draft. Stop ignores the
+second click of a double-click and the tail of the click that sent the
+message, and reads **Stopping** — disabled — until the host answers, while
+the placeholder says the next message is sent once the turn has stopped.
+Stop and the queue button sit
 side by side while a turn runs, so the primary position never changes meaning
 under a pointer already moving toward it. Stop stays after the turn ends while
 sub-agents it started are still working (the host marks the idle status with

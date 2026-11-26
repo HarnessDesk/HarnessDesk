@@ -628,13 +628,114 @@ describe('the composer while a turn is running', () => {
   })
 })
 
+describe('stopping a running turn', () => {
+  it('stops on Escape from the composer, and keeps what was typed', () => {
+    mount({ busy: true })
+    type('half a thought')
+    act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    expect(textarea().value).toBe('half a thought')
+  })
+
+  it('leaves Escape alone when nothing is running', () => {
+    mount({ busy: false })
+    act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(calls.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('says it is stopping and takes no second press until the host answers', async () => {
+    let settle = (): void => {}
+    calls.interrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
+    mount({ busy: true })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    const stopping = container.querySelector<HTMLButtonElement>('[aria-label="Stopping"]')
+    expect(stopping?.disabled).toBe(true)
+    act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(calls.interrupt).toHaveBeenCalledTimes(1)
+    await act(async () => { settle(); await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+  })
+
+  it('ignores the tail of the click that sent, when Stop appears under it', () => {
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      mount({ busy: false })
+      // The turn starts: Stop takes the place Send just had.
+      act(() => {
+        mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, session(true, [], KEY.split(':').slice(1).join(':'), false)]]) }
+        mountedListeners.forEach((listener) => listener())
+      })
+      const button = () => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!
+      act(() => button().click())
+      expect(calls.interrupt).not.toHaveBeenCalled()
+      // The second click of a double-click is never a stop.
+      now += 1_000
+      act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })) })
+      expect(calls.interrupt).not.toHaveBeenCalled()
+      act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+      expect(calls.interrupt).toHaveBeenCalledWith(KEY)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+})
+
+describe('holding ⌘ over a message the running turn can take', () => {
+  const key = (type: 'keydown' | 'keyup', name: string): void => {
+    act(() => { textarea().dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, metaKey: name === 'Meta' })) })
+  }
+
+  it('turns Send into "Add to this turn" after a beat, and back on letting go', () => {
+    vi.useFakeTimers()
+    try {
+      mount({ busy: true, steer: true })
+      type('also check the cart')
+      key('keydown', 'Meta')
+      // A quick ⌘C never flashes the corner.
+      expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(container.querySelector('[aria-label="Add to this turn"]')).not.toBeNull()
+      key('keyup', 'Meta')
+      expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never previews a steer the agent cannot take', () => {
+    vi.useFakeTimers()
+    try {
+      mount({ busy: true, steer: false })
+      type('later then')
+      key('keydown', 'Meta')
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('adds to the turn on ⌘-click, as ⌘↵ does', async () => {
+    mount({ busy: true, steer: true })
+    type('one more thing')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Queue"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+      await Promise.resolve()
+    })
+    expect(calls.steer).toHaveBeenCalled()
+    expect(calls.queue).not.toHaveBeenCalled()
+  })
+})
+
 describe('the composer when the turn is over and its sub-agents are not', () => {
   it('offers Stop for the sub-agents, and pressing it asks the host to stop without sending anything', () => {
     mount({ busy: false, outlasting: true })
     const button = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
     expect(button).not.toBeNull()
     expect(button!.disabled).toBe(false)
-    expect(button!.title).toBe('Stop the sub-agents still working')
+    expect(button!.title).toBe('Stop the sub-agents still working (Esc)')
     // Nothing typed: the corner is Stop's alone, as beside a running turn.
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
     act(() => button!.click())
@@ -783,7 +884,7 @@ it('a wrapped Seat cannot type, send or queue while a turn runs, but can still s
  const button=stop()
  expect(button).not.toBeNull()
  expect(button!.disabled).toBe(false)
- expect(button!.title).toBe('Stop this turn')
+ expect(button!.title).toBe('Stop this turn (Esc)')
  // The corner is one coin wide and clips a second, so a refused send drawn beside Stop would hide the Stop that
  // works: with a turn running the corner is Stop's alone, and the placeholder above says why nothing can be sent.
  expect(sends()).toHaveLength(1)

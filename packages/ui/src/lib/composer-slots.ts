@@ -20,10 +20,30 @@ export const slotForCategory = (category?: string): ComposerOptionSlot => {
       return 'mode'
     case 'model':
     case 'thought_level':
+    // A faster lane belongs to the model it speeds up.
+    case '_speed':
       return 'model'
     default:
       return 'more'
   }
+}
+
+/**
+ * What a speed control says when it is not on the plain lane — "Fast",
+ * "Priority", "Max mode" — or null at rest, so the model's trigger names a
+ * dearer lane only while it is in use. A select's first choice is its plain
+ * lane; a select that only says On and Off reads like a switch.
+ */
+export const speedInUse = (option: ConfigOption): string | null => {
+  if (option.category !== '_speed') return null
+  if (option.type === 'boolean') return option.currentValue ? option.label : null
+  const current = option.choices.find((choice) => choice.value === option.currentValue)
+  if (!current) return null
+  const plain = option.choices.map((choice) => choice.label.toLowerCase())
+  if (plain.length === 2 && plain.includes('on') && plain.includes('off')) {
+    return current.label.toLowerCase() === 'on' ? option.label : null
+  }
+  return current === option.choices[0] ? null : current.label
 }
 
 /** Groups one option list for the composer and the matching Settings view. */

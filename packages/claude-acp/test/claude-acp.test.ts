@@ -925,7 +925,7 @@ test('the shell guard keeps a raw SDK settings path out of inline process argume
   const { claudeCode } = withOptions({
     claudeCode: { options: { extraArgs: { settings: 'private.json' } } },
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json' })
+  assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json', 'thinking-display': 'summarized' })
   assert.equal(claudeCode.options['settings'], undefined)
   assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
 })
@@ -1020,17 +1020,31 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   }
   assert.equal(meta.claudeCode.options['effort'], 'high')
   // `--autocompact` is not an option the SDK types; it rides its passthrough.
-  assert.deepEqual(meta.claudeCode.options['extraArgs'], { autocompact: '500k' })
+  assert.deepEqual(meta.claudeCode.options['extraArgs'], { autocompact: '500k', 'thinking-display': 'summarized' })
   assert.ok(meta.claudeCode.options['abortController'] instanceof AbortController)
   const none = withOptions({}, { effort: 'default', autocompact: 'default' }, new AbortController()) as typeof meta
   assert.equal(none.claudeCode.options['effort'], undefined)
-  assert.equal(none.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(none.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
   assert.deepEqual(optionsIn({ harnessdesk: { options: { effort: 'low', model: 'sonnet' } } }), { effort: 'low' })
   assert.deepEqual(optionsIn({}), {})
   // Only what differs from the running process is asked for, and `default`
   // is asked for in the word Claude Code's own commands take.
   assert.deepEqual(commandsFor({ effort: 'max', autocompact: '200k' }, { effort: 'max' }), ['/autocompact 200k'])
   assert.deepEqual(commandsFor({ effort: 'default' }, { effort: 'low' }), ['/effort auto'])
+})
+
+test('Claude streams a summary of its thinking unless the person chose a display', () => {
+  // The API's default display for recent models is "omitted": a minute of
+  // thought reached the window as nothing. The summary is asked for at start.
+  type Meta = { claudeCode: { options: Record<string, unknown> } }
+  const shown = withOptions({}, {}, new AbortController()) as Meta
+  assert.deepEqual(shown.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // The person's own flag wins.
+  const flagged = withOptions({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } }, {}, new AbortController()) as Meta
+  assert.deepEqual(flagged.claudeCode.options['extraArgs'], { 'thinking-display': 'omitted' })
+  // So does the variable the bridge itself reads (it then passes the display on).
+  const variable = withOptions({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } }, {}, new AbortController()) as Meta
+  assert.equal(variable.claudeCode.options['extraArgs'], undefined)
 })
 
 test('an output style travels as --settings JSON, and never as a slash command', () => {
@@ -1061,7 +1075,7 @@ test('an output style travels as --settings JSON, and never as a slash command',
     new AbortController(),
   ) as typeof styled
   assert.deepEqual(bare.claudeCode.options['settings'], { env })
-  assert.equal(bare.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(bare.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
   // Style changes are respawns, never commands — the command is refused.
   assert.deepEqual(commandsFor({ output_style: 'Explanatory' }, {}), [])
 })

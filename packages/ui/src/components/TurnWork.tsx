@@ -16,7 +16,7 @@ import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
-import { describeTurnWork, liveActivity } from '../lib/turn-view'
+import { describeTurnWork, formatElapsed, liveActivity } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { SubagentCard } from './SubagentFlow'
@@ -69,6 +69,34 @@ const useNow = (running: boolean): number => {
   return now
 }
 
+/** Past this, a step has run long enough that a person wonders whether it moved. */
+const STEP_CLOCK_AFTER_MS = 10_000
+
+/** One step's identity: the item it is and what the line says about it. */
+const activityKey = (turn: Turn, activity: string | null): string | null => {
+  if (!activity) return null
+  const last = turn.items[turn.items.length - 1]
+  return `${turn.items.length}:${last?.id ?? ''}:${last && 'status' in last ? last.status : ''}:${activity}`
+}
+
+/**
+ * How long the current step has been the current step, once that is long
+ * enough to ask about. The turn's own clock answers "how long has this
+ * taken"; this one answers "is it still on the same thing", which is the
+ * question a silent minute of thinking raises. Undefined, not "0s", below
+ * the threshold, so a quick step never wears a second number.
+ */
+const useStepClock = (key: string | null, now: number): string | undefined => {
+  const [since, setSince] = useState<{ readonly key: string; readonly at: number } | null>(null)
+  useEffect(() => {
+    if (key === null) setSince(null)
+    else if (since?.key !== key) setSince({ key, at: Date.now() })
+  }, [key, since?.key])
+  if (key === null || since?.key !== key) return undefined
+  const ran = now - since.at
+  return ran >= STEP_CLOCK_AFTER_MS ? `· ${formatElapsed(ran)}` : undefined
+}
+
 export const TurnWork = ({
   turn,
   work,
@@ -116,7 +144,11 @@ export const TurnWork = ({
   // the same turn to fold or describe.
   if (work.length === 0 && !running && !inlinePlan) return null
 
-  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work) : null
+  // Text arriving this second wears its own caret; anything else, with no
+  // step in progress, is the agent thinking between steps.
+  const writing = turn.items[turn.items.length - 1]?.type === 'assistantMessage'
+  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
+  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now)
   // The live line already says "Thinking"; the quiet line under it would say
   // it twice. Once the turn ends the record keeps the thought.
   const shown =
@@ -175,11 +207,11 @@ export const TurnWork = ({
             )}
             {/* The live line: what is happening this second, in the register of
                 a status rather than a record — faint, and moving. */}
-            {running && activity && <TurnWorkLive>{activity}</TurnWorkLive>}
+            {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
         </TurnWorkBody>
       )}
-      {!open && running && activity && <TurnWorkLive>{activity}</TurnWorkLive>}
+      {!open && running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
     </section>
   )
 }

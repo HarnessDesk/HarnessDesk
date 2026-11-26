@@ -1230,6 +1230,8 @@ test('Max mode is offered once Cursor has named the model\'s windows', async () 
     await again.setOption('model', 'brain-9')
     const offered = again.options().find((option) => option.id === 'max-mode')
     assert.equal(offered?.disabled, undefined, 'a model with a context window can be widened')
+    assert.equal(offered?.category, '_speed', 'Max mode is a lane of the model, shown beside it')
+    assert.equal(again.options().find((option) => option.id === 'fast')?.category, '_speed')
     await again.setOption('max-mode', true)
     assert.equal(again.options().find((option) => option.id === 'max-mode')?.currentValue, true)
 

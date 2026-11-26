@@ -20,6 +20,8 @@ const optionsFor = (shape: number): ConfigOption[] => {
   const permissions: ConfigOption = { id: 'permissions', type: 'select', label: 'Permissions', category: '_permissions', currentValue: 'ask', choices: [{ value: 'ask', label: 'Ask first' }, { value: 'allow', label: 'Allow' }] }
   const modelConfig: ConfigOption = { id: 'model-config', type: 'boolean', label: 'Model config', category: 'model_config' as unknown as ConfigOption['category'], currentValue: true }
   const other: ConfigOption = { id: 'other', type: 'boolean', label: 'Other option', category: 'other', currentValue: true }
+  const tier: ConfigOption = { id: 'tier', type: 'select', label: 'Speed', description: 'Service tier for this model.', category: '_speed', currentValue: 'priority', choices: [{ value: 'standard', label: 'Standard' }, { value: 'priority', label: 'Priority' }] }
+  const fast: ConfigOption = { id: 'fast', type: 'boolean', label: 'Fast', description: 'Quicker, and billed at a higher rate.', category: '_speed', currentValue: false }
   switch (shape) {
     case 0: return [mode, model, reasoning, permissions, other]
     case 1: return [mode, model, modelConfig, reasoning]
@@ -30,6 +32,7 @@ const optionsFor = (shape: number): ConfigOption[] => {
       collaboration: { planValue: 'plan', actValue: 'accept-edits' },
       choices: [{ value: 'manual', label: 'Manual' }, { value: 'accept-edits', label: 'Accept edits' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
     }, model, reasoning]
+    case 6: return [mode, model, reasoning, tier, fast, permissions, other]
     default: return [mode, model, reasoning, permissions, other]
   }
 }
@@ -37,7 +40,7 @@ const optionsFor = (shape: number): ConfigOption[] => {
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
 const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean }) => {
-  const name = shape === 5 ? 'Assistant E' : SHAPES[shape]
+  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : SHAPES[shape]
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
   const options = optionsFor(shape).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
@@ -155,6 +158,10 @@ export const ComposerSlotsContent = () => (
             </div>
           </section>
         ))}
+      </section>
+      <section data-speed-case className="grid w-(--hd-column) max-w-full gap-1">
+        <h3 className="text-sm font-medium">A faster lane — in the model menu, named while in use</h3>
+        <SlotToolbar shape={6} live />
       </section>
       <ExtensionWidthCase />
       <ComposerWidthExtensionCase />
