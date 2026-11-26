@@ -1,3 +1,4 @@
+import { ComputerSettingsSection } from './ComputerSettings'
 import { RuntimeSkillPage } from './RuntimeSkills'
 import { openCustomizeSkills } from '../state/library-views'
 import { GitWriteSettings } from './GitRecord'
@@ -127,6 +128,7 @@ export type Section =
   | 'plugins'
   | 'permissions'
   | 'browser'
+  | 'computer'
   | 'lead'
   | 'phone'
 
@@ -154,7 +156,7 @@ const MOVED: Readonly<Record<string, Section>> = {
 }
 const SECTIONS: readonly Section[] = [
   'profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'archive', 'history', 'storage',
-  'runtimes', 'models', 'skills', 'hooks', 'extensions', 'library', 'plugins', 'permissions', 'browser', 'lead', 'phone',
+  'runtimes', 'models', 'skills', 'hooks', 'extensions', 'library', 'plugins', 'permissions', 'browser', 'computer', 'lead', 'phone',
 ]
 export const resolveSection = (name: string | null | undefined, fallback: Section = 'runtimes', _leadAvailable = false): Section =>
   name && (SECTIONS as readonly string[]).includes(name)
@@ -1545,7 +1547,7 @@ const WorktreeRows = () => {
 const SETTINGS_LABELS = {
   profile: 'Account', general: 'General', appearance: 'Appearance', notifications: 'Notifications', shortcuts: 'Keyboard shortcuts',
   workspaces: 'Workspaces', archive: 'Archive', history: 'History', storage: 'Storage', runtimes: 'Runtimes', models: 'Models',
-  skills: 'Skills', hooks: 'Hooks', extensions: 'Extensions', permissions: 'Permissions', browser: 'Browser', lead: 'Lead', phone: 'Mobile',
+  skills: 'Skills', hooks: 'Hooks', extensions: 'Extensions', permissions: 'Permissions', browser: 'Browser', computer: 'Computer use', lead: 'Lead', phone: 'Mobile',
 } as const
 export const Settings = ({ route, onRoute, onSignIn }: {
   readonly route: SettingsRoute; readonly onRoute: (route: SettingsRoute) => void; readonly onSignIn: (runtime: RuntimeId) => void
@@ -1605,6 +1607,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
       onUse={() => store.returnToWork()} />}
     {section === 'permissions' && <PermissionsSection focus={focus} />}
     {section === 'browser' && <BrowserSection />}
+    {section === 'computer' && <ComputerSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
     {section === 'phone' && <PhoneSettingsSection />}
   </Page>

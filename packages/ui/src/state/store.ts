@@ -2351,6 +2351,22 @@ export class AppStore {
     else if (!previous.phoneLink) this.#readPhoneLink(true)
   }
 
+  readComputer(): Promise<import('@harnessdesk/protocol').ComputerState> {
+    return this.transport.request('computer/state', {})
+  }
+
+  configureComputer(settings: import('@harnessdesk/protocol').ComputerSettings): Promise<import('@harnessdesk/protocol').ComputerState> {
+    return this.transport.request('computer/configure', { settings })
+  }
+
+  requestComputerPermissions(): Promise<import('@harnessdesk/protocol').ComputerState> {
+    return this.transport.request('computer/requestPermissions', {})
+  }
+
+  openComputerPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {
+    return this.transport.request('computer/openPermissionSettings', { permission })
+  }
+
   async loadFeatures(): Promise<void> {
     const revision = ++this.#featureRevision
     const state = await this.transport.request('app/features/read', {})

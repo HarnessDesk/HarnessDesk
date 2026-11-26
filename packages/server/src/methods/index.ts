@@ -1,3 +1,4 @@
+import { computerMethods } from './computer.js'
 import { harnessDeskAccountMethods } from './account.js'
 import { carryOnMethods } from './carry-on.js'
 import { leadMethods } from './lead.js'
@@ -61,6 +62,7 @@ export { TERMINAL_CHIP } from './plugins.js'
  * module owns, and both share its install scan with `acp/update`.
  */
 export const hostMethods: HostMethodTable = {
+  ...computerMethods,
   ...clientMethods,
   ...leadMethods,
   ...phoneMethods,
@@ -104,6 +106,7 @@ export const hostMethods: HostMethodTable = {
  * that, so it is checked at run time, once.
  */
 export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
+  computerMethods,
   clientMethods,
   leadMethods,
   phoneMethods,

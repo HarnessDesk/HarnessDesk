@@ -5,7 +5,7 @@ import type { Section } from './Settings'
 import { agentGroups } from '../lib/accounts'
 import { agentReadiness } from './SettingsAgents'
 import { isBlocking, worstReadiness, type Readiness } from '../lib/readiness'
-import { ArchiveIcon, BellIcon, ExtensionIcon, FolderIcon, GlobeIcon, KeyboardIcon,
+import { ArchiveIcon, BellIcon, CanvasHandIcon, ExtensionIcon, FolderIcon, GlobeIcon, KeyboardIcon,
   LeadIcon, MobileIcon, HistoryIcon, ResourceIcon, RouteIcon, ServerIcon, ShieldIcon, SlidersIcon, SparkIcon, ThemeSystemIcon, UserIcon } from './Icons'
 
 export interface SettingsNavEntry {
@@ -67,6 +67,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
     { label: 'Access', entries: [
       { id: 'phone', label: 'Mobile', icon: <MobileIcon size={16} />, keywords: MOBILE_KEYWORDS },
       { id: 'permissions', label: 'Permissions', icon: <ShieldIcon size={16} />, keywords: ['git', 'push', 'pull request', 'gateway', 'record', 'approve', 'approval', 'sandbox', 'rules', 'deny', 'allow', 'commands', 'file changes', 'network', 'ceiling', 'ceilings', 'held', 'asked', 'clients', 'command-line', 'answer'] },
+      { id: 'computer', label: 'Computer use', icon: <CanvasHandIcon size={16} />, keywords: ['mac', 'native apps', 'accessibility', 'screen recording', 'allow', 'deny', 'permissions', 'computer', 'desktop', 'stop'] },
       { id: 'browser', label: 'Browser', icon: <GlobeIcon size={16} />, keywords: ['pane', 'chrome', 'links', 'window', 'profile', 'cookies', 'logins', 'browsing data'] },
     ] },
   ]

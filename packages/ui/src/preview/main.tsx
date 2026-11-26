@@ -1,3 +1,4 @@
+import { ComputerUseFrames } from './frames-computer-use'
 import { McpTestFrames, McpTestPreview } from './frames-mcp-test'
 import { GitGatewayFrames } from './frames-git-gateway'
 import { MergeBackFrames } from './frames-merge-back'
@@ -629,6 +630,7 @@ const SETTINGS_SECTIONS = [
   'plugins',
   'permissions',
   'browser',
+  'computer',
 ] as const satisfies readonly Section[]
 
 /** Keep appearance subscriptions off the catalogue parent: its independent
@@ -1519,6 +1521,8 @@ createRoot(container).render(
           ? <EndCardFrames />
           : new URLSearchParams(window.location.search).has('idle-stop')
           ? <IdleStopFrames />
+          : new URLSearchParams(window.location.search).has('computer-use')
+          ? <ComputerUseFrames />
           : new URLSearchParams(window.location.search).has('typed-answers')
           ? <TypedAnswerFrames />
           : new URLSearchParams(window.location.search).has('empty-browser')

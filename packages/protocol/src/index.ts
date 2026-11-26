@@ -107,3 +107,4 @@ export * from './brands.js'
 export type { DeskFeature, DeskFeatureProblem, DeskFeatureState } from './features.js'
 
 export * from './account-identity.js'
+export type * from './computer.js'

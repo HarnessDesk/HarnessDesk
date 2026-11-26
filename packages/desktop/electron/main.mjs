@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -26,6 +26,7 @@ import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
 import { leadEnabled } from './lead-feature.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
+import { createComputerControl } from './computer-control.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { isAppNavigation } from './navigation.mjs'
@@ -112,6 +113,11 @@ let tray = null
 let running = null
 let clientDoor = null
 let host = null
+let computerConversation
+const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut, screen,
+  stop: () => { void host?.stopComputerUse(computerConversation) },
+})
+app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
@@ -744,6 +750,13 @@ const start = async () => {
     version: app.getVersion(),
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
+    ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),
+    onComputerControl: control => {
+      // Keep the key through a stop callback; it is never rendered in the indicator.
+      if (control) computerConversation = control.conversationId
+      // Control is granted once this settles: every display shows the indicator.
+      return computerIndicator.show(control)
+    },
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),

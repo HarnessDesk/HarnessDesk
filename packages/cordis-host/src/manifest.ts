@@ -62,6 +62,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     agents: { invoke: agents['invoke'] === true },
     ui: { contribute: ui['contribute'] === true },
     browser: source['browser'] === true,
+    computer: source['computer'] === true,
     ios: source['ios'] === true,
     android: source['android'] === true,
     editor: source['editor'] === true,

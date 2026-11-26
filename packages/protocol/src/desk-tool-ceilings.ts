@@ -28,6 +28,11 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
     browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_close: 'edit',
   },
+  computer: {
+    computer_apps: 'read', computer_screenshot: 'read', computer_read: 'read',
+    computer_open: 'edit', computer_click: 'edit', computer_type: 'edit', computer_key: 'edit',
+    computer_scroll: 'edit', computer_drag: 'edit',
+  },
   simulator: {
     ios_diagnose: 'read', ios_get_appearance: 'read', ios_set_appearance: 'edit',
     ios_devices: 'read', ios_boot: 'edit', ios_install: 'edit', ios_launch: 'edit', ios_screenshot: 'read',

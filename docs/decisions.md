@@ -7,6 +7,35 @@ the rule is the last line of its section.
 
 ---
 
+## Native computer use is a shared, app-scoped capability — 2026-11-26
+
+Native Mac apps are controlled by one bundled Swift helper behind the extension
+kernel's `computer` capability. The built-in plugin reaches the same host-owned
+engine as supervised plugins. Conversation authority is minted by the live host,
+not supplied by tool arguments. Every runtime receives the same tools through
+its existing gateway.
+
+Access starts off. Per-app conversation approvals use the existing permission
+card and show the app's view, click or full tier. A single reasoned policy table
+is read by both the helper and service; saved grants never override it. Browsers
+can be opened for viewing. Terminals, editors and command-running utilities allow
+plain left clicks and scrolling; menu targets, other buttons, modifiers and drags
+are refused alongside typing and keys. System Settings is entirely denied to
+prevent navigation into its security panes.
+Tool screenshots require an app because display-wide capture would defeat that
+approval boundary. The native protocol still supports display capture.
+
+The lease lasts through a turn, has one owner, and is released on Stop, turn
+end, close or cancellation. The desktop's mouse-transparent indicator registers
+Esc only while held; a headless host has the same capability without that shell
+surface. Computer preferences are separate from restored backups so importing
+preferences cannot enable access. The safety and transport checks are automated;
+TCC, real app input and display behaviour await a live sitting.
+
+**Rule:** native input always passes the manifest gate, live conversation lease,
+app approval, tier, desktop-lock check and bounded helper protocol. Web pages
+remain with browser tools. See [computer use](computer-use.md).
+
 ## One browser in a conversation: the agents' own are off — 2026-11-26
 
 Codex and Claude Code each bring a browser and computer use of their own. In

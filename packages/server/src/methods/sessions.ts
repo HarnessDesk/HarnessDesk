@@ -123,6 +123,7 @@ const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRunt
 }
 
 const closeSession = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId }): Promise<null> => {
+  ctx.computerStop?.(params.runtime, params.sessionId)
   const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
   ctx.registry.cancelPendingOpen(params.runtime, makeSessionId(params.sessionId))
   ctx.ceilings.settleHeld(params.runtime, params.sessionId)

@@ -1,3 +1,6 @@
+import { answerComputerCall } from './computer.js'
+import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -180,12 +183,15 @@ export interface PluginHostOptions {
    * without it is given no simulator access at all.
    */
   readonly stillConsented?: () => Promise<boolean>
+  /** The parent's native Mac capability; a child has no desktop authority without this host-owned engine. */
+  readonly computerEngine?: ComputerCapability
+  /** The parent's simulator capability, shared through the child's granted invocation. */
+  readonly iosEngine?: IosCapability
   /**
    * The parent's own browser page, when it has one — the desktop shell's
    * pane. A child `ctx.browser` is then served from here; without it, the
    * child starts its own Chrome.
    */
-  readonly iosEngine?: IosCapability
   readonly browserEngine?: BrowserEngine | null
   /**
    * The editor plane. Always the parent's, because the plane is host-owned:
@@ -222,6 +228,7 @@ export interface PluginHostOptions {
 export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
 
 export class PluginHostProcess {
+  readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
   readonly #iosInvocations = new Map<string, { owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
   /**
@@ -833,6 +840,30 @@ export class PluginHostProcess {
         const result = await this.#serveCapability(request.params)
         reply({ response: request.request, result: result === undefined ? null : result })
         return
+      }
+      if (request.method === 'computer/call') {
+        const child=this.#child
+        const params=request.params as ChildToHostMethods['computer/call']['params']
+        const lease=this.#computerInvocations.get(params?.invocation)
+        const plugin=this.#plugins.find(p=>String(p.instanceId)===lease?.owner)
+        if (!await this.#computerGranted() || this.#child!==child || !lease || lease.signal.aborted || this.#computerInvocations.get(params.invocation)!==lease || !plugin?.enabled || !plugin.permissions.computer || !this.#options.computerEngine) throw new Error('This computer request has no live invocation with a computer permission grant.')
+        // The invocation's deadline waits while the person answers an approval
+        // and the helper works, up to the call's own end-to-end bound; past it
+        // the call is stopped and refused rather than left holding the computer.
+        const timeoutMs=computerCallTimeoutMs(params.call)*(this.#options.requestTimeoutScale ?? 1)
+        const release=lease.hold()
+        let timer:ReturnType<typeof setTimeout>|undefined
+        try {
+          const expired=new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>{reject(new Error('The computer operation exceeded its bounded work deadline.'));lease.abort()},timeoutMs)
+            timer.unref?.()
+          })
+          const work=withComputerInvocation(lease.invocation,()=>withComputerInputSignal(lease.signal,()=>answerComputerCall(this.#options.computerEngine!,params.call)))
+          work.catch(()=>{})
+          const result=await Promise.race([work,expired])
+          if(lease.signal.aborted)throw new Error('Stopped by the person.')
+          reply({response:request.request,result:result===undefined?null:result});return
+        } finally {clearTimeout(timer);release()}
       }
       if (request.method === 'ios/call') {
         const child = this.#child
@@ -1484,7 +1515,16 @@ export class PluginHostProcess {
     params: PluginHostMethods[M]['params'],
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
-    const iosOwners = this.#iosOwnersFor(method, params)
+    const iosOwners = this.#capabilityOwnersFor(method, params, 'ios')
+    const computerOwners=this.#capabilityOwnersFor(method,params,'computer')
+    let computerInvocation:ComputerInvocation|undefined
+    if(computerOwners.length)try{computerInvocation=currentComputerInvocation()}catch{/* No host invocation means no computer authority. */}
+    const computerGranted=computerOwners.length>0 && computerInvocation!==undefined && await this.#computerGranted()
+    const computerInvocations:Record<string,string>={}
+    const computerController=new AbortController()
+    const computerCancel=()=>computerController.abort()
+    computerInvocation?.signal?.addEventListener('abort',computerCancel,{once:true})
+    if(computerInvocation?.signal?.aborted)computerController.abort()
     const current = this.#iosState()
     // Withhold simulator authority without preventing the invocation itself.
     const iosGranted = iosOwners.length > 0 && await this.#iosGranted() && current()
@@ -1536,8 +1576,13 @@ export class PluginHostProcess {
         iosInvocations[this.#reportedInstanceId ?? String(owner.instanceId)] = token
         this.#iosInvocations.set(token, { owner: String(owner.instanceId), signal: iosController.signal, hold: () => lifetime.hold(), abort: () => iosController.abort() })
       }
-      const { iosInvocations: _untrusted, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; capabilityLease?: unknown }
-      params = { ...plain, iosInvocations } as PluginHostMethods[M]['params']
+      if(computerGranted && computerInvocation)for(const owner of computerOwners){
+        const token=randomUUID()
+        computerInvocations[this.#reportedInstanceId??String(owner.instanceId)]=token
+        this.#computerInvocations.set(token,{owner:String(owner.instanceId),invocation:computerInvocation,signal:computerController.signal,hold:()=>lifetime.hold(),abort:()=>computerController.abort()})
+      }
+      const { iosInvocations: _untrusted, computerInvocations: _forgedComputer, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; computerInvocations?:unknown; capabilityLease?: unknown }
+      params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
         capabilityLease = randomUUID()
         this.#capabilityLeases.set(capabilityLease, { lease: this.#leaseFor(method, params), hold: () => lifetime.hold() })
@@ -1565,6 +1610,9 @@ export class PluginHostProcess {
     } finally {
       if (agent) this.#agentCalls -= 1
       if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+      computerInvocation?.signal?.removeEventListener('abort',computerCancel)
+      computerController.abort()
+      for(const token of Object.values(computerInvocations))this.#computerInvocations.delete(token)
       iosController.abort()
       for (const value of Object.values(iosInvocations)) if (typeof value === 'string') this.#iosInvocations.delete(value)
       if (browserInvocation) this.#browserInvocations.end(browserInvocation)
@@ -1596,11 +1644,15 @@ export class PluginHostProcess {
     if (this.#child === null || this.#options.plugin?.permissions?.ios !== true || !consented) return false
     try { return await consented() } catch { return false }
   }
-  #iosOwnersFor(method: PluginHostMethodName, value: unknown): readonly PluginInstance[] {
+  async #computerGranted():Promise<boolean>{
+    if(this.#child===null || this.#options.plugin?.permissions?.computer!==true || !this.#options.stillConsented)return false
+    try{return await this.#options.stillConsented()}catch{return false}
+  }
+  #capabilityOwnersFor(method: PluginHostMethodName, value: unknown, permission:'ios'|'computer'): readonly PluginInstance[] {
     const params = value as Record<string, unknown>
     const hook = params['invocation'] as HookInvocation | undefined
     const scope = (method === 'context/resolve' ? params['query'] : method === 'hooks/run' || method === 'hooks/runOne' ? hook?.scope : params['scope']) as ScopeQuery ?? {}
-    return this.#plugins.filter(plugin => plugin.enabled && plugin.permissions.ios && plugin.contributions.some(entry => {
+    return this.#plugins.filter(plugin => plugin.enabled && plugin.permissions[permission] && plugin.contributions.some(entry => {
       if (!scopeApplies(entry.scope, scope)) return false
       if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'hooks/runOne') return entry.id === this.#namespaced(params['id'] as string)
       if (method === 'command/run') return entry.kind === 'command' && entry.name === params['name']
@@ -1778,8 +1830,11 @@ export interface SupervisedExtensionHostOptions {
   readonly invokeTimeoutMs?: number
   readonly requestTimeoutScale?: number
   readonly env?: Readonly<Record<string, string>>
-  /** The parent's own browser page for child plugins' `ctx.browser`; see `PluginHostOptions`. */
+  /** The parent's native Mac capability for child plugins' `ctx.computer`; see `PluginHostOptions`. */
+  readonly computerEngine?: ComputerCapability
+  /** The parent's simulator capability for child plugins' `ctx.ios`; see `PluginHostOptions`. */
   readonly iosEngine?: IosCapability
+  /** The parent's own browser page for child plugins' `ctx.browser`; see `PluginHostOptions`. */
   readonly browserEngine?: BrowserEngine | null
   /** The editor plane for child plugins' `ctx.editor`; see `PluginHostOptions`. */
   readonly editorEngine?: EditorEngine | null
@@ -1984,6 +2039,7 @@ export class SupervisedExtensionHost {
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
         ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
         ...(this.#options.env ? { env: this.#options.env } : {}),
+        ...(this.#options.computerEngine ? { computerEngine: this.#options.computerEngine } : {}),
         ...(this.#options.iosEngine ? { iosEngine: this.#options.iosEngine } : {}),
         ...(this.#engines.browser ? { browserEngine: this.#engines.browser } : {}),
         ...(this.#engines.editor ? { editorEngine: this.#engines.editor } : {}),

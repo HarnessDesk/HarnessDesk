@@ -134,6 +134,7 @@ export const ALL_PERMISSIONS: PluginPermissions = {
   agents: { invoke: true },
   ui: { contribute: true },
   browser: true,
+  computer: true,
   ios: true,
   android: true,
   editor: true,
