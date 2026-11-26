@@ -2060,6 +2060,8 @@ const RELATIVE_WORKTREE_ASKS: {
   'worktree/bringHome': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/mergeState': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/mergeBack': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/sessionBranches': { names: 'repository', ask: (root) => ({ root }) },
+  'worktree/deleteSessionBranches': { names: 'repository', ask: (root) => ({ root, branches: [{ name: 'harnessdesk/not-a-session-branch', tip: '0'.repeat(40) }] }) },
 }
 
 test('worktree RPCs refuse a relative path, even one that leads into an open repository', async (t) => {

@@ -38,6 +38,7 @@ import {
 import { shortSha } from '../lib/git-refs'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
+import { SessionBranchesDialog } from './SessionBranches'
 
 /**
  * Worktrees, managed.
@@ -123,6 +124,8 @@ export const WorktreeDialog = ({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
+  /** Session branches is shown in this dialog's place, and Done comes back here (#2447). */
+  const [branches, setBranches] = useState(false)
   /**
    * The checkout this dialog reads the repository through. It starts as the
    * folder the dialog was opened from, and moves to the main checkout when
@@ -249,6 +252,8 @@ export const WorktreeDialog = ({
 
   const stale = (worktrees ?? []).filter((entry) => entry.prunable).length
 
+  if (branches) return <SessionBranchesDialog root={base} onDone={() => setBranches(false)} />
+
   return (
     <Dialog
       title="Worktrees"
@@ -264,7 +269,15 @@ export const WorktreeDialog = ({
         </>
       }
       footerAside={
-        stale > 0 && !stranded ? (
+        <>
+        {!stranded && (
+          <Button variant="secondary" size="sm" disabled={busy !== null}
+            title="Branches conversations worked on whose worktrees are gone"
+            onClick={() => setBranches(true)}>
+            Session branches…
+          </Button>
+        )}
+        {stale > 0 && !stranded ? (
           <Button variant="secondary"
             size="sm"
             disabled={busy !== null}
@@ -276,7 +289,8 @@ export const WorktreeDialog = ({
             <PruneIcon size={13} />
             {busy === 'prune' ? 'Pruning…' : `Prune ${stale} stale`}
           </Button>
-        ) : null
+        ) : null}
+        </>
       }
     >
       <div className={styles.body}>

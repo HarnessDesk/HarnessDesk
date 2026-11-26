@@ -1,13 +1,19 @@
 import type { ReactNode } from 'react'
 
 import { WorktreeGone, WorktreeGoneCard } from '../components/WorktreeGone'
+import { DeleteMerged, SessionBranchList } from '../components/SessionBranches'
+import { ArchiveWorktreeSection } from '../components/SettingsArchiveWorktree'
 import { BranchIcon } from '../components/Icons'
-import { CodeText, ComposerNoticeStack, ComposerShell, Text } from '../design'
+import { CodeText, ComposerNoticeStack, ComposerShell, PaneColumn, Text } from '../design'
 import { useTheme } from '../state/theme'
+import { sessionBranchesFixture } from './session-branches-fixture'
 
 /**
- * A conversation's own worktree after it is gone: the shipped notice over a
- * conversation drawn from placeholder data.
+ * A conversation's own worktree after it is gone, and the branches that
+ * outlive it: the shipped recreate notice over a conversation, and the
+ * Session branches list (History › Worktrees › Session branches…), drawn
+ * from placeholder data. The list's dialog itself opens from the Worktrees
+ * dialog on the preview's main page.
  *
  * `?session-worktrees` shows every frame; `?session-worktrees=<frame id>` one
  * of them; `&theme=dark` the dark theme.
@@ -51,10 +57,23 @@ const Conversation = ({ notice }: { notice: ReactNode }) => (
   </div>
 )
 
+const BRANCHES = sessionBranchesFixture('/workspace/storefront')
+
+/** The list as the dialog's body shows it, with Delete merged where the dialog's footer puts it. */
+const BranchList = () => (
+  <div className="w-[720px] bg-(--hd-background)">
+    <PaneColumn inset="reading">
+      <SessionBranchList list={BRANCHES} busy={false} onDeleteMerged={NOOP} onDeleteOne={NOOP} />
+      <DeleteMerged list={BRANCHES} busy={false} onDelete={NOOP} />
+    </PaneColumn>
+  </div>
+)
+
 export const SESSION_WORKTREE_FRAMES: readonly (readonly [string, string, () => ReactNode])[] = [
   ['recreate', 'The worktree was removed; its branch is still there', () => <Conversation notice={<WorktreeGoneCard branch={BRANCH} onChoose={NOOP} />} />],
   ['recreating', 'Recreating it from the branch', () => <Conversation notice={<WorktreeGoneCard branch={BRANCH} busy onChoose={NOOP} />} />],
   ['refused', 'The branch went missing outside the app', () => <Conversation notice={<WorktreeGoneCard branch={BRANCH} error={`The branch ${BRANCH} is gone, so the worktree cannot be recreated. Open a copy in another folder instead.`} onChoose={NOOP} />} />],
+  ['branches', 'Session branches: two merged into main, one not', () => <BranchList />],
 ]
 
 export const SessionWorktreeFrames = ({ selected }: { selected: string | null }) => {
@@ -77,5 +96,8 @@ export const SessionWorktreeFrames = ({ selected }: { selected: string | null })
 export const SessionWorktreesCoverage = () => (
   <div className="flex flex-col gap-4 p-4">
     <WorktreeGone branch={BRANCH} onRecreate={async () => null} onCopy={NOOP} onArchive={NOOP} />
+    <SessionBranchList list={BRANCHES} busy={false} onDeleteMerged={NOOP} onDeleteOne={NOOP} />
+    <DeleteMerged list={BRANCHES} busy={false} onDelete={NOOP} />
+    <ArchiveWorktreeSection />
   </div>
 )

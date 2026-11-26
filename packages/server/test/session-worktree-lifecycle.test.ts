@@ -113,3 +113,110 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.equal(git(tree.path, 'branch', '--show-current'), tree.branch)
   })
 })
+
+describe('session branches left behind (#2447)', { concurrency: 4 }, () => {
+  /** A conversation in its own worktree with one commit on its branch, merged into main or not. */
+  async function worked(f: Awaited<ReturnType<typeof fixture>>, name: string, merged: boolean) {
+    const made = await f.conversation(name)
+    await rowOf(f.host, made.pointer, one => one.worktree?.state === 'present')
+    await writeFile(join(made.tree.path, `${made.tree.branch!.split('/')[1]}.txt`), `${name}\n`)
+    git(made.tree.path, 'add', '.'); git(made.tree.path, 'commit', '-qm', `Synthetic ${name}`)
+    if (merged) git(f.repo, 'merge', '-q', '--no-edit', made.tree.branch!)
+    return { ...made, tip: git(made.tree.path, 'rev-parse', 'HEAD') }
+  }
+  const archive = (f: Awaited<ReturnType<typeof fixture>>, pointer: { runtime: string; sessionId: string }) =>
+    f.host.call('session/archive', { ...pointer, archived: true } as never)
+  const branchesOf = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    await f.host.call('workspace/open', { path: f.repo })
+    return f.host.call('worktree/sessionBranches', { root: f.repo })
+  }
+
+  test('lists only session branches no worktree has out, and says which main already has', async t => {
+    const f = await fixture(t)
+    const merged = await worked(f, 'Merged task', true)
+    const open = await worked(f, 'Open task', false)
+    await archive(f, merged.pointer); await archive(f, open.pointer)
+    // A branch the person made, even under the same prefix, is never a session branch.
+    git(f.repo, 'branch', 'harnessdesk/made-by-hand'); git(f.repo, 'branch', 'feature/own')
+    const listed = await branchesOf(f)
+    assert.equal(listed.base, 'main')
+    assert.deepEqual(listed.branches.map(branch => [branch.name, branch.merged, branch.tip]).sort(), [
+      [merged.tree.branch, true, merged.tip], [open.tree.branch, false, open.tip],
+    ].sort())
+    // The first conversation's worktree is still there, so its branch is not listed.
+    assert.equal(listed.branches.some(branch => branch.name === f.tree.branch), false)
+  })
+
+  test('deletes a merged branch as git branch -d would, and refuses in words what it must not delete', async t => {
+    const f = await fixture(t)
+    const merged = await worked(f, 'Merged task', true)
+    const open = await worked(f, 'Open task', false)
+    await archive(f, merged.pointer); await archive(f, open.pointer)
+    git(f.repo, 'config', `branch.${merged.tree.branch}.remote`, 'origin')
+    git(f.repo, 'branch', 'harnessdesk/made-by-hand')
+    await branchesOf(f)
+    const result = await f.host.call('worktree/deleteSessionBranches', { root: f.repo, branches: [
+      { name: merged.tree.branch!, tip: merged.tip },
+      { name: open.tree.branch!, tip: open.tip },
+      { name: f.tree.branch!, tip: git(f.repo, 'rev-parse', f.tree.branch!) },
+      { name: 'harnessdesk/made-by-hand', tip: git(f.repo, 'rev-parse', 'harnessdesk/made-by-hand') },
+      { name: 'main', tip: git(f.repo, 'rev-parse', 'main') },
+    ] })
+    assert.deepEqual(result.deleted, [merged.tree.branch])
+    const reasons = new Map(result.refused.map(row => [row.branch, row.reason]))
+    assert.match(reasons.get(open.tree.branch!)!, /has commits main does not have/)
+    assert.match(reasons.get(f.tree.branch!)!, /is checked out in/)
+    assert.match(reasons.get('harnessdesk/made-by-hand')!, /is not a branch a conversation's worktree was cut on/)
+    assert.match(reasons.get('main')!, /is not a branch a conversation's worktree was cut on/)
+    assert.equal(git(f.repo, 'branch', '--list', merged.tree.branch!), '')
+    assert.throws(() => git(f.repo, 'config', '--get', `branch.${merged.tree.branch}.remote`), 'its configuration went with it')
+    // The conversation no longer offers to restore from a branch that is gone.
+    const row = await rowOf(f.host, merged.pointer, () => true, 'only')
+    assert.equal(row.worktree?.branch ?? null, null)
+    for (const name of [open.tree.branch!, f.tree.branch!, 'harnessdesk/made-by-hand', 'main']) assert.notEqual(git(f.repo, 'branch', '--list', name), '')
+  })
+
+  test('an unmerged branch goes only on the confirmed force, and only at the commit that was shown', async t => {
+    const f = await fixture(t)
+    const open = await worked(f, 'Open task', false)
+    await archive(f, open.pointer)
+    await branchesOf(f)
+    const moved = await f.host.call('worktree/deleteSessionBranches', { root: f.repo, force: true,
+      branches: [{ name: open.tree.branch!, tip: git(f.repo, 'rev-parse', 'main') }] })
+    assert.match(moved.refused[0]!.reason, /has moved since the list was read/)
+    const forced = await f.host.call('worktree/deleteSessionBranches', { root: f.repo, force: true,
+      branches: [{ name: open.tree.branch!, tip: open.tip }] })
+    assert.deepEqual(forced, { deleted: [open.tree.branch], refused: [] })
+    assert.equal(git(f.repo, 'branch', '--list', open.tree.branch!), '')
+  })
+
+  test('the archive setting: keep leaves the worktree, remove keeps the branch, and the third drops a merged branch only', async t => {
+    const f = await fixture(t)
+    const setMode = (mode: string) => f.host.call('app/state/set', { patch: { archiveWorktree: mode } })
+
+    await setMode('keep')
+    const kept = await worked(f, 'Kept task', true)
+    await archive(f, kept.pointer)
+    assert.equal(await exists(kept.tree.path), true)
+    assert.equal((await rowOf(f.host, kept.pointer, () => true, 'only')).worktree?.state, 'present')
+
+    await setMode('remove')
+    const removed = await worked(f, 'Removed task', true)
+    await archive(f, removed.pointer)
+    assert.equal(await exists(removed.tree.path), false)
+    assert.notEqual(git(f.repo, 'branch', '--list', removed.tree.branch!), '')
+
+    await setMode('removeAndDeleteMerged')
+    const dropped = await worked(f, 'Dropped task', true)
+    const unmerged = await worked(f, 'Unmerged task', false)
+    await archive(f, dropped.pointer); await archive(f, unmerged.pointer)
+    assert.equal(await exists(dropped.tree.path), false)
+    assert.equal(git(f.repo, 'branch', '--list', dropped.tree.branch!), '')
+    assert.equal(await exists(unmerged.tree.path), false)
+    assert.notEqual(git(f.repo, 'branch', '--list', unmerged.tree.branch!), '', 'an unmerged branch always stays')
+
+    // Unarchiving the conversation whose branch went opens it in the main checkout, and says so.
+    const back = await f.host.call('session/archive', { ...dropped.pointer, archived: false } as never) as { warning?: string } | null
+    assert.ok(back?.warning)
+  })
+})

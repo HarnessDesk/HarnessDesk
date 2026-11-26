@@ -778,6 +778,12 @@ deleted outside the app, it says so in words and the copy and Archive stay.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
+What Archive does with the worktree is a setting at the top of
+**Conversations › Archive**: keep the worktree; remove it and keep its branch
+(the default, as above); or remove it and also delete its branch once the main
+checkout's branch has every commit on it. An unmerged branch always stays, and
+a worktree Archive would keep anyway stays under every choice.
+
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed.
 
@@ -963,6 +969,19 @@ make the removal fail or ask again unless a name appears or goes or a file
 changes size or mode. The reading has twenty seconds; past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
+
+**Branches a conversation left behind are listed, and merged ones go in one
+click.** History › Worktrees › **Session branches…** lists the branches
+conversations' own worktrees were cut on once no worktree has them out — what
+Archive and Remove leave so a conversation can be put back. Each row names
+the branch, with the conversation on hover, and a **merged** or **not merged**
+chip measured against the main checkout's branch. A merged branch has nothing
+that branch lacks: its Delete, and **Delete N merged** in the footer, delete
+without asking, with `git branch -d`'s care. An unmerged branch's **Delete…**
+asks first, saying its commits go with it. A branch you made yourself is never
+listed, even under the same prefix; a branch checked out anywhere, or moved
+since the list was read, is refused in words and stays. Done goes back to
+Worktrees.
 
 **Background work has a chip, then a panel.** While an agent has work running
 that outlives the turn — a watcher, a test run sent to the background — the

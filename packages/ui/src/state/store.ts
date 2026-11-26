@@ -34,6 +34,10 @@ import {
   QUESTION_WAIT_PREFERENCE,
   questionWaitOf,
   type QuestionWait,
+  ARCHIVE_WORKTREE_PREFERENCE,
+  DEFAULT_ARCHIVE_WORKTREE,
+  archiveWorktreeOf,
+  type ArchiveWorktreeMode,
   mergeRead,
   canonicalTranscriptBody,
   PendingConversationNotices,
@@ -618,6 +622,19 @@ export class AppStore {
 
   async setQuestionWait(value: QuestionWait): Promise<boolean> {
     return this.#writePreference({ [QUESTION_WAIT_PREFERENCE]: value }, 'How long a question waits when nobody is here')
+  }
+
+  /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */
+  async loadArchiveWorktree(): Promise<ArchiveWorktreeMode> {
+    try {
+      return archiveWorktreeOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return DEFAULT_ARCHIVE_WORKTREE
+    }
+  }
+
+  async setArchiveWorktree(value: ArchiveWorktreeMode): Promise<boolean> {
+    return this.#writePreference({ [ARCHIVE_WORKTREE_PREFERENCE]: value }, 'What archiving does with a worktree')
   }
 
   /**

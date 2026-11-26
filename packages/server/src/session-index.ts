@@ -642,6 +642,12 @@ export class SessionIndex {
     for (const record of records) this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
   }
 
+  /** A branch git no longer has: the worktree records that named it name none, so nothing offers to restore from it. */
+  forgetWorktreeBranch(root: string, branch: string): void {
+    const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE root=? AND branch=?').all(root, branch) as unknown as SessionWorktreeRecord[]
+    for (const record of records) this.rememberWorktree({ ...record, branch: null })
+  }
+
   worktreeInUse(path: string): boolean {
     return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (cwd=? OR substr(cwd,1,length(?)+1)=? || '/')
       AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(path, path, path)

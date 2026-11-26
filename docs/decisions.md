@@ -6831,3 +6831,24 @@ project because the index falls back to the worktree record's repository
 when the folder no longer answers git. Archive after a hand removal records
 the worktree as removed, as Archive alone would, and says nothing about a
 folder that is already gone.
+
+## Archive keeps removing the worktree by default, and a session branch is deleted only with git's care — 2026-11-25
+
+Every archived conversation leaves its `harnessdesk/…` branch behind, on
+purpose: it is what Unarchive and Recreate put the worktree back from. They
+piled up with nothing to clear them (#2447). Archiving goes on removing the
+worktree and keeping its branch by default, because that is what makes
+Archive reversible; keeping the worktree, or also deleting a branch once
+merged, are choices a person makes at the top of Conversations › Archive.
+Deletion, from that setting or from History › Worktrees › Session branches,
+holds to four rules. Only a session branch: under the prefix **and** named by
+a conversation's worktree record, so a branch the person made is never
+touched. Never one a worktree has checked out, a folder deleted by hand
+included until git prunes it. Only at the commit the person was shown — the
+ref is deleted by compare-and-delete (`update-ref -d <ref> <old>`), so a
+branch that moved stays. And without the person's confirmed force, only
+when the main checkout's branch already has the commit. That last check is
+`git branch -d`'s question asked against where the work goes rather than
+`-d`'s own answer, which measures against the branch's upstream when it has
+one: a session branch pushed for review would then read as merged when main
+has none of it. The archive setting never forces.

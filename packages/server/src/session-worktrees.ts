@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { access } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
-import type { HostParams, HostResult, RuntimeId, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
+import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
 import { SessionIndex, type SessionWorktreeRecord } from './session-index.js'
-import { changes, list, remove, restore, repositoryRoot, samePath, worktreeInventoryKey, branchExists } from './worktree.js'
+import { changes, list, remove, restore, repositoryRoot, samePath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { diskBytes } from './storage-walk.js'
 
 /** Conversation-owned inventory survives removal of the conversation's body or row. */
@@ -47,7 +47,8 @@ export class SessionWorktrees {
     if (entry) this.index.rememberWorktree({ runtime, id, root, path: entry.path, branch: entry.branch, state: 'present' })
   }
 
-  cleanup(runtime: RuntimeId, id: SessionId, unreadInventory = false): Promise<string | undefined> {
+  /** `dropMerged`: the archive setting that also deletes the branch once the main checkout's branch has it. */
+  cleanup(runtime: RuntimeId, id: SessionId, unreadInventory = false, dropMerged = false): Promise<string | undefined> {
     return this.#serial(async () => {
       await this.#remember(runtime, id).catch(() => { unreadInventory = true })
       const record = this.index.worktree(runtime, id)
@@ -58,6 +59,7 @@ export class SessionWorktrees {
       // state Archive itself would leave, and a return puts it back.
       if (!await access(record.path).then(() => true, () => false)) {
         this.index.worktreeState(record.path, 'removed')
+        if (dropMerged && record.branch) await this.#dropMerged(record.root, record.branch)
         return
       }
       if (this.index.worktreeInUse(record.path) || this.working(record.path)) {
@@ -68,11 +70,67 @@ export class SessionWorktrees {
         const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
           assertUnused: () => this.#assertUnused(record.path) })
         this.index.worktreeState(record.path, 'removed', removed.branch)
+        if (dropMerged && removed.branch) await this.#dropMerged(record.root, removed.branch)
       } catch {
         // Git failures, unreadable inventories and dirty trees all keep the verb successful.
         this.index.worktreeState(record.path, 'kept')
         return 'The worktree stayed. Review it in Archive before discarding it.'
       }
+    })
+  }
+
+  /**
+   * The archive's own deletion: only a merged branch, never forced, and a
+   * refusal of any kind (unmerged, checked out elsewhere, a detached main
+   * checkout) leaves it where it is without a word, as Archive's default does.
+   */
+  async #dropMerged(root: string, branch: string): Promise<void> {
+    try {
+      await deleteSessionBranch(root, { name: branch }, { stateDir: this.stateDir, isSession: name => this.#sessionBranchNames(root).has(name) })
+      this.#forget(root, branch)
+    } catch { /* The branch stays. */ }
+  }
+
+  /** The branches conversations' worktrees in this repository were cut on. */
+  #sessionBranchNames(root: string): Map<string, string | null> {
+    const names = new Map<string, string | null>()
+    for (const row of this.index.storageWorktrees()) {
+      if (row.branch && samePath(row.root, root) && !names.get(row.branch)) names.set(row.branch, row.title)
+    }
+    return names
+  }
+
+  #forget(root: string, branch: string): void {
+    const roots = new Set(this.index.storageWorktrees().filter(row => row.branch === branch && samePath(row.root, root)).map(row => row.root))
+    for (const own of roots) this.index.forgetWorktreeBranch(own, branch)
+  }
+
+  /** Session branches in the repository at `root` that no worktree has checked out (`worktree/sessionBranches`). */
+  branches(root: string): Promise<SessionBranches> {
+    return this.#serial(async () => {
+      const main = await repositoryRoot(root)
+      if (!main) throw new Error(`${root} is not a git repository.`)
+      const names = this.#sessionBranchNames(main)
+      const facts = await sessionBranchFacts(main, [...names.keys()], this.stateDir)
+      return { root: facts.main, base: facts.base, branches: facts.branches.map(branch => ({ ...branch, conversation: names.get(branch.name) ?? null })) }
+    })
+  }
+
+  /** `worktree/deleteSessionBranches`: each branch on its own, refusals in words. */
+  deleteBranches(params: HostParams<'worktree/deleteSessionBranches'>): Promise<HostResult<'worktree/deleteSessionBranches'>> {
+    return this.#serial(async () => {
+      const main = await repositoryRoot(params.root)
+      if (!main) throw new Error(`${params.root} is not a git repository.`)
+      const deleted: string[] = [], refused: { branch: string; reason: string }[] = []
+      for (const branch of params.branches) {
+        try {
+          await deleteSessionBranch(main, branch, { stateDir: this.stateDir, force: params.force === true,
+            isSession: name => this.#sessionBranchNames(main).has(name) })
+          this.#forget(main, branch.name)
+          deleted.push(branch.name)
+        } catch (error) { refused.push({ branch: branch.name, reason: error instanceof Error ? error.message : String(error) }) }
+      }
+      return { deleted, refused }
     })
   }
 

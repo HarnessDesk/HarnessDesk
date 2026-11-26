@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import {
   folderGoneOf,
   isBusy,
+  archiveWorktreeOf,
   isFolderGone,
   isSessionBusy,
   isSessionGone,
@@ -172,7 +173,12 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   if (params.archived && runtime.info.capabilities.resume) await ctx.sessions.releaseQuiet({ runtime: runtime.info.id, sessionId: id })
   check()
   ctx.sessionIndex.setArchived(runtime.info.id, id, params.archived)
-  const warning = params.archived ? await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered) : restored.warning
+  // What archiving does with the worktree is the person's setting
+  // (Settings › Archive); removing it, branch kept, is the default.
+  const mode = params.archived ? archiveWorktreeOf(ctx.state.state.preferences) : 'remove'
+  const warning = !params.archived ? restored.warning
+    : mode === 'keep' ? undefined
+    : await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered, mode === 'removeAndDeleteMerged')
   return warning ? { warning } : null
 }
 
