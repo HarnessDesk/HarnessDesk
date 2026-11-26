@@ -269,6 +269,17 @@ it('Stop on the grid interrupts only addressed working members', async () => {
   expect(store.interrupt).toHaveBeenCalledExactlyOnceWith(OPUS.key)
 })
 
+it('Stop on the grid names an agent that refused to stop', async () => {
+  const { store, trouble } = rig([{ ...OPUS, busy: true }, { ...GPT, busy: true }, GEMINI], true, [OPUS.key, GPT.key])
+  // The store shows the refusal itself and answers false rather than throwing.
+  vi.mocked(store.interrupt).mockResolvedValueOnce(false)
+  act(() => type('@op'))
+  act(() => press('Enter'))
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Stop addressed agents"]')!.click())
+  await act(async () => {})
+  expect(trouble).toHaveBeenLastCalledWith(expect.stringContaining('Could not stop'))
+})
+
 it('an unavailable Seat stays greyed with its reason in the mention list', () => {
   rig([{ ...GPT, unavailable: 'The agent could not start.' }], true, [GPT.key])
   act(() => type('@gp'))

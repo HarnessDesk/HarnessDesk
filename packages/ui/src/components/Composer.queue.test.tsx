@@ -77,7 +77,7 @@ const calls = {
   queue: vi.fn(async (_input: unknown, _key?: unknown) => true),
   steer: vi.fn(async () => true),
   send: vi.fn(async () => {}),
-  interrupt: vi.fn(async () => {}),
+  interrupt: vi.fn(async (): Promise<boolean> => true),
   notice: vi.fn(),
   runCommand: vi.fn(async () => true),
   addRecoverableDraft: vi.fn((key: ReturnType<typeof sessionKey>, draft: Parameters<AppStore['addRecoverableDraft']>[1]) => {
@@ -653,7 +653,7 @@ describe('stopping a running turn', () => {
 
   it('keeps one conversation’s Stopping out of the next, whose Stop is pressable at once', () => {
     // Neither host answers while the test runs: one pending stop each.
-    const never = () => new Promise<void>(() => {})
+    const never = () => new Promise<boolean>(() => {})
     calls.interrupt.mockImplementationOnce(never).mockImplementationOnce(never)
     mount({ busy: true })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
@@ -681,7 +681,7 @@ describe('stopping a running turn', () => {
     vi.useFakeTimers()
     try {
       let settle = (): void => {}
-      calls.interrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
+      calls.interrupt.mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = () => resolve(true) }))
       mount({ busy: true })
       act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
       const stopping = container.querySelector<HTMLButtonElement>('[aria-label="Stopping"]')
@@ -705,7 +705,8 @@ describe('stopping a running turn', () => {
   it('gives Stop back at once when the stop is refused, and after a while when the turn ignores it', async () => {
     vi.useFakeTimers()
     try {
-      calls.interrupt.mockImplementationOnce(async () => { throw new Error('refused') })
+      // The store shows the refusal itself and answers false; it does not throw.
+      calls.interrupt.mockImplementationOnce(async () => false)
       mount({ busy: true })
       await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click(); await Promise.resolve() })
       expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()

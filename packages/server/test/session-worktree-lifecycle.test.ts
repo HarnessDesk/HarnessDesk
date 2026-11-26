@@ -50,9 +50,14 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
 }
 
 
-/** The index measures folders in the background; wait for the row to say what it measured. */
+/**
+ * The index measures folders in the background; wait for the row to say what
+ * it measured. Four of these run at once, each measuring with git, and a
+ * measurement that fails is retried five seconds later, so a slow runner needs
+ * more than five seconds — a deadline, not a count of polls.
+ */
 async function rowOf(host: Host, pointer: { runtime: string; sessionId: string }, until: (row: SessionSummary) => boolean, archived?: 'only'): Promise<SessionSummary> {
-  for (let i = 0; i < 250; i++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     const row = (await host.call('session/index', archived ? { archived } : {})).data.find(one => one.id === pointer.sessionId)
     if (row && until(row)) return row
     await new Promise(resolve => setTimeout(resolve, 20))

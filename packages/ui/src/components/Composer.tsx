@@ -422,7 +422,10 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
     void store.interrupt(key).then(
-      () => { window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS) },
+      (accepted) => {
+        if (accepted === false) settled(key, ticket)
+        else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
+      },
       () => settled(key, ticket),
     )
   }, [key, settled, stopping, store])
