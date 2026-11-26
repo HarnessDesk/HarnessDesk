@@ -54,7 +54,7 @@ export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   return <ConfirmDialog title="Sign out of HarnessDesk?" confirmLabel="Sign out" cancelLabel="Keep signed in" tone="destructive"
     busy={busy} onCancel={onClose} onConfirm={() => void run(() => store.signOutOfHarnessDesk()).then(done => { if (done) onClose() })}>
     This desk will no longer be reachable through your HarnessDesk account. Your agent accounts stay signed in.
-    {unreachable && <Note>HarnessDesk can’t reach your account right now. This desk still signs out, and stays listed on your account until you remove it from another device.</Note>}
+    {unreachable && <Note>Your account is unavailable right now. If HarnessDesk can’t reach it, this desk still signs out and stays listed on your account until you remove it from another device.</Note>}
     {error && <ActionError>{error}</ActionError>}
   </ConfirmDialog>
 }
