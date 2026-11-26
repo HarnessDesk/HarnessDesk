@@ -34,3 +34,14 @@ test('a path whose real path never resolves does not hold the answer, and is not
   assert.deepEqual(alone.map((row) => row.open), [false])
   assert.ok(Date.now() - started < 2000)
 })
+
+test('a path that is still resolving is not resolved again by the next listing (#2571)', async () => {
+  let started = 0
+  const real = (path: string): Promise<string> => {
+    if (path === '/mnt/hung') { started += 1; return new Promise<string>(() => {}) }
+    return Promise.resolve(path)
+  }
+  await markOpen([entry('/work/app')], ['/mnt/hung'], real, undefined, 20)
+  await markOpen([entry('/work/app')], ['/mnt/hung'], real, undefined, 20)
+  assert.equal(started, 1)
+})

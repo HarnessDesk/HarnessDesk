@@ -884,6 +884,11 @@ export const move = async (
  * folder inside it, or one it sits inside. Containment follows the platform's
  * own path rules (`\` on Windows), never a hard-coded separator.
  */
+// One resolution per path stays in flight until it settles: a timed-out
+// `realpath` cannot be cancelled, so asking again on a stalled mount would pile
+// up work on libuv's fixed pool of fs workers.
+const resolving = new Map<string, Promise<string | null>>()
+
 export const markOpen = async (
   listed: readonly GitWorktree[],
   openRoots: readonly string[],
@@ -898,8 +903,18 @@ export const markOpen = async (
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), limitMs)
     })
+    let pending = resolving.get(path)
+    if (!pending) {
+      // Not open while an earlier answer is still outstanding: nothing new is started.
+      pending = realPath(path).catch(() => null)
+      resolving.set(path, pending)
+      void pending.finally(() => { if (resolving.get(path) === pending) resolving.delete(path) })
+    } else {
+      clearTimeout(timer)
+      return null
+    }
     try {
-      return await Promise.race([realPath(path).catch(() => null), late])
+      return await Promise.race([pending, late])
     } finally {
       clearTimeout(timer)
     }
