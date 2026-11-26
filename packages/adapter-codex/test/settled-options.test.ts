@@ -34,7 +34,8 @@ const codex = async (t: TestContext, env: Record<string, string>, settleMs?: num
   const runtime = new CodexRuntime({
     binaryPath: FAKE,
     clientName: 'harnessdesk-test',
-    env,
+    // The runner's own endpoint redirects must not decide what these tests see.
+    env: { OPENAI_BASE_URL: '', OPENAI_API_BASE: '', ...env },
     ...(codexHome === undefined ? {} : { codexHome }),
     ...(settleMs === undefined ? {} : { settleMs }),
   })
@@ -237,5 +238,13 @@ test('an explicit model is never replaced, even beside a profile', async (t) => 
   writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
   const { runtime } = await codex(t, {}, undefined, home)
   const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.3-sol', options: { codexProfile: 'sol' } })
+  assert.equal(modelOf(session), 'gpt-6.3-sol')
+})
+
+test('an ordinary model pick beside a profile is kept', async (t) => {
+  const home = emptyHome()
+  writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
+  const { runtime } = await codex(t, {}, undefined, home)
+  const session = await runtime.createSession({ cwd: '/w', options: { codexProfile: 'sol', model: 'gpt-6.3-sol' } })
   assert.equal(modelOf(session), 'gpt-6.3-sol')
 })

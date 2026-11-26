@@ -1365,7 +1365,8 @@ export class CodexRuntime implements AgentRuntime {
     // Only a thread on the provider the catalogue describes can be told its model.
     // A model that came only from the chosen profile is not a person's pick: it
     // is held to the same check as the configured one, as the picker holds it.
-    const fromProfile = !options.model && start.model && profileSelection(options.options) ? start.model : undefined
+    const picked = options.model || options.options?.['model']
+    const fromProfile = !picked && start.model && profileSelection(options.options) ? start.model : undefined
     if ((!start.model || fromProfile) && !start.modelProvider && !start.config?.['model_provider']) {
       const served = await this.#servedModelFor(options.cwd, fromProfile)
       if (served) start.model = served
