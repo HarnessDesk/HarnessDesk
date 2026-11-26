@@ -576,10 +576,10 @@ above the seat names that host and shows the matching short code,
 uses the seat’s inset and stacks its header above full-width copy and actions. A signed-in
 account instead opens a **HarnessDesk account** submenu with **Linked phones**
 and its count, **Account settings**, and **Sign out…** (the group already names the account). The
-confirmation explains that agent accounts stay signed in. If the cloud cannot
-be reached, it also offers **Sign out on this desk only**, which removes the
-local sign-in and explains that the desk stays linked to the account until it
-is unlinked from another device.
+confirmation explains that agent accounts stay signed in. Sign-out always
+finishes on the desk. When the account is already unreachable, the
+confirmation says so first: the desk still signs out and stays listed on the
+account until it is removed from another device.
 The current agent account, Usage and Settings retain their own actions. The
 menu does not sign out of an agent: that is on the account's page in
 Settings › Runtimes, so a menu opened to switch carries no destructive row.
