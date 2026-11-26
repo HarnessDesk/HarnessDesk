@@ -7,6 +7,7 @@ import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
+import { sessionBranches } from '../lib/session-branches'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
@@ -1277,6 +1278,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   }
 
   const place = snapshot.draftPlace
+  const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
   const automatic = place === null && !carried && canIsolateDraft(workspace)
   const folder = workspace.path.split('/').filter(Boolean).at(-1) ?? workspace.path
@@ -1449,7 +1451,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
-                    label={entry.branch ?? '(detached)'}
+                    label={entry.branch ? sessions.label(entry.branch) : '(detached)'}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}

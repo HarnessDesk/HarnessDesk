@@ -80,14 +80,15 @@ const mount = async (refuseMain: boolean, opened: string = SESSION, admitted: re
     throw new Error(`unexpected ${method}`)
   })
   const notice = vi.fn()
+  const snapshot = {
+    ...emptySnapshot(),
+    status: 'open',
+    workspaces: admitted.map(path => ({ path })),
+    sessions: new Map(link ? [['s', { cwd: link.cwd }]] : []),
+  } as unknown as AppSnapshot
   const store = {
     subscribe: () => () => {},
-    getSnapshot: () => ({
-      ...emptySnapshot(),
-      status: 'open',
-      workspaces: admitted.map(path => ({ path })),
-      sessions: new Map(link ? [['s', { cwd: link.cwd }]] : []),
-    }) as unknown as AppSnapshot,
+    getSnapshot: () => snapshot,
     transport: { request },
     notice,
   } as unknown as AppStore
@@ -228,4 +229,31 @@ it('Add worktree opens what it made through openCheckout, so a conversation does
   expect(openCheckout).toHaveBeenCalledWith('/work/storefront-new')
   expect(openWorkspace).not.toHaveBeenCalled()
   expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('lists a session worktree by its conversation, with the branch as the hover (#2444)', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [
+      tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }),
+      tree(SESSION, { branch: 'harnessdesk/session-1', managed: true }),
+    ]
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = {
+    ...emptySnapshot(),
+    status: 'open',
+    history: [{
+      id: 's1', runtime: 'sample-agent', title: 'Fix the parser', preview: null, cwd: SESSION,
+      status: { type: 'idle' }, createdAt: 1, updatedAt: 1,
+      worktree: { path: SESSION, branch: 'harnessdesk/session-1', state: 'present' },
+    }],
+  } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Fix the parser')
+  expect(text).not.toContain('harnessdesk/session-1')
+  expect(document.querySelector('[title="harnessdesk/session-1"]')).not.toBeNull()
 })

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { GitMergeOutcome, GitRefsSummary } from '@harnessdesk/protocol'
 
 import { useStore } from '../../state/context'
+import { useSessionBranches } from '../../lib/session-branches'
 import { DiffFilesView, splitByFile } from '../../editor'
 import { DiffIcon, MergeIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
@@ -47,7 +48,13 @@ export const MergeDialog = ({
     const tags = refs.tags.map((tag) => tag.name)
     return [...locals, ...remotes, ...tags]
   }, [refs, fixedRef])
-  const [ref, setRef] = useState(fixedRef ?? preselect ?? choices[0] ?? '')
+  // The first branch in the list is nobody's choice, and with sessions it is
+  // another conversation's: preselect the one in front, or nothing (#2444).
+  // In the conversation's own checkout its branch is the one merged into, so
+  // the likely ask is bringing the main line in: offer that instead.
+  const sessions = useSessionBranches()
+  const mainLine = current !== null && current === sessions.focused ? choices.find((choice) => choice === 'main' || choice === 'master') : undefined
+  const [ref, setRef] = useState(fixedRef ?? preselect ?? (sessions.focused && choices.includes(sessions.focused) ? sessions.focused : mainLine ?? ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -91,9 +98,10 @@ export const MergeDialog = ({
           aria-label="What to merge"
           onChange={(event) => setRef(event.target.value)}
         >
+          {ref === '' && <option value="" disabled>Choose what to merge…</option>}
           {choices.map((choice) => (
-            <option key={choice} value={choice}>
-              {choice}
+            <option key={choice} value={choice} title={choice}>
+              {sessions.label(choice)}
             </option>
           ))}
         </NativeSelect>

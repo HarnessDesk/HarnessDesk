@@ -26,6 +26,7 @@ import type {
 } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { useSessionBranches } from '../lib/session-branches'
 import { laneWindow, layoutGraph, type GraphRow, type LaneWindow } from '../lib/git-graph'
 import { CommitProvenance, CommitSeatLabels, useProvenanceBatch } from './CommitProvenance'
 import { GitGraph } from './GitGraph'
@@ -1916,6 +1917,7 @@ const RefsRail = ({
   const [filter, setFilter] = useState('')
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const needle = filter.trim().toLowerCase()
+  const sessions = useSessionBranches()
 
   const toggle = (key: string): void => {
     setClosed((current) => {
@@ -1927,7 +1929,7 @@ const RefsRail = ({
   }
 
   const matches = (name: string): boolean => needle.length === 0 || name.toLowerCase().includes(needle)
-  const branches = refs.branches.filter((branch) => matches(branch.name))
+  const branches = refs.branches.filter((branch) => matches(branch.name) || matches(sessions.label(branch.name)))
   const tree = useMemo(() => branchTree(branches), [branches])
   const remotes = useMemo(() => {
     const map = new Map<string, { name: string; sha: string }[]>()
@@ -1945,7 +1947,7 @@ const RefsRail = ({
   // with a single worktree has no fact here the rest of the rail lacks.
   const checkouts =
     worktrees.length > 1
-      ? worktrees.filter((entry) => matches(`${entry.branch ?? ''} ${entry.path}`))
+      ? worktrees.filter((entry) => matches(`${entry.branch ? sessions.label(entry.branch) : ''} ${entry.branch ?? ''} ${entry.path}`))
       : []
 
   const track = (branch: GitBranchRef): string | null => {
@@ -1957,7 +1959,11 @@ const RefsRail = ({
       .join(' ')
   }
 
-  const branchRow = (branch: GitBranchRef, label: string, indent: boolean) => (
+  const branchRow = (branch: GitBranchRef, folded: string, indent: boolean) => {
+    // A session's branch reads as its conversation; the name stays in the hover (#2444).
+    const named = sessions.label(branch.name)
+    const label = named === branch.name ? folded : named
+    return (
     <Button
       key={branch.name}
       type="button" variant="row" size="row" className={styles.railRow}
@@ -1976,7 +1982,8 @@ const RefsRail = ({
       {branch.current && <Chip size="sm" tone="brand" emphasis>HEAD</Chip>}
       {track(branch) && <Text role="meta" numeric className={styles.railTrack}>{track(branch)}</Text>}
     </Button>
-  )
+    )
+  }
 
   return (
     <>
