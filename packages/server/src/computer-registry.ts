@@ -10,7 +10,11 @@ export class ComputerRegistry implements CapabilityRegistry {
     const invocation = this.caller(scope)
     return invocation ? withComputerInvocation(invocation, () => this.inner.invokeTool(id, args, scope)) : this.inner.invokeTool(id, args, scope)
   }
-  runHooks(invocation: HookInvocation): Promise<HookVerdict> { return this.inner.runHooks(invocation) }
+  /** A hook runs inside the agent's turn, so it holds the same authority as the tool call it reviews. */
+  runHooks(invocation: HookInvocation): Promise<HookVerdict> {
+    const authority = this.caller(invocation.scope)
+    return authority ? withComputerInvocation(authority, () => this.inner.runHooks(invocation)) : this.inner.runHooks(invocation)
+  }
   resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]> { return this.inner.resolveContext(query) }
   subscribe(listener: (event: ExtensionEvent) => void): () => void { return this.inner.subscribe(listener) }
 }

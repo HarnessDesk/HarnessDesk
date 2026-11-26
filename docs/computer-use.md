@@ -129,7 +129,9 @@ app content is intentionally visible to the requesting agent.
 runs over owned standard input and output, never a listening network service.
 Plugins receive `ctx.computer` under manifest permission `computer: true`, not
 native APIs or the helper process. Supervised plugins use host-minted invocation
-leases, checked again against their agreed manifest. Settings stay in the desk's
+leases, checked again against their agreed manifest. A tool call and a hook that
+reviews one during a live turn hold that turn's authority; a call outside a turn
+holds none. Settings stay in the desk's
 `computer-use.json`; they are separate from backup-restored preferences.
 
 The feature adds no remote endpoint. Tool text and screenshots enter the normal

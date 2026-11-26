@@ -55,7 +55,7 @@ async function rig(t: TestContext, heldWaitMs?: number) {
     assert.equal(approval.options[0]?.label, 'Allow for this conversation')
     await host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: approval.id, decision: { type: 'option', optionId: 'allow' } })
   }
-  return { host, engine, settings, runtime, registry, controls, calls, create, call, approve, hold: () => { hold = true } }
+  return { host, engine, kernel, settings, runtime, registry, controls, calls, create, call, approve, hold: () => { hold = true } }
 }
 
 test('bridge tools use host approval once per app and release ownership at turn end and close', async t => {
@@ -75,6 +75,25 @@ test('bridge tools use host approval once per app and release ownership at turn 
   assert.equal(r.controls.at(-1), null)
   const tool = r.registry.list('tool').find(t => t.name === 'computer_screenshot')!
   assert.deepEqual(await r.registry.invokeTool(tool.id, { app: 'Example Notes' }, {} as ScopeQuery), { ok: false, error: 'Computer use requires a live conversation invocation.' })
+})
+
+test('a hook reviewing a live turn holds that turn\'s computer authority, and nothing outside a turn', async t => {
+  const r = await rig(t), session = await r.create()
+  const seen: string[] = []
+  await r.kernel.load({
+    manifest: { id: 'computer-hook', name: 'Computer hook', permissions: { computer: true } },
+    plugin: { name: 'computer-hook', inject: ['hooks', 'computer'], apply(ctx: any) {
+      ctx.hooks.register({ event: 'preToolUse', priority: 1, handle: async () => {
+        try { await ctx.computer.apps(); seen.push('listed') } catch (error) { seen.push(error instanceof Error ? error.message : String(error)) }
+      } })
+    } },
+  } as never)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  const scope = { runtime: FAKE_RUNTIME_ID, sessionId: session.id } as ScopeQuery
+  assert.deepEqual(await r.registry.runHooks({ event: 'preToolUse', toolName: 'shell', scope }), { decision: 'allow' })
+  r.runtime.sessions.get(String(session.id))!.finish()
+  await r.registry.runHooks({ event: 'preToolUse', toolName: 'shell', scope })
+  assert.deepEqual(seen, ['listed', 'Computer use requires a live conversation invocation.'])
 })
 
 test('Stop, global Esc and closing a conversation cancel in-flight work with the same readable result', async t => {
