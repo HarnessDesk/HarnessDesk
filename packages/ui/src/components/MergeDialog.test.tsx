@@ -36,7 +36,7 @@ const REFS = {
   tags: [],
 } as unknown as GitRefsSummary
 
-const mount = async (active: string | null) => {
+const mount = async (active: string | null, refs: GitRefsSummary = REFS) => {
   const snapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -49,7 +49,7 @@ const mount = async (active: string | null) => {
     transport: { request: vi.fn() },
   } as unknown as AppStore
   await act(async () => {
-    root.render(<StoreProvider store={store}><MergeDialog root="/repo" refs={REFS} onDone={() => {}} /></StoreProvider>)
+    root.render(<StoreProvider store={store}><MergeDialog root="/repo" refs={refs} onDone={() => {}} /></StoreProvider>)
   })
   return document.querySelector<HTMLSelectElement>('select[aria-label="What to merge"]')!
 }
@@ -71,4 +71,15 @@ it('preselects nothing when no conversation with a branch is in front', async ()
   expect(select.value).toBe('')
   const merge = [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Merge')!
   expect(merge.disabled).toBe(true)
+})
+
+it('in the focused conversation\'s own checkout, preselects the main line to bring in', async () => {
+  const inSession = {
+    branch: 'harnessdesk/session-bbb',
+    branches: [branch('main'), branch('harnessdesk/session-aaa'), branch('harnessdesk/session-bbb', true)],
+    remotes: [],
+    tags: [],
+  } as unknown as GitRefsSummary
+  const select = await mount(sessionKey(AGENT, 'b'), inSession)
+  expect(select.value).toBe('main')
 })

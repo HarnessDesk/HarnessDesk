@@ -50,8 +50,11 @@ export const MergeDialog = ({
   }, [refs, fixedRef])
   // The first branch in the list is nobody's choice, and with sessions it is
   // another conversation's: preselect the one in front, or nothing (#2444).
+  // In the conversation's own checkout its branch is the one merged into, so
+  // the likely ask is bringing the main line in: offer that instead.
   const sessions = useSessionBranches()
-  const [ref, setRef] = useState(fixedRef ?? preselect ?? (sessions.focused && choices.includes(sessions.focused) ? sessions.focused : ''))
+  const mainLine = current !== null && current === sessions.focused ? choices.find((choice) => choice === 'main' || choice === 'master') : undefined
+  const [ref, setRef] = useState(fixedRef ?? preselect ?? (sessions.focused && choices.includes(sessions.focused) ? sessions.focused : mainLine ?? ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
