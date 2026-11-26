@@ -183,13 +183,15 @@ export interface PluginHostOptions {
    * without it is given no simulator access at all.
    */
   readonly stillConsented?: () => Promise<boolean>
+  /** The parent's native Mac capability; a child has no desktop authority without this host-owned engine. */
+  readonly computerEngine?: ComputerCapability
+  /** The parent's simulator capability, shared through the child's granted invocation. */
+  readonly iosEngine?: IosCapability
   /**
    * The parent's own browser page, when it has one — the desktop shell's
    * pane. A child `ctx.browser` is then served from here; without it, the
    * child starts its own Chrome.
    */
-  readonly computerEngine?: ComputerCapability
-  readonly iosEngine?: IosCapability
   readonly browserEngine?: BrowserEngine | null
   /**
    * The editor plane. Always the parent's, because the plane is host-owned:
@@ -1817,9 +1819,11 @@ export interface SupervisedExtensionHostOptions {
   readonly invokeTimeoutMs?: number
   readonly requestTimeoutScale?: number
   readonly env?: Readonly<Record<string, string>>
-  /** The parent's own browser page for child plugins' `ctx.browser`; see `PluginHostOptions`. */
+  /** The parent's native Mac capability for child plugins' `ctx.computer`; see `PluginHostOptions`. */
   readonly computerEngine?: ComputerCapability
+  /** The parent's simulator capability for child plugins' `ctx.ios`; see `PluginHostOptions`. */
   readonly iosEngine?: IosCapability
+  /** The parent's own browser page for child plugins' `ctx.browser`; see `PluginHostOptions`. */
   readonly browserEngine?: BrowserEngine | null
   /** The editor plane for child plugins' `ctx.editor`; see `PluginHostOptions`. */
   readonly editorEngine?: EditorEngine | null
