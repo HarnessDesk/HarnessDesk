@@ -16,7 +16,9 @@ import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
-import { describeTurnWork, liveActivity } from '../lib/turn-view'
+import { useWriting } from '../lib/use-writing'
+import { elapsedSince } from '../lib/clock'
+import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { SubagentCard } from './SubagentFlow'
@@ -69,6 +71,40 @@ const useNow = (running: boolean): number => {
   return now
 }
 
+/** Past this, a step has run long enough that a person wonders whether it moved. */
+const STEP_CLOCK_AFTER_MS = 10_000
+
+/** One step's identity: the item it is and what the line says about it. */
+const activityKey = (turn: Turn, activity: string | null): string | null => {
+  if (!activity) return null
+  const last = turn.items[turn.items.length - 1]
+  return `${turn.items.length}:${last?.id ?? ''}:${last && 'status' in last ? last.status : ''}:${activity}`
+}
+
+/**
+ * How long the current step has been the current step, once that is long
+ * enough to ask about. The turn's own clock answers "how long has this
+ * taken"; this one answers "is it still on the same thing", which is the
+ * question a silent minute of thinking raises. Undefined, not "0s", below
+ * the threshold, so a quick step never wears a second number.
+ *
+ * The step's own start, when its items carry one that can be believed
+ * (`elapsedSince`, which every clock here goes through), so a conversation
+ * opened on a command five minutes in says five minutes rather than starting
+ * over; otherwise the moment this view first saw the step.
+ */
+const useStepClock = (key: string | null, now: number, began: number | undefined): string | undefined => {
+  const [since, setSince] = useState<{ readonly key: string; readonly at: number } | null>(null)
+  const believed = elapsedSince(began, now)
+  const ran = key === null ? null : believed ?? (since?.key === key ? now - since.at : null)
+  useEffect(() => {
+    if (key === null) setSince(null)
+    else if (since?.key !== key) setSince({ key, at: Date.now() })
+  }, [key, since?.key])
+  if (ran === null) return undefined
+  return ran >= STEP_CLOCK_AFTER_MS ? `· ${formatElapsed(ran)}` : undefined
+}
+
 export const TurnWork = ({
   turn,
   work,
@@ -111,12 +147,23 @@ export const TurnWork = ({
   const revealed = useFindReveal(work)
   const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
 
+  // Text arriving this second wears its own caret; anything else, with no
+  // step in progress, is the agent thinking between steps — including a
+  // pause after a message it has finished.
+  const writing = useWriting(running ? turn.items[turn.items.length - 1] : undefined)
+  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
+  // A hook, so before the early return below: hooks run in the same order
+  // on every render.
+  // From the whole turn, not the fold: an answer streamed after the last step
+  // is outside `work`, and a pause after it began when it ended, not when
+  // that step did.
+  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now, liveActivitySince(turn.items))
+
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in
   // the same turn to fold or describe.
   if (work.length === 0 && !running && !inlinePlan) return null
 
-  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work) : null
   // The live line already says "Thinking"; the quiet line under it would say
   // it twice. Once the turn ends the record keeps the thought.
   const shown =
@@ -168,18 +215,18 @@ export const TurnWork = ({
                   key={node.item.id}
                   item={node.item}
                   root={root}
-                  streaming={streamingItemId === node.item.id}
+                  streaming={writing && streamingItemId === node.item.id}
                   register="light"
                 />
               ),
             )}
             {/* The live line: what is happening this second, in the register of
                 a status rather than a record — faint, and moving. */}
-            {running && activity && <TurnWorkLive>{activity}</TurnWorkLive>}
+            {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
         </TurnWorkBody>
       )}
-      {!open && running && activity && <TurnWorkLive>{activity}</TurnWorkLive>}
+      {!open && running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
     </section>
   )
 }

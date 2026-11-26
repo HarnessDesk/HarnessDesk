@@ -17,7 +17,7 @@ import { describeChecked, describeUpdate, describeVersion } from '../lib/version
 import { openExternal } from '../lib/desktop'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
-import { optionsBySlot, slotForCategory, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
+import { optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
 import {
   AlertIcon,
   AgentIcon,
@@ -42,6 +42,7 @@ import {
   ShieldIcon,
   ShieldOffIcon,
   SlidersIcon,
+  SpeedIcon,
   SummaryIcon,
   TranscriptIcon,
   ZapIcon,
@@ -594,6 +595,10 @@ export const ModelControl = () => {
   const stale = useStaleDefaults('model')
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
+  // A faster lane for the model — chosen here, beside what it speeds up, and
+  // named on the trigger only while it is in use, since that is when it costs.
+  const speeds = slots.model.filter((option) => option.category === '_speed')
+  const lanes = speeds.flatMap((option) => { const lane = speedInUse(option); return lane ? [lane] : [] })
   // The picker offers what Settings left in it. The model a session is
   // already on is never hidden from its own control — a row you cannot see
   // is a setting you cannot read back.
@@ -662,8 +667,8 @@ export const ModelControl = () => {
           /* Narrow, the words go to the hover text — and so, with nothing else
              to name the trigger, to its accessible name. */
           title={
-            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
-              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort] : []), ...statuses].filter(Boolean).join(' · ')
+            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
+              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort, ...lanes] : []), ...statuses].filter(Boolean).join(' · ')
           }
           drop="up"
           label={
@@ -683,7 +688,9 @@ export const ModelControl = () => {
               {/* The model reads as the subject, its effort as the qualifier. */}
               {!folded && <Text role="row" truncate>{name}</Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
-              {levelWorthNaming(effort) && !folded && !unavailable && <Text ink="muted">{effort}</Text>}
+              {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
+                <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
+              )}
               {!tight && <Chevron />}
             </>
           }
@@ -708,7 +715,7 @@ export const ModelControl = () => {
                 <OptionRows key={option.id} option={option} />
               ))}
 
-              {(levels.length > 0 || rest.length > 0 || routes.length > 0) && <MenuSeparator />}
+              {(levels.length > 0 || speeds.length > 0 || rest.length > 0 || routes.length > 0) && <MenuSeparator />}
 
               {levelSelects.map((option, index) => (
                 <Submenu
@@ -754,6 +761,31 @@ export const ModelControl = () => {
                     />
                   ) : null,
                 )}
+
+              {speeds.map((option) =>
+                option.type === 'select' ? (
+                  <Submenu
+                    key={option.id}
+                    icon={<SpeedIcon size={14} />}
+                    label={option.label}
+                    title={option.description}
+                    value={currentLabel(option)}
+                    disabled={option.disabled}
+                    wide icons="none">
+                    <UnavailableChoice option={option} />
+                    <ChoiceRows option={option} />
+                  </Submenu>
+                ) : (
+                  <MenuToggle
+                    key={option.id}
+                    label={option.label}
+                    title={option.description}
+                    checked={option.currentValue}
+                    disabled={option.disabled}
+                    onChange={(next) => ask(option, next, () => void (key ? store.setOption(option.id, next, key) : store.setOption(option.id, next)))}
+                  />
+                ),
+              )}
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">

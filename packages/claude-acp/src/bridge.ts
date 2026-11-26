@@ -27,7 +27,8 @@ import {
   type SetSessionConfigOptionRequest,
   type SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/unstable'
-import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
+import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable } from '@agentclientprotocol/claude-agent-acp'
 import { parseGitCommand, gitCommandDirectories, gitAliasResolver, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
@@ -358,6 +359,11 @@ const flagSettingsOf = (value: unknown, cwd?: string): Record<string, unknown> =
 
 const SHELL_APPROVAL_ENV = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
 
+/** Claude Code's start-up flag for how much of its thinking it streams. */
+const THINKING_DISPLAY_FLAG = 'thinking-display'
+/** Claude Code's own id for its Fast mode switch. */
+const FAST_MODE_OPTION_ID = 'fast'
+
 const withShellApproval = (meta: Meta, cwd?: string) => {
   const claudeCode = (meta?.['claudeCode'] ?? {}) as { options?: Record<string, unknown> }
   const configured = claudeCode.options ?? {}
@@ -379,6 +385,66 @@ const withShellApproval = (meta: Meta, cwd?: string) => {
   if (Object.keys(extraArgs).length > 0) options['extraArgs'] = extraArgs
   else delete options['extraArgs']
   return { ...claudeCode, options }
+}
+
+/** Claude Code's own setting for whether its thinking is summarised or left out. */
+const THINKING_SUMMARIES_SETTING = 'showThinkingSummaries'
+
+const choosesThinkingDisplay = (settings: unknown): boolean =>
+  Object.hasOwn(settingsObject(settings), THINKING_SUMMARIES_SETTING)
+
+const readableFlagSettings = (value: unknown, cwd?: string): unknown => {
+  try { return flagSettingsOf(value, cwd) } catch { return undefined }
+}
+
+/** Where Claude Code keeps a person's own settings, for the environment it runs in. */
+const configHomeOf = (environment: NodeJS.ProcessEnv): string =>
+  environment['CLAUDE_CONFIG_DIR'] || join(environment['HOME'] || homedir(), '.claude')
+
+type SettingsResolver = (options: ResolveSettingsOptions) => Promise<Pick<ResolvedSettings, 'effective'>>
+
+/**
+ * Recent Claude models think in silence unless asked to show it: the API's
+ * default display is "omitted", so a minute of thought at a high effort
+ * reached the window as nothing at all. A summary costs nothing extra (the
+ * thinking is billed the same) and is what the reasoning row is for.
+ *
+ * A person who chose a display keeps theirs, wherever they chose it: the flag
+ * itself, the variable this bridge reads, or `showThinkingSummaries` in the
+ * settings passed at spawn or in any settings file Claude Code will load.
+ * Claude Code ranks the flag above that setting, so asking for a summary over
+ * it would quietly undo the choice — the setting is looked for first.
+ */
+export const withThinkingDisplay = async (
+  meta: Record<string, unknown>,
+  cwd?: string,
+  resolver: SettingsResolver = resolveSettings,
+): Promise<Record<string, unknown>> => {
+  const options = (meta['claudeCode'] as { options: Record<string, unknown> }).options
+  const extraArgs = (options['extraArgs'] as Record<string, string | null> | undefined) ?? {}
+  if (Object.hasOwn(extraArgs, THINKING_DISPLAY_FLAG)) return meta
+  const child = { ...process.env, ...(options['env'] as NodeJS.ProcessEnv | undefined) }
+  if (child['CLAUDE_CODE_THINKING_DISPLAY']) return meta
+  if (choosesThinkingDisplay(options['settings'])) return meta
+  if (extraArgs['settings'] && choosesThinkingDisplay(readableFlagSettings(extraArgs['settings'], cwd))) return meta
+  const sources = options['settingSources']
+  // The resolver reads this process's configuration home. A child given its
+  // own (HOME or CLAUDE_CONFIG_DIR) loads its user settings from there, so
+  // that file is read here as Claude Code will read it.
+  const home = configHomeOf(child)
+  if (home !== configHomeOf(process.env) && (!Array.isArray(sources) || sources.includes('user')) &&
+    choosesThinkingDisplay(readableFlagSettings(join(home, 'settings.json')))) return meta
+  try {
+    const resolved = await resolver({
+      ...(cwd ? { cwd } : {}),
+      ...(Array.isArray(sources) ? { settingSources: sources as NonNullable<ResolveSettingsOptions['settingSources']> } : {}),
+    })
+    if (choosesThinkingDisplay(resolved.effective)) return meta
+  } catch {
+    // Settings Claude Code cannot read are Claude Code's to report; the default stands.
+  }
+  options['extraArgs'] = { ...extraArgs, [THINKING_DISPLAY_FLAG]: 'summarized' }
+  return meta
 }
 
 /**
@@ -920,6 +986,9 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
           collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue } },
       } }
     }
+    // Fast mode is a lane of the model, not a setting of the conversation:
+    // it is shown beside the model, where the person chose what it speeds up.
+    if (option.id === FAST_MODE_OPTION_ID) return { ...option, category: '_speed' }
     if (option.id !== 'model' || option.type !== 'select' || !Array.isArray(option.options)) return option
     const decorateChoice = (choice: (typeof option.options)[number]): (typeof option.options)[number] => {
       if ('value' in choice) {
@@ -1278,6 +1347,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     return withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
   }
 
+  /** Everything a spawn carries: the controls and the skill-shell guard, then the thinking display. */
+  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string): Promise<Record<string, unknown>> {
+    return withThinkingDisplay(this.#withOptions(meta, values, cwd), cwd)
+  }
+
   /**
    * The PreSkillShellCommand hook for one conversation. A skill's shell line
    * is decided the way a shell tool call is: the read ceiling's allowlist,
@@ -1337,7 +1411,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
     const values = optionsIn(params._meta)
-    const response = await super.newSession({ ...params, _meta: this.#withOptions(params._meta, values, params.cwd) })
+    const response = await super.newSession({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     await this.#forceReadPermissionMode(response.sessionId, values)
     this.#suppliedMcpServers.set(response.sessionId, params.mcpServers?.map((server) => server.name) ?? [])
     this.#deletedSessions.delete(response.sessionId)
@@ -1371,7 +1445,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
-      response = await super.loadSession({ ...params, _meta: this.#withOptions(params._meta, remembered, params.cwd) })
+      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd) })
     } finally {
       this.#loading.delete(request.sessionId)
     }
@@ -1406,9 +1480,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         claudeCode.options['abortController'] = abort
         withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
       }
-      return super.resumeSession({ ...request, _meta: { ...request._meta, claudeCode } })
+      return super.resumeSession({ ...request, _meta: await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd) })
     }
-    const response = await super.resumeSession({ ...request, _meta: this.#withOptions(request._meta, remembered, request.cwd) })
+    const response = await super.resumeSession({ ...request, _meta: await this.#spawnOptions(request._meta, remembered, request.cwd) })
     try {
       await this.#forceReadPermissionMode(request.sessionId, remembered)
     } catch (error) {
@@ -1444,7 +1518,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const prepared = withInstructions(params)
     const { params: filtered, input, staged } = withAttachments(prepared, (key) => this.#stagingRoot(key))
     // Apply the source's read ceiling BEFORE upstream starts the fork's query.
-    const result = await super.unstable_forkSession({ ...filtered, _meta: this.#withOptions(filtered._meta, inherited, params.cwd) })
+    const result = await super.unstable_forkSession({ ...filtered, _meta: await this.#spawnOptions(filtered._meta, inherited, params.cwd) })
     // The branch already exists. Persist its ceiling before any further SDK
     // call can fail, and keep the same controls in memory for mode requests.
     this.#writeControls(result.sessionId, inherited)
@@ -1788,7 +1862,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd ?? creation?.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: this.#withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
     })
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
@@ -1814,7 +1888,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: this.#withOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
     })
     await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)

@@ -20,7 +20,7 @@ it('draws Stop with no Send while sub-agents outlast the turn, and Send beside S
   try {
     await act(async () => root.render(<IdleStopFrames />))
     const empty = host.querySelector('[data-frame-id="idle-stop-subagents"]')!
-    expect(empty.querySelector('[aria-label="Stop"]')?.getAttribute('title')).toBe('Stop the sub-agents still working')
+    expect(empty.querySelector('[aria-label="Stop"]')?.getAttribute('title')).toBe('Stop the sub-agents still working (Esc)')
     expect(empty.querySelector('[aria-label="Send"]')).toBeNull()
     const typed = host.querySelector('[data-frame-id="idle-stop-typed"]')!
     expect(typed.querySelector('textarea')?.value).toBe('Also try a timeout instead of a 502.')

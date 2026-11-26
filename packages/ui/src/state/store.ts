@@ -9072,12 +9072,19 @@ export class AppStore {
     }
   }
 
-  async interrupt(key = this.#snapshot.activeSessionKey): Promise<void> {
-    if (!key) return
+  /**
+   * Asks the agent to stop the turn. Says whether the request was accepted —
+   * not whether the turn has ended — so a caller holding a Stopping state can
+   * give Stop back at once when it was refused; the refusal itself is shown here.
+   */
+  async interrupt(key = this.#snapshot.activeSessionKey): Promise<boolean> {
+    if (!key) return false
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/interrupt', address(key)))
+      return true
     } catch (error) {
       this.resultNotice('warning', describe(error))
+      return false
     }
   }
 

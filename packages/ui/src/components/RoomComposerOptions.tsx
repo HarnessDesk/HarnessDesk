@@ -1,6 +1,6 @@
 import type { ConfigOption } from '@harnessdesk/protocol'
 import { ComposerTrack, Menu, MenuItem, MenuNote, Popover, Text } from '../design'
-import { optionsBySlot, type ComposerOptionSlot } from '../lib/composer-slots'
+import { optionsBySlot, speedInUse, type ComposerOptionSlot } from '../lib/composer-slots'
 import { selectedChoice, riskTone } from '../lib/options'
 import { PaneProvider, usePane, useSnapshot } from '../state/context'
 import { ComposerOptionMenu, ModelControl, ModeControl, MoreControl, PermissionControl } from './ComposerControls'
@@ -12,7 +12,9 @@ const SLOTS = ['permissions', 'mode', 'more', 'model'] as const
 const LABELS = { permissions: 'Permissions', mode: 'Mode', more: 'More', model: 'Model and reasoning' }
 const CONTROLS = { permissions: PermissionControl, mode: ModeControl, more: MoreControl, model: ModelControl }
 const ICONS = { permissions: ShieldIcon, mode: ZapIcon, more: SlidersIcon, model: ModelIcon }
-const valueOf = (option: ConfigOption): string => option.type === 'select'
+const valueOf = (option: ConfigOption): string => option.category === '_speed'
+  ? speedInUse(option) ?? ''
+  : option.type === 'select'
   ? selectedChoice(option)?.label ?? option.currentValue
   : `${option.label}: ${option.currentValue ? 'On' : 'Off'}`
 
@@ -26,7 +28,7 @@ export const RoomComposerOptions = ({ members }: { members: readonly RoomMember[
     return { member, session, slots: optionsBySlot(session?.options) }
   })
   const summary = (slot: ComposerOptionSlot): string => {
-    const values = targets.map((target) => target.slots[slot].map(valueOf).join(' · '))
+    const values = targets.map((target) => target.slots[slot].map(valueOf).filter(Boolean).join(' · '))
     const settings = targets.map((target) => JSON.stringify(target.slots[slot].map((option) => [option.category ?? option.id, option.currentValue, valueOf(option)])))
     if (new Set(settings).size > 1) return 'Mixed'
     if (slot === 'more' || !values[0]) return LABELS[slot]
@@ -68,8 +70,8 @@ export const RoomComposerOptions = ({ members }: { members: readonly RoomMember[
                           }}>
                             <ComposerOptionMenu label={member.displayName ?? member.peer.nickname} title={member.peer.nickname}
                               icon={member.brand ? <BrandMark brand={member.brand} size={14} /> : <AgentIcon size={14} />}
-                              value={slot === 'permissions' || slot === 'mode' ? valueOf(slots[slot][0]!) : slot === 'more' && slots[slot].length > 1 ? `${slots[slot].length} settings` : slots[slot].map(valueOf).join(' · ')}
-                              valueTitle={slots[slot].map(valueOf).join(' · ')}>
+                              value={slot === 'permissions' || slot === 'mode' ? valueOf(slots[slot][0]!) : slot === 'more' && slots[slot].length > 1 ? `${slots[slot].length} settings` : slots[slot].map(valueOf).filter(Boolean).join(' · ')}
+                              valueTitle={slots[slot].map(valueOf).filter(Boolean).join(' · ')}>
                               <Control />
                             </ComposerOptionMenu>
                           </PaneProvider>}

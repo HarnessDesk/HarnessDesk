@@ -1250,6 +1250,7 @@ export class CursorAcpBridge {
     options.push({
       id: 'fast',
       name: 'Fast',
+      category: '_speed',
       description: "Cursor's fast lane for this model — quicker, and billed at a higher rate.",
       type: 'toggle',
       currentValue: session.fast,
@@ -1265,6 +1266,7 @@ export class CursorAcpBridge {
     options.push({
       id: 'max-mode',
       name: 'Max mode',
+      category: '_speed',
       description: session.context
         ? `Maxes out the context window and tool calls — billed at API pricing. Running at ${session.context}.`
         : 'Maxes out the context window and tool calls — billed at API pricing.',

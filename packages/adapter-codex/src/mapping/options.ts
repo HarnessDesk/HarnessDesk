@@ -546,7 +546,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     options.push({
       type: 'select',
       id: 'serviceTier',
-      category: 'other',
+      category: '_speed',
       label: 'Speed',
       description: 'Service tier for this model.',
       currentValue: current,

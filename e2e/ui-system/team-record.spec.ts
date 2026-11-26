@@ -364,7 +364,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(frame.locator('textarea[data-slot="composer-text"]')).toHaveAttribute('placeholder', 'This Team is wrapped')
     const stop = frame.getByRole('button', { name: 'Stop', exact: true })
     await expect(stop).toBeEnabled()
-    await expect(stop).toHaveAttribute('title', 'Stop this turn')
+    await expect(stop).toHaveAttribute('title', 'Stop this turn (Esc)')
     // Enabled is not enough. The corner is one coin wide and clips a second, so a refused send drawn beside Stop leaves a
     // Stop that is on and cannot be pressed: the element a pointer finds at its centre is the composer's, not Stop. (A
     // Playwright click is no proof — it scrolls the clipped track until Stop shows, which a person's pointer cannot do.)
