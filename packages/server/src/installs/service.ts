@@ -423,6 +423,7 @@ export class InstallService {
       // host is being built.
       command: known.cli.commands[0] ?? config.command,
       env: known.acp.bridge.executableEnv,
+      ...(known.acp.bridge.executableVersionEnv ? { versionEnv: known.acp.bridge.executableVersionEnv } : {}),
       ...(known.cli.versionArgs ? { versionArgs: known.cli.versionArgs } : {}),
     }
   }

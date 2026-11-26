@@ -80,6 +80,7 @@ const mount = async (
     getSnapshot: () => snapshot,
     transport: { request },
     unarchiveSession: vi.fn(async () => {}),
+    loadArchiveWorktree: vi.fn(async () => 'remove'),
   } as unknown as AppStore
   await act(async () => {
     root.render(
@@ -211,6 +212,7 @@ it('shows a read failure without claiming the archive is empty, then recovers on
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request },
+    loadArchiveWorktree: vi.fn(async () => 'remove'),
   } as unknown as AppStore
   await act(async () => {
     root.render(

@@ -36,8 +36,10 @@ import {
   WorktreeIcon,
 } from './Icons'
 import { shortSha } from '../lib/git-refs'
+import { useSessionBranches } from '../lib/session-branches'
 import { ltr } from '../lib/projects'
 import styles from './GitWorktrees.module.css'
+import { SessionBranchesDialog } from './SessionBranches'
 
 /**
  * Worktrees, managed.
@@ -98,10 +100,13 @@ type RowAsk =
 
 /** Git's list is not authority to read through an unopened checkout. Continue
  * only through a surviving folder already represented by an open workspace or
- * conversation; the host still applies its real-path and repository checks. */
+ * conversation; the host still applies its real-path and repository checks.
+ * `open` is the host's own answer, compared by real path, so a conversation
+ * opened through a link still counts; the spelled paths cover a listing that
+ * does not carry it. */
 const survivor = (worktrees: readonly GitWorktree[], gone: string, opened: readonly string[]): string | undefined => {
-  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && opened.some((path) =>
-    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`)))
+  const admitted = worktrees.filter((entry) => !entry.bare && entry.prunable === null && entry.path !== gone && (entry.open === true || opened.some((path) =>
+    path === entry.path || path.startsWith(`${entry.path}/`) || entry.path.startsWith(`${path.replace(/\/$/, '')}/`))))
   return (admitted.find((entry) => entry.isMain) ?? admitted[0])?.path
 }
 
@@ -123,6 +128,8 @@ export const WorktreeDialog = ({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
+  /** Session branches is shown in this dialog's place, and Done comes back here (#2447). */
+  const [branches, setBranches] = useState(false)
   /**
    * The checkout this dialog reads the repository through. It starts as the
    * folder the dialog was opened from, and moves to the main checkout when
@@ -243,11 +250,13 @@ export const WorktreeDialog = ({
 
   /** Opening a worktree switches workspace, so this dialog's root is stale. */
   const open = (path: string): void => {
-    void store.openWorkspace(path)
+    void store.openCheckout(path)
     onDone(true)
   }
 
   const stale = (worktrees ?? []).filter((entry) => entry.prunable).length
+
+  if (branches) return <SessionBranchesDialog root={base} onDone={() => setBranches(false)} />
 
   return (
     <Dialog
@@ -264,7 +273,15 @@ export const WorktreeDialog = ({
         </>
       }
       footerAside={
-        stale > 0 && !stranded ? (
+        <>
+        {!stranded && (
+          <Button variant="secondary" size="sm" disabled={busy !== null}
+            title="Branches conversations worked on whose worktrees are gone"
+            onClick={() => setBranches(true)}>
+            Session branches…
+          </Button>
+        )}
+        {stale > 0 && !stranded ? (
           <Button variant="secondary"
             size="sm"
             disabled={busy !== null}
@@ -276,7 +293,8 @@ export const WorktreeDialog = ({
             <PruneIcon size={13} />
             {busy === 'prune' ? 'Pruning…' : `Prune ${stale} stale`}
           </Button>
-        ) : null
+        ) : null}
+        </>
       }
     >
       <div className={styles.body}>
@@ -390,7 +408,8 @@ const WorktreeRow = ({
 }) => {
   const gone = entry.prunable !== null
   const dirty = entry.dirty ?? 0
-  const name = entry.branch ?? (entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet')
+  const sessions = useSessionBranches()
+  const name = entry.branch ? sessions.label(entry.branch) : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet'
 
   return (
     <Card
@@ -405,7 +424,7 @@ const WorktreeRow = ({
         <Text role="meta" className={styles.rowIcon}>
           {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
         </Text>
-        <Text role="row" truncate>{gone ? <s>{name}</s> : name}</Text>
+        <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
         {entry.isCurrent && (
           <Chip tone="brand" emphasis>Here</Chip>
         )}
@@ -667,7 +686,7 @@ export const AddWorktreeDialog = ({
       .request('git/worktreeAdd', { root, path: where, checkout })
       .then((made) => {
         store.notice('info', `Made ${folderOf(made.path)}${made.branch ? ` on ${made.branch}` : ''}.`)
-        if (andOpen) void store.openWorkspace(made.path)
+        if (andOpen) void store.openCheckout(made.path)
         onDone(true)
       })
       .catch((raised: unknown) => {

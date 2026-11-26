@@ -61,6 +61,14 @@ test('URL authorities cannot bypass key-shaped string redaction', () => {
   }
 })
 
+test('OAT02 runner credentials are scrubbed without changing ordinary prefix words', () => {
+  const runnerToken = 'oat02-' + 'EXAMPLE'.repeat(3)
+  assert.equal(scrubProjectText(`runner ${runnerToken}`, cwd), 'runner …')
+  assert.equal(scrubProjectText(`runner ${'sk-ant-oat01-' + 'EXAMPLE'.repeat(3)}`, cwd), 'runner …')
+  assert.equal(scrubProjectText(`runner ${'sk-ant-oat02-' + 'EXAMPLE'.repeat(3)}`, cwd), 'runner …')
+  assert.equal(scrubProjectText('runner oat02-mode', cwd), 'runner oat02-mode')
+})
+
 test('camelCase secret key names are redacted without changing ordinary assignments', () => {
   for (const key of ['accessToken', 'refreshToken', 'clientSecret', 'dbPassword']) assert.equal(scrubProjectText(`{"${key}":"shortplaceholder"}`, cwd), `{"${key}":…}`)
   assert.equal(scrubProjectText('compass=north tokenizer=plain', cwd), 'compass=north tokenizer=plain')

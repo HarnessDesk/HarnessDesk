@@ -37,6 +37,14 @@ export const gitMethods = {
     return status ? { ...status, resolvedRoot } : null
   },
 
+  'git/concludingMessage': async (ctx, params) => ({
+    message: await gitService.concludingMessage(await ctx.workspaces.confineGitRoot(params.root)),
+  }),
+
+  'git/conflictMarkerSize': async (ctx, params) => ({
+    size: await gitService.conflictMarkerSize(await ctx.workspaces.confineGitRoot(params.root), params.path),
+  }),
+
   'git/branches': async (ctx, params) => gitOps.listBranches(await ctx.workspaces.confineGitRoot(params.root)),
 
   'git/checkout': async (ctx, params) => {
@@ -189,8 +197,10 @@ export const gitMethods = {
   // is stricter — the verb acts only on a path git itself reports as a
   // worktree of a repository the user has open, and a new one may only
   // land beside that repository.
-  'git/worktrees': async (ctx, params) =>
-    gitWorktree.list(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory),
+  'git/worktrees': async (ctx, params) => {
+    const listed = await gitWorktree.list(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory)
+    return gitWorktree.markOpen(listed, ctx.workspaces.openRoots(), (path) => ctx.workspaces.realPath(path))
+  },
 
   'git/worktreeAdd': async (ctx, params) =>
     gitWorktree.add(await ctx.workspaces.confineGitRoot(params.root), params.path, params.checkout, ctx.state.directory),

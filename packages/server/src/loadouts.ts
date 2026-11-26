@@ -34,7 +34,9 @@ const validPart = (part: unknown): boolean => {
     Array.isArray(part.items) && part.items.length <= 500 && part.items.every(item => object(item) &&
       typeof item.name === 'string' && nullableString(item.group) && nullableString(item.origin) &&
       nullableString(item.pathLabel) && nullableString(item.digest) && nullableNumber(item.tokens) &&
-      nullableNumber(item.count) && (item.enabled === null || typeof item.enabled === 'boolean'))
+      nullableNumber(item.count) && (item.enabled === null || typeof item.enabled === 'boolean') &&
+      (item.status === undefined || (object(item.status) && typeof item.status.id === 'string' &&
+        typeof item.status.label === 'string' && (item.status.description === undefined || typeof item.status.description === 'string'))))
 }
 const validRecord = (value: unknown): value is ConversationLoadout => object(value) && value.version === 1 &&
   typeof value.runtime === 'string' && typeof value.session === 'string' && nullableString(value.seat) &&
@@ -179,7 +181,9 @@ export class LoadoutRecorder {
         items.push({ name: item.name, group: item.group, origin: item.origin,
           pathLabel: name !== 'mcp' && item.path ? label(item.path) : null,
           digest: item.path && (name === 'skills' || name === 'memory') ? await budget.digest(name, item.path) : null,
-          tokens: item.tokens, count: item.count, enabled: item.enabled })
+          tokens: item.tokens, count: item.count, enabled: item.enabled,
+          ...(item.status ? { status: { id: item.status.id, label: item.status.label,
+            ...(item.status.description !== undefined ? { description: item.status.description } : {}) } } : {}) })
       }
       items.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
       return { reported: true, items, more: part.more + Math.max(0, part.items.length - 500) }

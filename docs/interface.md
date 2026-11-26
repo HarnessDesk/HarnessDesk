@@ -113,13 +113,46 @@ the window's ⌘ table on the Keyboard shortcuts page.
 In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
 view) and **Discard changes…**, and each section header offers the same for all
 its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
-offers neither: it is resolved in the editor and concluded by a commit. Staging
+offers neither. Staging
 changes only the index. Discarding asks first, names the file, and says
 HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
 where it can be put back. A new folder shown as one row and a submodule (its own
 repository) offer Stage but no discard, and **Discard all…** leaves them out. The
 staged view has no discard. The review page stays a
 reading surface.
+
+While a merge is stopped on conflicts, Changes reads it as a merge. A
+conflicted file opens as its conflicts rather than as a diff: one row per block
+with its line and **Keep current**, **Keep incoming** and **Keep both**, the
+sides named by branch (the one checked out, and the one coming in, read from
+git's merge message where the markers carry only a commit id), a diff3 base
+shown between them, and a count ("2 of 3 conflicts") with previous and next.
+Each choice is written through the editor's own save, against the file as it
+was read; a file that changed on disk in the meantime is read again and nothing
+is written. With no markers left, **Mark resolved** stages the file, which is
+what git counts. The merge's other files — the ones git staged by itself, and
+any conflict already marked resolved — stay listed under **Staged for the
+merge**, and open their staged diff; with no conflicts left the working tree
+reads "No conflicts left. Commit to conclude the merge." The commit that
+concludes a merge, cherry-pick or revert starts from git's own message for it
+(its comment lines left out), unless something was already typed. A conflict
+raises no lasting notice: the Git pane's conflict bar says it in git's words
+and goes on the next read once nothing is conflicted and no merge,
+cherry-pick or revert is waiting to be concluded; a merge started from the
+Merge dialog says its outcome once, as a passing line, and opens Changes.
+
+The bar follows the checkout, not the pane's own verbs: History opened on a
+checkout that is mid-merge — a merge run in a terminal, by an agent, or before
+a reload — raises it on its first read, with **Ask a runtime to fix this**,
+**Open Changes** and, for a merge, **Abort merge**. With nothing left
+conflicted it reads "A merge is underway; commit to conclude it." When the
+checkout is not the folder of the conversation in front, the bar starts with
+that folder. Dismissed, it stays away until the checkout is clean or a
+different merge is underway. **Open Changes** — on the bar, and the
+uncommitted-changes row above the commits — opens Changes on the folder
+History shows, which need not be the conversation's; that Changes leaves out
+the conversation's turn, and opening Changes from anywhere else points it back
+at the conversation. A reload also points it back.
 
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
@@ -768,6 +801,22 @@ before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
 main checkout and says so.
 
+A worktree removed by hand (History › Worktrees › Remove, or git itself)
+while its conversation stays is different: opening the conversation does not
+undo that removal. The conversation stays under the project it came from, and
+while its branch is recorded it offers **Recreate worktree** in place of the
+composer. Recreate puts the worktree back from the branch, the same way
+Unarchive does, and the conversation carries on there; if the branch was
+deleted outside the app, it says so in words and the copy and Archive stay.
+Archiving it instead records the worktree as removed, so a later Unarchive
+recreates it.
+
+What Archive does with the worktree is a setting at the top of
+**Conversations › Archive**: keep the worktree; remove it and keep its branch
+(the default, as above); or remove it and also delete its branch once the main
+checkout's branch has every commit on it. An unmerged branch always stays, and
+a worktree Archive would keep anyway stays under every choice.
+
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed.
 
@@ -954,6 +1003,19 @@ changes size or mode. The reading has twenty seconds; past that the removal is r
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
 
+**Branches a conversation left behind are listed, and merged ones go in one
+click.** History › Worktrees › **Session branches…** lists the branches
+conversations' own worktrees were cut on once no worktree has them out — what
+Archive and Remove leave so a conversation can be put back. Each row names
+the branch, with the conversation on hover, and a **merged** or **not merged**
+chip measured against the main checkout's branch. A merged branch has nothing
+that branch lacks: its Delete, and **Delete N merged** in the footer, delete
+without asking, with `git branch -d`'s care. An unmerged branch's **Delete…**
+asks first, saying its commits go with it. A branch you made yourself is never
+listed, even under the same prefix; a branch checked out anywhere, or moved
+since the list was read, is refused in words and stays. Done goes back to
+Worktrees.
+
 **Background work has a chip, then a panel.** While an agent has work running
 that outlives the turn — a watcher, a test run sent to the background — the
 header wears a chip beside the status ("1 running in the background"), and a
@@ -1084,6 +1146,20 @@ card only from outside a field, so digits typed into one stay text. Enter in
 the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
+
+### A skill's shell command
+
+A shell line a skill runs while it loads arrives as the ordinary docked
+approval, titled **Run a command for the skill “name”?**. Skill is an
+`ApprovalMeta` fact and Command an `ApprovalCode`. The answers are **Yes**,
+**Yes, and don't ask again for this command in this conversation** and **No**;
+the standing answer covers that skill and that exact command only. A read
+ceiling, bypass mode and don't-ask mode decide without the card, as they do
+for a shell call. The card exists only where the agent's bridge declares
+`skillShellGuard: true` at initialize; for the Claude Code bridge that means
+the Claude Code it runs is 2.1.332 or later. With an older or unknown version
+the hook is never registered, and those lines run unasked, as the agent itself
+runs them.
 
 ### Git writes and the Git record
 
@@ -1308,6 +1384,10 @@ in [extending.md](extending.md).
   row wears a mark for the same state, on the right rail beside the worktree
   glyph: one deleted worktree usually takes several conversations, and the mark
   is what says so before the click.
+  When the deleted folder was the conversation's own worktree and its branch
+  is still recorded, the notice is a decision instead: *Recreate worktree*
+  first, then *Open a copy in another folder* and *Archive*. That row stays
+  under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,
 in [message-queue.md](message-queue.md). Enter *queues*: the host holds the
@@ -1717,6 +1797,11 @@ turned off). An account with more than half of a window unused and that window
 about to refill, close meaning inside a quarter of the window's length, carries
 a **Use it first** chip whose hover gives the figure and the reset.
 
+An agent that reports tool-specific approval reviewers lists them beside
+**Reviewed by**, in Settings and the conversation's Permissions menu. These
+are read-only facts from the agent's configuration; changing the session
+reviewer leaves them in place, and managed policy still applies.
+
 It has a page per runtime (health, update, the runtime's own options) or per account;
 an agent's page leads with who it signs in as — its accounts, then the defaults
 for new sessions, then its options, update and processes;
@@ -1732,7 +1817,13 @@ duplicates take unused roster tints, including their ranked faces, so the table
 continues to identify the series. Customize's loading tiles are spaced so each mark
 stays whole. Extensions
 is always listed; its page has contents only for a runtime with a store or MCP
-servers to show, which today means Codex alone, and otherwise opens Runtimes. A runtime whose sign-in the desk cannot ask about — an ACP
+servers to show, which today means Codex alone, and otherwise opens Runtimes.
+When an agent reports an MCP server as not started, its row says **Not started
+yet** and **Starts when first used**, retaining the cached tool count. A missing
+connection state remains unreported; a cached catalogue alone never proves
+that a server is connected.
+
+A runtime whose sign-in the desk cannot ask about — an ACP
 runtime with no status command and no stored key — is described by what its own
 answers showed: "Signed in" once a conversation has opened, its declared
 sign-in methods in its own words when it refused one for want of

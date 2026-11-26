@@ -1,8 +1,10 @@
 import { sessionKey, splitSessionKey } from '@harnessdesk/protocol'
 
 import { indexedSessionLabel } from '../lib/sessions'
+import { recreatableWorktree } from '../lib/session-worktree'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
 import { Banner, BannerAction, MiddleTruncate } from '../design'
+import { WorktreeGone } from './WorktreeGone'
 
 /**
  * What a conversation says when the folder it ran in is gone.
@@ -43,6 +45,23 @@ export const FolderGone = ({ folder, said }: { readonly folder: string; readonly
     }
   }
   const also = Math.max(0, inFolder.size - 1)
+  const archive = (): void => {
+    if (!key) return
+    const { runtime, id } = splitSessionKey(key)
+    const live = snapshot.sessions.get(key)
+    const indexed = snapshot.history.find(summary => summary.id === id && summary.runtime === runtime)
+    void store.archiveSession(id, runtime, indexedSessionLabel(indexed ?? live ?? {}, live))
+  }
+
+  /* The conversation's own worktree, removed while it stayed, with its branch
+     still recorded: the folder can be put back, so that is the answer offered
+     first rather than a copy somewhere else (#2443). */
+  const own = key ? snapshot.history.find(summary => String(sessionKey(summary.runtime, summary.id)) === key) : undefined
+  const recreatable = recreatableWorktree(own && own.cwd === folder ? own : undefined)
+  if (key && recreatable) {
+    return <WorktreeGone branch={recreatable.branch} onRecreate={() => store.recreateWorktree(key)}
+      onCopy={() => void store.openCopyElsewhere(key)} onArchive={archive} />
+  }
 
   return (
     <Banner
@@ -54,13 +73,7 @@ export const FolderGone = ({ folder, said }: { readonly folder: string; readonly
           title="Starts a new conversation with this one's summary; you choose the folder."
           onClick={() => { if (key) void store.openCopyElsewhere(key) }}
         >Open a copy in another folder</BannerAction>
-        <BannerAction variant="secondary" onClick={() => {
-          if (!key) return
-          const { runtime, id } = splitSessionKey(key)
-          const live = snapshot.sessions.get(key)
-          const indexed = snapshot.history.find(summary => summary.id === id && summary.runtime === runtime)
-          void store.archiveSession(id, runtime, indexedSessionLabel(indexed ?? live ?? {}, live))
-        }}>Archive</BannerAction>
+        <BannerAction variant="secondary" onClick={archive}>Archive</BannerAction>
       </>}
     >
       {parts.length > 1

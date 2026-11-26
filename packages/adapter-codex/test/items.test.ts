@@ -114,6 +114,15 @@ test('assistant phase distinguishes commentary from the final answer', () => {
   assert.equal(final.type === 'assistantMessage' && final.phase, 'final')
 })
 
+for (const { name, item, expected } of fixtures.moderationCases) {
+  test(`assistant moderation: ${name}`, () => {
+    const mapped = map(item)
+    assert.ok(mapped.type === 'assistantMessage')
+    assert.equal(mapped.id, item.id)
+    assert.equal(mapped.text, expected)
+  })
+}
+
 test('a partial answer is shown as prose but never marked final', () => {
   const partial = map({ ...fixtures.agentFinal, phase: 'partial_answer' } as Parameters<typeof mapItem>[0])
   assert.equal(partial.type, 'assistantMessage')

@@ -23,6 +23,7 @@ export const userMessage: ThreadItem = {
 
 export const agentCommentary: ThreadItem = {
   type: 'agentMessage',
+  moderation: null,
   id: 'item-2',
   text: 'I will start by listing the directory.',
   phase: 'commentary',
@@ -33,6 +34,7 @@ export const agentCommentary: ThreadItem = {
 
 export const agentFinal: ThreadItem = {
   type: 'agentMessage',
+  moderation: null,
   id: 'item-3',
   text: 'The directory holds a README and a source folder.',
   phase: null,
@@ -40,6 +42,33 @@ export const agentFinal: ThreadItem = {
   delivery: null,
   questions: null,
 }
+
+// 0.172 encodes replacement under hide and annotation under show. These are
+// synthetic server shapes, also sent by fake-codex through its real transport.
+export const moderationCases: {
+  name: string
+  item: Extract<ThreadItem, { type: 'agentMessage' }>
+  expected: string
+}[] = (() => {
+  const text = 'Original answer <script>untrusted()</script>.'
+  const base = { ...agentFinal, text } as Extract<ThreadItem, { type: 'agentMessage' }>
+  const cases: { name: string; moderation: typeof base.moderation; expected: string }[] = [
+    { name: 'no moderation', moderation: null, expected: text },
+    { name: 'no display', moderation: { moderated: true, display: null }, expected: text },
+    { name: 'show', moderation: { moderated: true, display: { mode: 'show', version: 1, trustedContacts: 'skip' } }, expected: text },
+    { name: 'annotate answer', moderation: { moderated: true, display: { mode: 'show', version: 1, trustedContacts: 'check', annotation: { kind: 'wellbeingHelpline', subject: 'answer' } } }, expected: `${text}\n\nNote: A wellbeing helpline can offer support with this response.` },
+    { name: 'annotate prompt', moderation: { moderated: true, display: { mode: 'show', version: 1, trustedContacts: 'skip', annotation: { kind: 'wellbeingHelpline', subject: 'prompt' } } }, expected: `${text}\n\nNote: A wellbeing helpline can offer support with what you shared.` },
+    { name: 'hide with replacement', moderation: { moderated: true, display: { mode: 'hide', version: 1, replacement: { kind: 'wellbeingPromptHelpline' } } }, expected: 'This message was withheld.\n\nA wellbeing helpline can offer support with what you shared.' },
+    { name: 'display overrides moderated flag', moderation: { moderated: false, display: { mode: 'hide', version: 1, replacement: { kind: 'wellbeingPromptHelpline' } } }, expected: 'This message was withheld.\n\nA wellbeing helpline can offer support with what you shared.' },
+    { name: 'block protection', moderation: { moderated: true, display: { mode: 'block', version: 1, reason: { kind: 'protection', protectionType: 'example-protection' } } }, expected: 'This message was withheld.\n\nReason: example-protection' },
+    { name: 'block cyber', moderation: { moderated: true, display: { mode: 'block', version: 1, reason: { kind: 'cyber' } } }, expected: 'This message was withheld.\n\nReason: Cyber safety.' },
+    { name: 'block cyber trusted', moderation: { moderated: true, display: { mode: 'block', version: 1, reason: { kind: 'cyber', trustedAccess: true } } }, expected: 'This message was withheld.\n\nReason: Cyber safety.' },
+    { name: 'block cyber untrusted', moderation: { moderated: true, display: { mode: 'block', version: 1, reason: { kind: 'cyber', trustedAccess: false } } }, expected: 'This message was withheld.\n\nReason: Cyber safety.' },
+  ]
+  return cases.map(({ name, moderation, expected }, index) => ({
+    name, item: { ...base, id: `moderated-${index}`, moderation }, expected,
+  }))
+})()
 
 export const reasoning: ThreadItem = {
   type: 'reasoning',
@@ -96,6 +125,7 @@ export const fileChange: ThreadItem = {
 
 export const mcpToolCall: ThreadItem = {
   type: 'mcpToolCall',
+  environmentId: null,
   id: 'call-mcp-1',
   server: 'xcodebuildmcp',
   tool: 'session_show_defaults',
@@ -116,6 +146,7 @@ export const mcpToolCall: ThreadItem = {
 
 export const mcpToolCallFailed: ThreadItem = {
   type: 'mcpToolCall',
+  environmentId: null,
   id: 'call-mcp-2',
   server: 'github',
   tool: 'list_issues',

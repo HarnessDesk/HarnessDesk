@@ -265,6 +265,20 @@ export const TranscriptFrames = () => {
           </MountProvider>
         </div>
       </Frame>
+      <Frame id="transcript-preview-csv" title="Preview pane — a CSV file as a table">
+        <div className="h-[320px]">
+          <MountProvider scope={{ area: 'main', id: 'preview-csv', view: { kind: 'preview', path: '/work/project/orders.csv', runtime: runtimeId('codex') } }}>
+            <PreviewPane />
+          </MountProvider>
+        </div>
+      </Frame>
+      <Frame id="transcript-preview-markdown" title="Preview pane — Markdown with the Source / Preview switch">
+        <div className="h-[320px]">
+          <MountProvider scope={{ area: 'main', id: 'preview-markdown', view: { kind: 'preview', path: '/work/project/release-notes.md', runtime: runtimeId('codex') } }}>
+            <PreviewPane />
+          </MountProvider>
+        </div>
+      </Frame>
       <Frame id="transcript-missing-folder" title="A folder that no longer exists">
         <div className="p-4">
           <PaneProvider scope={{ paneId: 'preview-folder-gone' as never, view: { kind: 'conversation', session: PREVIEW_SESSION_KEY }, sessionKey: PREVIEW_SESSION_KEY }}>

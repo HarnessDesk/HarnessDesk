@@ -65,7 +65,7 @@ export interface PermissionApproval extends ApprovalBase {
   readonly gateway?: boolean
   readonly summary: string
   readonly cwd?: string
-  /** Host-supplied facts for a held gateway write. */
+  /** Display facts the dialog shows as label and value: a held gateway write's, or a skill's shell command (its skill and the command), which a bridge HarnessDesk ships claims. */
   readonly facts?: readonly { readonly label: string; readonly value: string }[]
   /** Structured provenance added by the desk's Claude bridge for its board server. */
   readonly flowBoardTool?: { readonly server: 'harnessdesk'; readonly tool: string }

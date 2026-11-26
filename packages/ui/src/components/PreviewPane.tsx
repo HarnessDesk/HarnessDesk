@@ -6,6 +6,6 @@ import { FilePane, type FilePaneProps } from './FilePane'
 export const PreviewPane = (props: FilePaneProps) => {
   const mount = useMount()
   if (mount?.view.kind !== 'preview') return null
-  if (!/\.(html?|pdf|md|markdown)$/i.test(mount.view.path)) return <ToolPane variant="integrated"><ToolPaneMessage>Only HTML, PDF and Markdown files have a preview.</ToolPaneMessage></ToolPane>
+  if (!/\.(html?|pdf|md|markdown|csv|tsv)$/i.test(mount.view.path)) return <ToolPane variant="integrated"><ToolPaneMessage>Only HTML, PDF, Markdown, CSV and TSV files have a preview.</ToolPaneMessage></ToolPane>
   return <FilePane {...props} />
 }

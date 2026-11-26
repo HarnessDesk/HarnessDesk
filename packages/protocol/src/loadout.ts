@@ -1,6 +1,13 @@
 import type { RuntimeId, SessionId } from './ids.js'
 import type { SeatId } from './evidence.js'
 
+/** An agent-reported state and its adapter-supplied presentation. */
+export interface RuntimeItemStatus {
+  readonly id: string
+  readonly label: string
+  readonly description?: string
+}
+
 /** An observation, never a declaration of what the host wanted loaded. */
 export interface LoadoutItem {
   readonly name: string
@@ -11,6 +18,7 @@ export interface LoadoutItem {
   readonly tokens: number | null
   readonly count: number | null
   readonly enabled: boolean | null
+  readonly status?: RuntimeItemStatus
 }
 export type LoadoutPart =
   | { readonly reported: true; readonly items: readonly LoadoutItem[]; readonly more: number }

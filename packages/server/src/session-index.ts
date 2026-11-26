@@ -44,6 +44,8 @@ interface Row {
   last_completed_at: number | null
   pinned_order: number | null
   usage: string | null
+  /** The main checkout a conversation's own worktree was cut from, when it has one. */
+  worktree_root?: string | null
 }
 
 export interface SessionWorktreeRecord {
@@ -57,8 +59,9 @@ interface PendingFacts { title?: string | null; archived?: boolean | null; teamI
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
-const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url, r."exists", p.position AS pinned_order
-  FROM sessions s LEFT JOIN repos r ON r.cwd = s.cwd LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id`
+const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url, r."exists", p.position AS pinned_order, w.root AS worktree_root
+  FROM sessions s LEFT JOIN repos r ON r.cwd = s.cwd LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
+  LEFT JOIN session_worktrees w ON w.runtime=s.runtime AND w.id=s.id`
 /** Dollars from the usage the desk stored with a session; null when the agent did not price it or priced it in another currency. */
 const storedDollars = (usage: string | null): number | null => {
   if (!usage) return null
@@ -72,7 +75,13 @@ const summaryOf = (row: Row): SessionSummary => ({
   runtime: row.runtime, id: row.id, title: row.title, preview: row.preview, cwd: row.cwd,
   createdAt: row.created_at, updatedAt: row.updated_at, status: JSON.parse(row.status) as SessionSummary['status'],
   ...(row.git ? { git: JSON.parse(row.git) as SessionSummary['git'] } : {}),
-  repo: row.cached_root ? { root: row.cached_root, worktree: Boolean(row.worktree), ...(row.origin_url ? { origin: row.origin_url } : {}) } : null,
+  repo: row.cached_root ? { root: row.cached_root, worktree: Boolean(row.worktree), ...(row.origin_url ? { origin: row.origin_url } : {}) }
+    // A worktree folder that is gone answers git nothing, but the conversation's
+    // own worktree record still names the repository it was cut from, so the
+    // row stays under that project rather than one named after the folder.
+    : row.worktree_root && row.worktree_path && (row.cwd === row.worktree_path || row.cwd.startsWith(`${row.worktree_path}/`))
+      ? { root: row.worktree_root, worktree: true }
+      : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: { path: row.worktree_path, branch: row.worktree_branch, state: row.worktree_state } } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
   ...(row.last_completed_at === null ? {} : { lastCompletedAt: row.last_completed_at }),
@@ -631,6 +640,12 @@ export class SessionIndex {
   worktreeState(path: string, state: SessionWorktreeRecord['state'], branch?: string | null): void {
     const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
     for (const record of records) this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
+  }
+
+  /** A branch git no longer has: the worktree records that named it name none, so nothing offers to restore from it. */
+  forgetWorktreeBranch(root: string, branch: string): void {
+    const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE root=? AND branch=?').all(root, branch) as unknown as SessionWorktreeRecord[]
+    for (const record of records) this.rememberWorktree({ ...record, branch: null })
   }
 
   worktreeInUse(path: string): boolean {

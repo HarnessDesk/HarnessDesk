@@ -1,4 +1,4 @@
-import type { RuntimeLoadout } from './loadout.js'
+import type { RuntimeItemStatus, RuntimeLoadout } from './loadout.js'
 import type { ApprovalDecision } from './approval.js'
 import type { AttachmentSupport, SessionAttachmentReceipt } from './attachments.js'
 import type { AgentEvent } from './events.js'
@@ -238,6 +238,8 @@ export interface RuntimeCapabilities {
   readonly skills: boolean
   readonly plans: boolean
   readonly reasoning: boolean
+  /** Reports read-only facts alongside its declared session options. */
+  readonly optionNotes?: boolean
   /** Reports quota or credit balance. Runtimes on a local model do not. */
   readonly metered: boolean
   /** Has an account to sign in to at all. */
@@ -960,6 +962,8 @@ export interface McpServer {
   readonly tools: readonly string[]
   readonly resources: number
   readonly auth: McpAuth
+  /** Absent when the backend cannot report the connection state. */
+  readonly status?: RuntimeItemStatus
 }
 
 /**
@@ -1379,8 +1383,17 @@ export interface AgentSession {
    * already accepted when it aborts is interrupted.
    */
   send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }): Promise<TurnId>
-  /** Add to the turn already in flight without interrupting it. */
-  steer(input: readonly UserContent[]): Promise<void>
+  /**
+   * Add to the turn already in flight without interrupting it.
+   *
+   * `relayed: true` says no person typed these words into this conversation:
+   * another agent's message, the Lead passing something on, or text the desk
+   * wrote itself. A runtime whose agent tells the two apart (Claude Code
+   * reads a mid-turn message as the person's own unless it is marked
+   * synthetic) passes it on; one that cannot ignores it. Omitted is the
+   * person's own text.
+   */
+  steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void>
   interrupt(): Promise<void>
 
   respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>

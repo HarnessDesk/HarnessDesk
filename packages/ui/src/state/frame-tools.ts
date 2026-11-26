@@ -121,6 +121,12 @@ export const admitFixedTool = (before: Workbench, view: PaneView, toggle = false
     const held = dockViews(routed.right).find(one => routed.toolOwners[one.id] === subject && sameView(one.view, view))
     if (held) routed = replaceView(routed, held.id, view)
   }
+  // One Changes per subject, pointed at whichever folder last asked for it:
+  // History's own repository, or — with no folder — the conversation's (#2442).
+  if (view.kind === 'changes') {
+    const held = dockViews(routed.right).find(one => routed.toolOwners[one.id] === subject && one.view.kind === 'changes')
+    if (held && held.view.kind === 'changes' && held.view.root !== view.root) routed = replaceView(routed, held.id, view)
+  }
   const previousIds = new Set(dockViews(before.right).map(one => one.id))
   const owners = { ...routed.toolOwners }
   for (const one of dockViews(routed.right)) {

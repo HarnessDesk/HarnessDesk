@@ -342,7 +342,7 @@ test('validation refusals never poison an intact writer and Stop remains durable
 
 
 test('ordinary authorization prose and sk-ending names persist approve and execute', async () => {
-  for (const text of ['Fix authorization middleware', 'Support bearer tokens', 'desk-workers-app', 'task-implementation', 'risk-assessment']) {
+  for (const text of ['Fix authorization middleware', 'Support bearer tokens', 'desk-workers-app', 'task-implementation', 'risk-assessment', 'oat02-runner-mode']) {
     const storage = memory(), journal = await open(storage)
     const approved = { ...contract, goal: text, project: { ...contract.project, path: '/workspace/' + text.replaceAll(' ', '-') },
       steps: [{ ...contract.steps[0], id: text.replaceAll(' ', '-') }] }
@@ -372,7 +372,8 @@ test('exact canaries refuse one record without latching and secret variables use
 })
 
 test('token-shaped prose and credential headers are masked before approval', async () => {
-  const tokens = ['gho_' + 'A'.repeat(36), 'github_pat_' + 'B'.repeat(60), 'sk-ant-' + 'c'.repeat(30), 'sk_live_' + 'D'.repeat(30),
+  const tokens = ['gho_' + 'A'.repeat(36), 'github_pat_' + 'B'.repeat(60), 'sk-ant-' + 'c'.repeat(30),
+    'sk-ant-oat01-' + 'EXAMPLE'.repeat(3), 'sk-ant-oat02-' + 'EXAMPLE'.repeat(3), 'oat02-' + 'EXAMPLE'.repeat(3), 'sk_live_' + 'D'.repeat(30),
     'xoxb-' + '1'.repeat(12) + '-' + '2'.repeat(12) + '-' + 'A'.repeat(24), 'AKIA' + 'E'.repeat(16), 'eyJ' + 'A'.repeat(20) + '.' + 'B'.repeat(24) + '.' + 'C'.repeat(32),
     'Cookie: session=synthetic-cookie-91b0c2d3', 'Authorization: Bearer synthetic-header-value',
     'x-api-key: synthetic-api-value', 'api_key=synthetic-api-value-91b0c2d3', 'token=synthetic-token-value']

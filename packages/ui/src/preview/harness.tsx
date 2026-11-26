@@ -1,4 +1,5 @@
 import { createLeadState } from '../state/lead'
+import { sessionBranchesFixture } from './session-branches-fixture'
 import { GITHUB_SOURCE, githubFile, githubPlan } from './library-github-fixture'
 import { createPhoneState } from '../state/phone'
 import { FRAME } from '../design/frame'
@@ -1435,6 +1436,7 @@ class PreviewStore {
     if (next) this.#workbench(next)
   }
   openDetailsTab(kind: 'changes' | 'activity' | 'trajectory' | 'agents' | 'tasks'): void { this.showViewIn('right', { kind }) }
+  openChangesFor(root: string): void { this.showViewIn('right', { kind: 'changes', root }) }
   showView(kind: PaneView['kind']): void {
     if (kind === 'changes' || kind === 'activity' || kind === 'trajectory' || kind === 'agents' || kind === 'tasks') this.setDetailsTab(kind)
     else if (kind === 'browser') this.openBrowser()
@@ -2390,6 +2392,8 @@ class PreviewStore {
         const path = (params as { path?: string } | undefined)?.path ?? ''
         if (path.endsWith('README.md')) return { kind: 'text', content: '# Storefront\n\nRecorded checkout work.', truncated: false, hash: 'fixture-readme' }
         if (path.endsWith('preview.html')) return { kind: 'text', content: '<!doctype html><html><body><h1>Storefront preview</h1><p>Synthetic checkout recovery · 長い記録</p></body></html>', truncated: false, hash: 'fixture-preview' }
+        if (path.endsWith('orders.csv')) return { kind: 'text', content: 'order,customer,note,total\r\n1001,Jane Doe,"Gift wrap, please",42.50\r\n1002,Sam Roe,"Two lines\nsecond line",18.00\r\n1003,Alex Poe,"Says ""hello""",7.25\r\n1004,<b>Tag</b> Test,,0.00\r\n', truncated: false, hash: 'fixture-orders' }
+        if (path.endsWith('release-notes.md')) return { kind: 'text', content: '# Release notes\n\nA short **Markdown** file for the Source / Preview switch.\n\n- Faster checkout\n- Fewer retries\n', truncated: false, hash: 'fixture-notes' }
         if (path.endsWith('lib/brands.ts'))
           return { kind: 'text', content: editorSource, truncated: false, hash: `len-${editorSource.length}` }
         return { kind: 'missing' }
@@ -2411,8 +2415,12 @@ class PreviewStore {
       if (method === 'git/log') return gitLog()
       if (method === 'git/refs') return gitRefs()
       if (method === 'git/status') return gitStatus()
+      // A forge remote, so the branch menu's Create pull request… is live; a
+      // remote that is not one answers `{ url: null }` and greys the row.
+      if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
       if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
       if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'worktree/sessionBranches') return sessionBranchesFixture((params as { root: string }).root)
       if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')
       if (method === 'audit/query') {
