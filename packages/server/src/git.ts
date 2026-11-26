@@ -103,6 +103,30 @@ export const concluding = async (root: string, signal?: AbortSignal): Promise<Gi
   return null
 }
 
+/**
+ * The message git has waiting for the commit that concludes what is underway
+ * — `MERGE_MSG`, which a merge, a cherry-pick or a revert that stopped on a
+ * conflict writes — as `git commit` would offer it to edit: its comment lines
+ * (the "Conflicts:" list) taken out, in the comment character this
+ * repository uses. Null with nothing underway, or nothing written.
+ *
+ * Found through `rev-parse --git-path`, for the same reason `concluding` is:
+ * inside a linked worktree it is not under `<root>/.git`.
+ */
+export const concludingMessage = async (root: string, signal?: AbortSignal): Promise<string | null> => {
+  if ((await concluding(root, signal)) === null) return null
+  const where = (await git(root, ['rev-parse', '--git-path', 'MERGE_MSG'], signal).catch(() => '')).trim()
+  if (!where) return null
+  const text = await readFile(resolve(root, where), 'utf8').catch(() => null)
+  if (text === null) return null
+  // `auto` picks a character per message; git then writes `#` unless the message uses it.
+  const configured = (await git(root, ['config', '--get', 'core.commentChar'], signal).catch(() => '')).trim()
+  const comment = configured.length === 1 ? configured : '#'
+  const kept = text.replace(/\r\n/g, '\n').split('\n').filter((line) => !line.startsWith(comment)).join('\n')
+  const message = kept.replace(/\n{3,}/g, '\n\n').trim()
+  return message.length > 0 ? message : null
+}
+
 /** Returns null when `root` is not inside a repository, which is not an error. */
 export const status = async (root: string, signal?: AbortSignal): Promise<GitStatus | null> => {
   let top: string

@@ -34,7 +34,7 @@ import {
   setGitRunnerForTest,
   unstageFiles,
 } from '../src/git-actions.js'
-import { status } from '../src/git.js'
+import { concludingMessage, status } from '../src/git.js'
 import { withGitMutation } from '../src/git-mutation.js'
 
 /**
@@ -693,6 +693,48 @@ test('a merge from a remote-tracking branch, and a conflicted one, keep the name
   // The message waiting for the conclusion carries the name as well.
   const waiting = await readFile(join(work, '.git', 'MERGE_MSG'), 'utf8')
   assert.equal(waiting.split('\n')[0], "Merge remote-tracking branch 'origin/main'")
+})
+
+test("the commit that concludes a stopped merge starts from git's own message, without its comment lines (#2340)", async () => {
+  const plain = await seedRepo()
+  assert.equal(await concludingMessage(plain), null)
+
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'clash')
+  await writeFile(join(dir, 'a.txt'), 'clash\n')
+  await git(dir, 'commit', '-qam', 'clash line')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main line\n')
+  await git(dir, 'commit', '-qam', 'main line')
+  assert.deepEqual((await merge(dir, 'clash')).conflicts, ['a.txt'])
+  // What git left: the subject, then its list of conflicts as comment lines.
+  assert.match(await readFile(join(dir, '.git', 'MERGE_MSG'), 'utf8'), /^# Conflicts:/m)
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
+
+  // A configured comment character is the one git strips.
+  await git(dir, 'config', 'core.commentChar', ';')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n; Conflicts:\n;\ta.txt\n# kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept")
+
+  // Concluded, there is nothing to start from.
+  await writeFile(join(dir, 'a.txt'), 'settled\n')
+  await commitAll(dir, 'settle the merge')
+  assert.equal(await concludingMessage(dir), null)
+})
+
+test('a stopped merge in a linked worktree has its message read where git keeps it (#2340)', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'a.txt'), 'side\n')
+  await git(dir, 'commit', '-qam', 'side')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main\n')
+  await git(dir, 'commit', '-qam', 'main')
+  const linked = join(await tempDir(), 'linked')
+  await git(dir, 'worktree', 'add', '-q', '-b', 'work', linked, 'main')
+  await configureIdentity(linked)
+  assert.deepEqual((await merge(linked, 'side')).conflicts, ['a.txt'])
+  assert.equal(await concludingMessage(linked), "Merge branch 'side' into work")
 })
 
 test('a conflicted rebase aborts itself and leaves nothing changed', async () => {

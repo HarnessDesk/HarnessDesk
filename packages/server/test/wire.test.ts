@@ -1953,6 +1953,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/record/list': {},
   'git/record/attribute': { branch: 'x', sha: 'a'.repeat(40) },
   'git/status': {},
+  'git/concludingMessage': {},
   'git/branches': {},
   'git/checkout': { branch: 'not-a-branch' },
   'git/diff': {},
