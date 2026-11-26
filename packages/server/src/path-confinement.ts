@@ -1,5 +1,5 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
-import { basename, dirname, join, parse, relative, resolve, sep, isAbsolute } from 'node:path'
+import { basename, dirname, join, parse, relative, resolve, sep, isAbsolute, posix } from 'node:path'
 
 import { errnoOf, NOTHING_HERE } from './errno.js'
 
@@ -109,7 +109,10 @@ export const canonicalTarget = async (path: string, signal?: AbortSignal): Promi
   }
 }
 
-export const isWithinPath = (root: string, path: string): boolean => {
-  const rel = relative(root, path)
-  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+/** The containment test for one platform's path rules, so Windows paths can be tested anywhere. */
+export const withinPathOf = (flavour: Pick<typeof posix, 'relative' | 'isAbsolute' | 'sep'>) => (root: string, path: string): boolean => {
+  const rel = flavour.relative(root, path)
+  return rel === '' || (!flavour.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${flavour.sep}`))
 }
+
+export const isWithinPath = (root: string, path: string): boolean => withinPathOf({ relative, isAbsolute, sep })(root, path)
