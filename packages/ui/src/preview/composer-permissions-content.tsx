@@ -12,7 +12,7 @@ import { previewStore } from './harness'
 const AgentComposer = ({ variant }: { variant: typeof variants[number] }) => {
   const store = useMemo(() => {
     const id = runtimeId(`preview-permissions-${variant.name}`)
-    const reviewers = variant.name === 'Codex' && new URLSearchParams(location.search).has('tool-reviewers')
+    const reviewers = variant === variants[0] && new URLSearchParams(location.search).has('tool-reviewers')
     const options: ConfigOption[] = [...variant.options,
       ...(reviewers ? [{ id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user',
         choices: [{ value: 'user', label: 'You' }, { value: 'auto', label: 'Automatic review' }],
