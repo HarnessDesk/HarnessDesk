@@ -39,8 +39,20 @@ ceiling's allowlist, then bypass or don't-ask mode, then the person's earlier
 "don't ask again" for that skill and command, and otherwise a permission
 request the adapter shows as the skill's, with the skill and command as facts.
 It does not set `onFailure: 'block'`, which fails the query at startup on an
-older Claude Code; on a Claude Code too old to fire the hook, skill shell lines
-still run unasked.
+older Claude Code.
+
+The hook is registered only when the Claude Code the bridge runs is known to
+be 2.1.332 or later. The Agent SDK's `buildInitializeRequest` copies every
+`options.hooks` key into the initialize request without checking the event
+against the CLI (its own "Unknown hook event … was ignored" warning belongs to
+the settings-file validator, not to initialize), so an older CLI would meet an
+event it does not know. The version comes from the adapter, which already
+runs the resolved copy's `--version` and now passes it as
+`CLAUDE_ACP_CLI_VERSION` beside `CLAUDE_CODE_EXECUTABLE`; with no copy named,
+the bridge runs the SDK's bundled Claude Code, whose version is the SDK
+package's `claudeCodeVersion`. An older or unknown version means no hook, a
+log line at bridge start, and `skillShellGuard: false` in the initialize
+`_meta.harnessdesk`.
 
 ## Version and capability check — 2026-11-06
 

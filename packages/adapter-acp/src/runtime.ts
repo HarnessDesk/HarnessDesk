@@ -130,7 +130,7 @@ import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, valid
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
 import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
-import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
+import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
 import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
@@ -1618,8 +1618,8 @@ export class AcpRuntime implements AgentRuntime {
     const spec = this.#config.executable
     if (!spec) return
     this.#executable = await this.#resolveExecutable(spec)
+    this.#connection.withEnv(executableEnvironment(spec, this.#executable))
     if (this.#executable) {
-      this.#connection.withEnv({ [spec.env]: this.#executable.path })
       this.#config.logger?.info?.('driving the installed agent CLI', {
         agent: this.#config.id,
         path: this.#executable.path,
@@ -3692,7 +3692,7 @@ export class AcpRuntime implements AgentRuntime {
         if (this.#launch.env) connection.withEnv(this.#launch.env)
       }
       const executable = this.#config.executable
-      if (executable && this.#executable) connection.withEnv({ [executable.env]: this.#executable.path })
+      if (executable) connection.withEnv(executableEnvironment(executable, this.#executable))
       if (steering) connection.withEnv(steering)
       this.#workers.add(connection)
       try {

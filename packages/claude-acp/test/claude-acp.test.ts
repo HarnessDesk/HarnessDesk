@@ -1437,7 +1437,7 @@ test('a synthetic steer drops the human origin and leaves other messages alone',
 
 test('a skill\'s shell command is asked about as the skill\'s, and runs only when the person allows it', { timeout: 30_000 }, async t => {
   const log = join(scratch('claude-acp-skill-shell-'), 'fake.log')
-  const runtime = make({ FAKE_CLAUDE_LOG: log }, undefined, undefined, undefined, true)
+  const runtime = make({ FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332' }, undefined, undefined, undefined, true)
   t.after(() => runtime.dispose())
   const tape = record(runtime)
   let session: AgentSession
@@ -1479,7 +1479,7 @@ test('a skill\'s shell command is asked about as the skill\'s, and runs only whe
 })
 
 test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
-  const runtime = make({}, undefined, undefined, undefined, true)
+  const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.400' }, undefined, undefined, undefined, true)
   t.after(() => runtime.dispose())
   const tape = record(runtime)
   let approvals = 0
@@ -1494,6 +1494,36 @@ test('a skill\'s shell command meets the read ceiling and the bypass mode the wa
   await runtime.connectionFor(open.id).request('session/set_mode', { sessionId: open.id, modeId: 'bypassPermissions' })
   assert.equal(await ask(runtime, open, 'skill-shell {"skill":"build","command":"make all"}', tape), 'skill command ran: make all')
   assert.equal(approvals, 0, 'bypass runs it without asking, as it would a shell call')
+})
+
+for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as const) {
+  test(`a Claude Code whose version is ${label} is never sent the skill-shell hook`, { timeout: 30_000 }, async t => {
+    const log = join(scratch('claude-acp-skill-gate-'), 'fake.log')
+    const runtime = make({ FAKE_CLAUDE_LOG: log, ...(version ? { CLAUDE_ACP_CLI_VERSION: version } : {}) }, undefined, undefined, undefined, true)
+    t.after(() => runtime.dispose())
+    const tape = record(runtime)
+    let approvals = 0
+    runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+    await runtime.start()
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    assert.deepEqual(registered.map(line => JSON.parse(line.slice('skill-shell-hooks '.length))), [[]], 'the initialize request names no PreSkillShellCommand hook')
+    assert.equal(await ask(runtime, session, 'skill-shell {"skill":"notes","command":"git log -1"}', tape), 'skill command ran: git log -1', 'the line runs as Claude Code itself runs it')
+    assert.equal(approvals, 0)
+  })
+}
+
+test('the skill-shell gate reads the installed copy\'s version, or the bundled one\'s', async () => {
+  const { claudeCodeAtLeast, claudeCodeVersionFor, SKILL_SHELL_MIN_CLAUDE_CODE } = await import('../src/bridge.js')
+  assert.equal(SKILL_SHELL_MIN_CLAUDE_CODE, '2.1.332')
+  for (const [version, expected] of [['2.1.332', true], ['2.1.400 (Claude Code)', true], ['3.0.0', true], ['2.1.304', false], ['2.1.332-beta.1', false], ['', false], [null, false], ['claude', false]] as const) {
+    assert.equal(claudeCodeAtLeast(version, SKILL_SHELL_MIN_CLAUDE_CODE), expected, String(version))
+  }
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '2.1.304' }), '2.1.304')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '' }), null, 'a named copy whose version was not read is unknown')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude' }), null)
+  const sdk = JSON.parse(readFileSync(join(realpathSync(fileURLToPath(new URL('../../node_modules/@anthropic-ai/claude-agent-sdk', import.meta.url))), 'package.json'), 'utf8')) as { claudeCodeVersion: string }
+  assert.equal(claudeCodeVersionFor({}), sdk.claudeCodeVersion, 'with no copy named, the bundled Claude Code is the one that runs')
 })
 
 test('the skill-shell claim is the bridge\'s own: one arriving on a relayed request is stripped', async () => {

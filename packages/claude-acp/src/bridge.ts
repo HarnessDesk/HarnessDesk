@@ -3,6 +3,7 @@ import { connect } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { mkdirSync, rmSync } from 'node:fs'
 import {
@@ -398,6 +399,51 @@ export type SkillShellHook = (input: SkillShellInput, toolUseId: string | undefi
  * a failure the CLI reports and then runs the command anyway.
  */
 export const SKILL_SHELL_HOOK_TIMEOUT_SECONDS = 86_400
+
+/**
+ * The first Claude Code with the PreSkillShellCommand hook event: the one the
+ * Agent SDK that added it (0.3.332) bundles. The Agent SDK sends every hook
+ * event it is given in the initialize request without checking that the CLI
+ * knows it, so an older Claude Code is never sent the event at all.
+ */
+export const SKILL_SHELL_MIN_CLAUDE_CODE = '2.1.332'
+
+/** Whether `version` is a release at or after `floor`; a prerelease of the floor, or a version that cannot be read, is not. */
+export const claudeCodeAtLeast = (version: string | null | undefined, floor: string): boolean => {
+  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)(-\S*)?/.exec(value.trim())
+  const have = version ? parse(version) : null
+  const need = parse(floor)
+  if (!have || !need) return false
+  for (const i of [1, 2, 3] as const) {
+    const delta = Number(have[i]) - Number(need[i])
+    if (delta !== 0) return delta > 0
+  }
+  return have[4] === undefined
+}
+
+/** The Claude Code the Agent SDK bundles, from its own package.json; null when it cannot be read. */
+const bundledClaudeCodeVersion = (): string | null => {
+  try {
+    const entry = fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk'))
+    const manifest = JSON.parse(readFileSync(join(dirname(entry), 'package.json'), 'utf8')) as { claudeCodeVersion?: unknown }
+    return typeof manifest.claudeCodeVersion === 'string' ? manifest.claudeCodeVersion : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The version of the Claude Code this bridge will run, when it is known.
+ * `CLAUDE_CODE_EXECUTABLE` names an installed copy, and then only
+ * `CLAUDE_ACP_CLI_VERSION` — what the adapter read from that copy's
+ * `--version` when it resolved it — says which; without one the copy is
+ * unknown. With no executable named, the bridge runs the one the Agent SDK
+ * bundles.
+ */
+export const claudeCodeVersionFor = (environment: NodeJS.ProcessEnv = process.env, bundled: () => string | null = bundledClaudeCodeVersion): string | null => {
+  if (environment['CLAUDE_CODE_EXECUTABLE']) return environment['CLAUDE_ACP_CLI_VERSION']?.trim() || null
+  return bundled()
+}
 
 export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
   const claudeCode = withShellApproval(meta, cwd)
@@ -995,6 +1041,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #askPermission: AcpClient['requestPermission']
   /** Per conversation, the skill commands the person said not to ask about again (skill, then command). */
   readonly #skillShellAllowed = new Map<string, Set<string>>()
+  /** Whether the Claude Code this bridge runs knows PreSkillShellCommand; decided once, at start. */
+  readonly #skillShellGuarded: boolean
   constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}) {
     const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`))
     const logger: Logger = { log: (...args) => log(String(args[0] ?? '')), error: (...args) => log(String(args[0] ?? '')) }
@@ -1087,6 +1135,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    const claudeCode = claudeCodeVersionFor()
+    this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
+    if (!this.#skillShellGuarded) {
+      this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
+    }
   }
   /**
    * A relayed steer goes in marked synthetic. The upstream steer builds its
@@ -1118,6 +1171,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         ...(response._meta ?? {}),
         harnessdesk: {
           readCeiling: true,
+          // Whether a skill's shell lines are asked about before they run.
+          // False when the Claude Code this bridge runs is older than the
+          // hook event, or its version is unknown: those lines then run
+          // unasked, as Claude Code itself runs them.
+          skillShellGuard: this.#skillShellGuarded,
           [SESSION_SOURCE_CAPABILITY]: true,
           [SESSION_LOADOUT_CAPABILITY]: true,
           [TASKS_CAPABILITY]: true,
@@ -1169,7 +1227,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   /** `withOptions` with this conversation's own abort controller, and the skill-shell guard bound to it. */
   #withOptions(meta: Meta, values: Record<string, string>, cwd?: string): Record<string, unknown> {
     const abort = new AbortController()
-    return withOptions(meta, values, abort, cwd, this.#skillShellGuard(abort, values))
+    return withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
   }
 
   /**

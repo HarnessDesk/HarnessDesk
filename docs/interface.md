@@ -1085,6 +1085,20 @@ the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
 
+### A skill's shell command
+
+A shell line a skill runs while it loads arrives as the ordinary docked
+approval, titled **Run a command for the skill “name”?**. Skill is an
+`ApprovalMeta` fact and Command an `ApprovalCode`. The answers are **Yes**,
+**Yes, and don't ask again for this command in this conversation** and **No**;
+the standing answer covers that skill and that exact command only. A read
+ceiling, bypass mode and don't-ask mode decide without the card, as they do
+for a shell call. The card exists only where the agent's bridge declares
+`skillShellGuard: true` at initialize; for the Claude Code bridge that means
+the Claude Code it runs is 2.1.332 or later. With an older or unknown version
+the hook is never registered, and those lines run unasked, as the agent itself
+runs them.
+
 ### Git writes and the Git record
 
 A gateway push arrives as the ordinary docked approval, titled **Push
