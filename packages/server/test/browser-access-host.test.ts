@@ -5,6 +5,7 @@ import {
   approvalId,
   BROWSER_ALLOW_TURN,
   BROWSER_RETURNED,
+  sessionBrowserProfile,
   type Approval,
   type RuntimeId,
   type SessionId,
@@ -113,4 +114,53 @@ test('a hand-off waits on the person in the pane, and stopping the turn releases
   await harness.host.call('turn/interrupt', params)
   assert.equal(await stopped, 'The turn ended before the person returned control.')
   await until(() => pending(harness, params).length === 0, 5_000, 'the hand-off to be withdrawn')
+})
+
+test("an agent's browser call with no conversation behind it is refused with a reason, never waved on", async (t) => {
+  const { harness } = await desk(t)
+  const access = harness.host.browserAccess
+  // An external client through the gateway, a tokenless bridge, or a token
+  // the host no longer knows: no caller, and a profile no conversation owns.
+  for (const kind of ['site', 'devtools', 'browser'] as const) {
+    await assert.rejects(
+      access.admit({ kind, url: 'https://example.com/' }, { invocation: 'call-x', profile: 'default' }),
+      /Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run\.$/,
+    )
+  }
+  await assert.rejects(access.handoff('Sign in', { invocation: 'call-x', profile: 'default' }), /Only an agent in a conversation/)
+})
+
+test('full developer access is asked as the whole browser, even on a local page', async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  // A local page needs no question to use or run code in…
+  await access.admit({ kind: 'devtools', url: 'http://localhost:5173/' }, identity)
+  assert.equal(pending(harness, params).length, 0)
+  // …but the whole browser is asked about.
+  const cdp = access.admit({ kind: 'browser', url: 'http://localhost:5173/' }, identity)
+  const ask = await browserAsk(harness, params, 'browser')
+  assert.ok(ask.type === 'permission')
+  assert.match(ask.summary, /^Allow .+ full developer access to this conversation's browser\?$/)
+  assert.equal(ask.reason, 'It can read and change every site open in it, including sign-ins.')
+  assert.deepEqual(ask.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  await cdp
+})
+
+test("a download in a conversation's browser is asked about only while its turn runs", async (t) => {
+  const { harness, params } = await desk(t)
+  const profile = sessionBrowserProfile(params.runtime, params.sessionId)
+  // A turn is running: the download waits on the person's word about its site.
+  const held = harness.host.browserDownloadAllowed(profile, 'https://example.com/report.csv')
+  assert.ok(held, 'asked while the agent works')
+  const ask = await browserAsk(harness, params, 'download')
+  assert.ok(ask.type === 'permission' && ask.browser?.kind === 'download' && ask.browser.site === 'example.com')
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  assert.equal(await held, true)
+  // A browser no conversation owns is the person's.
+  assert.equal(harness.host.browserDownloadAllowed('default', 'https://example.com/report.csv'), null)
+  // The turn ends: a download now is the person's own, and is not asked about.
+  harness.runtime.sessions.get(String(params.sessionId))!.finish()
+  await until(() => (harness.host.registry.get(params.runtime, params.sessionId)?.running.size ?? 1) === 0, 5_000, 'the turn to end')
+  assert.equal(harness.host.browserDownloadAllowed(profile, 'https://example.com/report.csv'), null)
 })

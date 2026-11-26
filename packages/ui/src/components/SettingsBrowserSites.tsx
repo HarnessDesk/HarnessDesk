@@ -8,7 +8,7 @@ import {
   type BrowserSitesView,
 } from '@harnessdesk/protocol'
 
-import { Button, Chip, InlineParts, Input, Row, Rows, SectionHead, Switch } from '../design'
+import { Banner, Button, Chip, InlineParts, Input, Row, Rows, SectionHead, Switch } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { sanitizeText } from '../lib/sanitize'
 import { useStore } from '../state/context'
@@ -70,10 +70,15 @@ export const BrowserSitesSection = () => {
   return (
     <>
       <SectionHead level="label" name="Sites" />
+      {view?.reset && (
+        <Banner tone="warning" title="The standing answers were reset" onDismiss={() => void change({ dismissReset: true })}>
+          {`The list of sites could not be read, so every site will be asked about again. The old file was kept as ${sanitizeText(view.reset.file)}.`}
+        </Banner>
+      )}
       <Rows aria-label="Sites">
         <Row
           title={LOCAL_LABEL}
-          desc="localhost, 127.0.0.1, *.localhost, *.test and files on this computer. Every other site is asked about once."
+          desc="localhost, 127.0.0.1, *.localhost and *.test. Files on this computer, uploads, downloads and every other site are asked about."
           control={
             <Switch
               aria-label={LOCAL_LABEL}

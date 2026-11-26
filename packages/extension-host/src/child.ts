@@ -173,12 +173,21 @@ const hostPending = new Map<number, { resolve: (value: unknown) => void; reject:
 let nextHostRequest = 0
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 /**
- * The two browser requests that wait on the person, not on the parent: an
- * answer about a site, and the browser handed back. The parent holds each to
- * its own deadline and holds the call's open meanwhile; this one only has to
- * outlast it.
+ * The browser requests that may wait on the person, not on the parent: an
+ * answer about a site, the browser handed back, and every page operation of
+ * an agent's call, which the parent holds to the person's say itself. The
+ * parent holds each to its own deadline and holds the call's open meanwhile;
+ * this one only has to outlast it.
  */
-const PERSON_METHODS: ReadonlySet<string> = new Set(['browser/access', 'browser/takeover'])
+const PERSON_METHODS: ReadonlySet<string> = new Set([
+  'browser/access',
+  'browser/takeover',
+  'browser/ensure',
+  'browser/send',
+  'browser/events',
+  'browser/close',
+  'browser/handoff',
+])
 const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
 let requestTimeoutScale = 1
 

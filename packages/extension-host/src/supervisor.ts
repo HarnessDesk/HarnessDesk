@@ -48,6 +48,10 @@ import {
   handPageToSystem,
   pdfName,
   browserAccess,
+  browserCdpAccess,
+  browserPageAddress,
+  type BrowserAccessRequest,
+  type BrowserIdentity,
 } from '@harnessdesk/cordis-host'
 import {
   choosePluginRuntime,
@@ -222,6 +226,9 @@ export interface PluginHostOptions {
 /** How a plugin's process is held, as its stats report it. */
 export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
 
+/** How long a browser call's say may take before it is taken to be waiting on the person. */
+const BROWSER_HOLD_AFTER_MS = 250
+
 export class PluginHostProcess {
   readonly #iosInvocations = new Map<string, { owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
@@ -237,6 +244,12 @@ export class PluginHostProcess {
   readonly #browserInvocations = new BrowserInvocations()
   /** How a browser request that waits on the person holds its call's deadline, by invocation. */
   readonly #browserHolds = new Map<string, () => () => void>()
+  /**
+   * The browser leases an agent's tool call holds, by invocation. Only these
+   * are held to the person's say; a command the person runs and a context
+   * read are not, as in the host's own process.
+   */
+  readonly #agentBrowserLeases = new Set<string>()
   #plugins: readonly PluginInstance[] = []
   #contributions: readonly CapabilityContribution[] = []
   /**
@@ -1324,11 +1337,11 @@ export class PluginHostProcess {
           const signal = this.#browserInvocations.signal(invocation)
           if (request.method === 'browser/access') {
             const { kind, url } = request.params as { kind?: unknown; url?: unknown }
-            if (!['site', 'download', 'upload', 'devtools'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384) {
+            if (!['site', 'download', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384) {
               refuse('An access request names its kind and the address it acts on.')
               return
             }
-            await gate?.admit({ kind: kind as 'site', url }, identity, signal)
+            await this.#admitBrowser(String(invocation), identity, [{ kind: kind as 'site', url }])
             reply({ response: request.request, result: null })
             return
           }
@@ -1361,10 +1374,12 @@ export class PluginHostProcess {
             return
           }
           const url = (request.params as { url?: unknown }).url
-          if (typeof url !== 'string') {
+          if (typeof url !== 'string' || url.length > 16_384) {
             refuse('A hand-off needs the address of the page.')
             return
           }
+          // Opening a page in the person's own browser is using its site.
+          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url }])
           await handPageToSystem(url)
           reply({ response: request.request, result: null })
           return
@@ -1403,22 +1418,42 @@ export class PluginHostProcess {
           reply({ response: request.request, result: (paths as string[]).filter((path) => !existsSync(path)) })
           return
         }
+        /*
+         * An agent's page operations are held to the person's say here, by
+         * what each one can do, whether or not the process asked first:
+         * `browser/access` is the process being polite, and this is the
+         * boundary. Starting and closing the browser reach no site, but are
+         * not the agent's while the person has it.
+         */
         case 'browser/ensure':
+          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url: 'about:blank' }])
           await engine.ensure(identity)
           reply({ response: request.request, result: null })
           return
         case 'browser/send': {
-          const { method, params } = request.params as { method: string; params?: Record<string, unknown> }
+          const { method, params } = request.params as { method?: unknown; params?: unknown }
+          if (typeof method !== 'string' || method.length > 200 || (params !== undefined && (typeof params !== 'object' || params === null || Array.isArray(params)))) {
+            refuse('A protocol call names its method, and its params as an object.')
+            return
+          }
           const sender = await engine.ensure(identity)
-          reply({ response: request.request, result: (await sender.send(method, params)) ?? null })
+          const reaches = browserCdpAccess(method, params as Record<string, unknown> | undefined)
+          await this.#admitBrowser(String(invocation), identity, async () => {
+            const url = reaches.url ?? (reaches.kinds.every((kind) => kind === 'browser') ? '' : await browserPageAddress(sender))
+            return reaches.kinds.map((kind) => ({ kind, url }))
+          })
+          reply({ response: request.request, result: (await sender.send(method, params as Record<string, unknown> | undefined)) ?? null })
           return
         }
         case 'browser/events': {
+          // What the page logged and fetched is read from its site.
           const sender = await engine.ensure(identity)
+          await this.#admitBrowser(String(invocation), identity, async () => [{ kind: 'site', url: await browserPageAddress(sender) }])
           reply({ response: request.request, result: (await sender.drain?.()) ?? [] })
           return
         }
         case 'browser/close':
+          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url: 'about:blank' }])
           await engine.close(identity)
           reply({ response: request.request, result: null })
           return
@@ -1427,6 +1462,46 @@ export class PluginHostProcess {
       }
     } catch (error) {
       reply({ response: request.request, error: { message: error instanceof Error ? error.message : String(error) } })
+    }
+  }
+
+  /**
+   * The person's say over what an agent's call in this process is about to
+   * do in the browser, asked of the host's gate for the conversation the
+   * lease names, with the call's deadline held while they decide. A lease no
+   * agent holds (a command, a context read) is not asked about. With no gate
+   * to ask, a call that belongs to a conversation is refused rather than let
+   * through unasked.
+   */
+  async #admitBrowser(
+    invocation: string,
+    identity: BrowserIdentity,
+    requests: readonly BrowserAccessRequest[] | (() => Promise<readonly BrowserAccessRequest[]>),
+  ): Promise<void> {
+    if (!this.#agentBrowserLeases.has(invocation)) return
+    const gate = browserAccess()
+    if (!gate) {
+      if (identity.caller) throw new Error('This desk cannot ask the person about the sites a plugin reaches, so the browser call was not run.')
+      return
+    }
+    const signal = this.#browserInvocations.signal(invocation)
+    const admitted = (async () => {
+      for (const request of typeof requests === 'function' ? await requests() : requests) {
+        await gate.admit(request, identity, signal)
+      }
+    })()
+    // Most calls are answered already and settle at once; only one that is
+    // still waiting a moment later is waiting on the person, and only that
+    // one holds the call's deadline, so a busy plugin is still timed.
+    let release: (() => void) | undefined
+    const waiting = setTimeout(() => {
+      release = this.#browserHolds.get(invocation)?.()
+    }, BROWSER_HOLD_AFTER_MS)
+    try {
+      await admitted
+    } finally {
+      clearTimeout(waiting)
+      release?.()
     }
   }
 
@@ -1548,6 +1623,7 @@ export class PluginHostProcess {
           : undefined
         const identity = this.#browserInvocations.begin(input.browser.profile, String(owner.instanceId), caller)
         browserInvocation = identity.invocation
+        this.#agentBrowserLeases.add(identity.invocation)
         // The child is not told the caller: it asks the parent, which knows.
         params = { ...params, browser: { invocation: identity.invocation, profile: identity.profile } } as PluginHostMethods[M]['params']
       } else if (input.browser) {
@@ -1613,6 +1689,7 @@ export class PluginHostProcess {
       if (browserInvocation) {
         this.#browserInvocations.end(browserInvocation)
         this.#browserHolds.delete(browserInvocation)
+        this.#agentBrowserLeases.delete(browserInvocation)
       }
       controller.abort()
       for (const key of armKeys) {

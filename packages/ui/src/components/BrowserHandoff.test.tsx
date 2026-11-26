@@ -1,26 +1,32 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   BROWSER_ALLOW_TURN,
   BROWSER_CANCELLED,
   BROWSER_RETURNED,
+  sessionBrowserProfile,
   sessionKey,
   type Approval,
   type RuntimeId,
   type RuntimeInfo,
 } from '@harnessdesk/protocol'
 
-import { PaneProvider, StoreProvider } from '../state/context'
+import type { DesktopBridge } from '../lib/desktop'
+import { MountProvider } from '../panels/mount'
+import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
+import { browserView } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { Approvals } from './Approvals'
-import { BrowserHandoffBar } from './BrowserPane'
+import { BrowserHandoffBar, BrowserPane } from './BrowserPane'
 
 /**
  * The browser's questions to the person. A site question is an approval card
- * like any other, titled with its own question; a hand-off is answered in the
- * browser pane's bar, beside the page, and never as a card.
+ * like any other, titled with its own question. A hand-off is answered in the
+ * Browser pane's bar, beside the page, while that conversation's pane is on
+ * screen in the app; anywhere else it is an ordinary card with the same two
+ * answers, so it can always be answered.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -72,12 +78,24 @@ const siteQuestion = {
   ],
 } as unknown as Approval
 
-const storeWith = (approvals: AppSnapshot['approvals']) => {
-  const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', activeRuntime: RUNTIME, runtimes: [info], approvals }
+const storeWith = (approvals: AppSnapshot['approvals'], placement: AppSnapshot['browserPrefs']['placement'] = 'pane') => {
+  const base = emptySnapshot()
+  const snapshot: AppSnapshot = {
+    ...base,
+    status: 'open',
+    activeRuntime: RUNTIME,
+    runtimes: [info],
+    approvals,
+    browserPrefs: { ...base.browserPrefs, placement },
+  }
   return {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     respondToApproval: vi.fn(async () => undefined),
+    hasClosedBrowserTabsFor: () => false,
+    noteBrowserTitle: vi.fn(),
+    noteBrowserUrl: vi.fn(),
+    notice: vi.fn(),
   } as unknown as AppStore & { respondToApproval: ReturnType<typeof vi.fn> }
 }
 
@@ -129,10 +147,79 @@ const renderCards = (store: AppStore) =>
     )
   })
 
-it('never draws a hand-off as an approval card', () => {
-  renderCards(storeWith([{ key: KEY, approval: handoff('Enter the code from your phone.') }]))
-  expect(container.querySelector('[role="dialog"]')).toBeNull()
-  expect(container.textContent ?? '').not.toContain('needs you')
+/** The card in the conversation, and — when `pane` says so — that conversation's Browser pane beside it. */
+const renderWithPane = (store: AppStore, pane: 'none' | 'shown' | 'hidden' | 'other') =>
+  act(() => {
+    const profile = pane === 'other' ? 'lane-a' : sessionBrowserProfile(RUNTIME, 'session-1')
+    root.render(
+      <StoreProvider store={store}>
+        {pane !== 'none' && (
+          <KeyboardHereContext.Provider value={pane === 'hidden' ? false : null}>
+            <MountProvider scope={{ area: 'right', id: 'browser-1' as never, view: browserView('https://example.com/', profile) }}>
+              <BrowserPane />
+            </MountProvider>
+          </KeyboardHereContext.Provider>
+        )}
+        <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
+          <Approvals />
+        </PaneProvider>
+      </StoreProvider>,
+    )
+  })
+
+const handoffCard = (): HTMLElement | null =>
+  [...container.querySelectorAll<HTMLElement>('[role="dialog"]')].find((node) => node.textContent?.includes('needs you')) ?? null
+
+describe('where a hand-off is answered', () => {
+  beforeEach(() => {
+    ;(window as { harnessdesk?: Partial<DesktopBridge> }).harnessdesk = {
+      platform: 'darwin',
+      browserReady: () => {},
+      browserGone: () => {},
+      setBrowserLinksInPane: () => {},
+    } as Partial<DesktopBridge> as DesktopBridge
+  })
+  afterEach(() => {
+    delete (window as { harnessdesk?: DesktopBridge }).harnessdesk
+  })
+
+  it("in the conversation's own pane, on screen: the bar beside the page, and no card", () => {
+    renderWithPane(storeWith([{ key: KEY, approval: handoff('Enter the code from your phone.') }]), 'shown')
+    const bar = [...container.querySelectorAll<HTMLElement>('[role="status"]')].find((node) => node.textContent?.includes('Agent A needs you'))
+    expect(bar?.textContent).toContain('Return control')
+    expect(handoffCard()).toBeNull()
+  })
+
+  it("in the person's own browser: an ordinary card with both answers", async () => {
+    const store = storeWith([{ key: KEY, approval: handoff('Enter the code from your phone.') }], 'system')
+    renderWithPane(store, 'shown')
+    const card = handoffCard()
+    expect(card).not.toBeNull()
+    expect(card!.textContent).toContain('Enter the code from your phone.')
+    const returned = [...card!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Return control'))
+    expect(returned).toBeDefined()
+    expect([...card!.querySelectorAll('button')].some((button) => button.textContent?.includes('Cancel'))).toBe(true)
+    await act(async () => returned!.click())
+    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'held-handoff', { type: 'option', optionId: BROWSER_RETURNED })
+  })
+
+  it('in a separate window, with no pane, behind another view, or in a lane: a card', () => {
+    const approvals = [{ key: KEY, approval: handoff('Sign in, then return control.') }]
+    renderWithPane(storeWith(approvals, 'window'), 'shown')
+    expect(handoffCard()).not.toBeNull()
+    renderWithPane(storeWith(approvals), 'none')
+    expect(handoffCard()).not.toBeNull()
+    renderWithPane(storeWith(approvals), 'hidden')
+    expect(handoffCard()).not.toBeNull()
+    renderWithPane(storeWith(approvals), 'other')
+    expect(handoffCard()).not.toBeNull()
+  })
+
+  it('without the in-app browser at all (the web build), a card', () => {
+    delete (window as { harnessdesk?: DesktopBridge }).harnessdesk
+    renderWithPane(storeWith([{ key: KEY, approval: handoff('Sign in, then return control.') }]), 'shown')
+    expect(handoffCard()).not.toBeNull()
+  })
 })
 
 it('titles a site question with the question itself', () => {

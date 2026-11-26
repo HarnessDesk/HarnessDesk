@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { browserSiteFromInput, browserSiteOf, isLocalHost } from '../src/browser-access.js'
+import { browserAddressRefusal, browserSiteFromInput, browserSiteOf, isLocalHost } from '../src/browser-access.js'
 import { parseClientMessage, ValidationError } from '../src/index.js'
 
 /**
  * A site, as the browser's per-site access keys it: the host and any port,
  * one site for http and https, a name in another script in the ASCII form a
- * lookalike cannot pass for, files on this computer as one site, and pages
- * that reach no site at all.
+ * lookalike cannot pass for, files on this computer as one site that is not
+ * local, pages that reach no site at all, and the addresses the browser tools
+ * open at all.
  */
 
 test('a site is its host and port, the same for http and https', () => {
@@ -21,7 +22,7 @@ test('a site is its host and port, the same for http and https', () => {
   assert.notEqual(browserSiteOf('https://app.example.com/')?.key, browserSiteOf('https://example.com/')?.key)
 })
 
-test('local hosts and files are local; every port of localhost is its own site', () => {
+test('local hosts are local, files are not; every port of localhost is its own site', () => {
   for (const address of ['http://localhost:5173/', 'http://127.0.0.1:3000', 'http://[::1]:8080/', 'http://shop.localhost/', 'https://acme.test/']) {
     assert.equal(browserSiteOf(address)?.local, true, address)
   }
@@ -29,7 +30,8 @@ test('local hosts and files are local; every port of localhost is its own site',
   assert.notEqual(browserSiteOf('http://localhost:5173/')?.key, browserSiteOf('http://localhost:3000/')?.key)
   assert.equal(browserSiteOf('https://localhost.example.com/')?.local, false)
   assert.equal(browserSiteOf('https://test.example.com/')?.local, false)
-  assert.deepEqual(browserSiteOf('file:///tmp/report.html'), { key: 'file:', label: 'Files on this computer', local: true })
+  // Files on this computer are one site, asked about once: the local default is for local servers.
+  assert.deepEqual(browserSiteOf('file:///tmp/report.html'), { key: 'file:', label: 'Files on this computer', local: false })
   assert.equal(isLocalHost('LOCALHOST.'), true)
   assert.equal(isLocalHost('example.com'), false)
 })
@@ -47,7 +49,35 @@ test('about: and data: pages reach no site; a blob belongs to the site that made
   assert.equal(browserSiteOf('data:text/html,<p>hi</p>'), null)
   assert.equal(browserSiteOf('not a url'), null)
   assert.equal(browserSiteOf('blob:https://example.com/7f0c')?.key, 'example.com')
-  assert.equal(browserSiteOf('chrome-extension://abc/page.html')?.local, false)
+  assert.equal(browserSiteOf('blob:null/7f0c'), null)
+  // The browser's own pages are no site anyone answers for.
+  assert.equal(browserSiteOf('chrome-extension://abc/page.html'), null)
+  assert.equal(browserSiteOf('view-source:https://example.com/'), null)
+})
+
+test('the browser tools open pages only, decided on the parsed scheme', () => {
+  for (const address of ['https://example.com/', 'http://localhost:5173/', 'file:///tmp/a.html', 'about:blank', 'about:srcdoc', 'data:text/html,hi', 'blob:https://example.com/7f0c', ' HTTPS://example.com/ ']) {
+    assert.equal(browserAddressRefusal(address), null, address)
+  }
+  const refused: ReadonlyArray<readonly [string, RegExp]> = [
+    ['view-source:https://example.com/', /view-source:/],
+    ['javascript:alert(1)', /javascript: address runs code/],
+    ['\x01javascript:alert(1)', /javascript: address runs code/],
+    ['  JaVaScRiPt:alert(1)', /javascript: address runs code/],
+    ['java\nscript:alert(1)', /javascript: address runs code/],
+    ['chrome://settings', /chrome: address is one of the browser's own pages/],
+    ['chrome-extension://abc/page.html', /chrome-extension: address/],
+    ['devtools://devtools/bundled/inspector.html', /devtools: address/],
+    ['about:version', /about: page is one of the browser's own/],
+    ['ftp://example.com/a', /ftp: addresses/],
+    ['mailto:jane@example.com', /mailto: addresses/],
+    ['example.com', /not an address the browser can open/],
+  ]
+  for (const [address, words] of refused) {
+    const sentence = browserAddressRefusal(address)
+    assert.ok(sentence && words.test(sentence), `${JSON.stringify(address)} → ${sentence}`)
+    assert.match(sentence!, /\.$/, 'a sentence the agent can read')
+  }
 })
 
 test('a site typed into Settings is read the way an address bar reads it', () => {
@@ -64,6 +94,8 @@ test('the Sites wire takes exactly one change, and refuses anything else', () =>
   assert.doesNotThrow(() => parse({ allowLocal: false }))
   assert.doesNotThrow(() => parse({ add: { site: 'example.com', kind: 'site', decision: 'block' } }))
   assert.doesNotThrow(() => parse({ remove: { site: 'example.com', kind: 'download' } }))
+  assert.doesNotThrow(() => parse({ dismissReset: true }))
+  assert.throws(() => parse({ dismissReset: false }), ValidationError)
   assert.throws(() => parse({}), ValidationError)
   assert.throws(() => parse({ allowLocal: 'yes' }), ValidationError)
   assert.throws(() => parse({ allowLocal: true, remove: { site: 'example.com', kind: 'site' } }), ValidationError)

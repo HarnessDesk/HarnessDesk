@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  BROWSER_UNOWNED,
+  ExtensionKernel,
+  browserCdpAccess,
+  setBrowserAccess,
+  setBrowserEngine,
+  type BrowserAccess,
+  type BrowserAccessRequest,
+  type BrowserEngine,
+  type HarnessPlugin,
+} from '../src/index.js'
+
+/*
+ * The browser service's half of the site gate: what each call is asked about,
+ * that it is asked before anything reaches the page, and which addresses are
+ * never opened at all. The gate itself — rules, questions, turns — is the
+ * host's and is tested there; here it is a fake that records and refuses.
+ */
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60))
+
+/** An engine on one page that answers where it is from its history, as Chrome does. */
+const pageEngine = (start: string) => {
+  let here = start
+  const calls: { method: string; params?: Record<string, unknown> }[] = []
+  const engine: BrowserEngine = {
+    async ensure() {
+      return {
+        async send(method, params) {
+          calls.push({ method, ...(params ? { params } : {}) })
+          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: here, title: 'Page' }] }
+          if (method === 'Page.navigate') here = String(params?.['url'])
+          if (method === 'Runtime.evaluate') return { result: { value: 1 } }
+          return {}
+        },
+        async drain() {
+          return []
+        },
+      }
+    },
+    async close() {},
+  }
+  return { engine, calls, go: (address: string) => { here = address } }
+}
+
+/** A gate that records what it was asked and refuses what `refuse` says. */
+const fakeGate = (refuse: (request: BrowserAccessRequest) => string | null = () => null) => {
+  const asked: { kind: string; url: string; caller?: string }[] = []
+  const access: BrowserAccess = {
+    async admit(request, identity) {
+      asked.push({ kind: request.kind, url: request.url, ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
+      const refused = refuse(request)
+      if (refused) throw new Error(refused)
+    },
+    async handoff() {
+      return 'returned'
+    },
+  }
+  return { access, asked }
+}
+
+const tools: HarnessPlugin = {
+  manifest: { id: 'gated', name: 'Gated', permissions: { browser: true } },
+  plugin: {
+    name: 'gated',
+    inject: ['tools', 'browser', 'commands'],
+    apply(ctx: any) {
+      const tool = (name: string, run: (args: any) => Promise<unknown>) =>
+        ctx.tools.register({
+          name,
+          description: name,
+          inputSchema: { type: 'object', properties: {} },
+          execute: async (args: any) => JSON.stringify((await run(args)) ?? null),
+        })
+      tool('go', (args) => ctx.browser.open(args.url))
+      tool('where', () => ctx.browser.page())
+      tool('run', () => ctx.browser.evaluate('1'))
+      tool('raw', (args) => ctx.browser.cdp(args.method, args.params ?? {}))
+      tool('stream', () => ctx.browser.events())
+      tool('attach', (args) => ctx.browser.upload('ref_1', [args.file]))
+      ctx.commands.register({ name: 'go', description: 'Opens an address', run: (url: string) => ctx.browser.open(url) })
+    },
+  },
+}
+
+const JANE = { invocation: '', profile: 'default', caller: { runtime: 'fake', sessionId: 'jane' } }
+let invocations = 0
+
+const desk = async (t: { after: (fn: () => void) => void }, start: string, refuse?: (request: BrowserAccessRequest) => string | null) => {
+  const page = pageEngine(start)
+  setBrowserEngine(page.engine)
+  const gate = fakeGate(refuse)
+  setBrowserAccess(gate.access)
+  const kernel = new ExtensionKernel()
+  t.after(() => {
+    setBrowserAccess(null)
+    setBrowserEngine(null)
+    kernel.dispose()
+  })
+  await kernel.load(tools)
+  await settle()
+  const call = async (name: string, args: Record<string, unknown> = {}, identity: typeof JANE | null = JANE) => {
+    const tool = kernel.list('tool').find((entry) => entry.name === name)!
+    const inherited = identity ? { ...identity, invocation: `call-${++invocations}` } : null
+    return kernel.invokeTool(tool.id, args, {}, inherited)
+  }
+  return { ...page, ...gate, kernel, call }
+}
+
+const errorOf = (result: { ok: boolean; error?: string }): string => (result.ok ? '' : result.error ?? '')
+
+test('an agent call is asked about by what it does, for the page it acts in', async (t) => {
+  const { call, asked, calls } = await desk(t, 'https://example.com/a')
+
+  assert.equal((await call('where')).ok, true)
+  assert.deepEqual(asked, [{ kind: 'site', url: 'https://example.com/a', caller: 'jane' }])
+
+  asked.length = 0
+  assert.equal((await call('run')).ok, true)
+  assert.deepEqual(asked, [{ kind: 'devtools', url: 'https://example.com/a', caller: 'jane' }], 'running code is developer access on the site')
+
+  // A raw protocol call is the whole browser, asked about without reading where the page is.
+  asked.length = 0
+  calls.length = 0
+  assert.equal((await call('raw', { method: 'Target.getTargets' })).ok, true)
+  assert.deepEqual(asked, [{ kind: 'browser', url: '', caller: 'jane' }])
+  assert.deepEqual(calls.map((entry) => entry.method), ['Target.getTargets'])
+
+  asked.length = 0
+  assert.equal((await call('stream')).ok, true)
+  assert.deepEqual(asked, [{ kind: 'browser', url: '', caller: 'jane' }], 'the raw event stream is the whole browser too')
+
+  const dir = mkdtempSync(join(tmpdir(), 'hd-gate-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'a.txt'), 'a')
+  asked.length = 0
+  await call('attach', { file: join(dir, 'a.txt') })
+  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+})
+
+test('a refused call reaches nothing: the page is not read by code, nor acted in', async (t) => {
+  const refuse = (request: BrowserAccessRequest) =>
+    request.kind === 'browser' ? null : 'The person has the browser right now. Wait until they hand it back.'
+  const { call, calls } = await desk(t, 'https://example.com/a', refuse)
+
+  // Reading where the page is, during a hand-off, is refused like anything else.
+  assert.match(errorOf(await call('where')), /The person has the browser right now/)
+  assert.match(errorOf(await call('run')), /The person has the browser right now/)
+  // Only the browser's history was read to know which site to ask about.
+  assert.deepEqual([...new Set(calls.map((entry) => entry.method))], ['Page.getNavigationHistory'])
+})
+
+test('only pages are opened; the browser\'s own pages and code addresses are refused, whoever asks', async (t) => {
+  const { call, asked, calls, kernel } = await desk(t, 'about:blank')
+  for (const [address, words] of [
+    ['view-source:https://example.com/', /do not open view-source: addresses/],
+    ['\x01javascript:alert(1)', /javascript: address runs code/],
+    ['JAVA\tSCRIPT:alert(1)', /javascript: address runs code/],
+    ['chrome://settings', /chrome: address is one of the browser's own pages/],
+    ['devtools://devtools/bundled/inspector.html', /devtools: address/],
+    ['about:version', /about: page is one of the browser's own/],
+  ] as const) {
+    assert.match(errorOf(await call('go', { url: address })), words, address)
+    // A person's own command is held to the same list: these are not pages.
+    await assert.rejects(kernel.runCommand('go', address, {}), words, address)
+  }
+  assert.deepEqual(asked, [])
+  assert.deepEqual(calls, [], 'nothing reached the engine')
+})
+
+test('an agent call with no conversation behind it is refused with a reason, never run as nobody', async (t) => {
+  const { call, calls, asked } = await desk(t, 'https://example.com/')
+  assert.equal(errorOf(await call('where', {}, null)), BROWSER_UNOWNED)
+  assert.equal(errorOf(await call('go', { url: 'https://example.com/' }, null)), BROWSER_UNOWNED)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(asked, [])
+})
+
+test('a raw protocol call is classified by what the method can reach', () => {
+  const cases: readonly (readonly [string, Record<string, unknown> | undefined, ReturnType<typeof browserCdpAccess>])[] = [
+    ['Page.navigate', { url: 'https://acme.dev/' }, { kinds: ['site'], url: 'https://acme.dev/' }],
+    ['DOM.setFileInputFiles', { files: ['/tmp/a'] }, { kinds: ['site', 'upload'] }],
+    ['Runtime.evaluate', { expression: '1' }, { kinds: ['devtools'] }],
+    ['Runtime.callFunctionOn', {}, { kinds: ['devtools'] }],
+    ['Runtime.compileScript', {}, { kinds: ['devtools'] }],
+    ['Runtime.runScript', {}, { kinds: ['devtools'] }],
+    ['Target.createTarget', { url: 'https://example.com/' }, { kinds: ['browser'] }],
+    ['Browser.getVersion', undefined, { kinds: ['browser'] }],
+    ['Storage.getCookies', undefined, { kinds: ['browser'] }],
+    ['Network.getAllCookies', undefined, { kinds: ['browser'] }],
+    ['Network.getCookies', undefined, { kinds: ['browser'] }],
+    ['Network.setCookie', {}, { kinds: ['browser'] }],
+    ['Network.setCookies', {}, { kinds: ['browser'] }],
+    ['Network.deleteCookies', {}, { kinds: ['browser'] }],
+    ['Network.clearBrowserCookies', undefined, { kinds: ['browser'] }],
+    ['Fetch.enable', {}, { kinds: ['browser'] }],
+    ['Debugger.enable', undefined, { kinds: ['browser'] }],
+    ['IO.read', {}, { kinds: ['browser'] }],
+    ['Page.setDownloadBehavior', {}, { kinds: ['browser'] }],
+    ['Input.dispatchMouseEvent', {}, { kinds: ['site'] }],
+    ['Page.captureScreenshot', undefined, { kinds: ['site'] }],
+    ['Network.enable', undefined, { kinds: ['site'] }],
+  ]
+  for (const [method, params, expected] of cases) assert.deepEqual(browserCdpAccess(method, params), expected, method)
+})

@@ -1170,19 +1170,34 @@ example.com?**, where the name is the runtime's presentation name. The answers
 are **Allow once**, which lasts for the turn, **Allow in this conversation**,
 **Always allow this site**, which is saved and listed in Settings › Browser ›
 Sites, and **Don't allow**, which lasts for the turn and reaches the agent as a
-sentence it can read, so it can ask in chat instead. A download, a file upload
-and developer access (running its own code in the page, or a raw protocol call)
-each ask their own question in the same card, with the same four answers. The
-browser tools ask nothing else: no card appears per call, whichever agent is
-calling. See [browser-control.md](browser-control.md#which-sites-an-agent-may-use).
+sentence it can read, so it can ask in chat instead. Files on this computer
+are asked as **Allow *agent* to open files on this computer?**. A download, a
+file upload and developer access on the site (**Allow *agent* developer access
+on example.com?**, for running its own code in the site's pages) each ask their
+own question in the same card, with the same four answers. A download that
+comes from a `data:` address is **Allow *agent* to download a file the page
+made?**, and is never kept.
 
-A hand-off is not a card. When the agent hands the browser to the person — to
-sign in, enter a code or pass a check only a person should — the conversation's
-Browser pane comes to the front with a bar over the page, ***Agent* needs you**
-and the agent's reason, and two buttons: **Return control** and **Cancel**. The
-agent waits until one is pressed or the turn stops, its other browser tools
-refuse in the meantime, and the conversation's row reads as waiting on you, as
-it does for any question.
+A raw protocol call asks **Allow *agent* full developer access to this
+conversation's browser?**, with the reason *It can read and change every site
+open in it, including sign-ins.* Its answers are **Allow once**, **Allow in
+this conversation** and **Don't allow**: there is no Always, and Settings never
+lists it. The browser tools ask nothing else: no card appears per call,
+whichever agent is calling. See
+[browser-control.md](browser-control.md#which-sites-an-agent-may-use).
+
+A hand-off is drawn where the person will use the page. When the agent hands
+the browser to the person — to sign in, enter a code or pass a check only a
+person should — and that conversation's Browser pane is open and visible, the
+pane comes to the front with a bar over the page, ***Agent* needs you** and
+the agent's reason, and two buttons: **Return control** and **Cancel**; no card
+covers it. Anywhere else — pages in the system browser or a separate window, a
+seat's lane profile, the phone, the web build, a pane that is closed or
+showing another conversation — the same question is the ordinary docked card
+with the same two buttons, so it can always be answered. The agent waits until
+one is pressed or the turn stops, its other browser tools refuse in the
+meantime, and the conversation's row reads as waiting on you, as it does for
+any question.
 
 ### A skill's shell command
 
@@ -2263,12 +2278,17 @@ While an agent has handed the browser to the person, the pane shows the
 hand-off bar described under [The browser's questions](#the-browsers-questions)
 above the page; the app brings the pane forward once per hand-off. Settings ›
 Browser › **Sites** holds the person's say over sites: **Allow local sites
-without asking** first (on by default: localhost, 127.0.0.1, `*.localhost`,
-`*.test` and files on this computer), then each site always allowed or blocked
+without asking** first (on by default: localhost, 127.0.0.1, `*.localhost` and
+`*.test`; files on this computer, uploads, downloads and every other site are
+asked about), then each site always allowed or blocked
 — and each download, upload or developer-access rule — with its state as a chip
 on the label's line and **Remove**, then **Add a site**, which reads a site
 typed the way an address bar takes it and offers **Allow** and **Block**.
 Answers that last for a turn or a conversation are not listed; they end with it.
+When the saved list could not be read, a warning banner heads the page — **The
+standing answers were reset**: *The list of sites could not be read, so every
+site will be asked about again. The old file was kept as* the set-aside file's
+name — until the person dismisses it.
 
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail

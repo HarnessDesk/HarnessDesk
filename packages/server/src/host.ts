@@ -219,6 +219,10 @@ import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
+
+/** An agent's browser call that no conversation owns: nobody can answer for it. */
+const BROWSER_NO_CONVERSATION =
+  'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
 import { CatalogRefresher } from './catalog-refresher.js'
 import { isProgramFailure, RuntimeCache, type CachedRuntime } from './runtime-cache.js'
 import {
@@ -1381,6 +1385,12 @@ export class Host {
         const ceiling = toolCallCeilingSec(caller.runtime)
         return ceiling === undefined ? undefined : ceiling * 1000
       },
+      // A download is the agent's only while one of its turns is running.
+      turnRunning: (caller) => {
+        const record = this.registry.get(runtimeId(caller.runtime), makeSessionId(caller.sessionId))
+        return (record?.running.size ?? 0) > 0
+      },
+      log: (message, details) => this.#logger.warn(message, details),
     })
     this.#transcripts = new TranscriptStore(join(this.#state.directory, 'transcripts'), (message, details) =>
       this.#logger.warn(message, details),
@@ -9036,7 +9046,11 @@ export class Host {
       type: 'permission',
       summary: words.summary,
       reason: words.reason,
-      browser: question.kind === 'handoff' ? { kind: 'handoff', reason: question.reason } : { kind: question.kind, site: question.site.label },
+      browser: question.kind === 'handoff'
+        ? { kind: 'handoff', reason: question.reason }
+        : question.kind === 'browser'
+          ? { kind: 'browser' }
+          : { kind: question.kind, site: question.site.label },
       options: words.options,
     }
     const key = approvalKey(caller.runtime, caller.sessionId, id)
@@ -9086,13 +9100,15 @@ export class Host {
   /**
    * The site gate an agent's browser calls go through, installed for the
    * browser service in this process (and answered for plugin processes by
-   * their parent). A call no conversation owns has nobody to ask and goes
-   * through, as every call did before.
+   * their parent). It is asked only for an agent's call — the person's and the
+   * host's own go straight through — and an agent's call that belongs to no
+   * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
     admit: async ({ kind, url }, identity, signal) => {
       const caller = this.#browserCaller(identity)
-      if (caller) await this.#browserSites.admit(caller, kind, url, signal)
+      if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
+      await this.#browserSites.admit(caller, kind, url, signal)
     },
     handoff: async (reason, identity, signal) => {
       const caller = this.#browserCaller(identity)
@@ -9103,14 +9119,16 @@ export class Host {
 
   /**
    * A download in a conversation's browser, from the desktop shell. Null
-   * when nothing is asked — a download the person starts is theirs — and
-   * otherwise whether it may go on: asked only when that conversation's agent
-   * was acting a moment ago.
+   * when nothing is asked — a download in a browser no conversation owns, or
+   * while none of its turns is running, is the person's — and otherwise
+   * whether it may go on, settled by the person's answer. `signal` is the
+   * download going away first (it finished or was cancelled), which settles
+   * it as no and leaves the question to be withdrawn with the turn.
    */
-  browserDownloadAllowed(profile: string, url: string): Promise<boolean> | null {
+  browserDownloadAllowed(profile: string, url: string, signal?: AbortSignal): Promise<boolean> | null {
     const owner = browserProfileSession(profile)
     if (!owner) return null
-    return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url)
+    return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url, signal)
   }
 
   #settleHeld(runtime: string, sessionId?: string): void {

@@ -22,6 +22,13 @@ const scope = new AsyncLocalStorage<BrowserIdentity>()
 const live = new Map<string, { identity: BrowserIdentity; controller: AbortController }>()
 const pending = new Set<Promise<void>>()
 const refused = (): Error => new Error('This browser call no longer belongs to a live invocation.')
+/**
+ * An agent's call that never had a browser of its own: it reached the tools
+ * with no conversation behind it (an external client, or a token the host no
+ * longer knows), so nobody can answer for what it would do.
+ */
+export const BROWSER_UNOWNED =
+  'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
 
 const validProfile = (profile: string): void => {
   if (profile !== 'default') browserPartition(profile, true)
@@ -33,7 +40,7 @@ export const withBrowserIdentity = <T>(identity: BrowserIdentity, run: () => T):
 export function currentBrowserIdentity(required = false): BrowserIdentity | undefined {
   const identity = scope.getStore()
   if (!identity) {
-    if (required) throw refused()
+    if (required) throw new Error(BROWSER_UNOWNED)
     return undefined
   }
   if (live.get(identity.invocation)?.identity.profile !== identity.profile) throw refused()

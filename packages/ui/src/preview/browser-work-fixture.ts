@@ -64,22 +64,27 @@ export const browserStretchTurn = (): Turn => ({
   ] as AgentItem[],
 })
 
-/** The person's say over sites, as the frame's host would answer it: a fresh desk's, or one with rules in it. */
-export const createBrowserSitesFixture = (withRules = false) => {
+/**
+ * The person's say over sites, as the frame's host would answer it: a fresh
+ * desk's, one with rules in it, or one whose unreadable list was set aside.
+ */
+export const createBrowserSitesFixture = (mode: 'fresh' | 'rules' | 'reset' = 'fresh') => {
   let view: BrowserSitesView = {
     allowLocal: true,
-    rules: withRules
+    rules: mode === 'rules'
       ? [
           { site: 'example.com', label: 'example.com', kind: 'site', decision: 'allow', at: 3 },
           { site: 'acme.dev', label: 'acme.dev', kind: 'site', decision: 'block', at: 2 },
           { site: 'example.com', label: 'example.com', kind: 'download', decision: 'allow', at: 1 },
         ]
       : [],
+    ...(mode === 'reset' ? { reset: { at: 1, file: 'browser-sites.json.corrupt-1764190000000' } } : {}),
   }
   return {
     load: async (): Promise<BrowserSitesView> => view,
     change: async (change: BrowserSitesChange): Promise<BrowserSitesView> => {
       if ('allowLocal' in change) view = { ...view, allowLocal: change.allowLocal }
+      else if ('dismissReset' in change) view = { allowLocal: view.allowLocal, rules: view.rules }
       else if ('remove' in change) view = { ...view, rules: view.rules.filter((rule) => !(rule.site === change.remove.site && rule.kind === change.remove.kind)) }
       else view = { ...view, rules: [{ ...change.add, label: change.add.site, at: Date.now() }, ...view.rules.filter((rule) => !(rule.site === change.add.site && rule.kind === change.add.kind))] }
       return view
@@ -88,12 +93,30 @@ export const createBrowserSitesFixture = (withRules = false) => {
 }
 
 /**
- * The browser's two questions to the person, for one conversation: a new
- * site, drawn as an approval card, or a hand-off, drawn in the pane's bar.
+ * The browser's questions to the person, for one conversation: a new site,
+ * or full developer access to the conversation's browser, each drawn as an
+ * approval card; or a hand-off — drawn in the pane's bar while that
+ * conversation's pane is on screen in the app, and otherwise (here, with no
+ * in-app browser) as an ordinary card with the same answers.
  */
-export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'handoff', agent: string): AppSnapshot['approvals'][number] => {
+export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'browser' | 'handoff', agent: string): AppSnapshot['approvals'][number] => {
   const approval: Approval =
-    kind === 'site'
+    kind === 'browser'
+      ? {
+          id: approvalId('frame-browser-whole'),
+          sessionId: session.id,
+          requestedAt: 1,
+          type: 'permission',
+          summary: `Allow ${agent} full developer access to this conversation's browser?`,
+          reason: 'It can read and change every site open in it, including sign-ins.',
+          browser: { kind: 'browser' },
+          options: [
+            { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+            { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
+            { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
+          ],
+        }
+      : kind === 'site'
       ? {
           id: approvalId('frame-browser-site'),
           sessionId: session.id,

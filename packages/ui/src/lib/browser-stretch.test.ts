@@ -102,3 +102,36 @@ describe('groupItems, for browser work', () => {
     expect(nodes[0]?.kind === 'browser' && nodes[0].running).toBe(true)
   })
 })
+
+describe('isBrowserCall', () => {
+  const tool = (name: string, source: unknown): AgentItem =>
+    ({ id: name, type: 'toolCall', tool: name, source, args: {}, status: 'completed' }) as unknown as AgentItem
+
+  test("the desk's own browser tools, however an agent spells them", () => {
+    expect(isBrowserCall(tool('browser_click', { kind: 'mcp', server: 'harnessdesk' }))).toBe(true)
+    expect(isBrowserCall(tool('browser_click', { kind: 'dynamic', namespace: 'hd_browser' }))).toBe(true)
+    expect(isBrowserCall(tool('mcp__harnessdesk__browser_click', { kind: 'builtin' }))).toBe(true)
+    expect(isBrowserCall(tool('browser_click', { kind: 'builtin' }))).toBe(true)
+  })
+
+  test("another server's browser tools stay ordinary rows", () => {
+    expect(isBrowserCall(tool('mcp__playwright__browser_click', { kind: 'builtin' }))).toBe(false)
+    expect(isBrowserCall(tool('browser_click (playwright MCP Server)', { kind: 'builtin' }))).toBe(false)
+    expect(isBrowserCall(tool('browser_click', { kind: 'mcp', server: 'playwright' }))).toBe(false)
+    expect(isBrowserCall(tool('browser_click', { kind: 'dynamic', namespace: 'hd_acme' }))).toBe(false)
+    expect(isBrowserCall(tool('mcp__playwright__browser_click', { kind: 'mcp', server: 'harnessdesk' }))).toBe(false)
+  })
+
+  test('a run of another server\'s browser calls is not folded into a browser card', () => {
+    const items = [
+      tool('mcp__playwright__browser_navigate', { kind: 'builtin' }),
+      tool('mcp__playwright__browser_click', { kind: 'builtin' }),
+    ]
+    const folded = (list: AgentItem[]) => JSON.stringify(groupItems(list)).includes('"kind":"browser"')
+    expect(folded(items)).toBe(false)
+    expect(folded([
+      tool('mcp__harnessdesk__browser_navigate', { kind: 'builtin' }),
+      tool('mcp__harnessdesk__browser_click', { kind: 'builtin' }),
+    ])).toBe(true)
+  })
+})

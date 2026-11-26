@@ -87,10 +87,14 @@ import type {
 //    asks the parent for every browser placement, and for `browser/handoff`.
 // 18 adds `agents/ask` — `{ scope, agent, question, context }` — one
 //    read-only question to another agent, answered once (`ctx.agents`).
-// 19 adds `browser/access` — `{ invocation, kind, url }` — and
-//    `browser/takeover` — `{ invocation, reason }`: the person's say over the
-//    site an agent's call acts on, and the browser handed to the person. The
-//    parent answers both for the conversation its own lease names.
+// 19 adds `browser/access` — `{ invocation, kind, url }`, where kind
+//    `browser` is the whole browser — and `browser/takeover` —
+//    `{ invocation, reason }`: the person's say over the site an agent's call
+//    acts on, and the browser handed to the person. The parent answers both
+//    for the conversation its own lease names, and holds an agent's
+//    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
+//    `browser/handoff` to the same say itself, so any of them may wait on
+//    the person.
 export const EXTENSION_PROTOCOL_VERSION = 19
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
@@ -343,7 +347,7 @@ export interface ChildToHostMethods {
    * the conversation its own lease names, and answers null or refuses.
    */
   'browser/access': {
-    params: { readonly invocation: string; readonly kind: 'site' | 'download' | 'upload' | 'devtools'; readonly url: string }
+    params: { readonly invocation: string; readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'; readonly url: string }
     result: null
   }
   /** The browser handed to the person until they return it: what the agent is told, or a refusal. */

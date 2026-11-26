@@ -41,12 +41,16 @@ const VIEW: BrowserSitesView = {
 /** The host's answer to each change, applied to what it last said. */
 const apply = (view: BrowserSitesView, change: BrowserSitesChange): BrowserSitesView => {
   if ('allowLocal' in change) return { ...view, allowLocal: change.allowLocal }
+  if ('dismissReset' in change) {
+    const { reset: _reset, ...rest } = view
+    return rest
+  }
   if ('remove' in change) return { ...view, rules: view.rules.filter((rule) => !(rule.site === change.remove.site && rule.kind === change.remove.kind)) }
   return { ...view, rules: [{ ...change.add, label: change.add.site, at: 3 }, ...view.rules] }
 }
 
-const mount = async () => {
-  let view = VIEW
+const mount = async (first: BrowserSitesView = VIEW) => {
+  let view = first
   const snapshot = emptySnapshot()
   const store = {
     subscribe: () => () => {},
@@ -128,4 +132,22 @@ it('holds the switch still on a store with no host to ask', async () => {
   // The switch is drawn but cannot be moved until the host has answered.
   const local = container.querySelector<HTMLElement>('[aria-label="Allow local sites without asking"]')!
   expect(local.hasAttribute('disabled') || local.getAttribute('aria-disabled') === 'true').toBe(true)
+})
+
+it('says when an unreadable list was set aside, until the person dismisses it', async () => {
+  const store = await mount({ allowLocal: true, rules: [], reset: { at: 1, file: 'browser-sites.json.corrupt-1' } })
+  const banner = (): HTMLElement | null =>
+    [...container.querySelectorAll<HTMLElement>('*')].find((node) => node.textContent?.startsWith('The standing answers were reset')) ?? null
+  expect(banner()).not.toBeNull()
+  expect(container.textContent).toContain('browser-sites.json.corrupt-1')
+  const dismiss = container.querySelector<HTMLElement>('button[aria-label^="Dismiss"]')
+  expect(dismiss).not.toBeNull()
+  await act(async () => dismiss!.click())
+  expect(store.changeBrowserSites).toHaveBeenCalledWith({ dismissReset: true })
+  expect(container.textContent).not.toContain('The standing answers were reset')
+})
+
+it('draws no notice over a list that read cleanly', async () => {
+  await mount()
+  expect(container.textContent).not.toContain('The standing answers were reset')
 })

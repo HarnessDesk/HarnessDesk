@@ -2006,11 +2006,14 @@ class PreviewStore {
     { name: 'Google Chrome', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
   ]
   /**
-   * Settings › Browser › Sites: a fresh desk's local default and no rules, or
+   * Settings › Browser › Sites: a fresh desk's local default and no rules;
    * with `frame-browser-sites=rules` a site always allowed, one blocked and
-   * one allowed downloads.
+   * one allowed downloads; with `frame-browser-sites=reset` the notice that an
+   * unreadable list was set aside.
    */
-  readonly #browserSites = createBrowserSitesFixture(typeof location !== 'undefined' && new URLSearchParams(location.search).get('frame-browser-sites') === 'rules')
+  readonly #browserSites = createBrowserSitesFixture(((mode) => (mode === 'rules' || mode === 'reset' ? mode : 'fresh'))(
+    typeof location !== 'undefined' ? new URLSearchParams(location.search).get('frame-browser-sites') : null,
+  ))
   loadBrowserSites = () => this.#browserSites.load()
   changeBrowserSites = (change: BrowserSitesChange) => this.#browserSites.change(change)
   loadWorktrees = async () => {}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -37,15 +37,18 @@ interface Asked {
   answer(option: string | null): void
 }
 
-const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number } = {}) => {
+const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean } = {}) => {
   const dir = tempDir('hd-browser-access-')
   const path = join(dir, 'browser-sites.json')
   const asked: Asked[] = []
+  const logged: string[] = []
   const waiting: Array<() => void> = []
   const gate = new BrowserAccessGate({
     path,
     ...(options.ceilingMs !== undefined ? { callCeilingMs: () => options.ceilingMs } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.turnRunning ? { turnRunning: options.turnRunning } : {}),
+    log: (message) => logged.push(message),
     ask: (caller, question, signal, waitMs) =>
       new Promise<string | null>((resolve) => {
         signal.addEventListener('abort', () => resolve(null), { once: true })
@@ -61,7 +64,7 @@ const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number
     while (asked.length < index) await new Promise<void>((resolve) => waiting.push(resolve))
     return asked[index - 1]!
   }
-  return { gate, path, asked, next }
+  return { gate, dir, path, asked, logged, next }
 }
 
 const jane: BrowserCaller = { runtime: 'fake', sessionId: 'jane-1' }
@@ -84,9 +87,9 @@ test('the first call on a site asks once; parallel calls share the question', as
   assert.equal(asked.length, 1)
 })
 
-test('local sites and files go through without asking, until the person turns that off', async () => {
+test('local sites are used, and run code in, without asking, until the person turns that off', async () => {
   const { gate, asked, next } = rig()
-  for (const address of ['http://localhost:5173/', 'http://127.0.0.1:3000/', 'http://[::1]:8080/', 'http://shop.localhost/', 'https://acme.test/', 'file:///tmp/a.html']) {
+  for (const address of ['http://localhost:5173/', 'http://127.0.0.1:3000/', 'http://[::1]:8080/', 'http://shop.localhost/', 'https://acme.test/']) {
     await gate.admit(jane, 'site', address)
     await gate.admit(jane, 'devtools', address)
   }
@@ -99,10 +102,68 @@ test('local sites and files go through without asking, until the person turns th
   assert.equal(asked.length, 1)
 })
 
-test('pages that reach no site are never asked about', async () => {
-  const { gate, asked } = rig()
+test('the local default does not cover files, uploads, downloads or the whole browser', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  // Files on this computer are asked about once, as files.
+  const files = gate.admit(jane, 'site', 'file:///tmp/a.html')
+  const filesQuestion = await next()
+  assert.deepEqual(filesQuestion.question, { kind: 'site', site: { key: 'file:', label: 'Files on this computer', local: false } })
+  filesQuestion.answer(BROWSER_ALLOW_CONVERSATION)
+  await files
+  await gate.admit(jane, 'site', 'file:///tmp/other/b.html')
+  assert.equal(asked.length, 1)
+  // An upload to, or a download from, a local site moves files: asked.
+  const upload = gate.admit(jane, 'upload', 'http://localhost:5173/')
+  const uploadQuestion = await next(2)
+  assert.equal(uploadQuestion.question.kind, 'upload')
+  uploadQuestion.answer(BROWSER_ALLOW_TURN)
+  await upload
+  const download = gate.download(jane, 'http://localhost:5173/report.csv')
+  assert.ok(download)
+  const downloadQuestion = await next(3)
+  assert.equal(downloadQuestion.question.kind, 'download')
+  downloadQuestion.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await download, true)
+  // Full developer access to the browser, on a local page, still asks.
+  const cdp = gate.admit(jane, 'browser', 'http://localhost:5173/')
+  const question = await next(4)
+  assert.deepEqual(question.question, { kind: 'browser' })
+  question.answer(BROWSER_ALLOW_TURN)
+  await cdp
+})
+
+test('pages that reach no site are used freely, and nothing past using them is allowed', async () => {
+  const { gate, asked } = rig({ turnRunning: () => true })
   await gate.admit(jane, 'site', 'about:blank')
+  await gate.admit(jane, 'site', 'about:srcdoc')
   await gate.admit(jane, 'site', 'data:text/html,hi')
+  for (const kind of ['devtools', 'upload', 'download'] as const) {
+    for (const address of ['about:blank', 'data:text/html,hi']) {
+      await assert.rejects(
+        gate.admit(jane, kind, address),
+        refusal(/^Open a site first: developer access, uploads and downloads need a site the person can answer for\.$/),
+      )
+    }
+  }
+  assert.equal(asked.length, 0)
+})
+
+test("only page addresses are opened; the browser's own pages and code addresses are refused with a sentence", async () => {
+  const { gate, asked } = rig()
+  for (const [address, words] of [
+    ['view-source:https://example.com/', /do not open view-source: addresses/],
+    ['\x01javascript:alert(1)', /javascript: address runs code/],
+    ['JAVA\tSCRIPT:alert(1)', /javascript: address runs code/],
+    ['chrome://settings', /chrome: address is one of the browser's own pages/],
+    ['chrome-extension://abc/popup.html', /chrome-extension: address is one of the browser's own pages/],
+    ['devtools://devtools/bundled/inspector.html', /devtools: address is one of the browser's own pages/],
+    ['about:version', /about: page is one of the browser's own/],
+    ['ftp://example.com/file', /do not open ftp: addresses/],
+    ['gopher://example.com/', /do not open gopher: addresses/],
+    ['not an address', /not an address the browser can open/],
+  ] as const) {
+    await assert.rejects(gate.admit(jane, 'site', address), refusal(words), address)
+  }
   assert.equal(asked.length, 0)
 })
 
@@ -179,7 +240,7 @@ test('downloads, uploads and developer access are asked apart from using the sit
   let pending = gate.admit(jane, 'site', 'https://example.com/')
   ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
   await pending
-  for (const [kind, words] of [['upload', /file uploads to example\.com/], ['devtools', /full developer access on example\.com/]] as const) {
+  for (const [kind, words] of [['upload', /file uploads to example\.com/], ['devtools', /developer access on example\.com/]] as const) {
     pending = gate.admit(jane, kind, 'https://example.com/')
     const question = await next(asked.length + 1)
     assert.equal(question.question.kind, kind)
@@ -195,21 +256,111 @@ test('downloads, uploads and developer access are asked apart from using the sit
   assert.equal(asked.length, before)
 })
 
-test('a download is asked about only right after the agent acted, and only for its conversation', async () => {
-  let now = 1_000_000
-  const { gate, next } = rig({ now: () => now })
+test('a download is asked about only while a turn of its conversation is running', async () => {
+  let running = false
+  const { gate, next } = rig({ turnRunning: (caller) => running && caller.sessionId === jane.sessionId })
+  // The person's own download, with no turn running, is theirs.
   assert.equal(gate.download(jane, 'https://example.com/file.zip'), null)
-  await gate.change({ add: { site: 'example.com', kind: 'site', decision: 'allow' } })
-  await gate.admit(jane, 'site', 'https://example.com/')
+  running = true
+  assert.equal(gate.download(other, 'https://example.com/file.zip'), null)
   const decided = gate.download(jane, 'https://example.com/file.zip')
   assert.ok(decided)
   const question = await next()
-  assert.equal(question.question.kind, 'download')
+  assert.deepEqual(question.question, { kind: 'download', site: { key: 'example.com', label: 'example.com', local: false } })
   question.answer(BROWSER_REFUSE)
   assert.equal(await decided, false)
-  now += 16_000
-  // The person's own download, long after the agent's last step, is theirs.
-  assert.equal(gate.download(jane, 'https://example.com/file.zip'), null)
+  // While the person has the browser, a download is theirs too.
+  const handoff = gate.handoff(jane, 'Sign in')
+  await next(2)
+  assert.equal(gate.download(jane, 'https://acme.dev/file.zip'), null)
+  gate.endTurn(jane)
+  await assert.rejects(handoff)
+})
+
+test('a download names where it comes from: the address, the site that made a blob, or a file the page made', async () => {
+  const { gate, next } = rig({ turnRunning: () => true })
+  const blob = gate.download(jane, 'blob:https://acme.dev/7d1c-55')!
+  const blobQuestion = await next()
+  assert.deepEqual(blobQuestion.question, { kind: 'download', site: { key: 'acme.dev', label: 'acme.dev', local: false } })
+  blobQuestion.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await blob, true)
+  const made = gate.download(jane, 'data:text/csv;base64,YSxi')!
+  const madeQuestion = await next(2)
+  assert.equal(madeQuestion.question.kind, 'download')
+  const words = browserQuestionWords('Jane Doe', madeQuestion.question)
+  assert.equal(words.summary, 'Allow Jane Doe to download a file the page made?')
+  assert.deepEqual(words.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  madeQuestion.answer(BROWSER_ALLOW_ALWAYS)
+  assert.equal(await made, true)
+  // Nothing about a file a page made is kept as a site rule.
+  assert.deepEqual((await gate.view()).rules, [])
+  // An address the browser tools would refuse is not downloaded.
+  assert.equal(await gate.download(jane, 'chrome://downloads/x')!, false)
+})
+
+test("a held download waits as long as the question is open, and its own end or the turn's settles it", async () => {
+  const { gate, next } = rig({ ceilingMs: 20, turnRunning: () => true })
+  let settled: boolean | undefined
+  const decided = gate.download(jane, 'https://example.com/a.zip')!
+  void decided.then((value) => { settled = value })
+  const question = await next()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  // Well past the agent client's ceiling: still waiting, not a no.
+  assert.equal(settled, undefined)
+  question.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await decided, true)
+  // The download going away first settles it as no, and leaves the question.
+  const gone = new AbortController()
+  const second = gate.download(jane, 'https://acme.dev/b.zip', gone.signal)!
+  const secondQuestion = await next(2)
+  gone.abort()
+  assert.equal(await second, false)
+  assert.equal(secondQuestion.signal.aborted, false)
+  // The end of the turn withdraws the question: no.
+  const third = gate.download(jane, 'https://acme.dev/c.zip')!
+  gate.endTurn(jane)
+  assert.equal(secondQuestion.signal.aborted, true)
+  assert.equal(await third, false)
+})
+
+test('full developer access is the whole browser: asked apart, for the conversation at most, never kept', async () => {
+  const { gate, asked, next } = rig()
+  await gate.change({ add: { site: 'example.com', kind: 'devtools', decision: 'allow' } })
+  // Developer access on a site does not reach the whole browser.
+  await gate.admit(jane, 'devtools', 'https://example.com/')
+  const pending = gate.admit(jane, 'browser', '')
+  const question = await next()
+  assert.deepEqual(question.question, { kind: 'browser' })
+  const words = browserQuestionWords('Jane Doe', question.question)
+  assert.equal(words.summary, "Allow Jane Doe full developer access to this conversation's browser?")
+  assert.equal(words.reason, 'It can read and change every site open in it, including sign-ins.')
+  assert.deepEqual(words.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  // Even an "always" answer lasts the conversation and is never written down.
+  question.answer(BROWSER_ALLOW_ALWAYS)
+  await pending
+  assert.deepEqual((await gate.view()).rules.map((rule) => rule.kind), ['devtools'])
+  await gate.admit(jane, 'browser', '')
+  assert.equal(asked.length, 1)
+  // Another conversation is asked for itself.
+  const theirs = gate.admit(other, 'browser', '')
+  ;(await next(2)).answer(BROWSER_REFUSE)
+  await assert.rejects(theirs, refusal(/did not allow full developer access to this conversation's browser/))
+  // It is no way around a hand-off.
+  const handoff = gate.handoff(jane, 'Sign in')
+  await next(3)
+  await assert.rejects(gate.admit(jane, 'browser', ''), refusal(/The person has the browser right now/))
+  gate.endTurn(jane)
+  await assert.rejects(handoff)
+})
+
+test('a site refused this turn is refused for every kind, without asking again', async () => {
+  const { gate, asked, next } = rig()
+  const pending = gate.admit(jane, 'site', 'https://example.com/')
+  ;(await next()).answer(BROWSER_REFUSE)
+  await assert.rejects(pending)
+  await assert.rejects(gate.admit(jane, 'devtools', 'https://example.com/'), refusal(/^The person did not allow example\.com\./))
+  await assert.rejects(gate.admit(jane, 'upload', 'https://example.com/x'), refusal(/^The person did not allow example\.com\./))
+  assert.equal(asked.length, 1)
 })
 
 test('an answer slower than the agent client allows returns, and the question stays up', async () => {
@@ -283,10 +434,29 @@ test('a hand-off that outlasts the client returns, and the person keeps the brow
   assert.equal(asked.length, 1)
 })
 
-test('a damaged rules file reads as the defaults, never as an allow', async () => {
-  const { gate, path } = rig()
-  await writeFile(path, '{ not json')
-  assert.deepEqual(await gate.view(), { allowLocal: true, rules: [] })
+test('an unreadable rules file is set aside, said, and never read as the defaults in silence', async () => {
+  const damagedFiles = [
+    '{ not json',
+    JSON.stringify({ version: 1, allowLocal: true, rules: [{ site: 'example.com', label: 'example.com', kind: 'everything', decision: 'allow', at: 1 }] }),
+  ]
+  for (const damaged of damagedFiles) {
+    const { gate, dir, path, logged } = rig({ now: () => 1_764_190_000_000 })
+    await writeFile(path, damaged)
+    const view = await gate.view()
+    assert.deepEqual(view, { allowLocal: true, rules: [], reset: { at: 1_764_190_000_000, file: 'browser-sites.json.corrupt-1764190000000' } })
+    // Kept beside it, as it was, for whoever wants to look.
+    assert.equal(await readFile(join(dir, 'browser-sites.json.corrupt-1764190000000'), 'utf8'), damaged)
+    assert.deepEqual((await readdir(dir)).sort(), ['browser-sites.json', 'browser-sites.json.corrupt-1764190000000'])
+    assert.equal(logged.length, 1)
+    assert.match(logged[0]!, /could not be read; it was set aside/)
+    // Said until the person dismisses it; dismissing keeps what they chose since.
+    await gate.change({ add: { site: 'acme.dev', kind: 'site', decision: 'block' } })
+    assert.ok((await gate.view()).reset)
+    const dismissed = await gate.change({ dismissReset: true })
+    assert.equal(dismissed.reset, undefined)
+    assert.deepEqual(dismissed.rules.map((rule) => rule.site), ['acme.dev'])
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).reset, undefined)
+  }
 })
 
 test('the question reads as the person will see it', () => {
@@ -296,8 +466,12 @@ test('the question reads as the person will see it', () => {
     browserQuestionWords('Jane Doe', { kind: 'site', site }).options.map((option) => option.label),
     ['Allow once', 'Allow in this conversation', 'Always allow this site', "Don't allow"],
   )
-  assert.equal(browserQuestionWords('Jane Doe', { kind: 'devtools', site }).summary, 'Allow Jane Doe full developer access on example.com?')
-  assert.equal(browserQuestionWords('Jane Doe', { kind: 'site', site: { key: 'file:', label: 'Files on this computer', local: true } }).summary, 'Allow Jane Doe to open files on this computer?')
+  assert.equal(browserQuestionWords('Jane Doe', { kind: 'devtools', site }).summary, 'Allow Jane Doe developer access on example.com?')
+  assert.equal(
+    browserQuestionWords('Jane Doe', { kind: 'site', site: { key: 'file:', label: 'Files on this computer', local: false } }).summary,
+    'Allow Jane Doe to open files on this computer?',
+  )
+  assert.equal(browserQuestionWords('Jane Doe', { kind: 'browser' }).summary, "Allow Jane Doe full developer access to this conversation's browser?")
   const handoff = browserQuestionWords('Jane Doe', { kind: 'handoff', reason: 'Sign in' })
   assert.equal(handoff.summary, 'Jane Doe needs you')
   assert.deepEqual(handoff.options.map((option) => option.label), ['Return control', 'Cancel'])

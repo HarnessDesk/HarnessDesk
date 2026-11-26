@@ -1,4 +1,4 @@
-import { browserProfileStorageName, type BrowserAccessKind } from '@harnessdesk/protocol'
+import { browserAddressRefusal, browserProfileStorageName, type BrowserCallKind } from '@harnessdesk/protocol'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -274,14 +274,24 @@ export const browserSettings = (): BrowserSettings => settings
  * `docs/browser-control.md`.
  */
 export interface BrowserAccess {
-  /** Resolves when the call may go on; rejects with a sentence the agent can read when it may not. */
-  admit(request: { readonly kind: BrowserAccessKind; readonly url: string }, identity: BrowserIdentity, signal?: AbortSignal): Promise<void>
+  /**
+   * Resolves when the call may go on; rejects with a sentence the agent can
+   * read when it may not. `browser` is the whole browser, and its `url` is
+   * not read.
+   */
+  admit(request: BrowserAccessRequest, identity: BrowserIdentity, signal?: AbortSignal): Promise<void>
   /**
    * Gives the browser to the person until they hand it back. Resolves with
    * what the agent is told when they return it; rejects when they cancel or
    * the turn ends first.
    */
   handoff(reason: string, identity: BrowserIdentity, signal?: AbortSignal): Promise<string>
+}
+
+/** One thing the person's say covers: a kind of access to an address, or the whole browser. */
+export interface BrowserAccessRequest {
+  readonly kind: BrowserCallKind
+  readonly url: string
 }
 
 let access: BrowserAccess | null = null
@@ -325,27 +335,87 @@ const engine = (state = scopes.current()): BrowserEngine => {
 }
 
 /**
- * The address of the page a call is about to act in: the committed entry, so
- * a navigation still on its way does not count as arrived. A page that will
- * not say where it is is not acted in.
+ * The page a call is about to act in: the committed entry, so a navigation
+ * still on its way does not count as arrived. Read from the browser's own
+ * history, not by running code in the page, so knowing where the page is
+ * needs no developer access. A page that will not say where it is is not
+ * acted in.
  */
-const pageAddress = async (cdp: CdpSender): Promise<string> => {
+const committedPage = async (cdp: CdpSender): Promise<BrowserPage> => {
   try {
     const history = (await cdp.send('Page.getNavigationHistory')) as
-      | { currentIndex?: number; entries?: readonly { url?: unknown }[] }
+      | { currentIndex?: number; entries?: readonly { url?: unknown; title?: unknown }[] }
       | undefined
-    const url = history?.entries?.[history.currentIndex ?? -1]?.url
-    if (typeof url === 'string') return url
-  } catch {
-    /* Asked of the page itself below. */
+    const entry = history?.entries?.[history.currentIndex ?? -1]
+    if (typeof entry?.url === 'string') return { url: entry.url, title: typeof entry.title === 'string' ? entry.title : '' }
+  } catch (error) {
+    // Only an engine without the method is asked another way. Any other
+    // failure — the person's answer above all — is final: the page is not
+    // then read by running code in it.
+    if (!(error instanceof Error && /wasn't found|not found|not supported|unknown method/i.test(error.message))) throw error
   }
-  const result = (await cdp.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }).catch(() => null)) as
-    | { result?: { value?: unknown } }
-    | null
+  const result = (await cdp
+    .send('Runtime.evaluate', { expression: 'JSON.stringify({ url: location.href, title: document.title })', returnByValue: true })
+    .catch(() => null)) as { result?: { value?: unknown } } | null
   const value = result?.result?.value
-  if (typeof value === 'string') return value
+  if (typeof value === 'string') {
+    try {
+      const page = JSON.parse(value) as { url?: unknown; title?: unknown }
+      if (typeof page.url === 'string') return { url: page.url, title: typeof page.title === 'string' ? page.title : '' }
+    } catch {
+      /* Said below. */
+    }
+  }
   throw new Error('Could not tell which site the page is on, so nothing was done. Try again once it has loaded.')
 }
+
+/** The address of the page a call is about to act in; see `committedPage`. */
+export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (await committedPage(cdp)).url
+
+/**
+ * What one raw protocol call reaches, for a plugin process whose calls the
+ * parent cannot see the meaning of: the person's say is asked by what the
+ * method can do, not by which tool sent it.
+ *
+ * - `Page.navigate` is using the site it goes to.
+ * - `DOM.setFileInputFiles` is an upload to the page's site.
+ * - Running code in the page (`Runtime.evaluate`, `callFunctionOn`,
+ *   `compileScript`, `runScript`) is developer access on its site.
+ * - Methods that reach past the page — other tabs, the browser itself,
+ *   storage and cookies of every site, request interception, the debugger,
+ *   streams and where downloads go — are the whole browser.
+ * - Everything else is using the page's site.
+ *
+ * `url` is the address the call names; without one it is the current page's.
+ */
+export const browserCdpAccess = (
+  method: string,
+  params: Readonly<Record<string, unknown>> | undefined,
+): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string } => {
+  const domain = method.slice(0, method.indexOf('.') + 1)
+  if (WHOLE_BROWSER_DOMAINS.has(domain) || WHOLE_BROWSER_METHODS.has(method)) return { kinds: ['browser'] }
+  if (method === 'Page.navigate') return { kinds: ['site'], url: typeof params?.['url'] === 'string' ? params['url'] : '' }
+  if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'] }
+  if (PAGE_CODE_METHODS.has(method)) return { kinds: ['devtools'] }
+  return { kinds: ['site'] }
+}
+
+const WHOLE_BROWSER_DOMAINS: ReadonlySet<string> = new Set(['Target.', 'Browser.', 'Storage.', 'Fetch.', 'Debugger.', 'IO.'])
+const WHOLE_BROWSER_METHODS: ReadonlySet<string> = new Set([
+  'Network.getAllCookies',
+  'Network.getCookies',
+  'Network.setCookie',
+  'Network.setCookies',
+  'Network.deleteCookies',
+  'Network.clearBrowserCookies',
+  'Page.setDownloadBehavior',
+])
+const PAGE_CODE_METHODS: ReadonlySet<string> = new Set([
+  'Runtime.evaluate',
+  'Runtime.callFunctionOn',
+  'Runtime.compileScript',
+  'Runtime.runScript',
+])
 
 const closeAllBrowsers = async (): Promise<void> => {
   await drainBrowserInvocations()
@@ -560,19 +630,20 @@ export class BrowserService extends Service {
   }
 
   /** The person's say over one kind of access to an address, for an agent's call. */
-  private async admit(kind: BrowserAccessKind, url: string): Promise<void> {
+  private async admit(kind: BrowserCallKind, url: string): Promise<void> {
     if (!access || currentActor() !== 'agent') return
     await access.admit({ kind, url }, currentBrowserIdentity(true)!, currentInvocationSignal())
   }
 
   /**
    * The page, for a call that acts in it: an agent's call is admitted for the
-   * site the page is on before anything is sent to it.
+   * site the page is on before anything is sent to it. The whole browser is
+   * admitted without reading where the page is.
    */
-  private async acting(...kinds: readonly BrowserAccessKind[]): Promise<CdpSender> {
+  private async acting(...kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
     const cdp = await this.reach()
     if (!access || currentActor() !== 'agent') return cdp
-    const url = await pageAddress(cdp)
+    const url = kinds.some((kind) => kind !== 'browser') ? await browserPageAddress(cdp) : ''
     for (const kind of kinds) await this.admit(kind, url)
     return cdp
   }
@@ -607,9 +678,12 @@ export class BrowserService extends Service {
     // The system browser is a hand-off, not a session: there is nothing to
     // wait for and nothing to ask afterwards, so say so plainly.
     currentBrowserIdentity(currentActor() === 'agent')
-    // An address that runs code is not a page, and it would act on whatever
-    // site is open without that site ever being asked about.
-    if (/^\s*javascript:/i.test(url)) throw new Error('A javascript: address runs code in the page. Use browser_evaluate for that.')
+    // Only addresses that are pages: a javascript: address would act on
+    // whatever site is open without that site being asked about, and the
+    // browser's own pages (view-source:, chrome:, devtools:) are not the
+    // agent's. Decided on the parsed scheme, whoever asks.
+    const refused = browserAddressRefusal(url)
+    if (refused) throw new Error(refused)
     await this.admit('site', url)
     const state = scopes.current()
     if (settingsFor(state).placement === 'system') {
@@ -628,13 +702,13 @@ export class BrowserService extends Service {
     return this.page()
   }
 
+  /**
+   * Where the page is and what it is called. Reading them is using the page,
+   * so an agent's read is asked about the site it ended up on (a redirect
+   * can land somewhere else) and refused while the person has the browser.
+   */
   async page(): Promise<BrowserPage> {
-    const cdp = await this.reach()
-    const result = (await cdp.send('Runtime.evaluate', {
-      expression: 'JSON.stringify({ url: location.href, title: document.title })',
-      returnByValue: true,
-    })) as { result?: { value?: string } }
-    return JSON.parse(result.result?.value ?? '{}') as BrowserPage
+    return committedPage(await this.acting('site'))
   }
 
   /** A PNG of the viewport — or the document, or one element — as a data: URL. */
@@ -1058,7 +1132,9 @@ export class BrowserService extends Service {
    * consent string says in those words.
    */
   async cdp(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
-    const cdp = await this.acting('devtools')
+    // A raw protocol call can reach every tab, cookie and download in this
+    // browser, so it is asked about as the whole browser.
+    const cdp = await this.acting('browser')
     const result = await cdp.send(method, params)
     await pump(cdp)
     return result ?? null
@@ -1066,7 +1142,7 @@ export class BrowserService extends Service {
 
   /** The raw event stream, for a domain the methods above do not model. */
   async events(options: { method?: string; limit?: number } = {}): Promise<readonly CdpEvent[]> {
-    const cdp = await this.acting('devtools')
+    const cdp = await this.acting('browser')
     this.assertSubscribable(cdp, 'protocol events')
     const state = scopes.current()
     let kept = state.events

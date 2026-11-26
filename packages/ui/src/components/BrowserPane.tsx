@@ -2,6 +2,7 @@ import { ConversationServers } from './ConversationServers'
 import { browserProfileKey } from '../lib/browser-tiles'
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -39,7 +40,8 @@ import { noteKey, wrapContext } from '../lib/context-envelope'
 import { browserPartition, desktop, hasInlineBrowser, openExternal } from '../lib/desktop'
 import { bareToolName, toolsOfPlugin, toolWords } from '../lib/tool-names'
 import { sanitizeText } from '../lib/sanitize'
-import { useIsFocusedPane, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { KeyboardHereContext, useIsFocusedPane, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useShowBrowserHandoff } from '../lib/browser-handoff-shown'
 import { useMount } from '../panels/mount'
 import { focusedMount } from '../state/workbench'
 import {
@@ -772,8 +774,9 @@ interface Handoff {
  * An agent's `browser_handoff` waiting on the person, for this pane.
  *
  * It is a held approval like any other, so the conversation's row says the
- * conversation is waiting on the person; it is answered here, beside the page
- * the person is to use, rather than as a card in the conversation. A named
+ * conversation is waiting on the person. It is answered here, beside the page
+ * the person is to use, when this pane is that conversation's and on screen;
+ * otherwise it stays an ordinary card (`browser-handoff-shown.ts`). A named
  * profile is one conversation's; the shared pane takes whoever asked.
  */
 const useHandoff = (profile: string | null): Handoff | null => {
@@ -854,6 +857,13 @@ const BrowserPaneContent = () => {
   const prefs = snapshot.browserPrefs
   const observedDriving = useDriving()
   const handoff = useHandoff(profile)
+  // The card in the conversation stands aside only while the page the person
+  // is to use is here and on screen: this conversation's own profile, drawn
+  // in the app, not hidden behind another view.
+  const onScreen = useContext(KeyboardHereContext) !== false
+  const handoffHere = handoff !== null && inline && prefs.placement === 'pane' && profile !== null && onScreen &&
+    sessionBrowserProfile(splitSessionKey(handoff.key).runtime, splitSessionKey(handoff.key).id) === profile
+  useShowBrowserHandoff(handoff?.approval.id ?? null, handoffHere)
   // A named profile belongs to one conversation, so only that conversation
   // driving counts; the shared default pane is driven by whoever calls the tool.
   const drivenKey = observedDriving?.key ?? null

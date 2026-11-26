@@ -70,7 +70,10 @@ export {
   setBrowserSettings,
   setBrowserAccess,
   browserAccess,
+  browserCdpAccess,
+  browserPageAddress,
   type BrowserAccess,
+  type BrowserAccessRequest,
   type BrowserEngine,
   type BrowserPage,
   type BrowserPlacement,
@@ -90,6 +93,7 @@ export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {
+  BROWSER_UNOWNED,
   BrowserInvocations,
   BrowserScopes,
   browserPartition,

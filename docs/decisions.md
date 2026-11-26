@@ -25,11 +25,40 @@ every route a call arrives by: the first time a conversation's browser tool
 acts on a site, **Allow once** (the turn), **Allow in this conversation**,
 **Always allow this site** (saved in `browser-sites.json`, listed in Settings ›
 Browser › Sites) or **Don't allow** (the turn, and a sentence the agent can
-read). A download, a file upload and developer access (`browser_evaluate`,
-`browser_cdp`) each ask on their own. Local sites — localhost, loopback,
-`*.localhost`, `*.test`, files — are allowed by a default the person can see
-and switch off. The question is an ordinary held approval, so the card, the
-queue and the row's "waiting on you" are the ones every approval uses.
+read). A download, a file upload and developer access on a site
+(`browser_evaluate`) each ask on their own. Local sites — localhost, loopback,
+`*.localhost`, `*.test` — are allowed, for using them and for developer
+access on them, by a default the person can see and switch off. Files on this
+computer are one site and are asked about. The question is an ordinary held
+approval, so the card, the queue and the row's "waiting on you" are the ones
+every approval uses.
+
+Developer access is two things, because they reach different amounts.
+`browser_evaluate` runs code in one site's pages and is asked about per site.
+`browser_cdp` can reach every tab, cookie and download in the conversation's
+browser, so it is asked as **full developer access to this conversation's
+browser**, with *Allow once*, *Allow in this conversation* and *Don't allow*;
+the answer is never saved, and the local default does not cover it.
+
+The edges are refused rather than guessed at. The tools open only `http`,
+`https`, `file`, `about:blank`, `about:srcdoc`, `data` and `blob` addresses,
+decided on the parsed scheme; `javascript:` in any spelling, `view-source:`,
+the browser's own pages and every other scheme are refused with a sentence. A
+page that reaches no site (`about:`, `data:`) is used freely, but developer
+access, uploads and downloads on it are refused until a site is open. An
+agent's call that belongs to no conversation — a tokenless or stale MCP
+token, an external client through the gateway — is refused with a reason,
+never run unasked; the person's own commands and the host's reads still pass.
+A rules file that cannot be read is set aside and the Sites page says the
+standing answers were reset, rather than reading it as the defaults.
+
+A confined plugin process speaks raw DevTools, so its parent is the boundary:
+the supervisor classifies each `browser/send` by what the method reaches —
+`Page.navigate` the target's site, `DOM.setFileInputFiles` an upload, page
+code developer access, `Target.*`, `Browser.*`, `Storage.*`, cookies,
+`Fetch.*`, `Debugger.*`, `IO.*` and download behaviour the whole browser, the
+rest the page's site — and asks the gate itself, whatever the process asked.
+With no gate, a call that belongs to a conversation is refused.
 
 Claude Code's own per-call ask for the `harnessdesk` server's browser tools is
 answered by the host with that agent's one-call approval and written to the
@@ -38,14 +67,20 @@ still asks.
 
 Three things came with it, because each is the same say:
 
-- **`browser_handoff {reason}`** gives the browser to the person: the pane
-  comes forward with a bar, **Return control** and **Cancel**, and the call
-  waits. It is a held approval drawn only in the pane — never a card over the
-  page the person needs to use. Other browser tools refuse while it waits.
-- **One card per stretch** of browser calls in the transcript: the page's
-  picture, title and step count, folded, past tense once done.
-- **The turn's end** cancels a waiting hand-off, ends the turn's answers and
-  clears the driven-tab state, so nothing granted for one request outlives it.
+- **`browser_handoff {reason}`** gives the browser to the person: where the
+  conversation's own pane is open and visible it comes forward with a bar,
+  **Return control** and **Cancel**, and the call waits. Everywhere else —
+  the system browser, a lane's profile, the phone, a closed pane — it is an
+  ordinary card with the same two answers, so it can always be answered.
+  Every other browser call, reading the page's address included, refuses
+  while it waits.
+- **One card per stretch** of the desk's own browser calls in the transcript:
+  the page's picture, title and step count, folded, past tense once done. A
+  `browser_*` tool of another MCP server stays an ordinary row.
+- **The turn's end** cancels a waiting hand-off, ends the turn's answers,
+  cancels a download held for a question and clears the driven-tab state, so
+  nothing granted for one request outlives it. A download is the agent's only
+  while a turn of its conversation runs; it is paused while asked about.
 
 Rejected:
 
@@ -57,8 +92,15 @@ Rejected:
 - **Blocking every unlisted site.** Local development is the main use, and a
   task that silently stops on a new site is worse than one question.
 - **A dialog for the hand-off.** It would cover the page the person was handed.
+- **A saved answer for the whole browser.** It reaches every site open in it,
+  sign-ins included; that is a conversation's decision at most.
+- **Trusting a confined process's own ask.** It is the plugin's courtesy, not
+  a boundary; the parent decides from the method it forwards.
+- **Pausing the page around every call** to close the gap between reading
+  where it is and acting. The page can still navigate itself in that gap; the
+  next call is asked about wherever it went (`docs/browser-control.md`).
 
-**Rule:** a browser tool reaches a page only through the host's site gate, and no runtime raises its own ask for the desk's browser tools.
+**Rule:** a browser tool reaches a page only through the host's site gate, an agent's call with no conversation is refused, and no runtime raises its own ask for the desk's browser tools.
 
 ## One browser in a conversation: the agents' own are off — 2026-11-26
 

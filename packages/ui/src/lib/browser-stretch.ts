@@ -17,9 +17,40 @@ import { readToolResult, type ToolResultBlock } from './tool-result'
  * page's words, not ours. The card sanitizes what it draws (`sanitizeText`).
  */
 
-/** A browser tool, by the bare name every agent calls it under. */
-export const isBrowserCall = (item: AgentItem): item is ToolCallItem =>
-  item.type === 'toolCall' && bareToolName(item.tool).startsWith('browser_')
+/** The name the desk's own tool server goes by, to every agent. */
+const DESK_SERVER = 'harnessdesk'
+/** The namespace the desk's browser plugin's tools arrive under, as dynamic tools. */
+const BROWSER_NAMESPACE = 'hd_browser'
+
+/**
+ * The server a call's own name says it came from, where the name carries
+ * one: `mcp__playwright__browser_click`, or `browser_click (playwright MCP
+ * Server)`. An agent that reports every tool as its own still names the
+ * server this way.
+ */
+const serverNamed = (tool: string): string | null =>
+  /^mcp__(.+?)__[^_]/.exec(tool)?.[1] ?? / \((.+) MCP Server\)$/.exec(tool)?.[1] ?? null
+
+/**
+ * One of the desk's own browser tools: from the desk's tool server, the
+ * browser plugin's namespace, or an agent's built-in name for them. Another
+ * server's `browser_*` tool is that server's, and stays an ordinary row.
+ */
+export const isBrowserCall = (item: AgentItem): item is ToolCallItem => {
+  if (item.type !== 'toolCall') return false
+  const named = serverNamed(item.tool)
+  const bare = named === null ? bareToolName(item.tool) : bareToolName(item.tool.replace(/ \(.+ MCP Server\)$/, ''))
+  if (!bare.startsWith('browser_')) return false
+  if (named !== null && named !== DESK_SERVER) return false
+  switch (item.source.kind) {
+    case 'mcp':
+      return item.source.server === DESK_SERVER
+    case 'dynamic':
+      return item.source.namespace == null || item.source.namespace === BROWSER_NAMESPACE
+    case 'builtin':
+      return true
+  }
+}
 
 /** The step running now, said as what it is doing. */
 const DOING: Readonly<Record<string, string>> = {

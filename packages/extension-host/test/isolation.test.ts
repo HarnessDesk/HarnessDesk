@@ -343,9 +343,10 @@ const fakeEngine = () => {
             }
             case 'Page.captureScreenshot':
               return { data: 'iVBORw0KGgo=' }
-            // Where the page is, asked before an agent's call acts in it.
+            // Where the page is and what it is called, read from the
+            // browser's history rather than from code run in the page.
             case 'Page.getNavigationHistory':
-              return { currentIndex: 0, entries: [{ url: 'http://fake/' }] }
+              return { currentIndex: 0, entries: [{ url: 'http://fake/', title: 'Fake page' }] }
             default:
               return {}
           }

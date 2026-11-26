@@ -330,8 +330,11 @@ test('the window’s stop and the phone’s stop are the person’s, recorded ri
   let interruptFails = false
   const undone: string[] = []
   let record: (chat: string) => () => void = chat => { order.push(`person:${chat}`); return () => { undone.push(chat) } }
+  const browserEnded: string[] = []
   const ctx = {
     personStopping: (chat: string) => record(chat),
+    // A stop ends the turn's browser questions and hand-off too.
+    browserTurnStopped: (runtime: string, sessionId: string) => { browserEnded.push(`${runtime}:${sessionId}`) },
     sessions: { live: async (params: { runtime: string; sessionId: string }) => ({ interrupt: async () => {
       order.push(`interrupt:${params.runtime}:${params.sessionId}`); if (interruptFails) throw new Error('the agent is gone') } }) },
     // The phone records through effectStarted, which the host calls right before it interrupts; the recovery-only path
@@ -344,6 +347,7 @@ test('the window’s stop and the phone’s stop are the person’s, recorded ri
   await dispatch(ctx, 'workspace/stop', { id: 'fixture:b' } as never)
   await dispatch(ctx, 'workspace/stop', { id: 'fixture:recovering' } as never)
   assert.deepEqual(order, ['person:fixture:a', 'interrupt:fixture:a', 'person:fixture:b', 'phone-stop:fixture:b'])
+  assert.deepEqual(browserEnded, ['fixture:a'])
   // A failed interrupt takes its record back.
   interruptFails = true
   await assert.rejects(dispatch(ctx, 'turn/interrupt', { runtime: 'fixture', sessionId: 'c' } as never), /the agent is gone/)

@@ -1011,21 +1011,26 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
 
 /**
  * One change to the browser's site rules: exactly one of the local default,
- * a rule to add, or a rule to remove. A site is held to a short string; the
- * host reads it again as an address before it keeps it.
+ * a rule to add, a rule to remove, or the reset notice dismissed. A site is
+ * held to a short string; the host reads it again as an address before it
+ * keeps it. Full developer access to the whole browser is never a rule.
  */
 const browserSiteKey = atMost(300, isFilled)
 const browserAccessKind = literalUnion('site', 'download', 'upload', 'devtools')
 const browserSitesChange: Validator<import('./browser-access.js').BrowserSitesChange> = (value, path = '') => {
   const record = isObject(value, path) as Record<string, unknown>
   const keys = Object.keys(record)
-  if (keys.length !== 1) throw new ValidationError(path, 'expected exactly one of allowLocal, add or remove')
+  if (keys.length !== 1) throw new ValidationError(path, 'expected exactly one of allowLocal, add, remove or dismissReset')
   if ('allowLocal' in record) return { allowLocal: isBoolean(record.allowLocal, `${path}.allowLocal`) }
+  if ('dismissReset' in record) {
+    if (record.dismissReset !== true) throw new ValidationError(`${path}.dismissReset`, 'expected true')
+    return { dismissReset: true }
+  }
   if ('add' in record) {
     return { add: goalShape({ site: browserSiteKey, kind: browserAccessKind, decision: literalUnion('allow', 'block') })(record.add, `${path}.add`) }
   }
   if ('remove' in record) return { remove: goalShape({ site: browserSiteKey, kind: browserAccessKind })(record.remove, `${path}.remove`) }
-  throw new ValidationError(path, 'expected exactly one of allowLocal, add or remove')
+  throw new ValidationError(path, 'expected exactly one of allowLocal, add, remove or dismissReset')
 }
 
 /** How many starts a day an MCP client may be allowed: a whole number, 1 through the cap. */

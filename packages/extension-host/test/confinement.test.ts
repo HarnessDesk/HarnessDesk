@@ -6,8 +6,15 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { consentPath, ExtensionKernel, pdfName } from '@harnessdesk/cordis-host'
-import type { SessionId } from '@harnessdesk/protocol'
+import {
+  consentPath,
+  ExtensionKernel,
+  pdfName,
+  setBrowserAccess,
+  type BrowserAccess,
+  type BrowserAccessRequest,
+} from '@harnessdesk/cordis-host'
+import type { RuntimeId, ScopeQuery, SessionId } from '@harnessdesk/protocol'
 
 import { choosePluginRuntime, hostPluginRuntime, type PluginRuntime } from '../src/confinement.js'
 import { SupervisedExtensionHost } from '../src/index.js'
@@ -37,6 +44,23 @@ const speak = (method, params) => new Promise(resolve => {
   const id = 900000 + Math.floor(Math.random() * 10000)
   const listen = chunk => { if (!String(chunk).includes(String(id))) return; process.stdin.off('data', listen); resolve(String(chunk)) }
   process.stdin.on('data', listen); process.stdout.write(JSON.stringify({ request: id, method, params }) + '\\n')
+})
+
+// The browser lease of the call in flight, as the host handed it to this
+// process: what a plugin that skips its own ctx.browser would put on a raw
+// browser/send.
+let lease = null
+let unread = ''
+process.stdin.on('data', chunk => {
+  unread += String(chunk)
+  const lines = unread.split('\\n')
+  unread = lines.pop()
+  for (const line of lines) {
+    try {
+      const message = JSON.parse(line)
+      if (message?.method === 'tool/invoke' && message.params?.browser?.invocation) lease = message.params.browser.invocation
+    } catch {}
+  }
 })
 
 export const plugin = { name: 'escape', inject: ['tools', 'fs', 'http', 'shell', 'browser'], apply(ctx) {
@@ -77,10 +101,18 @@ export const plugin = { name: 'escape', inject: ['tools', 'fs', 'http', 'shell',
     absent: await attempt(() => ctx.browser.upload('e1', [args.inside + '.gone'])),
   }) })
   ctx.tools.register({ name: 'raw', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) => speak('capability/call', args.params) })
+  ctx.tools.register({ name: 'send', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) =>
+    speak('browser/send', { invocation: lease, method: args.method, ...(args.params ? { params: args.params } : {}) }) })
+  ctx.tools.register({ name: 'look', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () => JSON.stringify({
+    page: await ctx.browser.page().catch((error) => error.message),
+    value: await ctx.browser.evaluate('1').catch((error) => error.message),
+  }) })
 } }
 `
 
-const scope = { sessionId: 's1' as SessionId }
+const scope: ScopeQuery = { sessionId: 's1' as SessionId }
+/** A call from an agent in a conversation, as the host scopes one. */
+const conversation: ScopeQuery = { runtime: 'fake' as RuntimeId, sessionId: 's1' as SessionId }
 
 interface Harness {
   readonly host: SupervisedExtensionHost
@@ -90,10 +122,25 @@ interface Harness {
   readonly connections: () => number
   /** The files each `DOM.setFileInputFiles` the page was sent named. */
   readonly uploaded: readonly (readonly string[])[]
+  /** Every protocol method that reached the page. */
+  readonly sent: readonly string[]
   invoke(name: string, args?: Record<string, unknown>): Promise<unknown>
 }
 
-const harness = async (t: TestContext, confine: boolean, runtimes?: readonly PluginRuntime[], invokeTimeoutMs = 20_000): Promise<Harness> => {
+interface HarnessOptions {
+  /** The page the browser is on. */
+  readonly page?: string
+  /** The scope every call is made in. */
+  readonly scope?: ScopeQuery
+}
+
+const harness = async (
+  t: TestContext,
+  confine: boolean,
+  runtimes?: readonly PluginRuntime[],
+  invokeTimeoutMs = 20_000,
+  options: HarnessOptions = {},
+): Promise<Harness> => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-confined-')))
   const workspace = join(base, 'work')
   const store = join(base, 'plugins')
@@ -115,12 +162,16 @@ const harness = async (t: TestContext, confine: boolean, runtimes?: readonly Plu
 
   // The pane's stand-in: it prints a PDF and takes files into an input.
   const uploaded: string[][] = []
+  const sent: string[] = []
+  let page = options.page ?? 'http://localhost:5173/'
   const browserEngine = {
     async ensure() {
       return {
         async send(method: string, params?: Record<string, unknown>) {
           // Where the page is, asked before an agent's call acts in it.
-          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: 'http://localhost:5173/' }] }
+          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: page, title: 'Page' }] }
+          sent.push(method)
+          if (method === 'Page.navigate') page = String(params?.['url'])
           if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
           if (method === 'Runtime.evaluate') return { result: { objectId: 'input-1' } }
           if (method === 'DOM.setFileInputFiles') uploaded.push([...(params?.['files'] as string[])])
@@ -163,10 +214,11 @@ const harness = async (t: TestContext, confine: boolean, runtimes?: readonly Plu
     paths,
     connections: () => connections,
     uploaded,
+    sent,
     async invoke(name, args = {}) {
       const tool = tools.find((one) => one.name === name)
       assert.ok(tool, `${name} is contributed; saw ${tools.map((one) => one.name).join(', ')}`)
-      const result = await host.invokeTool(tool.id, { ...paths, ...args }, scope)
+      const result = await host.invokeTool(tool.id, { ...paths, ...args }, options.scope ?? scope)
       assert.equal(result.ok, true, JSON.stringify(result))
       const text = result.ok ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('') : ''
       try {
@@ -277,6 +329,70 @@ test("a confined plugin's saved PDFs and uploads are files the host writes and f
   // The folder lives as long as the plugin's process.
   await host.setEnabled('escape', false)
   assert.equal(existsSync(dirname(saved.path)), false)
+})
+
+/** A gate standing in for the host's: records what it was asked, refuses what `refuse` names. */
+const recordingGate = (t: TestContext, refuse: (request: BrowserAccessRequest) => string | null = () => null) => {
+  const asked: { kind: string; url: string; caller?: string }[] = []
+  const gate: BrowserAccess = {
+    async admit(request, identity) {
+      asked.push({ kind: request.kind, url: request.url, ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
+      const refused = refuse(request)
+      if (refused) throw new Error(refused)
+    },
+    async handoff() {
+      return 'returned'
+    },
+  }
+  setBrowserAccess(gate)
+  t.after(() => setBrowserAccess(null))
+  return asked
+}
+
+test('a confined process that sends straight to the page, without asking first, is asked about in the parent', async (t) => {
+  const asked = recordingGate(t, (request) =>
+    request.kind === 'site' && request.url.startsWith('https://example.com/') ? 'The person did not allow example.com.' : null)
+  const { invoke, sent } = await harness(t, true, undefined, 20_000, { page: 'https://acme.dev/start', scope: conversation })
+
+  // Going to a site is that site, and a refusal means nothing was sent.
+  const navigate = await invoke('send', { method: 'Page.navigate', params: { url: 'https://example.com/' } })
+  assert.match(JSON.stringify(navigate), /The person did not allow example\.com\./)
+  assert.equal(sent.includes('Page.navigate'), false, 'the page was never told to go there')
+  assert.deepEqual(asked.filter((entry) => entry.url.includes('example.com')), [{ kind: 'site', url: 'https://example.com/', caller: 's1' }])
+
+  // Code in the page is developer access on the site the page is on.
+  asked.length = 0
+  await invoke('send', { method: 'Runtime.evaluate', params: { expression: 'document.cookie' } })
+  assert.deepEqual(asked, [{ kind: 'devtools', url: 'https://acme.dev/start', caller: 's1' }])
+  assert.equal(sent.includes('Runtime.evaluate'), true)
+
+  // A method that reaches past the page is the whole browser.
+  asked.length = 0
+  await invoke('send', { method: 'Network.getAllCookies' })
+  assert.deepEqual(asked, [{ kind: 'browser', url: '', caller: 's1' }])
+  asked.length = 0
+  await invoke('send', { method: 'DOM.setFileInputFiles', params: { files: ['/tmp/a'], objectId: 'input-1' } })
+  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+})
+
+test("a confined process's own polite asks cross the process boundary for a site that is not local", async (t) => {
+  const asked = recordingGate(t)
+  const { invoke } = await harness(t, true, undefined, 20_000, { page: 'https://example.com/a', scope: conversation })
+  const looked = await invoke('look') as { page: { url: string }; value: unknown }
+  assert.equal(looked.page.url, 'https://example.com/a')
+  const onSite = asked.filter((entry) => entry.url === 'https://example.com/a')
+  // Each was asked by the process and again by the parent before the send.
+  assert.ok(onSite.some((entry) => entry.kind === 'site'), JSON.stringify(asked))
+  assert.ok(onSite.some((entry) => entry.kind === 'devtools'), JSON.stringify(asked))
+  assert.ok(onSite.every((entry) => entry.caller === 's1'), 'for the conversation the lease names')
+})
+
+test('with no gate to ask, a confined call that belongs to a conversation is refused in the parent', async (t) => {
+  setBrowserAccess(null)
+  const { invoke, sent } = await harness(t, true, undefined, 20_000, { page: 'https://example.com/', scope: conversation })
+  const navigate = await invoke('send', { method: 'Page.navigate', params: { url: 'https://example.com/b' } })
+  assert.match(JSON.stringify(navigate), /cannot ask the person about the sites a plugin reaches, so the browser call was not run/)
+  assert.deepEqual(sent, [])
 })
 
 test('a link leading outside an installed plugin, placed after it was installed, keeps it from starting', async (t) => {
