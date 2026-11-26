@@ -406,6 +406,13 @@ jobs:
       - name: Reachable methods
         run: node script/check-reachable.mjs
 
+      # Pure source analysis too: no analytics or telemetry SDK in any manifest
+      # or the lockfile, every host the shipping code names is listed in
+      # docs/data-boundaries.md, and an agent's sign-in file is read only by the
+      # modules named for it, none of which reaches the account or relay client.
+      - name: Data boundaries
+        run: node script/check-data-boundaries.mjs
+
       # Pure source analysis, like layering: it reads the ledger of what live
       # recordings proved and checks each claim still names a test that exists.
       # The recordings themselves need signed-in vendor agents and cannot run

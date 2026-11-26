@@ -219,7 +219,7 @@ and CPU workload runs without competing server fixtures), the Lead group
 and the plugin-confinement file on the same runtime —
 the Swift simulator tests (macOS with Xcode 27; otherwise skipped),
 the UI typecheck,
-the layering rule, the half-applied-fixes check, the tracked-secrets scan, the reachable-methods check, the
+the layering rule, the half-applied-fixes check, the tracked-secrets scan, the reachable-methods check, the data-boundaries check, the
 third-party notices check, the design-system gates, the UI-system architecture gate, interface drift, the
 command-line reference check, the recorded-claims link, the doc-paths check, the gate-against-CI check below,
 the Codex protocol drift check, and a check that this paragraph and

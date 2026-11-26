@@ -395,6 +395,40 @@ as complete.
 
 ---
 
+## Nothing reports home
+
+HarnessDesk sends no usage analytics, crash reports or telemetry of any kind,
+and no analytics or telemetry SDK is among its dependencies, directly or through
+another package. It never sends an identifier derived from an agent's sign-in —
+not the account id, not an address, and not a hash of either — to the
+HarnessDesk account service, its relay, or anyone except the vendor that issued
+that sign-in. Two modules do derive a hash from a sign-in, for use on this
+machine only: `packages/server/src/accounts.ts` fingerprints a Codex sign-in to
+tell two account slots apart, and `packages/server/src/usage/cursor.ts` keys the
+local usage ledger's Cursor rows on a hash of the account's subject. Neither
+hash is sent anywhere.
+
+`script/check-data-boundaries.mjs` holds this in `pnpm verify` and CI. It
+fails when:
+
+- any workspace `package.json`, or anything `pnpm-lock.yaml` resolves, is an
+  analytics or telemetry SDK (the names are listed in the script);
+- shipping source names a host that the
+  [table below](#every-host-the-code-names) does not list, or the table lists a
+  host the code no longer names;
+- a module the script does not name as a reader names an agent's credential
+  or identity file; a reader reaches the HarnessDesk account, picture, push or
+  relay client through its imports, or one of those reaches a reader; a
+  reader names a host whose row does not carry that reader's own vendor; or a
+  reader hashes without saying what it derives and where that stays.
+
+The check reads source, not running code, so it is a fence rather than a
+proof. What it guarantees is that changing any of the above means changing
+this page, or the lists in the script, in the same diff, where a reviewer sees
+it.
+
+---
+
 ## What the app itself asks the network for
 
 Local is not the same as offline. Apart from the agents themselves, the forge
@@ -506,6 +540,66 @@ device. A storage failure can leave that earlier reading visible after a later
 restart. A stranded cache lock after an interrupted or failed write leaves saved
 readings unavailable across restarts rather than assuming that a partial
 cleanup succeeded.
+
+### Every host the code names
+
+Every `http(s)://` and `ws(s)://` host that the app's own source names is in
+this table, and `script/check-data-boundaries.mjs` fails when the two differ.
+That covers the hosts the app reaches on its own, and the ones it only shows
+or opens on request.
+**request** means the app may send a request there itself. **link** means the
+host is only shown, opened in your browser, or named in a command you choose
+to run. **name** means the host is never contacted: it is a namespace or an
+example. The sign-in column says which credential may travel to the host:
+an agent's own sign-in (`codex`, `claude`, `cursor`, `gemini`, `copilot`,
+`cline` and so on), `forge` for your own forge login, `lead-key` for the
+provider key the Lead uses, and `desk-token` for the HarnessDesk account's own
+desk session. A dash means none. Loopback addresses and the names reserved for
+examples (`example.com`, `.invalid`, `.test`) are not listed. A host chosen
+at run time, such as a gateway, a registry entry's download address, or the
+relay an account session names, is described in the sections above.
+
+<!-- hosts: script/check-data-boundaries.mjs -->
+| Host | Kind | Sign-in | What for |
+| --- | --- | --- | --- |
+| `ai-gateway.vercel.sh` | name | — | An example address in a gateway account's URL field; the app requests only the address you type (`packages/ui/src/components/SettingsAgents.tsx`) |
+| `aistudio.google.com` | link | — | Where to make a Gemini API key, opened in your browser |
+| `antigravity.google` | link | — | An agent's documentation page |
+| `api.anthropic.com` | request | `lead-key` | The Lead's model requests, digests, memory tidy and comment assessments, with the provider key you gave it (`packages/server/src/lead/service.ts`, `packages/server/src/intake/assess.ts`) |
+| `api.cline.bot` | request | `cline` | What a Cline account has left (`packages/server/src/usage/cline.ts`) |
+| `api.deepseek.com` | request | `deepseek` | A DeepSeek balance, with that agent's own key (`packages/server/src/usage/deepseek.ts`) |
+| `api.github.com` | request | `copilot` `forge` | A Copilot quota, with Copilot's own sign-in (`packages/server/src/usage/copilot.ts`); forge reads, with your forge login |
+| `api.openai.com` | name | — | The namespace of a claim inside Codex's id token, read on this machine (`packages/server/src/accounts.ts`) |
+| `app.cline.bot` | link | — | Where to sign in to Cline, opened in your browser |
+| `app.harnessdesk.app` | request | `desk-token` | The HarnessDesk account service, only after Sign in (`packages/server/src/harnessdesk-account.ts`); no agent sign-in goes there |
+| `cdn.agentclientprotocol.com` | request | — | The ACP registry (`packages/server/src/acp-registry.ts`) |
+| `chatgpt.com` | link | — | The source page shown beside a plan price |
+| `claude.com` | link | — | The source page shown beside a plan price |
+| `cloudcode-pa.googleapis.com` | request | `gemini` | A Gemini Code Assist quota, with Gemini's own sign-in (`packages/server/src/usage/gemini.ts`) |
+| `code.kimi.com` | link | — | An agent's install command, run only when you choose |
+| `console.x.ai` | link | — | Where to make an API key, opened in your browser |
+| `cursor.com` | request | `cursor` | Cursor's usage summary and usage events, with Cursor's own sign-in (`packages/server/src/usage/cursor.ts`, `packages/server/src/usage/cursor-events.ts`); its documentation and install command |
+| `devin.ai` | link | — | An agent's documentation page and install command |
+| `docs.anthropic.com` | link | — | An agent's documentation page |
+| `docs.cline.bot` | link | — | An agent's documentation page |
+| `docs.github.com` | link | — | An agent's documentation page |
+| `docs.openclaw.ai` | link | — | An agent's documentation page |
+| `geminicli.com` | link | — | An agent's documentation page |
+| `github.com` | request | `forge` | Git publication and pull-request reads, with your forge login (`packages/server/src/git-gateway/index.ts`); an anonymous fetch of a skill repository you add; release, help and pull-request links |
+| `harnessdesk.app` | name | — | The project's address in the signature the Git plugin adds to what it posts (`packages/plugins/src/git.ts`) |
+| `hermes-agent.nousresearch.com` | link | — | An agent's documentation page and install command |
+| `models.dev` | request | — | The public model price catalogue (`packages/server/src/ledger/pricing.ts`) |
+| `moonshotai.github.io` | link | — | An agent's documentation page |
+| `opencode.ai` | link | — | An agent's documentation page and install command |
+| `openrouter.ai` | request | `openrouter` | An OpenRouter key's limit and credits, with that agent's own key (`packages/server/src/usage/openrouter.ts`) |
+| `pi.dev` | link | — | An agent's documentation page |
+| `platform.deepseek.com` | link | — | Where to make a DeepSeek API key, opened in your browser |
+| `platform.moonshot.ai` | link | — | Where to make a Moonshot API key, opened in your browser |
+| `registry.npmjs.org` | request | — | Agent update advisories (`packages/server/src/updates.ts`) |
+| `www.codebuddy.cn` | link | — | An agent's documentation page |
+| `www.google.com` | link | — | A search you start from the browser pane, which is a page you open (`packages/ui/src/components/BrowserPane.tsx`) |
+| `www.w3.org` | name | — | The SVG namespace in drawn icons |
+| `x.ai` | link | — | An agent's documentation page |
 
 ---
 

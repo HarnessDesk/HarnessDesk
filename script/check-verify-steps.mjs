@@ -67,6 +67,7 @@ export const DESCRIBED_AS = new Map([
   ['half-applied fixes', /half-applied-fixes/i],
   ['tracked secrets', /tracked-secrets/i],
   ['reachable methods', /reachable-methods/i],
+  ['data boundaries', /data-boundaries/i],
   ['third-party notices', /third-party notices/i],
   ['design tokens', /design-system gates/i],
   ['design drift', /design-system gates/i],
