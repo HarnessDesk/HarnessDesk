@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A conversation whose worktree was removed can carry on.** When its worktree is removed while the conversation stays, it remains under its project and offers Recreate worktree, which puts the worktree back from the conversation's branch; opening it no longer leaves it read-only with nowhere to go (#2443).
 - **Every waiting message has a Send now button.** It works mid-turn on every agent: one that can take a message into its running turn gets it there, and one that cannot is stopped and starts the next turn with that message. Its hover says which will happen. The rest of the queue keeps waiting as before.
 - **The composer's menus are lists of names.** Model, effort, mode, permissions, More, the agent menu and the worktree row no longer print a grey explanation under each row; every description is on hover. "Manage models…" sits at the foot of the model menu beside "Refresh models", whose hover now names the agent's build.
 - **Sign out works while your account is unreachable.** If the account service is down or offline, Sign out still signs this desk out instead of failing; the desk stays listed on your account until you remove it from another device, and the confirmation says so before you click.

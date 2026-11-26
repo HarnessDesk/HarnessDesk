@@ -1379,6 +1379,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
+  'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
   'session/pins': shape({}),

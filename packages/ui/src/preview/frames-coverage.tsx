@@ -26,6 +26,7 @@ import { AddAgents, PlanSection, UsageMeter, UsageSection } from '../components/
 import { AsleepAlert, Card, Runway } from '../components/usage/shared'
 import { UncommittedFiles, WorktreeProblem } from '../components/WorktreeAlerts'
 import { Boundary } from './boundary'
+import { SessionWorktreesCoverage } from './frames-session-worktrees'
 import { Dial, Frame } from './main'
 import { libraryColumnsFor, LIBRARY, PREVIEW_AGENTS, PREVIEW_ROOM, PREVIEW_SESSION_KEY, previewStore, store } from './harness'
 import { PREVIEW_ROOT, previewUsage } from './sidebar-fixture'
@@ -322,6 +323,9 @@ export const CoverageFrames = () => {
           <WorktreeProblem>This checkout could not be updated.</WorktreeProblem>
           <TroubleNote message="This checkout needs attention." trouble={null} onAsk={() => {}} />
         </div>
+      </Frame>
+      <Frame id="coverage-session-worktrees" title="Session worktrees — recreate a removed worktree">
+        <SessionWorktreesCoverage />
       </Frame>
       <Frame id="coverage-usage-history" title="Usage — an earlier unverified reading">
         <StoreProvider store={coverageStore}>

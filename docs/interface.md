@@ -768,6 +768,16 @@ before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
 main checkout and says so.
 
+A worktree removed by hand (History › Worktrees › Remove, or git itself)
+while its conversation stays is different: opening the conversation does not
+undo that removal. The conversation stays under the project it came from, and
+while its branch is recorded it offers **Recreate worktree** in place of the
+composer. Recreate puts the worktree back from the branch, the same way
+Unarchive does, and the conversation carries on there; if the branch was
+deleted outside the app, it says so in words and the copy and Archive stay.
+Archiving it instead records the worktree as removed, so a later Unarchive
+recreates it.
+
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed.
 
@@ -1308,6 +1318,10 @@ in [extending.md](extending.md).
   row wears a mark for the same state, on the right rail beside the worktree
   glyph: one deleted worktree usually takes several conversations, and the mark
   is what says so before the click.
+  When the deleted folder was the conversation's own worktree and its branch
+  is still recorded, the notice is a decision instead: *Recreate worktree*
+  first, then *Open a copy in another folder* and *Archive*. That row stays
+  under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,
 in [message-queue.md](message-queue.md). Enter *queues*: the host holds the

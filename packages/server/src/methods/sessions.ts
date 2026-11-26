@@ -4,6 +4,7 @@ import { rmdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
   folderGoneOf,
+  isBusy,
   isFolderGone,
   isSessionBusy,
   isSessionGone,
@@ -417,6 +418,20 @@ export const sessionMethods = {
     return null
   },
   'session/archive': archiveConversation,
+  'session/restoreWorktree': async (ctx, params) => {
+    const runtime = ctx.runtimes.resolve(params)
+    const id = makeSessionId(params.sessionId)
+    const record = ctx.registry.get(runtime.info.id, id)
+    if (record?.live && isBusy(record.session)) throw new Error('This conversation is still working. Recreate its worktree once the turn ends.')
+    // A handle opened before the folder went still points at the old one; the
+    // reopen after this starts the conversation in the folder put back.
+    if (record?.live) await closeSession(ctx, { runtime: runtime.info.id, sessionId: id })
+    const restored = await ctx.sessionWorktrees.recreate(runtime.info.id, id)
+    // Measured before answering, as unarchive does, so no push after this
+    // still files the conversation under the gone folders.
+    await ctx.sessionIndex.refreshMissingFolder(restored.cwd)
+    return restored
+  },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),
   'session/discardWorktree': async (ctx, params) => {
     const result = await ctx.sessionWorktrees.discard(params.runtime, makeSessionId(params.sessionId), params.stamp)

@@ -1697,6 +1697,18 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: { readonly changes: WorktreeChanges; readonly stamp: string }
   }
+  /**
+   * Puts back a conversation's own worktree that was removed while the
+   * conversation stayed — History › Worktrees › Remove, or a merged
+   * worktree's Remove — from the branch git kept, at the same path. Only on
+   * the person's word: reading or reopening such a conversation does not
+   * recreate it. Refused, in words, when the worktree is still there or its
+   * branch is gone, and while the conversation is working.
+   */
+  'session/restoreWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: { readonly cwd: string }
+  }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }

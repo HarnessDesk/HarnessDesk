@@ -6816,3 +6816,18 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
 
+## A removed session worktree is recreated on the person's word, from its branch — 2026-11-25
+
+Removing a conversation's own worktree from History › Worktrees left the
+conversation read-only, regrouped under a project named for the deleted
+folder, with no way back even though the branch held every commit (#2443).
+The host already knew how to put a worktree back from its branch: Unarchive
+does it (#2507). A hand removal reuses that path rather than a second one,
+but only when the person asks. Marking the record removed would have let
+any read or resume recreate the folder on its own, undoing a removal the
+person just made, so the record stays as it was and **Recreate worktree**
+(`session/restoreWorktree`) is the one way back. The conversation keeps its
+project because the index falls back to the worktree record's repository
+when the folder no longer answers git. Archive after a hand removal records
+the worktree as removed, as Archive alone would, and says nothing about a
+folder that is already gone.

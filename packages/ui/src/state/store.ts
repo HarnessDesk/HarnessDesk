@@ -5095,6 +5095,36 @@ export class AppStore {
     await this.handOff(splitSessionKey(key).runtime, 'summary', key, { cwd: null })
   }
 
+  /**
+   * Puts back a conversation's own worktree from the branch git kept, after
+   * it was removed while the conversation stayed, and carries the
+   * conversation on there (`session/restoreWorktree`). Resolves to null when
+   * it is back, or to the host's refusal in its own words — the notice that
+   * asked shows it where the click was.
+   *
+   * The folder is the same path as before, so the gone mark keyed on it is
+   * cleared before the reopen, and the reopen is an ordinary open: a read and
+   * a resume in the folder that exists again.
+   */
+  async recreateWorktree(key = this.#snapshot.activeSessionKey): Promise<string | null> {
+    if (!key) return null
+    const { runtime, id } = splitSessionKey(key)
+    let cwd: string
+    try {
+      cwd = (await this.transport.request('session/restoreWorktree', { runtime, sessionId: id })).cwd
+    } catch (error) {
+      return describe(error)
+    }
+    const before = this.#snapshot.sessions.get(key)?.cwd
+    const left = new Map(this.#snapshot.foldersGone)
+    let changed = left.delete(cwd)
+    if (before && left.delete(before)) changed = true
+    if (changed) this.#patch({ foldersGone: left })
+    this.#lastResumeRefusal.delete(key)
+    await this.openSession(id, { runtime })
+    return null
+  }
+
   /** Sets or clears the session's standing objective. */
   async setGoal(objective: string | null, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
