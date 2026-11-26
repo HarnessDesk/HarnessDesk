@@ -165,6 +165,7 @@ const homeExempt = (match) => {
 }
 
 const PATTERNS = [
+  { label: 'Claude Code OAuth token', pattern: /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/ },
   { label: 'OpenAI API key', pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/ },
   { label: 'Anthropic API key', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
   { label: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },

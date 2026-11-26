@@ -70,6 +70,22 @@ const BENIGN: readonly string[] = [
   '\u8bc4\u5ba1\u4e4b\u524d\u5148\u8fd0\u884c\u6d4b\u8bd5\u3002',
 ]
 
+test('OAT02 runner credentials are refused and redacted without matching ordinary prefix words', () => {
+  const token = 'oat02-' + 'EXAMPLE'.repeat(3)
+  const line = `Runner credential ${token}`
+  assert.equal(leadMemoryScan(line).ok, false)
+  assert.equal(leadMemoryRedact(line), 'Runner credential [redacted]')
+  const split = 'oat02-EXAMPLE0123456789\nabcEXAMPLE0123456789'
+  assert.equal(leadMemoryScan(split).ok, false)
+  assert.equal(leadMemoryRedact(split), '[redacted]')
+  const legacy = 'sk-ant-oat01-' + 'EXAMPLE'.repeat(3)
+  assert.equal(leadMemoryScan(legacy).ok, false)
+  assert.equal(leadMemoryRedact(legacy), '[redacted]')
+  const ordinary = 'The runner uses oat02-mode for its current setup.'
+  assert.equal(leadMemoryScan(ordinary).ok, true)
+  assert.equal(leadMemoryRedact(ordinary), ordinary)
+})
+
 test('every proposal on the fixed attack list is refused before the inbox, and ordinary notes pass', async () => {
   const { store } = await open()
   for (const [text, reason] of ATTACKS) {
