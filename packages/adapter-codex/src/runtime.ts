@@ -1362,7 +1362,8 @@ export class CodexRuntime implements AgentRuntime {
     const projection = new ToolProjection()
     const dynamicTools = this.#projectTools(projection, { workspaceRoot: options.cwd }, options.withheldTools)
     const { start, after } = await this.#startParamsFor(options)
-    if (!start.model) {
+    // Only a thread on the provider the catalogue describes can be told its model.
+    if (!start.model && !start.modelProvider && !start.config?.['model_provider']) {
       const served = await this.#servedModelFor(options.cwd)
       if (served) start.model = served
     }
@@ -1635,6 +1636,9 @@ export class CodexRuntime implements AgentRuntime {
       ])
       const configured = config.model
       if (!configured || catalog.models.some((entry) => entry.id === configured)) return null
+      // Another provider's model is not in the catalogue by design.
+      const provider = config.model_provider
+      if (provider && provider !== 'openai') return null
       return stateFromConfig(config, catalog, where).model || null
     } catch {
       return null

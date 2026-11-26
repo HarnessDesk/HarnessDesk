@@ -186,3 +186,18 @@ test('a configured model the catalogue serves is left to Codex', async (t) => {
   const session = await runtime.createSession({ cwd: '/w' })
   assert.equal(modelOf(session), 'gpt-5.5')
 })
+
+test('a model on another provider is never replaced by the catalogue default', async (t) => {
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'qwen3-coder', FAKE_CODEX_CONFIGURED_PROVIDER: 'ollama' })
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.equal(modelOf(session), 'qwen3-coder')
+})
+
+test('a routed start does not get the catalogue default injected', async (t) => {
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' })
+  const session = await runtime.createSession({
+    cwd: '/w',
+    route: { id: 'r', name: 'Route', endpoint: 'http://127.0.0.1:1/v1', wireProtocol: 'responses', token: 't' },
+  })
+  assert.equal(modelOf(session), 'gpt-6.2-sol')
+})

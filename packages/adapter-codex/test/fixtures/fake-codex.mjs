@@ -2518,7 +2518,7 @@ rl.on('line', (line) => {
     case 'config/read':
       send({
         id,
-        result: { config: { forced_login_method: forcedLoginMethod, ...(process.env['FAKE_CODEX_CONFIGURED_MODEL'] ? { model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] } : {}), ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
+        result: { config: { forced_login_method: forcedLoginMethod, ...(process.env['FAKE_CODEX_CONFIGURED_MODEL'] ? { model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] } : {}), ...(process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] ? { model_provider: process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] } : {}), ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
       })
       return
 
