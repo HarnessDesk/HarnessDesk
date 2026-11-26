@@ -37,6 +37,7 @@ export interface WorkspaceState {
 }
 
 export interface RegisteredPlugin {
+  readonly namespaceDescription?: string
   readonly instanceId: PluginInstanceId
   readonly permissions: PluginPermissions
   readonly gate: PermissionGate
@@ -84,9 +85,11 @@ export class HostRuntime {
   register(
     instanceId: PluginInstanceId,
     permissions: PluginPermissions,
+    namespaceDescription?: string,
   ): { entry: RegisteredPlugin; meta: Record<symbol, unknown> } {
     const entry: RegisteredPlugin = {
       instanceId,
+      namespaceDescription,
       permissions,
       gate: new PermissionGate(permissions, () => this.workspace.root, () => this.inOtherCheckout),
     }
@@ -130,6 +133,7 @@ export const ALL_PERMISSIONS: PluginPermissions = {
   agents: { invoke: true },
   ui: { contribute: true },
   browser: true,
+  computer: true,
   ios: true,
   android: true,
   editor: true,

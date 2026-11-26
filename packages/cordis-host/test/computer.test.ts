@@ -1,0 +1,211 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ComputerEngine } from '../src/computer-engine.js'
+import { withComputerInvocation } from '../src/computer-invocation.js'
+import type { ComputerSettings } from '@harnessdesk/protocol'
+
+const app = { name: 'TextEdit', bundleId: 'com.apple.TextEdit', pid: 42, frontmost: true }
+const png = 'data:image/png;base64,iVBORw0KGgo='
+function fixture(settings: ComputerSettings = { enabled: true, alwaysAllow: [], alwaysDeny: [] }) {
+  const calls: Record<string, unknown>[] = [], approvals: unknown[] = [], controls: unknown[] = []
+  let target = app, granted = true
+  const helper = { request: async (request: Record<string, unknown>, signal?: AbortSignal) => {
+    signal?.throwIfAborted(); calls.push(request)
+    if (request.operation === 'resolve') return { app: target }
+    if (request.operation === 'permissions') return { accessibility: true, screenRecording: true }
+    if (request.operation === 'apps') return { apps: [target] }
+    if (request.operation === 'screenshot') return { url: png, width: 100, height: 80, scale: 2, app: target.bundleId }
+    if (request.operation === 'read') return { outline: 'button "Save" ref_1' }
+    return { url: png, width: 100, height: 80, scale: 2, app: target.bundleId }
+  } }
+  const engine = new ComputerEngine({ helper, getSettings: () => settings, approve: async input => { approvals.push(input); return granted }, onControl: control => controls.push(control) })
+  const run = <T>(fn: () => T, conversationId = 'conversation-a') => withComputerInvocation({ conversationId, agentName: 'Assistant' }, fn)
+  return { engine, calls, approvals, controls, run, settings, target: (value: typeof app) => { target = value }, deny: () => { granted = false } }
+}
+
+test('computer use defaults off and does not start a helper', async () => {
+  let touched = false
+  const engine = new ComputerEngine({ helper: { request: async () => { touched = true; return {} } } })
+  await assert.rejects(withComputerInvocation({ conversationId: 'a', agentName: 'Assistant' }, () => engine.apps()), /Computer use is off/)
+  assert.equal(touched, false)
+})
+test('first app use asks once per conversation, after canonical resolution; action returns fresh screenshot', async () => {
+  const f = fixture()
+  const frame = await f.run(() => f.engine.open('TextEdit'))
+  await f.run(() => f.engine.read('com.apple.TextEdit'))
+  assert.equal(frame.app, app.bundleId)
+  assert.equal(f.approvals.length, 1)
+  assert.deepEqual(f.calls.map(q => q.operation), ['resolve','permissions','open','resolve','permissions','read'])
+  assert.deepEqual(f.controls, [{ conversationId: 'conversation-a', agentName: 'Assistant' }])
+  f.engine.release('conversation-a')
+  await f.run(() => f.engine.screenshot(app.bundleId), 'conversation-b')
+  assert.equal(f.approvals.length, 2)
+})
+test('another conversation gets a private busy refusal until release', async () => {
+  const f = fixture()
+  await f.run(() => f.engine.read('TextEdit'))
+  await assert.rejects(f.run(() => f.engine.read('TextEdit'), 'private-other'), /^Error: The computer is busy with another conversation\.$/)
+  f.engine.release('conversation-a')
+  await f.run(() => f.engine.read('TextEdit'), 'private-other')
+})
+test('canonical app denies take precedence over always allow and approvals', async () => {
+  const f = fixture({ enabled: true, alwaysAllow: ['com.apple.keychainaccess'], alwaysDeny: [] })
+  f.target({ ...app, name: 'Keychain Access', bundleId: 'com.apple.keychainaccess' })
+  await assert.rejects(f.run(() => f.engine.open('friendly alias')), /never allowed|password|security|denied/i)
+  assert.equal(f.approvals.length, 0)
+  assert.deepEqual(f.calls.map(q=>q.operation), ['resolve'])
+})
+test('always-deny wins, denial stays denied for the conversation, and feature changes revoke grants', async () => {
+  const f = fixture(); f.deny()
+  await assert.rejects(f.run(() => f.engine.read('TextEdit')), /denied/)
+  await assert.rejects(f.run(() => f.engine.read('TextEdit')), /denied/)
+  assert.equal(f.approvals.length, 1)
+  f.settings.enabled = false
+  await assert.rejects(f.run(() => f.engine.read('TextEdit')), /off/)
+  const blocked = fixture({ enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [app.bundleId] })
+  await assert.rejects(blocked.run(() => blocked.engine.read('TextEdit')), /denied/)
+  assert.equal(blocked.approvals.length, 0)
+})
+test('browser tier refuses input and directs to browser tools; editor tier refuses keys, text and modifier clicks', async () => {
+  const f = fixture(); f.target({ ...app, name: 'Safari', bundleId: 'com.apple.Safari' })
+  await f.run(() => f.engine.read('Safari'))
+  await assert.rejects(f.run(() => f.engine.interact('Safari', { kind: 'click', x: 1, y: 1 })), /view only.*browser tools/i)
+  f.target({ ...app, name: 'Editor', bundleId: 'com.microsoft.VSCode' })
+  for (const action of [{ kind: 'type', text: 'hello' }, { kind: 'key', key: 'return' }, { kind: 'click', x: 1, y: 1, modifiers: ['command'] }] as const) {
+    await assert.rejects(f.run(() => f.engine.interact('Editor', action)), /click only/i)
+  }
+  await f.run(() => f.engine.interact('Editor', { kind: 'click', x: 1, y: 1 }))
+})
+test('main-display screenshots cannot bypass per-app access', async () => {
+  const f = fixture()
+  await assert.rejects(f.run(() => f.engine.screenshot()), /app.*required|specify.*app/i)
+  assert.equal(f.calls.length, 0)
+})
+test('stop aborts current helper work and releases the lock with readable wording', async () => {
+  const f = fixture()
+  await f.run(() => f.engine.read('TextEdit'))
+  f.engine.stop()
+  assert.equal(f.controls.at(-1), null)
+  await assert.rejects(f.run(() => f.engine.read('TextEdit')), /Stopped by the person\./)
+  await f.run(() => f.engine.read('TextEdit'), 'conversation-b')
+})
+test('missing permissions and helper locked errors reach agents unchanged', async () => {
+  const engine = new ComputerEngine({ getSettings: () => ({ enabled: true, alwaysAllow: [], alwaysDeny: [] }), helper: { request: async q => q.operation === 'resolve' ? { app } : { accessibility: false, screenRecording: true } }, approve: async () => true })
+  await assert.rejects(withComputerInvocation({ conversationId: 'a', agentName: 'Assistant' }, () => engine.read('TextEdit')), /Accessibility permission is missing/)
+})
+
+test('abort during app approval cancels acquisition and never performs an action', async () => {
+  const f = fixture()
+  let pendingApproval!: () => void
+  const approved = new Promise<void>(resolve => { pendingApproval=resolve })
+  const engine = new ComputerEngine({helper:{request:async q=>{f.calls.push(q);if(q.operation==='resolve')return {app};return {accessibility:true,screenRecording:true}}},getSettings:()=>f.settings,approve:async ({signal})=>{pendingApproval();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return true}})
+  const work=withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>engine.open('TextEdit'))
+  await approved;engine.stop();await assert.rejects(work,/Stopped by the person\./)
+  assert.equal(f.calls.some(q=>q.operation==='open'),false)
+})
+test('cancelling an invocation releases control and prevents later helper work', async () => {
+  const f=fixture(), controller=new AbortController()
+  await withComputerInvocation({conversationId:'a',agentName:'Assistant',signal:controller.signal},()=>f.engine.read('TextEdit'))
+  controller.abort()
+  assert.equal(f.controls.at(-1),null)
+  await f.run(()=>f.engine.read('TextEdit'),'b')
+})
+test('overlay acquisition failure releases its reservation', async () => {
+  const f=fixture()
+  let fail=true
+  const engine=new ComputerEngine({getSettings:()=>f.settings,helper:{request:async q=>q.operation==='resolve'?{app}:q.operation==='read'?{outline:'window ref_1'}:{accessibility:true,screenRecording:true}},approve:async()=>true,onControl:control=>{if(control&&fail)throw Error('Computer use could not register Esc to stop.')}})
+  await assert.rejects(f.run(()=>engine.read('TextEdit')),/Esc/)
+  fail=false
+  await f.run(()=>engine.read('TextEdit'),'b')
+})
+test('invalid action bounds are rejected before native dispatch', async () => {
+  const f=fixture()
+  for(const action of [{kind:'click',ref:'ref_1',x:1,y:1},{kind:'click',x:NaN,y:1},{kind:'type',text:'x'.repeat(16385)},{kind:'key',key:'return',count:101},{kind:'drag',from:{x:-1,y:0},to:{x:1,y:1}}])await assert.rejects(f.run(()=>f.engine.interact('TextEdit',action as never)),/invalid|bounds/)
+  assert.equal(f.calls.length,0)
+})
+
+test('launchable apps with no running pid remain listable and can be opened', async () => {
+  const f=fixture()
+  f.target({...app,pid:null} as never)
+  assert.equal((await f.run(()=>f.engine.apps()))[0]?.pid,null)
+  const frame=await f.run(()=>f.engine.open('TextEdit'))
+  assert.equal(frame.app,app.bundleId)
+})
+
+test('capability callers cannot override the authorized app or native operation through action fields', async () => {
+  const f=fixture()
+  await assert.rejects(f.run(()=>f.engine.interact('TextEdit',{kind:'click',x:1,y:1,app:'com.example.Other',operation:'type',text:'unexpected'} as never)),/invalid|bounds/)
+  assert.equal(f.calls.length,0)
+})
+
+test('real kernel services enforce each plugin manifest and preserve namespace instructions', async t => {
+  const { ExtensionKernel }=await import('../src/kernel.js')
+  let calls=0
+  const kernel=new ExtensionKernel({computerEngine:{apps:async()=>{calls++;return []}} as never})
+  t.after(()=>kernel.dispose())
+  for(const granted of [true,false])await kernel.load({manifest:{id:granted?'computer-granted':'computer-denied',name:'Synthetic computer plugin',permissions:{computer:granted},namespaceDescription:'Native Mac apps only; use browser tools for web pages.'},plugin:{name:granted?'computer-granted':'computer-denied',inject:['tools','computer'],apply(ctx:import('../src/context.js').HarnessContext){ctx.tools.register({name:granted?'computer_granted':'computer_denied',description:'Synthetic manifest boundary.',inputSchema:{type:'object',properties:{}},execute:()=>ctx.computer.apps()})}}})
+  for(const granted of [true,false]){
+    const tool=kernel.list('tool').find(x=>x.name===(granted?'computer_granted':'computer_denied'))!
+    assert.match(tool.namespaceDescription!,/Native Mac apps/)
+    const result=await kernel.invokeTool(tool.id,{},{})
+    assert.equal(result.ok,granted,JSON.stringify(result))
+  }
+  assert.equal(calls,1)
+})
+
+test('conversation-scoped stop blocks reacquisition until turn end without stopping another owner', async()=>{
+  const f=fixture()
+  await f.run(()=>f.engine.read('TextEdit'),'owner')
+  f.engine.stop('other')
+  await assert.rejects(f.run(()=>f.engine.read('TextEdit'),'other'),/Stopped by the person/)
+  assert.notEqual(f.controls.at(-1),null)
+  f.engine.stop('owner')
+  await assert.rejects(f.run(()=>f.engine.read('TextEdit'),'owner'),/Stopped by the person/)
+  f.engine.release('owner')
+  await f.run(()=>f.engine.read('TextEdit'),'owner')
+})
+
+test('parallel first touches of one app share one conversation approval', async()=>{
+  const f=fixture()
+  let approvals=0,release=()=>{}
+  const gate=new Promise<boolean>(resolve=>{release=()=>resolve(true)})
+  const engine=new ComputerEngine({getSettings:()=>f.settings,helper:{request:async q=>q.operation==='resolve'?{app}:q.operation==='read'?{outline:'window ref_1'}:{accessibility:true,screenRecording:true}},approve:()=>{approvals++;return gate}})
+  const first=f.run(()=>engine.read('TextEdit'))
+  const second=f.run(()=>engine.read(app.bundleId))
+  await new Promise(resolve=>setTimeout(resolve,10))
+  release();await Promise.all([first,second])
+  assert.equal(approvals,1)
+})
+
+test('stop also aborts a permission check already dispatched to the helper', async()=>{
+  const f=fixture()
+  let checking=()=>{}
+  const entered=new Promise<void>(resolve=>{checking=resolve})
+  const engine=new ComputerEngine({getSettings:()=>f.settings,helper:{request:async(q,signal)=>{
+    if(q.operation==='resolve')return {app}
+    checking()
+    await new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))
+    return {}
+  }}})
+  const work=f.run(()=>engine.read('TextEdit'))
+  await entered;engine.stop()
+  const race=await Promise.race([work.then(()=>false,error=>/Stopped by the person/.test(String(error))),new Promise(resolve=>setTimeout(()=>resolve(false),100))])
+  assert.equal(race,true)
+})
+
+test('native action frames are returned once and validated against the approved app', async()=>{
+  for(const frameApp of [app.bundleId,'com.example.Other']){
+    const calls:string[]=[]
+    const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:[app.bundleId],alwaysDeny:[]}),helper:{request:async q=>{
+      calls.push(String(q.operation))
+      if(q.operation==='resolve')return {app}
+      if(q.operation==='permissions')return {accessibility:true,screenRecording:true}
+      if(q.operation==='click')return {app:frameApp,url:png,width:100,height:80,scale:2}
+      throw Error('Unexpected redundant screenshot')
+    }}})
+    const run=()=>withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>engine.interact('TextEdit',{kind:'click',ref:'ref_1'}))
+    if(frameApp===app.bundleId)assert.equal((await run()).app,app.bundleId)
+    else await assert.rejects(run(),/invalid app screenshot/)
+    assert.deepEqual(calls,['resolve','permissions','click'])
+  }
+})

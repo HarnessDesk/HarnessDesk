@@ -91,6 +91,7 @@ export interface ToolContribution extends ContributionBase {
   readonly kind: 'tool'
   /** Namespaced so two plugins can both offer `search` without colliding. */
   readonly namespace: string
+  readonly namespaceDescription?: string
   readonly name: string
   /** Short human label for screens that show the description as a second line. */
   readonly title?: string
@@ -442,6 +443,7 @@ export type PluginSource =
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {
+  readonly namespaceDescription?: string
   readonly id: string
   readonly name: string
   readonly description?: string
@@ -462,6 +464,7 @@ export interface PluginPermissions {
   /** Open and drive a visible browser on this machine, via `ctx.browser`. */
   readonly browser: boolean
   /** Control the iOS Simulator on this machine, via `ctx.ios`. */
+  readonly computer: boolean
   readonly ios: boolean
   /** Control Android devices and emulators through adb, via `ctx.android`. */
   readonly android: boolean
@@ -497,6 +500,7 @@ export const NO_PERMISSIONS: PluginPermissions = {
   agents: { invoke: false },
   ui: { contribute: false },
   browser: false,
+  computer: false,
   ios: false,
   android: false,
   editor: false,

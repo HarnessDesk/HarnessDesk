@@ -62,6 +62,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     agents: { invoke: agents['invoke'] === true },
     ui: { contribute: ui['contribute'] === true },
     browser: source['browser'] === true,
+    computer: source['computer'] === true,
     ios: source['ios'] === true,
     android: source['android'] === true,
     editor: source['editor'] === true,
@@ -109,6 +110,7 @@ export const parseManifest = (
   const manifest: PluginManifest = {
     id,
     name,
+    ...(typeof raw['namespaceDescription'] === 'string' ? { namespaceDescription: raw['namespaceDescription'] } : {}),
     ...(typeof raw['description'] === 'string' ? { description: raw['description'] } : {}),
     ...(typeof raw['version'] === 'string' ? { version: raw['version'] } : {}),
     source: context.source,
