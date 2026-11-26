@@ -47,6 +47,20 @@ export class SessionWorktrees {
     if (entry) this.index.rememberWorktree({ runtime, id, root, path: entry.path, branch: entry.branch, state: 'present' })
   }
 
+  /**
+   * Archive's keep setting leaves the worktree where it is, but one already
+   * removed by hand (History › Worktrees › Remove does not touch this record)
+   * is recorded as removed, as cleanup would, so the return puts it back.
+   */
+  reconcile(runtime: RuntimeId, id: SessionId): Promise<void> {
+    return this.#serial(async () => {
+      await this.#remember(runtime, id).catch(() => {})
+      const record = this.index.worktree(runtime, id)
+      if (!record || record.state === 'removed') return
+      if (!await access(record.path).then(() => true, () => false)) this.index.worktreeState(record.path, 'removed')
+    })
+  }
+
   /** `dropMerged`: the archive setting that also deletes the branch once the main checkout's branch has it. */
   cleanup(runtime: RuntimeId, id: SessionId, unreadInventory = false, dropMerged = false): Promise<string | undefined> {
     return this.#serial(async () => {

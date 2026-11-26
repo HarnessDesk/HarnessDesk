@@ -54,7 +54,7 @@ export const SessionBranchList = ({
             key={branch.name}
             kind="record"
             mark={<BranchIcon size={16} />}
-            title={<span title={branch.conversation ? `From “${branch.conversation}”` : undefined}>{branch.name}</span>}
+            title={<span title={branch.name}>{branch.conversation ?? branch.name}</span>}
             titleChip={branch.merged ? <Chip tone="success">merged</Chip> : <Chip tone="neutral">not merged</Chip>}
             control={branch.merged
               ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDeleteMerged([branch])}>Delete</Button>

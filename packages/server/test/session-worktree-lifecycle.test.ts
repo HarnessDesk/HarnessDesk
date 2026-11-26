@@ -220,6 +220,17 @@ describe('session branches left behind (#2447)', { concurrency: 4 }, () => {
     assert.ok(back?.warning)
   })
 
+  test('keep: a worktree removed by hand before Archive comes back when the conversation returns', async t => {
+    const f = await fixture(t)
+    await f.host.call('app/state/set', { patch: { archiveWorktree: 'keep' } })
+    const kept = await worked(f, 'Kept task', true)
+    git(f.repo, 'worktree', 'remove', kept.tree.path)
+    await archive(f, kept.pointer)
+    assert.equal((await rowOf(f.host, kept.pointer, () => true, 'only')).worktree?.state, 'removed')
+    await f.host.call('session/archive', { ...kept.pointer, archived: false } as never)
+    assert.equal(await exists(kept.tree.path), true, 'the return put it back from its branch')
+  })
+
   test('a merged branch another open conversation still uses stays, even when its worktree was removed by hand', async t => {
     const f = await fixture(t)
     await f.host.call('app/state/set', { patch: { archiveWorktree: 'removeAndDeleteMerged' } })

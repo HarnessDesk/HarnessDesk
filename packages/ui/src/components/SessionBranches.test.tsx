@@ -80,7 +80,12 @@ describe('Session branches (#2447)', () => {
   it('says which branches main already has, and Delete merged takes exactly those without forcing', async () => {
     const { deletions } = await mount()
     const text = document.body.textContent ?? ''
-    for (const branch of LISTED.branches) expect(text).toContain(branch.name)
+    // A row is its conversation's title, the branch name on hover; a branch with no title is its name.
+    expect(text).toContain('Retry the checkout call')
+    expect(text).toContain('Try a faster search')
+    expect(text).toContain('harnessdesk/cart-badge')
+    expect(text).not.toContain('harnessdesk/checkout-retry')
+    expect(document.querySelector('[title="harnessdesk/checkout-retry"]')?.textContent).toBe('Retry the checkout call')
     expect(text).toContain('not merged')
 
     await act(async () => button('Delete 2 merged')!.click())
@@ -89,8 +94,8 @@ describe('Session branches (#2447)', () => {
       { name: 'harnessdesk/cart-badge', tip: 'b'.repeat(40) },
     ] }])
     // The list is read again: only the unmerged branch is left, and nothing offers a bulk delete.
-    expect(document.body.textContent).not.toContain('harnessdesk/checkout-retry')
-    expect(document.body.textContent).toContain('harnessdesk/search-spike')
+    expect(document.body.textContent).not.toContain('Retry the checkout call')
+    expect(document.body.textContent).toContain('Try a faster search')
     expect(buttons('Delete merged')).toHaveLength(0)
     expect(buttons('Delete 2 merged')).toHaveLength(0)
   })
@@ -108,7 +113,7 @@ describe('Session branches (#2447)', () => {
     await act(async () => button('Delete…')!.click())
     await act(async () => button('Delete branch')!.click())
     expect(deletions).toEqual([{ root: MAIN, branches: [{ name: 'harnessdesk/search-spike', tip: 'c'.repeat(40) }], force: true }])
-    expect(document.body.textContent).not.toContain('harnessdesk/search-spike')
+    expect(document.body.textContent).not.toContain('Try a faster search')
   })
 
   it('shows what the host refused, in its words, and keeps that row', async () => {
@@ -116,13 +121,13 @@ describe('Session branches (#2447)', () => {
     await act(async () => button('Delete 2 merged')!.click())
     expect(document.body.textContent).toContain('is checked out in /work/storefront-2, so it stays.')
     expect(document.body.textContent).toContain('harnessdesk/cart-badge')
-    expect(document.body.textContent).not.toContain('harnessdesk/checkout-retry')
+    expect(document.body.textContent).not.toContain('Retry the checkout call')
   })
 
   it('opens from the Worktrees dialog, and Done comes back to it', async () => {
     await mount({ through: 'worktrees' })
     await act(async () => button('Session branches…')!.click())
-    expect(document.body.textContent).toContain('harnessdesk/search-spike')
+    expect(document.body.textContent).toContain('Try a faster search')
     await act(async () => button('Done')!.click())
     expect(button('Session branches…')).toBeDefined()
   })

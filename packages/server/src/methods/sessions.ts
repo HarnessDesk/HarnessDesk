@@ -177,7 +177,7 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   // (Settings › Archive); removing it, branch kept, is the default.
   const mode = params.archived ? archiveWorktreeOf(ctx.state.state.preferences) : 'remove'
   const warning = !params.archived ? restored.warning
-    : mode === 'keep' ? undefined
+    : mode === 'keep' ? await ctx.sessionWorktrees.reconcile(runtime.info.id, id).then(() => undefined)
     : await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered, mode === 'removeAndDeleteMerged')
   return warning ? { warning } : null
 }
