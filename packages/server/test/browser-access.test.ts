@@ -72,6 +72,38 @@ const other: BrowserCaller = { runtime: 'fake', sessionId: 'jane-2' }
 
 const refusal = (pattern: RegExp) => (error: unknown) => error instanceof BrowserRefusal && pattern.test(error.message)
 
+test('a turn that ends or is stopped while the rules are read asks nothing, so no answer can reach the next turn', async () => {
+  for (const [end, words] of [['endTurn', 'ended before'], ['stopTurn', 'was stopped before']] as const) {
+    const { gate, asked, next } = rig()
+    // The first call reads the rules from disk; the turn goes before that read returns.
+    const late = gate.admit(jane, 'site', 'https://example.com/')
+    gate[end](jane)
+    await assert.rejects(late, refusal(new RegExp(`^The turn ${words} the person answered about example\\.com\\.$`)))
+    assert.equal(asked.length, 0, end)
+    // The next turn is asked afresh, and only its own answer counts.
+    const again = gate.admit(jane, 'site', 'https://example.com/')
+    ;(await next()).answer(BROWSER_ALLOW_TURN)
+    await again
+  }
+})
+
+test('an answer that arrives after its question was withdrawn grants nothing', async () => {
+  const answers: Array<(value: string | null) => void> = []
+  // An asker that does not drop the question on abort: the person's click was already on its way.
+  const gate = new BrowserAccessGate({ path: join(tempDir('hd-browser-access-'), 'browser-sites.json'), log: () => {}, ask: () => new Promise((resolve) => answers.push(resolve)) })
+  const settled = async (count: number) => { while (answers.length < count) await new Promise((resolve) => setImmediate(resolve)) }
+  const first = gate.admit(jane, 'site', 'https://example.com/')
+  await settled(1)
+  gate.stopTurn(jane)
+  answers[0]!(BROWSER_ALLOW_CONVERSATION)
+  await assert.rejects(first, refusal(/^The turn was stopped before the person answered about example\.com\.$/))
+  // Nothing was kept for the conversation: the next call is asked again.
+  const second = gate.admit(jane, 'site', 'https://example.com/')
+  await settled(2)
+  answers[1]!(BROWSER_REFUSE)
+  await assert.rejects(second, refusal(/^The person did not allow example\.com\./))
+})
+
 test('the first call on a site asks once; parallel calls share the question', async () => {
   const { gate, asked, next } = rig()
   const first = gate.admit(jane, 'site', 'https://example.com/a')

@@ -120,6 +120,13 @@ interface Conversation {
   readonly asking: Map<string, Pending<string | null>>
   /** The browser with the person, while it is. */
   handoff: (Pending<string | null> & { readonly reason: string }) | null
+  /**
+   * Bumped by every withdrawal (a turn that ends or is stopped), with why. A
+   * question still being prepared when it moves belongs to a turn that is
+   * gone, so it is never put to the person.
+   */
+  epoch: number
+  withdrawn: symbol | null
 }
 
 /** What can be asked about through `admit`: a kind on a site, or the whole browser. */
@@ -220,6 +227,10 @@ export const browserQuestionWords = (
 const ENDED = Symbol('turn ended')
 const STOPPED = Symbol('turn stopped')
 
+const unanswered = (reason: unknown, question: AccessQuestion): BrowserRefusal => new BrowserRefusal(reason === STOPPED
+  ? `The turn was stopped before the person answered about ${accessWords(question)}.`
+  : `The turn ended before the person answered about ${accessWords(question)}.`)
+
 export class BrowserAccessGate {
   readonly #options: BrowserAccessOptions
   readonly #conversations = new Map<string, Conversation>()
@@ -297,15 +308,11 @@ export class BrowserAccessGate {
         `Still waiting for the person to say whether you may use ${accessWords(question)}. Call the tool again to keep waiting.`,
       )
     }
+    // A question withdrawn from the person settles nothing, whatever arrived.
+    if (pending.controller.signal.aborted) throw unanswered(pending.controller.signal.reason, question)
     if (answer !== null && allows(answer)) return
     if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`The person did not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
-    throw new BrowserRefusal(
-      pending.controller.signal.aborted
-        ? pending.controller.signal.reason === STOPPED
-          ? `The turn was stopped before the person answered about ${accessWords(question)}.`
-          : `The turn ended before the person answered about ${accessWords(question)}.`
-        : `Nobody answered whether you may use ${accessWords(question)}, so it was not used.`,
-    )
+    throw new BrowserRefusal(`Nobody answered whether you may use ${accessWords(question)}, so it was not used.`)
   }
 
   /**
@@ -376,7 +383,7 @@ export class BrowserAccessGate {
         pending.promise,
         ...(signal ? [new Promise<null>((resolve) => { onAbort = () => resolve(null); signal.addEventListener('abort', onAbort, { once: true }) })] : []),
       ]).finally(() => { if (onAbort) signal?.removeEventListener('abort', onAbort) })
-      return answer !== null && allows(answer)
+      return answer !== null && allows(answer) && !pending.controller.signal.aborted
     } catch {
       return false
     }
@@ -406,8 +413,12 @@ export class BrowserAccessGate {
   }
 
   #withdraw(conversation: Conversation, reason: symbol): void {
+    conversation.epoch++
+    conversation.withdrawn = reason
     for (const pending of conversation.asking.values()) pending.controller.abort(reason)
+    conversation.asking.clear()
     conversation.handoff?.controller.abort(reason)
+    conversation.handoff = null
   }
 
   /** A conversation that closed: nothing it was allowed outlives it but the standing rules. */
@@ -431,7 +442,7 @@ export class BrowserAccessGate {
     const key = conversationKey(caller)
     let conversation = this.#conversations.get(key)
     if (!conversation) {
-      conversation = { turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null }
+      conversation = { turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
       this.#conversations.set(key, conversation)
     }
     return conversation
@@ -443,9 +454,12 @@ export class BrowserAccessGate {
    * otherwise the question, shared by every call that needs the same answer.
    */
   async #ask(caller: BrowserCaller, conversation: Conversation, question: AccessQuestion): Promise<Pending<string | null> | null> {
+    const epoch = conversation.epoch
     if (question.kind !== 'browser') {
       const { kind, site } = question
       const stored = await this.#read()
+      // The turn ended or was stopped while the rules were read: nothing is asked for it.
+      if (conversation.epoch !== epoch) throw unanswered(conversation.withdrawn, question)
       const standing = ruleFor(stored, site.key, kind)
       if (standing === 'block') throw new BrowserRefusal(`The person does not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
       // The local default is for using a local page and running code in it.
@@ -469,7 +483,7 @@ export class BrowserAccessGate {
       controller,
       promise: asked.then(
         async (answer) => {
-          await this.#remember(conversation, caller, question, answer)
+          if (!controller.signal.aborted) await this.#remember(conversation, caller, question, answer)
           return answer
         },
         () => null,
