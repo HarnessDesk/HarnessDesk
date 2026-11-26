@@ -395,6 +395,20 @@ as complete.
 
 ---
 
+## Nothing reports home
+
+HarnessDesk sends no usage analytics, crash reports or telemetry of any kind,
+and carries no analytics or telemetry SDK.
+
+An agent's sign-in stays with that agent. HarnessDesk reads it only to show
+that agent's own account and usage, and sends it only where the agent itself
+sends it. Nothing derived from it — the account id, an address, or a hash of
+either — goes to the HarnessDesk account service, its relay, or anyone else.
+
+`script/check-data-boundaries.mjs` holds this in `pnpm verify` and CI.
+
+---
+
 ## What the app itself asks the network for
 
 Local is not the same as offline. Apart from the agents themselves, the forge

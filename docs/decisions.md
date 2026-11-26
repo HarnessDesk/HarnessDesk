@@ -7,6 +7,16 @@ the rule is the last line of its section.
 
 ---
 
+## Nothing leaves the machine by itself, and a gate holds it — 2026-11-25
+
+HarnessDesk sends no usage analytics, and an agent's sign-in stays with that agent. That was true but held only by review: one added dependency, or one import that let a sign-in reader reach the account service, would have passed every test. An app that reads every agent's credential files has to be trusted on exactly this, so `script/check-data-boundaries.mjs` now holds it in `pnpm verify` and CI, with two rules: no analytics or telemetry SDK anywhere in the manifests or the lockfile; and only the modules it lists may name an agent's sign-in files, each only its own vendor's, none of them reaching the account, picture, push or relay client through imports (or the reverse), and any of them that hashes saying what it derives.
+
+It reads source, so it is a fence rather than a proof: crossing it means editing one of its lists in the same diff, where a reviewer sees it.
+
+Rejected: an inventory of every host the code names. It was built and dropped: a long list to keep in step with every link, for a promise that two short rules already carry.
+
+**Rule:** a new dependency or a new sign-in reader passes the gate on its own merits; the gate is never told to skip one.
+
 ## A running background task reads the log it will keep — 2026-11-22
 
 A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.
