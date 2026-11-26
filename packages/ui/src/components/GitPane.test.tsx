@@ -1614,3 +1614,22 @@ it('leaves room for the Graph header before any column resize',async()=>{
  expect(graph.textContent).toContain('Graph')
  expect(Number.parseFloat(graph.style.width)).toBeGreaterThanOrEqual(64)
 })
+
+it('the refs filter matches a session branch by its conversation title (#2444)', async () => {
+  const session = { name: 'harnessdesk/session-abc', sha: 'cccc333', current: false, committedAt: 1, upstream: null, ahead: 0, behind: 0, gone: false }
+  const { updateSnapshot } = await mount({ refs: { ...REFS, branches: [...REFS.branches, session] } })
+  await act(async () => updateSnapshot({
+    history: [{
+      id: 'abc', runtime: 'sample-agent', title: 'Fix the parser', preview: null, cwd: '/w/abc', status: { type: 'idle' }, createdAt: 1, updatedAt: 1,
+      worktree: { path: '/w/abc', branch: 'harnessdesk/session-abc', state: 'present' },
+    }] as unknown as AppSnapshot['history'],
+  }))
+  const filter = container.querySelector<HTMLInputElement>('input[aria-label="Filter refs"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(filter, 'parser')
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const rail = container.querySelector('aside[aria-label^="Branches"]')!
+  expect(rail.querySelector('[data-git-ref="harnessdesk/session-abc"]')).not.toBeNull()
+  expect(rail.querySelector('[data-git-ref="main"]')).toBeNull()
+})

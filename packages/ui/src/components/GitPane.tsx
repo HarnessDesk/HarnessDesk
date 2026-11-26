@@ -1929,7 +1929,7 @@ const RefsRail = ({
   }
 
   const matches = (name: string): boolean => needle.length === 0 || name.toLowerCase().includes(needle)
-  const branches = refs.branches.filter((branch) => matches(branch.name))
+  const branches = refs.branches.filter((branch) => matches(branch.name) || matches(sessions.label(branch.name)))
   const tree = useMemo(() => branchTree(branches), [branches])
   const remotes = useMemo(() => {
     const map = new Map<string, { name: string; sha: string }[]>()
@@ -1947,7 +1947,7 @@ const RefsRail = ({
   // with a single worktree has no fact here the rest of the rail lacks.
   const checkouts =
     worktrees.length > 1
-      ? worktrees.filter((entry) => matches(`${entry.branch ?? ''} ${entry.path}`))
+      ? worktrees.filter((entry) => matches(`${entry.branch ? sessions.label(entry.branch) : ''} ${entry.branch ?? ''} ${entry.path}`))
       : []
 
   const track = (branch: GitBranchRef): string | null => {
