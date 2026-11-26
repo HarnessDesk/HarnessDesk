@@ -972,7 +972,9 @@ for (const [verb, params] of [
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
     archive: { set: async () => {} } as unknown as HostContext['archive'], sessionWorktrees: {
       remember: async () => {}, prepare: async () => ({}), cleanup: async () => undefined,
-    } as unknown as HostContext['sessionWorktrees'] })
+    } as unknown as HostContext['sessionWorktrees'],
+    // Archive reads the worktree setting; none stored is the default.
+    state: { state: { preferences: {} } } as unknown as HostContext['state'] })
   try {
     const reader = await d.pair(['read'])
     const method = `workspace/session/${verb}`

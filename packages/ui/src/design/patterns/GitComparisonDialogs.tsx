@@ -99,11 +99,15 @@ export const MergeDialog = ({
           onChange={(event) => setRef(event.target.value)}
         >
           {ref === '' && <option value="" disabled>Choose what to merge…</option>}
-          {choices.map((choice) => (
-            <option key={choice} value={choice} title={choice}>
-              {sessions.label(choice)}
-            </option>
-          ))}
+          {choices.map((choice) => {
+            const label = sessions.label(choice)
+            // The ref goes on hover only when a conversation's title stands in for it.
+            return (
+              <option key={choice} value={choice} {...(label === choice ? {} : { title: choice })}>
+                {label}
+              </option>
+            )
+          })}
         </NativeSelect>
         <Note>
           A conflict is not a failure: the files stay in the working tree, named, and committing concludes the
