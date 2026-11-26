@@ -635,6 +635,30 @@ it('a branch row answers with the SourceTree menu, and delete asks in red first'
   expect(request).toHaveBeenCalledWith('git/deleteBranch', { root: '/repo/app', name: 'feat/graph' })
 })
 
+it('Create pull request… is grey with its reason when the remote is not a forge (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: null } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(item.textContent).toContain('The remote is not a forge this can open a pull request on.')
+})
+
+it('Create pull request… stays enabled on a forge remote (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: 'https://github.com/acme/app/compare/feat/graph' } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(false)
+  expect(item.textContent).not.toContain('not a forge')
+})
+
 it('a branch’s Review… opens the front door bound to that branch, without checking it out', async () => {
   const { store, request } = await mount({ log: [commit('aaaa1111111', 'tip')] })
   const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!

@@ -427,6 +427,26 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     [railMenu],
   )
 
+  /**
+   * Whether the remote of the branch whose menu is open is a forge a pull
+   * request can open on, asked when the menu opens (a local read, no network)
+   * so the row can be grey with its reason instead of refusing after a click.
+   * Unknown while it is being asked, and when the question fails: the row then
+   * stays as it was, and the click still says what it found.
+   */
+  const [forgeOf, setForgeOf] = useState<{ readonly branch: string; readonly forge: boolean } | null>(null)
+  const menuBranch = railTarget?.kind === 'branch' ? railTarget.branch.name : null
+  useEffect(() => {
+    if (!menuBranch || !root) return
+    let live = true
+    void request('git/pullRequestUrl', { root, branch: menuBranch })
+      .then((answer) => live && setForgeOf({ branch: menuBranch, forge: Boolean(answer?.url) }))
+      .catch(() => live && setForgeOf(null))
+    return () => {
+      live = false
+    }
+  }, [menuBranch, root, request])
+
   const compose = (text: string): void => {
     if (pane) store.focusPane(pane.paneId.split(':')[0]!)
     void handOverToComposer({ paneId: pane?.paneId, text }).then(received => {
@@ -1234,6 +1254,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             onDelete={() => setDialog({ kind: 'deleteBranch', name: railTarget.branch.name })}
             onCopy={() => doCopy(railTarget.branch.name, `Copied “${railTarget.branch.name}”.`)}
             onPullRequest={() => doPullRequest(railTarget.branch.name)}
+            noForge={forgeOf?.branch === railTarget.branch.name && !forgeOf.forge}
             onReview={() => setDialog({ kind: 'review', branch: railTarget.branch.name })}
           />
         )}
@@ -1692,6 +1713,7 @@ const BranchMenu = ({
   onDelete,
   onCopy,
   onPullRequest,
+  noForge,
   onReview,
 }: {
   branch: GitBranchRef
@@ -1706,6 +1728,8 @@ const BranchMenu = ({
   onDelete: () => void
   onCopy: () => void
   onPullRequest: () => void
+  /** The remote is known not to be a forge a pull request can open on. */
+  noForge: boolean
   onReview: () => void
 }) => {
   const itself = branch.current
@@ -1765,6 +1789,7 @@ const BranchMenu = ({
         icon={<PullRequestIcon size={16} />}
         label="Create pull request…"
         title="On the branch's forge, in the browser."
+        disabled={noForge ? 'The remote is not a forge this can open a pull request on.' : false}
         onSelect={onPullRequest}
       />
       <MenuSeparator />

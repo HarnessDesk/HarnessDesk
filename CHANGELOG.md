@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Create pull request… is grey, with its reason, when the remote is not a forge.** The branch menu used to offer it and refuse only after the click; it now says up front that the remote is not a forge a pull request can open on.
 - **The Worktrees dialog keeps working after a removal when your open conversation sits behind a symlinked folder.** A surviving checkout that a conversation opened through a link (such as `/tmp` for `/private/tmp`) now counts as open, so the dialog reads on through it instead of showing its stranded state.
 - **Sign out works while your account is unreachable.** If the account service is down or offline, Sign out still signs this desk out instead of failing; the desk stays listed on your account until you remove it from another device, and the confirmation says so before you click.
 
