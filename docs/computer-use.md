@@ -129,9 +129,9 @@ model provider, just as browser screenshots do. See [data boundaries](data-bound
 
 Every runtime using the desk's plugin tools receives the same tools: dynamic
 tools through the native adapter, and the `harnessdesk` MCP bridge for ACP.
-The manifest supplies the native-app namespace description. This base did not
-have that field; it was added to the existing manifest and contribution shape,
-then projected into namespace descriptions and MCP tool descriptions.
+The plugin's manifest `toolsDescription` says the tools are for native Mac apps
+only and that web pages belong to the browser tools. Codex gets it as the
+namespace description; the MCP bridge adds it to its server instructions.
 
 The dated [verification record](verification/2026-11-26-computer-use.md) lists
 commands, results and environment ceilings. Automated checks use fake agents,

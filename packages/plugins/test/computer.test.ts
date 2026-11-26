@@ -11,8 +11,8 @@ function fixture() {
 }
 test('Computer declares only computer permission and claims native apps in its namespace', () => {
   assert.deepEqual(computerPlugin.manifest.permissions, { computer: true })
-  assert.match(computerPlugin.manifest.namespaceDescription!, /native Mac apps/)
-  assert.match(computerPlugin.manifest.namespaceDescription!, /browser tools/)
+  assert.match(computerPlugin.manifest.toolsDescription!, /native Mac apps/)
+  assert.match(computerPlugin.manifest.toolsDescription!, /browser tools/)
 })
 test('all nine bounded tools use only the capability', async () => {
   const f=fixture()

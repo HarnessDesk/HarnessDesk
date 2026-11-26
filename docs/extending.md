@@ -235,6 +235,14 @@ ctx.tools.register({
 })
 ```
 
+A plugin can also say what its tools are for, once for all of them, with
+`toolsDescription` in its manifest. `description` is for the person choosing
+plugins; `toolsDescription` is for the model choosing tools. Codex shows it as
+the namespace description, and the MCP bridge adds it to the server's
+instructions, naming the tools it covers. Without one, an agent is told whose
+tools they are. The built-in browser's says it is the conversation's browser,
+for any task on a web page ([browser-control.md](browser-control.md#one-browser-the-agents-own-are-turned-off)).
+
 A plugin registers a tool once. Getting it to an agent is the projection
 layer's job, and each agent has its own dialect:
 
@@ -858,6 +866,7 @@ plus where the code starts:
   "id": "browser",
   "name": "Browser",
   "description": "Read pages from the web.",
+  "toolsDescription": "Pages from the web, read as text. Use these tools to read a page a task names.",
   "version": "1.0.0",
   "main": "./index.js",
   "permissions": { "network": { "hosts": ["*"] }, "ui": { "contribute": true } },

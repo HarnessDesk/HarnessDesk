@@ -79,7 +79,12 @@ export interface PluginManifest {
   readonly id: string
   readonly name: string
   readonly description?: string
-  readonly namespaceDescription?: string
+  /**
+   * What the plugin's tools are for, said to the agent once, above them: the
+   * namespace description a runtime shows the model. `description` is for the
+   * person choosing plugins; this one is for the model choosing tools.
+   */
+  readonly toolsDescription?: string
   readonly version?: string
   readonly source?: PluginSource
   /** Anything not declared is denied. */
@@ -301,7 +306,6 @@ export class ExtensionKernel implements CapabilityRegistry {
         id: manifest.id,
         name: manifest.name,
         ...(manifest.description ? { description: manifest.description } : {}),
-        ...(manifest.namespaceDescription ? { namespaceDescription: manifest.namespaceDescription } : {}),
         ...(manifest.version ? { version: manifest.version } : {}),
         source: manifest.source ?? { kind: 'builtin' },
       },
@@ -327,7 +331,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.identity.namespaceDescription)
+    const { meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
     const scope = this.#root.extend(meta)
 
     try {

@@ -144,7 +144,7 @@ test('real kernel services enforce each plugin manifest and preserve namespace i
   let calls=0
   const kernel=new ExtensionKernel({computerEngine:{apps:async()=>{calls++;return []}} as never})
   t.after(()=>kernel.dispose())
-  for(const granted of [true,false])await kernel.load({manifest:{id:granted?'computer-granted':'computer-denied',name:'Synthetic computer plugin',permissions:{computer:granted},namespaceDescription:'Native Mac apps only; use browser tools for web pages.'},plugin:{name:granted?'computer-granted':'computer-denied',inject:['tools','computer'],apply(ctx:import('../src/context.js').HarnessContext){ctx.tools.register({name:granted?'computer_granted':'computer_denied',description:'Synthetic manifest boundary.',inputSchema:{type:'object',properties:{}},execute:()=>ctx.computer.apps()})}}})
+  for(const granted of [true,false])await kernel.load({manifest:{id:granted?'computer-granted':'computer-denied',name:'Synthetic computer plugin',permissions:{computer:granted},toolsDescription:'Native Mac apps only; use browser tools for web pages.'},plugin:{name:granted?'computer-granted':'computer-denied',inject:['tools','computer'],apply(ctx:import('../src/context.js').HarnessContext){ctx.tools.register({name:granted?'computer_granted':'computer_denied',description:'Synthetic manifest boundary.',inputSchema:{type:'object',properties:{}},execute:()=>ctx.computer.apps()})}}})
   for(const granted of [true,false]){
     const tool=kernel.list('tool').find(x=>x.name===(granted?'computer_granted':'computer_denied'))!
     assert.match(tool.namespaceDescription!,/Native Mac apps/)

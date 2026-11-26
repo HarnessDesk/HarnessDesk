@@ -26,6 +26,7 @@ import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { automaticContext } from '../src/capabilities.js'
 import { CodexRuntime, type CodexRuntimeOptions } from '../src/index.js'
 import { CODEX_PROFILE_OPTION_ID } from '../src/profiles.js'
+import { VENDOR_SURFACES_OFF } from '../src/vendor-surfaces.js'
 import { nameFromMessage, mapSummary, stripContext } from '../src/mapping/session.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
 import { moderationCases } from './fixtures/items.js'
@@ -1131,7 +1132,7 @@ test('Codex profiles are offered for new sessions while an unselected start stay
   const start = JSON.parse(
     noticeMessages(tape.events).find((message) => message.startsWith('STARTED '))!.slice('STARTED '.length),
   ) as Record<string, unknown>
-  assert.equal(start['config'], undefined, 'no profile leaves thread/start config alone')
+  assert.deepEqual(start['config'], VENDOR_SURFACES_OFF, 'no profile adds nothing but the vendor plugins turned off')
   assert.ok(!session.options().some((option) => option.id === CODEX_PROFILE_OPTION_ID), 'the unreported profile is start-only')
 })
 
@@ -1173,6 +1174,7 @@ test('a selected profile reaches thread/start and the context window is read bac
   assert.deepEqual(start.config, {
     model_context_window: 872_000,
     model_auto_compact_token_limit: 550_000,
+    ...VENDOR_SURFACES_OFF,
   })
 
   await session.send([{ type: 'text', text: 'Report the active context window.' }])

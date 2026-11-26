@@ -91,7 +91,11 @@ export interface ToolContribution extends ContributionBase {
   readonly kind: 'tool'
   /** Namespaced so two plugins can both offer `search` without colliding. */
   readonly namespace: string
-  /** The plugin's instructions for choosing this namespace, passed to runtimes that support namespace descriptions. */
+  /**
+   * What the namespace is for, said to the agent once for all its tools: the
+   * owning plugin's `toolsDescription`. Absent, a runtime says whose tools
+   * they are.
+   */
   readonly namespaceDescription?: string
   readonly name: string
   /** Short human label for screens that show the description as a second line. */
@@ -444,8 +448,6 @@ export type PluginSource =
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {
-  /** Manifest-supplied guidance for when an agent should choose this plugin's tools. */
-  readonly namespaceDescription?: string
   readonly id: string
   readonly name: string
   readonly description?: string

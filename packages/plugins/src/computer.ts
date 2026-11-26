@@ -16,7 +16,7 @@ export const computerPlugin: HarnessPlugin = {
   manifest: {
     id: 'computer', name: 'Computer',
     description: 'See and operate native Mac apps with per-app access and Esc to stop.',
-    namespaceDescription: 'Use these tools for native Mac apps only. Use the browser tools for every web page. Computer use requires the person to enable it and approve each app; respect view-only and click-only refusals.',
+    toolsDescription: 'Use these tools for native Mac apps only. Use the browser tools for every web page. Computer use requires the person to enable it and approve each app; respect view-only and click-only refusals.',
     permissions: { computer: true },
   },
   plugin: {

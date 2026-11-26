@@ -115,6 +115,36 @@ export const invokeForBridge = async (
   )
 }
 
+/**
+ * What each plugin says its tools are for (`namespaceDescription`, from its
+ * manifest's `toolsDescription`), one paragraph per namespace that says
+ * anything. MCP has no namespace of its own to hang this on, so it rides the
+ * server's instructions, naming the tools it covers: by their shared prefix
+ * when they have one, as the bridge lists them, or one by one.
+ */
+export const toolPurposes = (tools: readonly (CapabilityContribution & { kind: 'tool' })[]): string => {
+  const groups = new Map<string, { purpose?: string; names: string[] }>()
+  for (const tool of tools) {
+    let group = groups.get(tool.namespace)
+    if (!group) {
+      group = { names: [] }
+      groups.set(tool.namespace, group)
+    }
+    group.names.push(tool.name)
+    const purpose = tool.namespaceDescription?.trim()
+    if (purpose && !group.purpose) group.purpose = purpose
+  }
+  return [...groups.values()].flatMap(({ purpose, names }) => {
+    if (!purpose) return []
+    const first = names[0] ?? ''
+    const prefix = first.includes('_') ? first.slice(0, first.indexOf('_') + 1) : ''
+    const covered = names.length > 1 && prefix && names.every((name) => name.startsWith(prefix))
+      ? `The ${prefix}* tools`
+      : `The ${names.length > 1 ? 'tools' : 'tool'} ${names.join(', ')}`
+    return [`${covered}: ${purpose}`]
+  }).join('\n\n')
+}
+
 /** How long a burst of registry events is gathered into one `tools/changed` push. */
 const TOOLS_CHANGED_WINDOW_MS = 250
 
@@ -235,7 +265,7 @@ export class ToolGateway {
           const tools = this.backend.listTools(listCaller).map((tool) => ({
             namespace: tool.namespace,
             name: tool.name,
-            description: tool.namespaceDescription ? `${tool.namespaceDescription}\n\n${tool.description}` : tool.description,
+            description: tool.description,
             inputSchema: tool.inputSchema,
           }))
           reply({ result: { tools } })
@@ -245,7 +275,12 @@ export class ToolGateway {
           const params = request.params ?? {}
           const caller = typeof params['caller'] === 'string' ? params['caller'] : undefined
           if (caller === undefined) this.backend.tokenless?.(typeof params['agent'] === 'string' ? params['agent'] : undefined)
-          reply({ result: { instructions: this.backend.instructions?.(caller) ?? '' } })
+          // The desk's standing instruction (nothing for an agent that hears it
+          // elsewhere), then what this caller's tools are for, which no other
+          // channel carries to an agent that reaches them over MCP.
+          const standing = this.backend.instructions?.(caller) ?? ''
+          const purposes = toolPurposes(this.backend.listTools(caller))
+          reply({ result: { instructions: [standing, purposes].filter((part) => part !== '').join('\n\n') } })
           return
         }
         case 'tools/invoke': {
