@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import type { CapabilityRegistry, ScopeQuery, ToolResult } from '@harnessdesk/protocol'
+import { contributionId, GLOBAL_SCOPE, pluginInstanceId, type CapabilityRegistry, type ScopeQuery, type ToolResult } from '@harnessdesk/protocol'
 
-import { invokeForBridge, ToolGateway } from '../src/tool-gateway.js'
+import { invokeForBridge, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
 
 /**
  * The gateway's half of caller scoping: a `caller` token on `tools/invoke`
@@ -275,6 +275,66 @@ test('server/info carries the backend’s instruction, told who is asking, and a
     await ask((caller) => (caller === 'briefed-already' ? '' : 'Use the pr_create tool.'), 'briefed-already'),
     { id: 1, result: { instructions: '' } },
   )
+})
+
+/**
+ * MCP has no namespace to describe, so what a plugin says its tools are for
+ * rides `server/info`, after the standing instruction, naming the tools.
+ */
+test('server/info says what each namespace’s tools are for, after the standing instruction', async () => {
+  const tool = (namespace: string, name: string, namespaceDescription?: string) => ({
+    kind: 'tool' as const,
+    id: contributionId(`${namespace}/${name}`),
+    owner: pluginInstanceId(`${namespace}#1`),
+    revision: 1,
+    scope: GLOBAL_SCOPE,
+    namespace,
+    name,
+    description: `${name} does one thing.`,
+    inputSchema: { type: 'object' },
+    ...(namespaceDescription ? { namespaceDescription } : {}),
+  })
+  const browser = 'This conversation’s browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost.'
+  const tools = [
+    tool('browser', 'browser_open', browser),
+    tool('browser', 'browser_click', browser),
+    tool('forge', 'pr_create'),
+    tool('notes', 'remember', 'Notes kept for this project.'),
+  ]
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  const socketPath = join(dir, 'tools.sock')
+  const gateway = new ToolGateway(socketPath, {
+    listTools: () => tools,
+    invokeByName: async (): Promise<ToolResult> => ({ ok: true, content: [] }),
+    instructions: () => 'Use the pr_create tool.',
+  })
+  gateway.start()
+  try {
+    const reply = await new Promise<unknown>((resolve, reject) => {
+      const socket = connect(socketPath, () => socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: { caller: 'c1' } })}\n`))
+      let buffer = ''
+      socket.on('data', (chunk) => {
+        buffer += chunk.toString()
+        const line = buffer.indexOf('\n')
+        if (line === -1) return
+        socket.end()
+        resolve(JSON.parse(buffer.slice(0, line)))
+      })
+      socket.on('error', reject)
+      setTimeout(() => reject(new Error('gateway did not answer')), 5000).unref()
+    })
+    assert.deepEqual(reply, { id: 1, result: { instructions: [
+      'Use the pr_create tool.',
+      `The browser_* tools: ${browser}`,
+      'The tool remember: Notes kept for this project.',
+    ].join('\n\n') } })
+  } finally {
+    await gateway.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+  // A namespace that says nothing adds nothing, and nothing at all is empty.
+  assert.equal(toolPurposes([tool('forge', 'pr_create')]), '')
+  assert.equal(toolPurposes([tool('mixed', 'open', 'Mixed.'), tool('mixed', 'shut', 'Mixed.')]), 'The tools open, shut: Mixed.')
 })
 
 test('stop closes the socket even while a bridge is still connected — a quit never waits on an agent that has not hung up', async () => {

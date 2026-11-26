@@ -160,6 +160,8 @@ const logThread = (method, params) => {
     cwd: params?.cwd ?? null,
     model: params?.model ?? null,
     environment: params?.config?.['shell_environment_policy.set'] ?? null,
+    // The plugin overrides the thread was opened with, as Codex reads them.
+    plugins: Object.fromEntries(Object.entries(params?.config ?? {}).filter(([key]) => key.startsWith('plugins.'))),
   })}\n`)
 }
 const closeIfIdle = (threadId, together = false) => {

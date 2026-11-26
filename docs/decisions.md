@@ -7,6 +7,43 @@ the rule is the last line of its section.
 
 ---
 
+## One browser in a conversation: the agents' own are off — 2026-11-26
+
+Codex and Claude Code each bring a browser and computer use of their own. In
+a HarnessDesk conversation the model then sees two browsers, and the vendor's
+prompt tells it to prefer the vendor's. The Codex app's browser cannot even
+work here: it needs a signed reply from the app that launched Codex. So
+HarnessDesk turns the vendors' surfaces off for its own conversations, and
+its browser says it is the one to use.
+
+Codex: every thread HarnessDesk starts, resumes or forks passes
+`plugins.<name>@openai-bundled.enabled = false` for `browser`, `chrome`,
+`computer-use` and `unified-computer-use`, as thread `config` overrides.
+Claude Code: every session gets `CLAUDE_CODE_ENABLE_CFC=0` and
+`CLAUDE_CODE_DISABLE_CFC_PROMPT=1`, and refuses `mcp__claude-in-chrome__*`
+and `mcp__computer-use__*`. A plugin manifest's `toolsDescription` becomes
+the Codex namespace description and part of the MCP bridge's server
+instructions. The browser's claims any task that opens, reads, tests or
+operates a web page.
+
+This sits beside "the agent owns its own world" because it never edits that
+world. The overrides last as long as one thread or one process. Nothing is
+written to `config.toml` or to Claude's settings, and the vendor's own app
+keeps its browser. `script/probe/vendor-plugins-off.mjs` proves the Codex half
+against a real Codex.
+
+Rejected:
+
+- **Editing the person's `config.toml`.** It would turn the plugins off in
+  the Codex app too, which is the person's choice, not ours.
+- **Leaving them on and saying "prefer ours".** A route that cannot work is
+  still a route the model can try, and one sentence does not outweigh the
+  vendor's whole prompt section.
+- **Turning off a person's own MCP servers.** A browser server they added is
+  theirs; only the vendors' bundled surfaces are turned off.
+
+**Rule:** a vendor browser or computer-use surface is turned off per thread or per session, never in the agent's own configuration.
+
 ## Tool reviewers remain the agent's configuration — 2026-11-25
 
 Codex 0.172.0 exposes `apps.<app>.tools.<tool>.approvals_reviewer` through

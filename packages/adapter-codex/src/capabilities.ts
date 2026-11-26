@@ -40,7 +40,7 @@ export class ToolProjection {
     // 0.149.0 replaced the flat `{ namespace, name }` spec with a tagged union:
     // a namespace is now one spec carrying its tools, so the projection groups
     // rather than emitting one entry per tool.
-    const namespaces = new Map<string, { origin: string; tools: DynamicToolNamespaceTool[] }>()
+    const namespaces = new Map<string, { origin: string; purpose?: string; tools: DynamicToolNamespaceTool[] }>()
 
     for (const tool of registry.list('tool', scope)) {
       // A tool the host withholds from this conversation (`ask_agent` off a
@@ -62,6 +62,9 @@ export class ToolProjection {
         group = { origin: tool.namespace, tools: [] }
         namespaces.set(namespace, group)
       }
+      // The owning plugin says what its tools are for (its manifest's
+      // `toolsDescription`); the first tool that carries it speaks for the group.
+      group.purpose ??= tool.namespaceDescription
       group.tools.push({
         type: 'function',
         name,
@@ -74,7 +77,7 @@ export class ToolProjection {
     return [...namespaces].map(([name, group]) => ({
       type: 'namespace',
       name,
-      description: `Tools contributed by the ${group.origin} plugin.`,
+      description: group.purpose ?? `Tools contributed by the ${group.origin} plugin.`,
       tools: group.tools,
     }))
   }

@@ -91,6 +91,12 @@ export interface ToolContribution extends ContributionBase {
   readonly kind: 'tool'
   /** Namespaced so two plugins can both offer `search` without colliding. */
   readonly namespace: string
+  /**
+   * What the namespace is for, said to the agent once for all its tools: the
+   * owning plugin's `toolsDescription`. Absent, a runtime says whose tools
+   * they are.
+   */
+  readonly namespaceDescription?: string
   readonly name: string
   /** Short human label for screens that show the description as a second line. */
   readonly title?: string

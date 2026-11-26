@@ -913,8 +913,67 @@ test('session environment and flag settings cannot re-enable speculative shell s
       settings: { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '0' } },
     } },
   }, {}, new AbortController()) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['env'], { KEEP_ENV: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
-  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' } })
+  assert.deepEqual(claudeCode.options['env'], { KEEP_ENV: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' })
+  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' } })
+})
+
+test('Claude’s own browser and computer use stay off in new and replacement Claude processes', async () => {
+  // A person who turned Chrome on for every Claude Code they start.
+  const runtime = make({ CLAUDE_CODE_ENABLE_CFC: '1', CLAUDE_CODE_DISABLE_CFC_PROMPT: '0' })
+  const tape = record(runtime)
+  await runtime.start()
+  const told = (reply: string) => {
+    const [cfc, prompt, disallowed] = reply.split(' ')
+    return { cfc, prompt, disallowed: disallowed?.slice('disallowed='.length).split(',') ?? [] }
+  }
+  try {
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    for (const moment of ['new', 'replaced']) {
+      if (moment === 'replaced') await session.setOption('autocompact', '200k')
+      const seen = told(await ask(runtime, session, 'bridge vendor browser', tape))
+      assert.equal(seen.cfc, 'cfc=0/0', `${moment}: the environment and the settings env both keep Chrome off`)
+      assert.equal(seen.prompt, 'cfc-prompt=1/1', `${moment}: Chrome’s prompt section is left out`)
+      for (const name of ['mcp__claude-in-chrome__*', 'mcp__computer-use__*']) {
+        assert.ok(seen.disallowed.includes(name), `${moment}: ${name} is refused`)
+      }
+    }
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a caller’s own environment, settings and refusals cannot turn Claude’s own browser back on', () => {
+  const { claudeCode } = withOptions({
+    claudeCode: { options: {
+      env: { CLAUDE_CODE_ENABLE_CFC: '1' },
+      settings: { env: { CLAUDE_CODE_ENABLE_CFC: '1', CLAUDE_CODE_DISABLE_CFC_PROMPT: '0' } },
+      disallowedTools: ['WebFetch', 'mcp__computer-use__*'],
+    } },
+  }, {}, new AbortController()) as { claudeCode: { options: Record<string, unknown> } }
+  const env = claudeCode.options['env'] as Record<string, string>
+  const settings = claudeCode.options['settings'] as { env: Record<string, string> }
+  assert.equal(env['CLAUDE_CODE_ENABLE_CFC'], '0')
+  assert.equal(env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
+  assert.equal(settings.env['CLAUDE_CODE_ENABLE_CFC'], '0', 'the settings tier Claude applies last says the same')
+  assert.equal(settings.env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
+  assert.deepEqual(claudeCode.options['disallowedTools'], ['WebFetch', 'mcp__computer-use__*', 'mcp__claude-in-chrome__*'], 'the caller’s refusals stay, once each')
+})
+
+test('a reopened conversation keeps Claude’s own browser and computer use off', async (t) => {
+  // An ordinary resume takes the shorter road (no read ceiling); it must
+  // carry the same refusals as a new conversation.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-vendor-'), log: () => {} })
+  await agent.resumeSession({ sessionId: 'resumed-vendor', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['disallowedTools'], ['mcp__claude-in-chrome__*', 'mcp__computer-use__*'])
+  assert.equal((options['env'] as Record<string, string>)['CLAUDE_CODE_ENABLE_CFC'], '0')
+  assert.equal((options['settings'] as { env: Record<string, string> }).env['CLAUDE_CODE_DISABLE_CFC_PROMPT'], '1')
 })
 
 test('the shell guard preserves a settings file whose name is a JSON literal', () => {
@@ -923,7 +982,7 @@ test('the shell guard preserves a settings file whose name is a JSON literal', (
   const { claudeCode } = withOptions({
     claudeCode: { options: { settings: 'true' } },
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' } })
+  assert.deepEqual(claudeCode.options['settings'], { env: { KEEP_SETTING: 'yes', CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' } })
 })
 
 test('the shell guard keeps a raw SDK settings path out of inline process arguments', () => {
@@ -934,7 +993,7 @@ test('the shell guard keeps a raw SDK settings path out of inline process argume
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
   assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json' })
   assert.equal(claudeCode.options['settings'], undefined)
-  assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
+  assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' })
 })
 
 test('changing the effort mid-conversation resumes the same conversation in a new process', async () => {
@@ -1115,7 +1174,7 @@ test('an output style travels as --settings JSON, and never as a slash command',
   const styled = withOptions({}, { output_style: 'Explanatory' }, new AbortController()) as {
     claudeCode: { options: Record<string, unknown> }
   }
-  const env = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' }
+  const env = { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1', CLAUDE_CODE_ENABLE_CFC: '0', CLAUDE_CODE_DISABLE_CFC_PROMPT: '1' }
   assert.deepEqual(styled.claudeCode.options['settings'], { env, outputStyle: 'Explanatory' })
   // A caller's own settings JSON keeps its other keys.
   const merged = withOptions(

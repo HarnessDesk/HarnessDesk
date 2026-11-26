@@ -105,6 +105,7 @@ import { CodexSession } from './session.js'
 import { ApprovalRouter } from './approvals.js'
 import { holderOf, isBusyRefusal, sessionStoreOf } from './writer-lock.js'
 import { codexEnvironmentConfig } from './lane-environment.js'
+import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
 import { codexProvider, launchOverridesProvider } from './provider.js'
 
 /**
@@ -2706,18 +2707,16 @@ const startParamsFor = (
   const { start, after } = splitStartOptions(options.options ?? {})
   const route = options.route
   const routed = route ? routeParams(route) : null
-  const config = { ...profile?.config, ...routed?.config }
+  // The vendor's own browser and computer-use plugins go last, so no profile
+  // or route can turn them back on for a thread opened here.
+  const config = { ...profile?.config, ...routed?.config, ...VENDOR_SURFACES_OFF }
   return {
     start: {
       ...(profile?.model ? { model: profile.model } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...start,
       ...(routed ? { modelProvider: routed.modelProvider, ...(route?.model ? { model: route.model } : {}) } : {}),
-      ...(options.environment
-        ? { config: codexEnvironmentConfig(config, options.environment) }
-        : Object.keys(config).length > 0
-          ? { config }
-          : {}),
+      config: options.environment ? codexEnvironmentConfig(config, options.environment) : config,
     },
     after,
   }

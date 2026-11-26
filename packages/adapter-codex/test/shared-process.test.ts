@@ -66,7 +66,7 @@ const account = async (
     runtime, events, dir,
     servers: async () => (await readFile(claims, 'utf8')).trim().split('\n').filter(Boolean).map(Number),
     helpers: () => lines<{ threadId: string; pid: number; parent: number }>(helpers),
-    opened: () => lines<{ method: string; threadId: string; pid: number; cwd: string | null; model: string | null; environment: Record<string, string> | null }>(opened),
+    opened: () => lines<{ method: string; threadId: string; pid: number; cwd: string | null; model: string | null; environment: Record<string, string> | null; plugins: Record<string, unknown> }>(opened),
     calls: () => lines<{ method: string; threadId?: string }>(calls),
     seat: async (name: string, options: { model?: string; environment?: Readonly<Record<string, string>> } = {}): Promise<AgentSession> => {
       const cwd = join(dir, name)
@@ -129,6 +129,29 @@ test('each seat’s folder, environment and model reach its own thread', async (
   assert.deepEqual(forks.map((row) => row.environment), [environment(30000)], 'a fork inherits its source’s environment, not another seat’s')
   assert.equal(d.runtime.session(one.id)?.settings()?.model, 'model-one')
   assert.equal(d.runtime.session(two.id)?.settings()?.model, 'model-two')
+})
+
+test('every thread opened here turns the vendor’s browser and computer-use plugins off for itself', async (t) => {
+  const d = await account(t)
+  const plain = await d.seat('seat-plain')
+  const lane = await d.seat('seat-lane', { environment: environment(30040) })
+  await plain.close()
+  await lane.close()
+  await d.runtime.resumeSession(plain.id, { cwd: join(d.dir, 'seat-plain') })
+  await d.runtime.resumeSession(lane.id, { cwd: join(d.dir, 'seat-lane') })
+  await d.runtime.forkSession(plain.id)
+
+  // Spelled out rather than imported, so a change to the key shape the probe
+  // proved (script/probe/vendor-plugins-off.mjs) fails here first.
+  const off = Object.fromEntries(['browser', 'chrome', 'computer-use', 'unified-computer-use']
+    .map((name) => [`plugins.${name}@openai-bundled.enabled`, false]))
+  const rows = await d.opened()
+  assert.deepEqual(rows.map((row) => row.method).sort(), ['thread/fork', 'thread/resume', 'thread/resume', 'thread/start', 'thread/start'])
+  for (const row of rows) assert.deepEqual(row.plugins, off, `${row.method} of ${row.threadId} carries the overrides`)
+  const resumed = rows.find((row) => row.method === 'thread/resume' && row.threadId === lane.id)!
+  assert.deepEqual(resumed.environment, environment(30040), 'the overrides sit beside a lane’s environment, not instead of it')
+  const written = (await d.calls()).filter((call) => call.method.startsWith('config/') && call.method !== 'config/read')
+  assert.deepEqual(written, [], 'the agent home’s own configuration is never written')
 })
 
 test('stopping one seat leaves the other seats’ turns running', async (t) => {

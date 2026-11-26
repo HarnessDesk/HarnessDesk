@@ -666,6 +666,14 @@ rl.on('line', (line) => {
       reply(`shell-head-start=${process.env.CLAUDE_CODE_DISABLE_SHELL_HEAD_START ?? 'unset'}`)
       return
     }
+    // What this process was told about Claude's own browser and computer use:
+    // the environment it was started in, the `--settings` env that Claude
+    // applies over it, and the tools it was told to refuse.
+    if (text === 'bridge vendor browser') {
+      const envOf = (key) => `${process.env[key] ?? 'unset'}/${settings.env?.[key] ?? 'unset'}`
+      reply(`cfc=${envOf('CLAUDE_CODE_ENABLE_CFC')} cfc-prompt=${envOf('CLAUDE_CODE_DISABLE_CFC_PROMPT')} disallowed=${flag('--disallowedTools') ?? 'none'}`)
+      return
+    }
     // The CLI process is killed from outside while a turn runs.
     if (text === 'bridge die mid turn') { setTimeout(() => process.kill(process.pid, 'SIGKILL'), 50); return }
     if (text === 'bridge wait for steer') { narrate('waiting for direction'); return }
