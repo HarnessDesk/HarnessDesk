@@ -147,7 +147,7 @@ test('effort, speed and the mode switch appear only when the catalogue supports 
       ['permissions', '_permissions'],
       ['approvals', '_permissions'],
       ['approvalsReviewer', '_permissions'],
-      ['serviceTier', 'other'],
+      ['serviceTier', '_speed'],
     ],
   )
   const effort = byId(options, 'effort')

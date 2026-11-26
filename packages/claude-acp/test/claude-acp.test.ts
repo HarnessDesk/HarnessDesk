@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles } from '../src/index.js'
+import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -1038,6 +1038,75 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   // is asked for in the word Claude Code's own commands take.
   assert.deepEqual(commandsFor({ effort: 'max', autocompact: '200k' }, { effort: 'max' }), ['/autocompact 200k'])
   assert.deepEqual(commandsFor({ effort: 'default' }, { effort: 'low' }), ['/effort auto'])
+})
+
+test('Claude streams a summary of its thinking unless the person chose a display', async () => {
+  // The API's default display for recent models is "omitted": a minute of
+  // thought reached the window as nothing. The summary is asked for at start.
+  type Meta = { claudeCode: { options: Record<string, unknown> } }
+  const asked: unknown[] = []
+  const nothingSet = async (options: unknown) => { asked.push(options); return { effective: {} } }
+  const spawn = (meta: Record<string, unknown>, resolver = nothingSet, cwd?: string) =>
+    withThinkingDisplay(withOptions(meta, {}, new AbortController(), cwd), cwd, resolver) as Promise<Meta>
+  const shown = await spawn({}, nothingSet, '/work')
+  assert.deepEqual(shown.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // The settings files are read from the conversation's folder.
+  assert.deepEqual(asked.at(-1), { cwd: '/work' })
+  // The person's own flag wins.
+  const flagged = await spawn({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } })
+  assert.deepEqual(flagged.claudeCode.options['extraArgs'], { 'thinking-display': 'omitted' })
+  // So does the variable the bridge itself reads (it then passes the display on).
+  const variable = await spawn({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } })
+  assert.equal(variable.claudeCode.options['extraArgs'], undefined)
+  // And Claude Code's own setting, in the settings passed at spawn — the flag
+  // would outrank it, so it is never added over the choice.
+  const passed = await spawn({ claudeCode: { options: { settings: { showThinkingSummaries: false } } } })
+  assert.equal(passed.claudeCode.options['extraArgs'], undefined)
+  const file = join(scratch('claude-acp-display-'), 'quiet.json')
+  writeFileSync(file, JSON.stringify({ showThinkingSummaries: false }))
+  const pathed = await spawn({ claudeCode: { options: { extraArgs: { settings: file } } } })
+  assert.deepEqual(pathed.claudeCode.options['extraArgs'], { settings: file })
+  // Or in a settings file Claude Code will load, read with the sources the
+  // spawn keeps.
+  const onDisk = await spawn(
+    { claudeCode: { options: { settingSources: ['user'] } } },
+    async (options) => { asked.push(options); return { effective: { showThinkingSummaries: false } } },
+  )
+  assert.equal(onDisk.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(asked.at(-1), { settingSources: ['user'] })
+  // A child given its own configuration home loads its user settings from
+  // there, which the resolver (reading this process's home) cannot see.
+  const configDir = scratch('claude-acp-config-')
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ showThinkingSummaries: false }))
+  const ownHome = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir } } } })
+  assert.equal(ownHome.claudeCode.options['extraArgs'], undefined)
+  const homeDir = scratch('claude-acp-home-')
+  mkdirSync(join(homeDir, '.claude'))
+  writeFileSync(join(homeDir, '.claude', 'settings.json'), JSON.stringify({ showThinkingSummaries: true }))
+  const ownHomeDir = await spawn({ claudeCode: { options: { env: { HOME: homeDir, CLAUDE_CONFIG_DIR: '' } } } })
+  assert.equal(ownHomeDir.claudeCode.options['extraArgs'], undefined)
+  // Unless the spawn leaves user settings out.
+  const userless = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir }, settingSources: ['project'] } } })
+  assert.deepEqual(userless.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // Settings that cannot be read leave the default in place.
+  const unreadable = await spawn({}, async () => { throw new Error('bad json') })
+  assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
+test('a reopened conversation asks for the thinking summary too', async (t) => {
+  // An ordinary resume spawns a fresh Claude Code as well; it took a shorter
+  // road than a read-only one and missed the default.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-display-'), log: () => {} })
+  // No settings files: the default is the only thing that can decide.
+  await agent.resumeSession({ sessionId: 'resumed-display', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['extraArgs'], { 'thinking-display': 'summarized' })
 })
 
 test('an output style travels as --settings JSON, and never as a slash command', () => {

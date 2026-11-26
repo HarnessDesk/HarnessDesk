@@ -181,6 +181,15 @@ describe('live activity', () => {
     expect(liveActivity([item('command', 'c', { status: 'completed' }), item('reasoning', 'r')])).toBe('Thinking')
     expect(liveActivity([item('reasoning', 'r', { summary: ['Planning the board'] })])).toBe('Planning the board')
     expect(liveActivity([item('command', 'c', { status: 'completed' })])).toBeNull()
+  })
+
+  test('between steps, with nothing being written, the agent is thinking rather than gone', () => {
+    // A high effort thinks for a minute with nothing to stream; the line
+    // must not go blank under a ticking clock.
+    expect(liveActivity([item('command', 'c', { status: 'completed' })], { writing: false })).toBe('Thinking')
+    expect(liveActivity([], { writing: false })).toBe('Thinking')
+    // A step in progress still names itself.
+    expect(liveActivity([item('command', 'c', { status: 'inProgress', command: 'npm test' })], { writing: false })).toBe('Running npm test')
     expect(activityLabel(item('command', 'c', { command: "/bin/zsh -lc 'npm test'" }))).toBe('Running npm test')
     expect(activityLabel(item('toolCall', 't', { tool: 'browser_click' }))).toBe('browser_click')
   })

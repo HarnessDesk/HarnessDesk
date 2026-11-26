@@ -483,16 +483,39 @@ export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: st
   }))
 }
 
-/** What the agent is doing right now, for the live line under "Working for". */
-export const liveActivity = (work: readonly AgentItem[]): string | null => {
+/**
+ * What the agent is doing right now, for the live line under "Working for".
+ *
+ * `writing` says whether text is arriving this second (the turn's last item
+ * is a message being written, which wears its own caret). When it is not and
+ * no step is in progress, the agent is between steps — a model at a high
+ * effort spends a minute there with nothing to stream — and that is
+ * "Thinking", never a blank line that reads as a hang.
+ */
+export const liveActivity = (work: readonly AgentItem[], { writing = true }: { readonly writing?: boolean } = {}): string | null => {
   for (let index = work.length - 1; index >= 0; index -= 1) {
     const item = work[index] as AgentItem
     if ('status' in item && item.status === 'inProgress') return activityLabel(item)
   }
   const last = work[work.length - 1]
-  if (!last) return null
-  if (last.type === 'reasoning') return isSilentReasoning(last) ? 'Thinking' : (last.summary[0] ?? 'Thinking')
-  return null
+  if (last?.type === 'reasoning') return isSilentReasoning(last) ? 'Thinking' : (last.summary[0] ?? 'Thinking')
+  return writing ? null : 'Thinking'
+}
+
+/**
+ * When the step `liveActivity` names began, as far as the items say: the
+ * running item's start, the thought's start, or — thinking between steps —
+ * when the last step finished. Undefined when nothing says, so a caller can
+ * fall back to the moment it first saw the step.
+ */
+export const liveActivitySince = (work: readonly AgentItem[]): number | undefined => {
+  for (let index = work.length - 1; index >= 0; index -= 1) {
+    const item = work[index] as AgentItem
+    if ('status' in item && item.status === 'inProgress') return item.startedAt
+  }
+  const last = work[work.length - 1]
+  if (!last) return undefined
+  return last.type === 'reasoning' ? last.startedAt : last.completedAt
 }
 
 export const activityLabel = (item: AgentItem): string => {
