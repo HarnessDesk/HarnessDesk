@@ -1198,7 +1198,7 @@ const QUEUE_BOARD_QUEUE: SessionQueue = {
 } as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,
   'subscribe' | 'getSnapshot' | 'moveQueued' | 'updateQueued' | 'unqueue' | 'clearQueue' |
-  'flushQueue' | 'addRecoverableDraft'
+  'flushQueue' | 'sendQueuedNow' | 'addRecoverableDraft'
 >
 
 /** An isolated MessageQueue store for one explorer board mount. */
@@ -1258,6 +1258,12 @@ export const createQueueBoardStore = (): QueueBoardStore => {
     // These actions have no catalogue-side effect; the real app records the
     // recovery draft and asks the host to flush the queue.
     flushQueue: async () => {},
+    // Sending one now takes it off the board, as the host's answer would.
+    sendQueuedNow: async (id, key) => {
+      const queue = matchingQueue(key)
+      if (!queue) return
+      publish({ ...queue, messages: queue.messages.filter((message) => message.id !== id) })
+    },
     addRecoverableDraft: () => {},
   }
 }

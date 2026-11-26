@@ -9102,6 +9102,19 @@ export class AppStore {
     }
   }
 
+  /**
+   * Sends one waiting message now. Mid-turn the host adds it to the running
+   * turn where the runtime can take that, and otherwise stops the turn for it.
+   */
+  async sendQueuedNow(id: string, key = this.#snapshot.activeSessionKey): Promise<void> {
+    if (!key) return
+    try {
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/now', { ...address(key), id }))
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
   /** Sends the head of the queue now — how a paused queue is restarted. */
   async flushQueue(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return

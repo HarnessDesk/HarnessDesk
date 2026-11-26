@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { sessionId, splitContext, type Session, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
 import { QUEUE_LIMIT } from '../src/registry.js'
-import { FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
+import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
 
 /**
@@ -577,4 +577,95 @@ test('turn/queue does not send two immediate turns when send resolves before tur
   assert.deepEqual(firstCall, { queuedId: null, sent: true })
   assert.equal(secondCall.sent, false, 'second call is queued, not sent immediately')
   assert.ok(secondCall.queuedId, 'second call received a queuedId')
+})
+
+const prompts = (harness: Awaited<ReturnType<typeof start>>, id: string): string[] =>
+  harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(id))!.session.turns.flatMap((turn) =>
+    turn.items.flatMap((item) =>
+      item.type === 'userMessage' && item.content[0]?.type === 'text' ? [splitContext(item.content[0].text).text] : []))
+
+const queueTwo = async (client: Client, id: string): Promise<string[]> => {
+  const ids: string[] = []
+  for (const line of ['second', 'third']) {
+    const result = (await client.call('turn/queue', {
+      runtime: FAKE_RUNTIME_ID, sessionId: id, input: [{ type: 'text', text: line }],
+    })) as { queuedId: string | null }
+    ids.push(result.queuedId!)
+  }
+  await client.until(() => queueOf(client)?.messages.length === 2)
+  return ids
+}
+
+test('“Send now” on a waiting message adds it to the running turn where the agent can take it', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  const [, third] = await queueTwo(client, session.id)
+
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+  await client.until(() => queueOf(client)?.messages.length === 1)
+  // Picked out of order, taken into this turn, and the rest still waits for it to end.
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+  assert.ok(client.events.some((event) => event.type === 'item/delta' && event.delta.kind === 'assistantText' && event.delta.text === ' +third'))
+  assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!.session.turns.length, 1)
+})
+
+test('“Send now” on an agent that cannot be steered stops the turn and sends that message next', async (t) => {
+  const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  const [, third] = await queueTwo(client, session.id)
+
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+  await client.until(() => prompts(harness, session.id).length === 2)
+  // The stop was the person's way of making room, so it does not hold the queue.
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
+  await client.until(() => queueOf(client)?.messages.length === 1)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('“Send now” on a held queue sends that message first and lets the rest follow', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const [, third] = await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+
+  // A message that has already gone is not an error.
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+})
+
+test('“Send now” between a held turn’s end and the agent saying it is idle sends, never steers into nothing', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const [, third] = await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+  // The turn is gone, but the status that trails it still says active.
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  assert.equal(record.running.size, 0)
+  record.session = { ...record.session, status: { type: 'active' } }
+
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
 })
