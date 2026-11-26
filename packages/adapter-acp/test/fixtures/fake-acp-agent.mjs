@@ -18,7 +18,7 @@
  *                       the branch itself
  *  - anything else    → two message chunks and end_turn
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -103,7 +103,9 @@ const readStore = () => {
   try { return JSON.parse(readFileSync(STORE, 'utf8')) } catch { return {} }
 }
 const writeStore = (data) => {
-  if (STORE) writeFileSync(STORE, JSON.stringify(data))
+  // Write beside it and rename over it, so a test reading the store never
+  // sees a half-written file (#2577).
+  if (STORE) { const temp = `${STORE}.${process.pid}.tmp`; writeFileSync(temp, JSON.stringify(data)); renameSync(temp, STORE) }
 }
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)

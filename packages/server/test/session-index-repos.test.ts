@@ -228,6 +228,26 @@ test('missing folders never spawn Git, and non-repositories persist negative ans
   assert.equal(f.calls.length, 1)
 })
 
+test('a folder removed while it is being measured is measured again on the next refresh', async () => {
+  const f = await fixture()
+  const cwd = join(f.repo, 'work')
+  await mkdir(cwd)
+  const index = memoryIndex()
+  let removed = false
+  // The folder goes away just after Git answered for it, as a hand
+  // `git worktree remove` can land between the probe and the identity.
+  const execute = async (args: readonly string[], env: NodeJS.ProcessEnv) => {
+    const out = await f.execute(args, env)
+    if (!removed) { removed = true; await rename(cwd, join(f.base, 'moved-away')) }
+    return out
+  }
+  const repos = new SessionIndexRepos(index, { execute, env: f.env })
+  repos.read(cwd); await repos.flush()
+  assert.equal(index.repo(cwd)?.exists, true, 'the first answer was taken while the folder was there')
+  repos.read(cwd, true); await repos.flush()
+  assert.equal(index.repo(cwd)?.exists, false, 'the refresh saw the removal')
+})
+
 test('a cwd replaced by a file is a missing folder and never spawns Git', async () => {
   const f = await fixture()
   const cwd = join(f.base, 'replaced-folder')
