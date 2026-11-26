@@ -859,6 +859,7 @@ export interface AppSnapshot {
     readonly wrap: boolean
     readonly minimap: boolean
     readonly tabSize: number
+    readonly markdownView: 'preview' | 'source'
   }
   /**
    * The editor plane: files a plugin has asked to show, and the marks it put

@@ -29,7 +29,7 @@ beforeEach(() => {
     if (method === 'preview/ticket') return { ticket: 'placeholder-ticket' }
     throw Error(method)
   })
-  store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, reportEditor: vi.fn(), notice: vi.fn() } as unknown as AppStore
+  store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, reportEditor: vi.fn(), notice: vi.fn(), setEditorPrefs: vi.fn() } as unknown as AppStore
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers() })
@@ -458,4 +458,20 @@ it('keeps retrying uncoded Agent errors even when their English message suggests
   await poll()
   expect(request).toHaveBeenCalledTimes(2)
   expect(container.querySelector('textarea')?.value).toBe('Recovered Agent')
+})
+
+it('remembers the Markdown Source / Preview choice and opens the next file on it', async () => {
+  await render('/work/notes.md'); await click('Source')
+  expect(store.setEditorPrefs).toHaveBeenCalledWith({ markdownView: 'source' })
+  const remembered = { ...snapshot, editorPrefs: { ...snapshot.editorPrefs, markdownView: 'source' as const } }
+  store = { ...store, getSnapshot: () => remembered } as unknown as AppStore
+  act(() => root.unmount()); root = createRoot(container)
+  await render('/work/other.md'); expect(container.querySelector('textarea')).toBeTruthy()
+})
+it('previews CSV as a table, switches to editable source, and does not remember it as a Markdown choice', async () => {
+  disk = text('name,note\nAda,"a, b"\n'); await render('/work/data.csv')
+  expect([...container.querySelectorAll('th')].map(one => one.textContent)).toEqual(['name', 'note'])
+  expect(container.querySelector('textarea')).toBeNull()
+  await click('Source'); expect(container.querySelector('textarea')?.readOnly).toBe(false)
+  expect(store.setEditorPrefs).not.toHaveBeenCalled()
 })
