@@ -48,10 +48,11 @@ const withoutSecretValues = (text: string): string => {
 }
 
 const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
-const withoutKeyShapes = (text: string): string => text.replace(KEY, '…').replace(LONG_RUN, '…')
+const withoutKeyShapes = (text: string): string => text.replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
 const withoutIdentities = (text: string): string => withoutKeyShapes(text.replace(EMAIL, '…'))
 
 /** A link keeps where it points and loses what follows: a path and a query can hold a token. */
