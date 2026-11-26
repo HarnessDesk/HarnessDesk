@@ -373,7 +373,10 @@ export const RoomComposer = ({
   const stop = (): void => {
     setStopping(true)
     void Promise.allSettled(queued.map((one) => store.interrupt(one.key))).then((results) => {
-      const failed = queued.filter((_one, index) => results[index]?.status === 'rejected')
+      const failed = queued.filter((_one, index) => {
+        const result = results[index]
+        return result?.status === 'rejected' || (result?.status === 'fulfilled' && result.value === false)
+      })
       onTrouble(failed.length ? `Could not stop ${failed.map((one) => one.displayName ?? one.peer.nickname).join(', ')}. Try again.` : null)
       setStopping(false)
     })
@@ -753,8 +756,7 @@ export const RoomComposer = ({
                 onSelect={() => setTo([])}
               />
               <MenuSeparator />
-              <MenuLabel>Address only</MenuLabel>
-              <MenuNote>Each one gets the message; nobody else is woken.</MenuNote>
+              <MenuLabel><span title="Each one gets the message; nobody else is woken.">Address only</span></MenuLabel>
               {roster.map((one) => (
                 <MenuToggle
                   key={one.key}

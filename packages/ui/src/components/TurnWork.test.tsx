@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, itemId, approvalId, turnId, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
@@ -169,6 +169,133 @@ it('says a running turn is running in its ink, its live line, and its fold', () 
   // the same colour (`--hd-foreground` is the app's own default ink).
   expect(label()?.className).toContain('text-(--hd-foreground)')
   expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
+})
+
+it('says Thinking through a silent stretch between steps, and how long once it is long', () => {
+  vi.useFakeTimers()
+  try {
+    const command = {
+      id: 'command-9', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+    } as unknown as AgentItem
+    // The step finished and nothing has arrived since: a model at a high
+    // effort is thinking, with no text to stream.
+    const turn: Turn = { id: turnId('turn-9'), items: [command], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    const draw = (shown: Turn) => act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+    })
+    draw(turn)
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(9_000) })
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(3_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBe('· 12s')
+    // The answer starting to arrive is not thinking: its caret says so.
+    const answer = { id: 'answer-9', type: 'assistantMessage', text: 'Here', phase: 'final' } as unknown as AgentItem
+    const writing: Turn = { ...turn, items: [command, answer] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={writing} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+    // A finished sentence followed by a silent think: once the text has sat
+    // still for a few seconds, the line says Thinking again.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    // More text is writing again.
+    const more: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more' } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={more} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+    // A message the runtime marked complete is not being written.
+    const ended: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more', completedAt: Date.now() } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={ended} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBe('Thinking')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts a step from when it started, not from when the view opened', () => {
+  vi.useFakeTimers()
+  try {
+    // A conversation opened on a command already five minutes in.
+    const running = {
+      id: 'command-long', type: 'command', command: 'pnpm test', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'unknown', command: 'pnpm test' }], status: 'inProgress', output: '',
+      startedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-long'), items: [running], status: 'inProgress', startedAt: Date.now() - 310_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 5m 0s')
+    // A stamp that cannot be an instant (seconds, a sentinel) is not believed:
+    // the step counts from first sight instead of reading thousands of hours.
+    const odd: Turn = { ...turn, items: [{ ...running, id: 'command-odd', startedAt: 1 } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={odd} work={odd.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')).toBeNull()
+    act(() => { vi.advanceTimersByTime(12_000) })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 12s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts a pause after a streamed answer from the pause, not from the step before it', () => {
+  vi.useFakeTimers()
+  try {
+    // A command that ended five minutes ago, then an answer streamed since.
+    const command = {
+      id: 'command-old', type: 'command', command: 'ls', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'listFiles', command: 'ls', path: '.' }], status: 'completed', output: '',
+      startedAt: Date.now() - 301_000, completedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const answer = { id: 'answer-old', type: 'assistantMessage', text: 'Long answer', phase: 'final' } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-after'), items: [command, answer], status: 'inProgress', startedAt: Date.now() - 302_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[command]} root="/work" /></StoreProvider>)
+    })
+    const live = () => container.querySelector('[data-slot="turn-work-live"]')?.textContent
+    const trail = () => container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent ?? null
+    // The answer stops growing; the pause that follows is new.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    expect(trail()).toBeNull()
+    act(() => { vi.advanceTimersByTime(11_000) })
+    expect(trail()).toBe('· 11s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('survives a running turn that ends with nothing to show', () => {
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const empty: Turn = { id: turnId('turn-empty'), items: [], status: 'inProgress', startedAt: Date.now(), diff: null } as Turn
+  const draw = (shown: Turn) => act(() => {
+    root.render(<StoreProvider store={store}><TurnWork turn={shown} work={shown.items} root="/work" /></StoreProvider>)
+  })
+  draw(empty)
+  expect(container.querySelector('[data-testid="turn-work"]')).not.toBeNull()
+  // The section disappears; every hook still ran in the same order.
+  expect(() => draw({ ...empty, status: 'completed' })).not.toThrow()
+  expect(container.querySelector('[data-testid="turn-work"]')).toBeNull()
+  expect(() => draw(empty)).not.toThrow()
 })
 
 it("draws a turn's own ACP plan as a checklist, priority chip included", () => {

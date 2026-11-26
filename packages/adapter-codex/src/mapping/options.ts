@@ -39,6 +39,8 @@ export interface Catalog {
   readonly models: readonly Model[]
   readonly modes: readonly ModeMask[]
   readonly profiles: readonly Profile[]
+  /** Tool-specific reviewer configuration, resolved by Codex for this folder. */
+  readonly apps?: CodexProtocol.v2.Config['apps']
   /**
    * A managed configuration's limits on what a user may choose, or null when
    * nothing is managed. When present, a choice outside the allowed set is
@@ -532,6 +534,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Reviewed by',
     description: 'Who decides on approval requests.',
+    ...toolReviewerNotes(catalog.apps),
     currentValue: state.approvalsReviewer,
     choices: gate(withCurrent(REVIEWERS, state.approvalsReviewer), req?.allowedApprovalsReviewers),
   })
@@ -543,7 +546,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     options.push({
       type: 'select',
       id: 'serviceTier',
-      category: 'other',
+      category: '_speed',
       label: 'Speed',
       description: 'Service tier for this model.',
       currentValue: current,
@@ -562,6 +565,21 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
   }
 
   return options
+}
+
+/** Only explicit tool settings: inherited account/app defaults are not tool overrides. */
+const toolReviewerNotes = (apps: Catalog['apps']): { notes?: readonly string[] } => {
+  const tools = Object.entries(apps ?? {}).flatMap(([app, config]) => {
+    if (app === '_default' || !config || !('tools' in config)) return []
+    return Object.entries(config?.tools ?? {}).flatMap(([tool, settings]) => {
+      const reviewer = settings?.approvals_reviewer
+      return reviewer == null ? [] : [`${app} / ${tool}: ${REVIEWERS.find(choice => choice.value === reviewer)?.label ?? reviewer}`]
+    })
+  }).sort()
+  return tools.length ? { notes: [
+    'Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    ...tools,
+  ] } : {}
 }
 
 /**

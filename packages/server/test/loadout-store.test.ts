@@ -21,6 +21,24 @@ async function setup(t: { after(fn: () => unknown): void }) {
   return { folder, store }
 }
 
+test('connection status survives disk reload and malformed status is refused', async t => {
+  const { folder, store } = await setup(t)
+  const status = { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' }
+  const runtime = Object.assign(new FakeRuntime(), { loadout: async (): Promise<RuntimeLoadout> => ({
+    ...report(), mcp: { reported: true, more: 0, items: [{ name: 'cached', group: null, origin: null,
+      path: null, enabled: null, count: 1, tokens: null, status }] },
+  }) })
+  const recorder = new LoadoutRecorder(store, { home: folder, log: () => {} })
+  t.after(() => recorder.close())
+  recorder.observe(runtime, sessionId('demo'), folder, () => null)
+  await recorder.flush()
+  const [epoch] = await new LoadoutStore(join(folder, 'loadouts')).history(runtimeId('fake'), sessionId('demo'))
+  assert.ok(epoch?.mcp.reported)
+  assert.deepEqual(epoch.mcp.items[0]?.status, status)
+  const malformed = { ...epoch, mcp: { ...epoch.mcp, items: [{ ...epoch.mcp.items[0], status: { id: 'notStarted' } }] } }
+  await assert.rejects(store.append(malformed as unknown as typeof epoch), /Invalid conversation loadout/)
+})
+
 test('retains the first and newest 19 epochs, deduplicates and reads them after restart with owner-only permissions', async t => {
   const { folder, store } = await setup(t)
   const runtime = Object.assign(new FakeRuntime(), { loadout: async () => report(String(n)) })

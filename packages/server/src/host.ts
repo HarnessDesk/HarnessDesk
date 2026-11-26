@@ -324,6 +324,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
+const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+
 /**
  * The host.
  *
@@ -1681,7 +1684,8 @@ export class Host {
           async (live) => {
             this.#assertDispatchable({ runtime, sessionId: makeSessionId(id) })
             const input: readonly UserContent[] = from ? [deskContextContent(text)] : [{ type: 'text', text }]
-            await live.steer(input)
+            // A Team message: another agent's words, never the person's.
+            await live.steer(input, { relayed: true })
             if (from) this.#markRunningTurn(runtime, id, this.#messageCause(from))
           },
         ))
@@ -4724,7 +4728,7 @@ export class Host {
             await journal.secondLookAttempt(runId, decision.key, Date.now())
             if (!authorized()) return
             await this.call('turn/steer', { runtime: runtimeId(seat!.session.runtime), sessionId: makeSessionId(seat!.session.sessionId),
-              input: [{ type: 'text', text: `From the desk: ${decision.message}` }] })
+              input: [{ type: 'text', text: `From the desk: ${decision.message}` }], relayed: true })
           }
           await journal.offerCard({ version: 1, id: decision.key, revision: 1, type: 'second-look', contractDigest: contract.digest,
             logicalGoalId: ledger.logicalGoalId, runId, stopKey: decision.key, said: decision.said, found: decision.found, did: decision.did })
@@ -4991,7 +4995,7 @@ export class Host {
         if (!board) return false
         for (const seat of this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed)) {
           try {
-            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }] })
+            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
             return true
           } catch { /* Not in a turn, or gone: try the next seat. */ }
         }
@@ -7305,6 +7309,7 @@ export class Host {
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
         sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
+        sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
       },
       accounts: {
         add: (runtime, gateway, name) => this.#addAccount(runtime, gateway, name),
@@ -9535,7 +9540,19 @@ export class Host {
     const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
     const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
     if (!stored) return
-    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' }
+    // An entry written before categories were kept (#2570) can only have held a
+    // model or a thought level, since those are the only picks ever saved. A
+    // control the agent has since renamed or removed is told apart by its value:
+    // an effort word, or a choice of a thought-level control it still has, is an
+    // effort; anything else was the model. A control still present is read from
+    // its own category, as before.
+    const legacyModel = (optionId: string): boolean => {
+      if (!remembered || remembered.categories || live.options().some(option => option.id === optionId)) return false
+      const value = String(remembered.picks[optionId])
+      return !LEGACY_EFFORT_WORDS.has(value.toLowerCase()) &&
+        !live.options().some(option => option.type === 'select' && option.category === 'thought_level' && option.choices.some(choice => choice.value === value))
+    }
+    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' || legacyModel(optionId) }
     // What this reopen named itself (its options, its route, a seat's or
     // role's configured model) was asked for just now, and wins over what a
     // turn once ran on. A model named for the reopen (`model` stands for it,
@@ -9543,6 +9560,7 @@ export class Host {
     // so one declared under an id of its own cannot put the old model back.
     const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
+    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, 'model' | 'thought_level'> } | null = null
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -9558,23 +9576,28 @@ export class Host {
           // A model the agent no longer offers is the one pick the person
           // would otherwise find out about from a different reply.
           if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
-            const was = remembered.labels[optionId] ?? String(value)
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
             const now = current?.type === 'select'
               ? current.choices.find(choice => choice.value === current.currentValue)?.label ?? String(current.currentValue) : null
-            this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
-              message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
-            // Said once: forget the stale control and remember its replacement,
-            // or clear the entry when the agent no longer exposes a model.
-            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories: { ...remembered.categories } }
-            delete next.picks[optionId]; delete next.labels[optionId]; delete next.categories[optionId]
-            if (current?.type === 'select') {
-              next.picks[current.id] = String(current.currentValue)
-              next.labels[current.id] = now!
-              next.categories[current.id] = 'model'
+            // Said once per reopen, however many stale model controls the entry
+            // holds, and written once: every removal lands in the same rewrite.
+            if (!rewrite) {
+              const was = remembered.labels[optionId] ?? String(value)
+              this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
+                message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
+              // A legacy entry is migrated as it is rewritten: what is kept is classified once.
+              const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
+              if (!remembered.categories) for (const key of Object.keys(remembered.picks)) categories[key] = isModel(key) ? 'model' : 'thought_level'
+              rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
             }
-            void this.#lastPicks.set(runtime.info.id, id, next)
-              .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
+            // Forget the stale control and remember its replacement, or clear
+            // the entry when the agent no longer exposes a model.
+            delete rewrite.picks[optionId]; delete rewrite.labels[optionId]; delete rewrite.categories[optionId]
+            if (current?.type === 'select') {
+              rewrite.picks[current.id] = String(current.currentValue)
+              rewrite.labels[current.id] = now!
+              rewrite.categories[current.id] = 'model'
+            }
           }
           continue
         }
@@ -9582,6 +9605,8 @@ export class Host {
         check()
       }
     } finally {
+      if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
+        .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
       try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
     }
   }
@@ -10350,6 +10375,75 @@ export class Host {
       if (this.#retiredPersonTurns.size > 2000) { const oldest = this.#retiredPersonTurns.keys().next().value; if (oldest !== undefined) this.#retiredPersonTurns.delete(oldest) }
     }
     return turn
+  }
+
+  /**
+   * A waiting message the person asked to send now, on a runtime that cannot
+   * take it into the running turn: the turn is being stopped for it. The stop
+   * ends the turn as interrupted, which would hold the queue; this id says the
+   * stop was the person making room, so that message goes instead.
+   */
+  readonly #sendAfterStop = new Map<string, string>()
+
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void> {
+    const waiting = record.queue.messages.find((message) => message.id === id)
+    // Gone or already going: either way it is on its way or out of reach.
+    if (!waiting || waiting.state === 'sending') return
+    this.registry.moveQueued(record, id, 0)
+    // A turn that is actually running, or a send on its way — not the status,
+    // which trails a finished turn: steering then would reach no turn at all.
+    const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(recordKey(record))
+    if (!turnRunning()) {
+      // Nothing to wait for: this is a flush with this message at the head.
+      this.registry.resumeQueue(record)
+      this.#pushQueue(record)
+      await this.#drain(record)
+      return
+    }
+    // A message admitted for a held conversation waits for its admission at
+    // delivery; it is never pushed past it into a running turn.
+    if (how.steer && !this.registry.queuedAdmission(record, id)) {
+      // Marked as going before the await, so a drain the turn's end starts
+      // meanwhile finds the head taken and sends nothing twice.
+      const sending = this.registry.markSending(record)
+      if (!sending || sending.id !== id) return
+      this.#pushQueue(record)
+      try {
+        // The person's own waiting message: steered as theirs, never as relayed.
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input))
+      } catch (error) {
+        record.queue = {
+          ...record.queue,
+          messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
+        }
+        if (!turnRunning() && record.queue.messages.some((message) => message.id === id)) {
+          // The turn ended while the steer was on its way: nothing to add to,
+          // so the message goes as the next turn, as the person asked.
+          this.registry.moveQueued(record, id, 0)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          await this.#drain(record)
+          return
+        }
+        this.#pushQueue(record)
+        if (!this.#queueBusy(record)) void this.#drain(record)
+        throw error
+      }
+      this.registry.cancelQueued(record, id)
+      this.#pushQueue(record)
+      if (!this.#queueBusy(record)) void this.#drain(record)
+      return
+    }
+    const key = recordKey(record)
+    this.#sendAfterStop.set(key, id)
+    this.registry.resumeQueue(record)
+    this.#pushQueue(record)
+    try {
+      await how.stop()
+    } catch (error) {
+      if (this.#sendAfterStop.get(key) === id) this.#sendAfterStop.delete(key)
+      throw error
+    }
   }
 
   async #drain(record: SessionRecord): Promise<void> {
@@ -12239,8 +12333,18 @@ export class Host {
     // sends the next message; anything else holds the queue and says why,
     // because delivering into a rate limit, a crash, or a turn the user just
     // stopped spends a turn on a guess about what they meant.
+    // A stop the person made to send a waiting message is not a reason to hold
+    // the queue: that message goes, at the head, as they asked.
+    const madeRoomFor = event.type === 'turn/completed' && record ? this.#sendAfterStop.get(recordKey(record)) : undefined
+    if (madeRoomFor !== undefined && record) this.#sendAfterStop.delete(recordKey(record))
     if (event.type === 'turn/completed' && record && record.queue.messages.length > 0) {
-      if (event.turn.status === 'completed') {
+      const room = madeRoomFor !== undefined && record.queue.messages.some((message) => message.id === madeRoomFor && message.state === 'queued')
+      if (event.turn.status === 'completed' || room) {
+        if (room) {
+          this.registry.moveQueued(record, madeRoomFor, 0)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+        }
         void this.#drain(record)
       } else {
         this.registry.pauseQueue(record, pauseReason(event.turn))

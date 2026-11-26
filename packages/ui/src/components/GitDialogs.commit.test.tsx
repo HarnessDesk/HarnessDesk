@@ -77,11 +77,13 @@ const show = async (
   files: readonly GitFileStatus[],
   concluding: GitConclusion | null = null,
   commitError?: string,
+  waiting: string | null = null,
 ) => {
   const request = vi.fn(async (method: string, _params?: unknown) => {
     if (method === 'git/status') {
       return { root: '/w', branch: 'main', ahead: 0, behind: 0, files, concluding }
     }
+    if (method === 'git/concludingMessage') return { message: concluding ? waiting : null }
     if (commitError) throw new Error(commitError)
     return { sha: 'c0ffee1234567890' }
   })
@@ -352,4 +354,20 @@ it('ignores concurrent commit requests on rapid keyboard submission (#389)', asy
     finishCommit({ sha: '1234567890abcdef' })
     await Promise.resolve()
   })
+})
+
+// ------------------------------------------------- git's own message (#2340)
+
+it("starts a merge conclusion from git's own message (#2340)", async () => {
+  const request = await show(FILES, 'merge', undefined, "Merge branch 'feature' into main")
+  expect(document.body.querySelector('textarea')?.value).toBe("Merge branch 'feature' into main")
+  expect(request.mock.calls.some(([method, params]) => method === 'git/concludingMessage' && (params as { root: string }).root === '/w')).toBe(true)
+  // Ready to commit as it is, the way git's own editor would offer it.
+  expect(commitButton()?.disabled).toBe(false)
+})
+
+it('starts an ordinary commit empty, and asks git for no message (#2340)', async () => {
+  const request = await show(FILES, null, undefined, 'never shown')
+  expect(document.body.querySelector('textarea')?.value).toBe('')
+  expect(request.mock.calls.some(([method]) => method === 'git/concludingMessage')).toBe(false)
 })

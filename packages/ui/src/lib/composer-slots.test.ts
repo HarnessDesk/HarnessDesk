@@ -110,3 +110,28 @@ it('describes missing options, removed choices and agent-rejected values with th
     { id: 'effort', label: 'Effort', category: 'thought_level', value: 'high', valueLabel: 'High', reason: 'The runtime returned a different value.' },
   ])
 })
+
+describe('a faster lane', () => {
+  it('rides with the model', () => {
+    expect(slotForCategory('_speed')).toBe('model')
+  })
+
+  it('stays in More when there is no model to sit beside', () => {
+    const lane = { id: 'fast', type: 'boolean', label: 'Fast', category: '_speed', currentValue: false } as ConfigOption
+    expect(optionsBySlot([lane]).more).toEqual([lane])
+    expect(optionsBySlot([lane]).model).toEqual([])
+    const model = { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'a', choices: [{ value: 'a', label: 'A' }] } as ConfigOption
+    expect(optionsBySlot([model, lane]).model).toEqual([model, lane])
+  })
+
+  it.each([
+    [{ type: 'boolean', label: 'Fast', currentValue: true }, 'Fast'],
+    [{ type: 'boolean', label: 'Fast', currentValue: false }, null],
+    [{ type: 'select', label: 'Speed', currentValue: 'std', choices: [{ value: 'std', label: 'Standard' }, { value: 'p', label: 'Priority' }] }, null],
+    [{ type: 'select', label: 'Speed', currentValue: 'p', choices: [{ value: 'std', label: 'Standard' }, { value: 'p', label: 'Priority' }] }, 'Priority'],
+    [{ type: 'select', label: 'Fast mode', currentValue: 'on', choices: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] }, 'Fast mode'],
+    [{ type: 'select', label: 'Fast mode', currentValue: 'off', choices: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] }, null],
+  ] as const)('is named only while in use: %j', (shape, expected) => {
+    expect(mapping.speedInUse({ id: 'speed', category: '_speed', ...shape } as unknown as ConfigOption)).toBe(expected)
+  })
+})

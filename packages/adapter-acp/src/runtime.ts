@@ -130,7 +130,7 @@ import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, valid
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
 import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
-import { resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
+import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
 import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
@@ -1618,8 +1618,8 @@ export class AcpRuntime implements AgentRuntime {
     const spec = this.#config.executable
     if (!spec) return
     this.#executable = await this.#resolveExecutable(spec)
+    this.#connection.withEnv(executableEnvironment(spec, this.#executable))
     if (this.#executable) {
-      this.#connection.withEnv({ [spec.env]: this.#executable.path })
       this.#config.logger?.info?.('driving the installed agent CLI', {
         agent: this.#config.id,
         path: this.#executable.path,
@@ -3692,7 +3692,7 @@ export class AcpRuntime implements AgentRuntime {
         if (this.#launch.env) connection.withEnv(this.#launch.env)
       }
       const executable = this.#config.executable
-      if (executable && this.#executable) connection.withEnv({ [executable.env]: this.#executable.path })
+      if (executable) connection.withEnv(executableEnvironment(executable, this.#executable))
       if (steering) connection.withEnv(steering)
       this.#workers.add(connection)
       try {
@@ -5187,6 +5187,21 @@ const questionOf = (
   }
 }
 
+/**
+ * A skill's shell command, as the bridge's PreSkillShellCommand hook claims
+ * it. Trusted only from a bridge HarnessDesk ships, which strips the same
+ * claim from every request it relays; the title never confers it.
+ */
+const skillShellOf = (request: AcpPermissionRequest): { readonly skill: string; readonly command: string } | null => {
+  const marker = request._meta?.['harnessdesk'] as { skillShell?: unknown } | undefined
+  const value = marker?.skillShell
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const shaped = value as { skill?: unknown; command?: unknown }
+  return typeof shaped.skill === 'string' && shaped.skill.trim() && typeof shaped.command === 'string' && shaped.command.trim()
+    ? { skill: shaped.skill.trim(), command: shaped.command }
+    : null
+}
+
 /** Reads only the bridge's structured claim; titles and raw tool text never confer provenance. */
 const flowBoardToolOf = (request: AcpPermissionRequest): { readonly server: 'harnessdesk'; readonly tool: string } | null => {
   const marker = request._meta?.['harnessdesk'] as { flowBoardTool?: unknown } | undefined
@@ -5641,7 +5656,7 @@ class AcpSession implements AgentSession {
     return this.#send(input, opts)
   }
 
-  async #send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }, control?: { method: string; params: Record<string, unknown> }): Promise<TurnId> {
+  async #send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }, control?: { method: string; params: Record<string, unknown> }, promptMeta?: Record<string, unknown>): Promise<TurnId> {
     // A stop still closing and reopening the session: the prompt goes to the reopened one.
     if (this.#reopening) await this.#reopening
     // Nothing is awaited from here to the prompt going out: a send withdrawn before it starts sends nothing.
@@ -5693,7 +5708,7 @@ class AcpSession implements AgentSession {
     // on acceptance. Fire, return, and settle the turn when the agent does —
     // including when it dies, which must fail the turn, never strand it.
     this.#turnCompletion = this.#host.connectionFor(this.id)
-      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt })
+      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt, ...(promptMeta ? { _meta: promptMeta } : {}) })
       .then(async (response) => {
         // A structured goal control may start its own prompt if the original
         // prompt ended while that request was in flight. Keep its updates in
@@ -5759,21 +5774,30 @@ class AcpSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[]): Promise<void> {
-    return this.#steer(input, 'user')
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
+    return this.#steer(input, 'user', opts?.relayed === true)
   }
 
-  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice'): Promise<void> {
+  /**
+   * `relayed` rides on the steering request's `_meta.steering.synthetic`:
+   * words no person typed into this conversation. An agent that tells the
+   * two apart marks them so; one that does not ignores the key.
+   */
+  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false): Promise<void> {
     if (!this.#host.info.capabilities.steer) throw new Error(`${this.#host.agentName} cannot steer a running turn; interrupt it instead.`)
     const turn = this.#currentTurn
     if (!turn || !this.busy) throw new Error('There is no running turn to steer.')
     const completion = this.#turnCompletion
     const response = await this.#host.connectionFor(this.id).request<{ outcome: string }>(ACP_STEER, {
-      sessionId: this.id, prompt: this.#prompt(input), _meta: { steering: { idleBehavior: 'promptRequired' } },
+      sessionId: this.id, prompt: this.#prompt(input), _meta: { steering: { idleBehavior: 'promptRequired', ...(relayed ? { synthetic: true } : {}) } },
     })
     if (response.outcome === 'promptRequired') {
       await completion?.catch(() => {})
-      await this.send(input, { recordAs })
+      // The turn ended first, so the words open a turn of their own. Relayed
+      // words stay relayed there: the prompt carries the same mark, as
+      // `_meta.harnessdesk.synthetic`, and an agent that tells the two apart
+      // never reads them as the person's.
+      await this.#send(input, { recordAs }, undefined, relayed ? { harnessdesk: { synthetic: true } } : undefined)
       return
     }
     if (response.outcome !== 'injected') throw new Error('The agent did not confirm steering the running turn.')
@@ -6624,6 +6648,7 @@ class AcpSession implements AgentSession {
       })
     }
     const flowBoardTool = this.#host.trustsBridgeProvenance ? flowBoardToolOf(request) : null
+    const skillShell = this.#host.trustsBridgeProvenance ? skillShellOf(request) : null
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -6631,8 +6656,13 @@ class AcpSession implements AgentSession {
       itemId: itemId(request.toolCall.toolCallId),
       requestedAt: Date.now(),
       type: 'permission',
-      summary: request.toolCall.title ?? 'The agent asks permission to continue.',
+      summary: skillShell
+        ? `Run a command for the skill \u201c${skillShell.skill}\u201d?`
+        : request.toolCall.title ?? 'The agent asks permission to continue.',
       ...(flowBoardTool ? { flowBoardTool } : {}),
+      // A skill's shell line, asked by the bridge's own hook before the skill
+      // reaches the model: which skill, and the exact command it would run.
+      ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the

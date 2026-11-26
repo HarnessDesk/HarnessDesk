@@ -31,9 +31,11 @@ const KEY = sessionKey(RUNTIME, sessionId('s-1'))
 const mount = ({
   sessions = [],
   history = [],
+  recreated = null,
 }: {
   sessions?: readonly Session[]
   history?: readonly SessionSummary[]
+  recreated?: string | null
 }) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
@@ -47,6 +49,7 @@ const mount = ({
     getSnapshot: () => snapshot,
     openCopyElsewhere: vi.fn(),
     archiveSession: vi.fn(),
+    recreateWorktree: vi.fn(async () => recreated),
   } as unknown as AppStore
 
   act(() => {
@@ -158,5 +161,36 @@ describe('FolderGone (#1771)', () => {
     expect(button.title).toBe("Starts a new conversation with this one's summary; you choose the folder.")
     act(() => button.click())
     expect(store.openCopyElsewhere).toHaveBeenCalledWith(KEY)
+  })
+})
+
+describe('a conversation whose own worktree was removed (#2443)', () => {
+  const own = (worktree: SessionSummary['worktree']): SessionSummary =>
+    ({ id: sessionId('s-1'), runtime: RUNTIME, cwd: FOLDER, status: { type: 'idle' }, createdAt: 1000, updatedAt: 1000, folderGone: true, ...(worktree ? { worktree } : {}) })
+
+  it('offers to recreate the worktree from the branch still there, first', () => {
+    const { store } = mount({ history: [own({ path: FOLDER, branch: 'harnessdesk/synthetic-task', state: 'present' })] })
+    expect(container.textContent).toContain("This conversation's worktree was removed")
+    expect(container.textContent).toContain('harnessdesk/synthetic-task')
+    const buttons = [...container.querySelectorAll('button')].map(button => button.textContent)
+    expect(buttons).toEqual(['Recreate worktree', 'Open a copy in another folder', 'Archive'])
+    act(() => container.querySelector('button')!.click())
+    expect(store.recreateWorktree).toHaveBeenCalledWith(KEY)
+  })
+
+  it('shows the host refusal where the click was', async () => {
+    mount({ history: [own({ path: FOLDER, branch: 'harnessdesk/synthetic-task', state: 'present' })],
+      recreated: 'The branch harnessdesk/synthetic-task is gone, so the worktree cannot be recreated.' })
+    await act(async () => { container.querySelector('button')!.click() })
+    expect(container.textContent).toContain('so the worktree cannot be recreated.')
+  })
+
+  it('keeps the plain folder-gone banner when no branch is recorded or the folder was never its own worktree', () => {
+    mount({ history: [own({ path: FOLDER, branch: null, state: 'removed' })] })
+    expect(container.textContent).toContain("This conversation's folder is gone")
+    expect(container.textContent).not.toContain('Recreate worktree')
+    act(() => root.render(<></>))
+    mount({ history: [own(undefined)] })
+    expect(container.textContent).not.toContain('Recreate worktree')
   })
 })

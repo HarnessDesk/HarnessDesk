@@ -224,7 +224,7 @@ it('reports a recommendation refusal when clearing a stale composer pick', async
   expect(resultNotice).toHaveBeenCalledWith('warning', 'Recommendation unavailable.')
 })
 
-it('keeps a mode consequence visible when its name alone does not explain it', () => {
+it('puts a mode’s consequence on hover, never under its name', () => {
   const setOption = vi.fn()
   const mode: ConfigOption = { id: 'mode', label: 'Mode', category: 'mode', type: 'select', currentValue: 'default', choices: [
     { value: 'default', label: 'Default', description: 'Ask before running commands.' },
@@ -235,12 +235,13 @@ it('keeps a mode consequence visible when its name alone does not explain it', (
   act(() => root.render(<StoreProvider store={store}><ModeControl /></StoreProvider>))
   click(container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!)
   const unattended = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent?.includes('Unattended'))!
-  expect(unattended.querySelector('[data-menu-hint]')?.textContent).toBe('Run commands without asking for permission.')
+  expect(unattended.querySelector('[data-menu-hint]')).toBeNull()
+  expect(unattended.title).toBe('Run commands without asking for permission.')
   click(unattended)
   expect(setOption).toHaveBeenCalledWith('mode', 'unattended')
 })
 
-it.each([['other', MoreControl], ['thought_level', ModelControl]] as const)('explains an identifier-only %s switch while ordinary labels use hover', (category, Control) => {
+it.each([['other', MoreControl], ['thought_level', ModelControl]] as const)('puts every %s switch’s description on hover, even one named by its identifier', (category, Control) => {
   const opaque: ConfigOption = { type: 'boolean', id: 'options.runic', category, label: 'runic', description: 'Enable the experimental task history index.', currentValue: false }
   const ordinary: ConfigOption = { type: 'boolean', id: 'verbose', category, label: 'Show detailed output', description: 'Include additional progress details.', currentValue: false }
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [cursor], activeRuntime: cursor.id, draftOptions: [model, opaque, ordinary] }
@@ -250,7 +251,8 @@ it.each([['other', MoreControl], ['thought_level', ModelControl]] as const)('exp
   const switches = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')]
   const unknown = switches.find(one => one.textContent?.includes('runic'))!
   const clear = switches.find(one => one.textContent?.includes('Show detailed output'))!
-  expect(unknown.querySelector('[data-menu-hint]')?.textContent).toBe(opaque.description)
+  expect(unknown.querySelector('[data-menu-hint]')).toBeNull()
+  expect(unknown.title).toBe(opaque.description)
   expect(clear.querySelector('[data-menu-hint]')).toBeNull()
   expect(clear.title).toBe(ordinary.description)
 })
@@ -329,4 +331,38 @@ it('says a provider every model shares once, and leaves a default level off the 
   const rows = [...document.querySelectorAll('[role="menuitemradio"]')].map((row) => (row.textContent ?? '').trim())
   expect(rows).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])
   expect([...document.querySelectorAll('[data-menu-group]')].map((label) => label.textContent)).toContain('go')
+})
+
+/**
+ * A faster lane is a property of the model, so it is chosen beside the model
+ * and not among the conversation's other settings — and the trigger names it
+ * only while it is in use, because that is when it costs more.
+ */
+it('offers a model’s faster lanes in the model menu, and names one on the trigger only while it is on', () => {
+  const tier: ConfigOption = { type: 'select', id: 'serviceTier', category: '_speed', label: 'Speed', description: 'Service tier for this model.',
+    currentValue: 'standard', choices: [{ value: 'standard', label: 'Standard' }, { value: 'priority', label: 'Priority' }] }
+  const fast: ConfigOption = { type: 'boolean', id: 'fast', category: '_speed', label: 'Fast', description: 'Quicker, and billed at a higher rate.', currentValue: false }
+  const setOption = vi.fn(async () => {})
+  let snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [cursor], activeRuntime: cursor.id, draftOptions: [model, tier, fast] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, setOption } as unknown as AppStore
+  const render = (Control: typeof ModelControl) => act(() => root.render(<StoreProvider store={store}><Control /></StoreProvider>))
+
+  // Nothing is left for More: the lanes have a place.
+  render(MoreControl)
+  expect(container.querySelector('button[aria-haspopup="dialog"]')).toBeNull()
+
+  render(ModelControl)
+  const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+  expect(trigger().textContent).not.toContain('Fast')
+  expect(trigger().textContent).not.toContain('Standard')
+  click(trigger())
+  const toggle = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((one) => one.textContent?.includes('Fast'))!
+  expect(toggle.title).toBe(fast.description)
+  expect([...document.querySelectorAll('[role="menuitem"]')].some((one) => one.textContent?.includes('Speed'))).toBe(true)
+  click(toggle)
+  expect(setOption).toHaveBeenCalledWith('fast', true)
+
+  snapshot = { ...snapshot, draftOptions: [model, { ...tier, currentValue: 'priority' }, { ...fast, currentValue: true }] }
+  render(ModelControl)
+  expect(trigger().textContent).toContain('Priority · Fast')
 })

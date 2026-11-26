@@ -26,7 +26,7 @@ import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
 import { CredentialBroker } from './credentials.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
-import { ClaudeFileMeter } from './usage/claude-file.js'
+import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
 import { AgyMeter } from './usage/agy.js'
 import { AmpMeter } from './usage/amp.js'
@@ -897,7 +897,7 @@ export const localUsageFor = (
   const base = ((): { meter?: UsageMeter; corpus?: CorpusKind; root?: string; remote?: RemoteEventsSource; deskTurns?: boolean } => {
   switch (named ? commandName(named) : null) {
     case 'claude':
-      return { meter: new ClaudeFileMeter(join(env['CLAUDE_CONFIG_DIR']?.trim() || home, '.claude.json')), ...records('claude') }
+      return { meter: new ClaudeFileMeter(claudeAccountFile(env['CLAUDE_CONFIG_DIR']?.trim() || home)), ...records('claude') }
     case 'cursor-agent':
       // Cursor keeps no local transcript (rule 3): its tokens, requests and
       // Value come from its own account-wide usage events, not a corpus. Its
@@ -929,7 +929,7 @@ export const localUsageFor = (
       if (override === null) return { meter: new ClineMeter({ env }), ...records('cline') }
       const dbDataDir = env['CLINE_DB_DATA_DIR']?.trim()
       return {
-        meter: new ClineMeter({ env, settingsPath: join(override, 'settings', 'providers.json') }),
+        meter: new ClineMeter({ env, dataDir: override }),
         corpus: 'cline',
         root: join(dbDataDir || join(override, 'db'), 'sessions.db'),
       }

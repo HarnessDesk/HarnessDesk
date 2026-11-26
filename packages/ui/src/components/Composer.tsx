@@ -88,6 +88,7 @@ import {
   PlusIcon,
   ResourceIcon,
   SendIcon,
+  SteerIcon,
   SlashIcon,
   SparkIcon,
   StopIcon,
@@ -306,6 +307,14 @@ const usePendingPlan = (key: ReturnType<typeof useSessionKey>, session: ReturnTy
 // Every incarnation of the new-session draft shares one submission hold.
 const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, object>()
 
+/** How long ⌘ is held alone before the corner shows what ⌘↵ would do. */
+const CHORD_PREVIEW_MS = 150
+
+/** How long a just-shown Stop ignores the pointer: the tail of the click that sent. */
+const STOP_SETTLE_MS = 400
+/** A turn still running this long after its Stop gets the button back, for a second try. */
+const STOP_RETRY_MS = 10_000
+
 export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderChoice }) => {
   const store = useStore()
   const messagesHeld = useContext(RoomMessagesHeld)
@@ -375,6 +384,62 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
   const stoppable = session ? isStoppable(session) : false
+  /* One stop at a time: from the press until the turn has actually stopped,
+     Stop says it is stopping and takes no second press. And Stop appears in the
+     exact place Send just was, so the second click of a double-click on Send
+     — or a click that was already on its way — lands on it; the turn that
+     click started is not the person's to lose. */
+  // Held by conversation: one composer serves every conversation its pane
+  // opens, and another conversation's Stop is not this one's.
+  // Each press holds a ticket, so a late timer from an earlier stop cannot end
+  // a later one.
+  const [stoppingKeys, setStoppingKeys] = useState<ReadonlyMap<NonNullable<typeof key>, number>>(() => new Map())
+  const stopping = key !== null && stoppingKeys.has(key)
+  const stopTicket = useRef(0)
+  const settled = useCallback((done: NonNullable<typeof key>, ticket?: number) => setStoppingKeys((current) => {
+    if (!current.has(done) || (ticket !== undefined && current.get(done) !== ticket)) return current
+    const next = new Map(current)
+    next.delete(done)
+    return next
+  }), [])
+  // Only a Stop that appears under the pointer is settled; one already
+  // standing when the conversation opened — or was switched to — is
+  // pressable at once.
+  const stopShownAt = useRef(0)
+  const wasStoppable = useRef({ key, stoppable })
+  useEffect(() => {
+    const was = wasStoppable.current
+    if (stoppable && !was.stoppable && was.key === key) stopShownAt.current = Date.now()
+    if (!stoppable && key !== null) settled(key)
+    wasStoppable.current = { key, stoppable }
+  }, [key, stoppable, settled])
+  const stop = useCallback(() => {
+    if (!key || stopping) return
+    const ticket = ++stopTicket.current
+    setStoppingKeys((current) => new Map(current).set(key, ticket))
+    // A runtime may answer as soon as it has sent the cancel, well before the
+    // turn ends, so the answer is not the end: Stopping lasts until the turn
+    // is no longer stoppable (the effect above). A refusal ends it at once,
+    // and a turn that ignores the cancel gets its Stop back for another try.
+    void store.interrupt(key).then(
+      (accepted) => {
+        if (accepted === false) settled(key, ticket)
+        else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
+      },
+      () => settled(key, ticket),
+    )
+  }, [key, settled, stopping, store])
+  /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
+     turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
+     the corner; any other key, letting go, or leaving the box ends it. */
+  const [chord, setChord] = useState(false)
+  const chordTimer = useRef<number | undefined>(undefined)
+  const endChord = useCallback(() => {
+    window.clearTimeout(chordTimer.current)
+    chordTimer.current = undefined
+    setChord(false)
+  }, [])
+  useEffect(() => endChord, [endChord])
   // Messages already waiting change what Enter means even when nothing is
   // running: they go first, so this one joins the back of the line rather
   // than starting a turn. Saying so beats a keystroke that appears to do
@@ -890,12 +955,15 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         if (draftSubmissions.get(store) === mine) draftSubmissions.delete(store)
       }
       try {
-        await deliver(mode, release)
+        // While Stopping, ⌘↵ and ⌘-click queue like a plain send: a message
+        // added to the turn being cancelled would go down with it, after the
+        // box had already let go of it.
+        await deliver(stopping ? 'auto' : mode, release)
       } finally {
         release()
       }
     },
-    [deliver, key, store],
+    [deliver, key, stopping, store],
   )
 
   /**
@@ -992,6 +1060,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if ((event.key === 'Meta' || event.key === 'Control') && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+        if (chordTimer.current === undefined) chordTimer.current = window.setTimeout(() => setChord(true), CHORD_PREVIEW_MS)
+        return
+      }
+      endChord()
       // ⌥⌘↵ is the window's (expand or return a Side by side tile), not a
       // send and not a completion pick: left untouched here, before either
       // reads Enter, it reaches the shortcut runner.
@@ -1021,6 +1094,17 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         setTrigger({ kind: 'none' })
         return
       }
+      // Escape stops what is running, the key the agents' own terminals
+      // stop on, so a hand never has to leave the keyboard for the corner.
+      // The draft stays where it is: stopping is not discarding.
+      // In an expanded side-by-side tile, Escape is how a person leaves the
+      // tile; it never also ends the run they were reading.
+      if (event.key === 'Escape' && stoppable && key && !event.nativeEvent.isComposing
+        && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
+        event.preventDefault()
+        stop()
+        return
+      }
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault()
         // ⌘↵ / Ctrl+↵ adds to the running turn where the agent can take it;
@@ -1029,7 +1113,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, commands, items, menuOpen, pick, store, submit, text, trigger.kind],
+    [active, commands, endChord, items, key, menuOpen, pick, stop, stoppable, store, submit, text, trigger.kind],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1107,6 +1191,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (record) return RECORD_REASON
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
+    if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
     if (busy) {
       return canSteer
         ? 'Type the next message — ↵ queues it, ⌘↵ adds it to this turn'
@@ -1116,8 +1201,10 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, session, waiting])
+  }, [record, busy, canSteer, awaitingConversation, session, stopping, waiting])
 
+  // ⌘ held over a message the running turn can take: the corner previews it.
+  const steering = chord && busy && canSteer && canSend && !stopping
   // Whether pressing send delivers now or hands the message to the queue.
   // A running turn is the usual reason; a queue held behind a stopped turn
   // is the other, and both put this message behind something.
@@ -1329,6 +1416,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           disabled={!canType}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
+          onKeyUp={(event) => { if (event.key === 'Meta' || event.key === 'Control') endChord() }}
+          onBlur={endChord}
           onPaste={(event) => {
             // A screenshot on the clipboard, or image files copied from the
             // file browser, become tiles; text that a chip provider knows
@@ -1411,13 +1500,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           {(!stoppable || canSend) && (
             <ComposerSend
               type="button"
-              data-when={!canSend ? 'nothing' : deferred ? 'later' : 'now'}
+              data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
               disabled={!canSend}
-              onClick={() => void submit()}
-              aria-label={deferred ? 'Queue' : 'Send'}
-              {...(record ? { title: RECORD_REASON } : sendTitle ? { title: sendTitle } : {})}
+              onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
+              aria-label={steering ? 'Add to this turn' : deferred ? 'Queue' : 'Send'}
+              {...(record ? { title: RECORD_REASON } : steering ? { title: 'Adds it to the running turn' } : sendTitle ? { title: sendTitle } : {})}
             >
-              <SendIcon size={15} />
+              {steering ? <SteerIcon size={15} /> : <SendIcon size={15} />}
             </ComposerSend>
           )}
           {/* Stopping is not new work. A turn can still be running in a
@@ -1429,9 +1518,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           {stoppable && (
             <ComposerSend
               type="button"
-              onClick={() => void store.interrupt(key)}
-              aria-label="Stop"
-              title={busy ? 'Stop this turn' : 'Stop the sub-agents still working'}
+              disabled={stopping}
+              onClick={(event) => {
+                if (event.detail > 1 || Date.now() - stopShownAt.current < STOP_SETTLE_MS) return
+                stop()
+              }}
+              aria-label={stopping ? 'Stopping' : 'Stop'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

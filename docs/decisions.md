@@ -7,6 +7,30 @@ the rule is the last line of its section.
 
 ---
 
+## Tool reviewers remain the agent's configuration — 2026-11-25
+
+Codex 0.172.0 exposes `apps.<app>.tools.<tool>.approvals_reviewer` through
+`config/read`. The adapter reads the effective configuration in the session's
+folder and declares explicit tool reviewers as read-only option notes. The
+generic UI renders those notes only with the `optionNotes` capability, beside
+the existing session reviewer. Null and inherited settings are not tool
+overrides. Managed policy still wins; this list does not claim to resolve it.
+
+The session control writes `thread/settings/update`, not configuration.
+There is no existing reviewer config-write path to extend, so tool reviewers
+stay read-only. A catalogue refresh re-reads them. HarnessDesk neither edits
+the file nor keeps a second reviewer policy.
+
+## Nothing leaves the machine by itself, and a gate holds it — 2026-11-25
+
+HarnessDesk sends no usage analytics, and an agent's sign-in stays with that agent. That was true but held only by review: one added dependency, or one import that let a sign-in reader reach the account service, would have passed every test. An app that reads every agent's credential files has to be trusted on exactly this, so `script/check-data-boundaries.mjs` now holds it in `pnpm verify` and CI, with two rules: no analytics or telemetry SDK anywhere in the manifests or the lockfile; and only the modules it lists may name an agent's sign-in files, each only its own vendor's, none of them reaching the account, picture, push or relay client through imports (or the reverse), and any of them that hashes saying what it derives.
+
+It reads source, so it is a fence rather than a proof: crossing it means editing one of its lists in the same diff, where a reviewer sees it.
+
+Rejected: an inventory of every host the code names. It was built and dropped: a long list to keep in step with every link, for a promise that two short rules already carry.
+
+**Rule:** a new dependency or a new sign-in reader passes the gate on its own merits; the gate is never told to skip one.
+
 ## A running background task reads the log it will keep — 2026-11-22
 
 A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.
@@ -6816,3 +6840,54 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
 
+## A conflicted file is settled block by block in Changes — 2026-11-25
+
+*Issues #2340 and #2446.* After a merge stopped, a conflicted file opened in Changes as raw markers whose incoming side was a forty-character commit id (the host pins a merge to the commit it was asked for), the files git had merged by itself vanished into the index so the pane read "Working tree · 1" in the middle of a six-file merge, the commit that concluded it started empty, and the conflict's warning toast stayed over the diff and the editor after the merge was over.
+
+- **The conflict view lives in Changes, where the conflicted file already opens.** The reading is a pure module, `lib/conflict-markers.ts`: markers of exactly the file's size at the start of a line, diff3 bases, CRLF kept, and anything malformed or unclosed left as text, so a document that merely quotes a marker is never rewritten. The editor keeps showing the file as it is; a second, interactive editor mode for one kind of file was more surface than the case asks for.
+- **The marker size is git's, asked per file.** A file's `conflict-marker-size` attribute changes how long git writes its markers, and a parser fixed at seven read such a file as having none, offered **Mark resolved**, and would have staged the markers. The host answers `git/conflictMarkerSize` from `git check-attr` (a positive whole number, otherwise seven, as git's merge reads it), and the view parses at that size, so every other length is still text. Rejected: guessing the size from the first opening marker — it needs a floor that would miss a smaller configured size, and it turns a longer marker-like line, such as the longer markers git writes inside a diff3 base of a recursive merge, from text into a block.
+- **Writes go through `file/save`, against the hash the view read.** It is the editor's own write, with its stale-write refusal, so a file an agent or another editor changed is shown again rather than overwritten. No new wire method writes files.
+- **Sides are named by branch.** `HEAD` is the branch checked out; a commit id is named from `.git/MERGE_MSG` ("Merge branch 'x'"), which the host reads through a new `git/concludingMessage`, and falls back to the short id.
+- **Marking a file resolved is staging it.** That is what git counts, and it is the existing `git/stage`; the button appears only once no markers are left.
+- **The merge's staged files are named for what status can tell.** "Staged for the merge", not "Merged cleanly": a conflict settled and staged by hand looks the same to `git status` as a file git merged by itself. They appear only while a merge is underway and Staged is off, and a file changed again since is listed once, in the working tree.
+- **The concluding commit starts from git's message** for a merge, cherry-pick or revert, with comment lines removed — those starting with the whole prefix `core.commentChar` or `core.commentString` names, whichever was set last, as git reads the two (`#` for `auto`, which git only resolves when `git commit` opens the message), and never replaces what was already typed.
+- **No toast for a conflict.** A warning toast persists until dismissed, so it outlived the merge. The Git pane's conflict bar already carries the state in git's words and withdraws itself on the next read with nothing conflicted; the Merge dialog, which has no bar, says its outcome once as a passing line and opens Changes. Rejected: withdrawing the toast by id when the merge ends — a second place that has to notice the end of a merge, for a message the bar and Changes already carry.
+
+## A removed session worktree is recreated on the person's word, from its branch — 2026-11-25
+
+Removing a conversation's own worktree from History › Worktrees left the
+conversation read-only, regrouped under a project named for the deleted
+folder, with no way back even though the branch held every commit (#2443).
+The host already knew how to put a worktree back from its branch: Unarchive
+does it (#2507). A hand removal reuses that path rather than a second one,
+but only when the person asks. Marking the record removed would have let
+any read or resume recreate the folder on its own, undoing a removal the
+person just made, so the record stays as it was and **Recreate worktree**
+(`session/restoreWorktree`) is the one way back. The conversation keeps its
+project because the index falls back to the worktree record's repository
+when the folder no longer answers git. Archive after a hand removal records
+the worktree as removed, as Archive alone would, and says nothing about a
+folder that is already gone.
+
+## Archive keeps removing the worktree by default, and a session branch is deleted only with git's care — 2026-11-25
+
+Every archived conversation leaves its `harnessdesk/…` branch behind, on
+purpose: it is what Unarchive and Recreate put the worktree back from. They
+piled up with nothing to clear them (#2447). Archiving goes on removing the
+worktree and keeping its branch by default, because that is what makes
+Archive reversible; keeping the worktree, or also deleting a branch once
+merged, are choices a person makes at the top of Conversations › Archive.
+Deletion, from that setting or from History › Worktrees › Session branches,
+holds to four rules. Only a session branch: under the prefix **and** named by
+a conversation's worktree record, so a branch the person made is never
+touched. Never one a worktree has checked out, a folder deleted by hand
+included until git prunes it. Only at the commit the person was shown — the
+ref is deleted by compare-and-delete (`update-ref -d <ref> <old>`), so a
+branch that moved stays. And without the person's confirmed force, only
+when the main checkout's branch already has the commit. That last check is
+`git branch -d`'s question asked against where the work goes rather than
+`-d`'s own answer, which measures against the branch's upstream when it has
+one: a session branch pushed for review would then read as merged when main
+has none of it. The archive setting never forces.
+- **The conflict bar is raised by the tree, not only by a verb (#2442).** History found a checkout mid-merge and said nothing, because the bar came only from the pane's own merge call and a re-read could only withdraw it. A read now raises it from `git/status`: conflicted files, or a merge, cherry-pick or revert waiting for its commit. To offer **Abort merge** for a merge it did not start, the pane needs the merge's commit, which the abort is pinned to, so `GitStatus` gained `mergeHead` (`MERGE_HEAD`, `null` otherwise) rather than a second request. A verb's own words stay while its conflicts do; past them the tree's words take over. A dismissal is remembered per operation and merge commit, so the ten-second re-read does not undo it. Rejected: a separate `git/stoppedMerge` read — one more round trip on every refresh for a field the status read already sits next to.
+- **Changes can be pointed at a folder, and only for the session (#2442).** Open Changes from History opened the focused conversation's folder, which is the wrong checkout when History shows another worktree. The changes view takes an optional `root`; `sameView` ignores it, so there is still one Changes per subject, and opening it again re-points the one on screen (as a plugin's payload is replaced). Opening Changes without a folder points it back at the conversation. The folder is not saved in the layout: after a reload, which History was showing is gone too, and a Changes left on another checkout with nothing on screen to say why is worse than one that follows the conversation. A pointed Changes leaves out the conversation's turn, which is about its own folder.

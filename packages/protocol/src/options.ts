@@ -31,6 +31,12 @@ export type OptionCategory =
   | 'other'
   /** What the agent may do without asking — permissions, approvals. */
   | '_permissions'
+  /**
+   * How fast the chosen model is served — a faster lane, usually billed
+   * higher. It belongs to the model, so it is shown beside the model rather
+   * than among the conversation's other settings.
+   */
+  | '_speed'
   | `_${string}`
 
 /**
@@ -83,6 +89,8 @@ interface OptionBase {
   readonly label: string
   readonly description?: string
   readonly category?: OptionCategory
+  /** Read-only configuration facts supplied by an agent with `optionNotes`. */
+  readonly notes?: readonly string[]
   /** Agent-declared state shown beside the current model, on its label line. */
   readonly modelStatus?: string
   /**
@@ -196,7 +204,7 @@ export const optionsIn = (
 ): ConfigOption[] =>
   (options ?? []).filter((option) => normaliseCategory(option.category) === category)
 
-const KNOWN: ReadonlySet<string> = new Set(['mode', 'model', 'thought_level', 'other', '_permissions'])
+const KNOWN: ReadonlySet<string> = new Set(['mode', 'model', 'thought_level', 'other', '_permissions', '_speed'])
 
 export const normaliseCategory = (category: OptionCategory | undefined): OptionCategory =>
   category && KNOWN.has(category) ? category : 'other'

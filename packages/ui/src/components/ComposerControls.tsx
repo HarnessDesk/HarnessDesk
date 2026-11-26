@@ -7,16 +7,17 @@ import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
+import { sessionBranches } from '../lib/session-branches'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
-import { describesEveryChoice, levelWorthNaming, riskTone, selectedChoice, withoutSharedProvider } from '../lib/options'
+import { levelWorthNaming, riskTone, selectedChoice, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
-import { optionsBySlot, slotForCategory, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
+import { optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
 import {
   AlertIcon,
   AgentIcon,
@@ -41,6 +42,7 @@ import {
   ShieldIcon,
   ShieldOffIcon,
   SlidersIcon,
+  SpeedIcon,
   SummaryIcon,
   TranscriptIcon,
   ZapIcon,
@@ -356,9 +358,6 @@ const ChoiceRows = ({
   const store = useStore()
   const key = useSessionKey()
   const agent = brandForRuntime(useRuntime())
-  // Low and High already name the reasoning distinction. Runtime-defined
-  // modes can carry consequences their names do not explain.
-  const column = option.category !== 'thought_level' && describesEveryChoice(option)
   const groups = new Map<string | undefined, OptionChoice[]>()
   for (const choice of choices) {
     const list = groups.get(choice.group) ?? []
@@ -376,9 +375,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
-              {...(choice.description && !(option.category === '_profile' && choice.value === '') && (option.category === '_permissions'
-                ? choice.group === 'Profiles' || choice.risk === 'high' || (option.collaboration !== undefined && column)
-                : column) ? { hint: choice.description } : {})}
+              /* What a choice means is the hover's to say: a menu is a list of names. */
               {...(choice.description ? { title: choice.description } : {})}
               disabled={option.disabled || choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
@@ -391,14 +388,10 @@ const ChoiceRows = ({
 }
 
 /** One option, whole: its heading, its reason when refused, and its rows. */
-// An identifier used as its own label is not a human explanation. Keep that
-// switch's description visible even when its identifier has a namespace.
-const toggleHint = (option: ConfigOption): string | undefined =>
-  option.label === option.id || option.label === option.id.split(/[.:/]/).at(-1) ? option.description : undefined
-
 const OptionRows = ({ option }: { option: ConfigOption }) => {
   const store = useStore()
   const key = useSessionKey()
+  const notes = useRuntime()?.capabilities.optionNotes ? option.notes : undefined
   const { ask, dialog } = useOptionConfirm()
   return (
     <>
@@ -408,7 +401,6 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
       {option.type === 'boolean' ? (
         <MenuToggle
           label={option.label}
-          hint={toggleHint(option)}
           title={option.description}
           checked={option.currentValue}
           disabled={option.disabled}
@@ -420,6 +412,7 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
           <UnavailableChoice option={option} />
           {option.disabled && <MenuNote>{option.disabled}</MenuNote>}
           <ChoiceRows option={option} />
+          {notes?.map((note, index) => <MenuNote key={index}>{note}</MenuNote>)}
         </>
       )}
       {dialog}
@@ -549,7 +542,7 @@ export const PermissionControl = () => {
                       icon={<PresetIcon size={14} />}
                       selected={entry.id === preset?.id}
                       label={entry.name}
-                      hint={entry.description}
+                      title={entry.description}
                       onSelect={() => void (key ? store.applyPreset(entry, key) : store.applyPreset(entry))}
                     />
                   ))}
@@ -602,6 +595,10 @@ export const ModelControl = () => {
   const stale = useStaleDefaults('model')
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
+  // A faster lane for the model — chosen here, beside what it speeds up, and
+  // named on the trigger only while it is in use, since that is when it costs.
+  const speeds = slots.model.filter((option) => option.category === '_speed')
+  const lanes = speeds.flatMap((option) => { const lane = speedInUse(option); return lane ? [lane] : [] })
   // The picker offers what Settings left in it. The model a session is
   // already on is never hidden from its own control — a row you cannot see
   // is a setting you cannot read back.
@@ -670,8 +667,8 @@ export const ModelControl = () => {
           /* Narrow, the words go to the hover text — and so, with nothing else
              to name the trigger, to its accessible name. */
           title={
-            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
-              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort] : []), ...statuses].filter(Boolean).join(' · ')
+            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
+              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort, ...lanes] : []), ...statuses].filter(Boolean).join(' · ')
           }
           drop="up"
           label={
@@ -691,7 +688,9 @@ export const ModelControl = () => {
               {/* The model reads as the subject, its effort as the qualifier. */}
               {!folded && <Text role="row" truncate>{name}</Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
-              {levelWorthNaming(effort) && !folded && !unavailable && <Text ink="muted">{effort}</Text>}
+              {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
+                <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
+              )}
               {!tight && <Chevron />}
             </>
           }
@@ -705,9 +704,6 @@ export const ModelControl = () => {
                 <>
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
-                  {/* What the runtime wants said about this list — a configured
-                      model it cannot serve, say — sits above the list it explains. */}
-                  {!model.disabled && model.description && <MenuNote>{model.description}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
                   <ChoiceRows option={model} choices={featured} />
                 </>
@@ -719,7 +715,7 @@ export const ModelControl = () => {
                 <OptionRows key={option.id} option={option} />
               ))}
 
-              {(levels.length > 0 || rest.length > 0 || routes.length > 0) && <MenuSeparator />}
+              {(levels.length > 0 || speeds.length > 0 || rest.length > 0 || routes.length > 0) && <MenuSeparator />}
 
               {levelSelects.map((option, index) => (
                 <Submenu
@@ -741,7 +737,6 @@ export const ModelControl = () => {
                         <MenuToggle
                           key={toggle.id}
                           label={toggle.label}
-                          hint={toggleHint(toggle)}
                           title={toggle.description}
                           checked={toggle.currentValue}
                           disabled={toggle.disabled}
@@ -759,7 +754,6 @@ export const ModelControl = () => {
                     <MenuToggle
                       key={toggle.id}
                       label={toggle.label}
-                      hint={toggleHint(toggle)}
                       title={toggle.description}
                       checked={toggle.currentValue}
                       disabled={toggle.disabled}
@@ -768,17 +762,31 @@ export const ModelControl = () => {
                   ) : null,
                 )}
 
-              {/* Cursor's own picker ends in "Add Models"; this is the same
-                  door. It is the only honest answer when the model you want is
-                  not on the list — the list is a setting, not the catalogue. */}
-              {runtime && (
-                <MenuItem
-                  icon={<SlidersIcon size={14} />}
-                  label="Manage models…"
-                  title="Choose which of this runtime's models the picker offers."
-                  onSelect={() => store.askSettings('models')}
-                />
+              {speeds.map((option) =>
+                option.type === 'select' ? (
+                  <Submenu
+                    key={option.id}
+                    icon={<SpeedIcon size={14} />}
+                    label={option.label}
+                    title={option.description}
+                    value={currentLabel(option)}
+                    disabled={option.disabled}
+                    wide icons="none">
+                    <UnavailableChoice option={option} />
+                    <ChoiceRows option={option} />
+                  </Submenu>
+                ) : (
+                  <MenuToggle
+                    key={option.id}
+                    label={option.label}
+                    title={option.description}
+                    checked={option.currentValue}
+                    disabled={option.disabled}
+                    onChange={(next) => ask(option, next, () => void (key ? store.setOption(option.id, next, key) : store.setOption(option.id, next)))}
+                  />
+                ),
               )}
+
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
                   <FilterableChoices option={{ ...model, choices: rest }} close={close} />
@@ -790,6 +798,7 @@ export const ModelControl = () => {
                   icon={<RouteIcon size={14} />}
                   label="Model route"
                   value={activeRoute ? activeRoute.name : 'Direct'}
+                  title="On another provider the runtime loses web search, subagent fan-out and reasoning display, and its system prompt is tuned for its own models. Expect rougher results."
 
                  wide icons="none">
                   <MenuItem
@@ -803,20 +812,26 @@ export const ModelControl = () => {
                       key={route.id}
                       selected={snapshot.draftRouteId === route.id}
                       label={route.name}
-                      hint={route.usable === false ? undefined : route.endpoint}
+                      title={route.usable === false ? undefined : route.endpoint}
                       value={route.usable === false && route.reason ? <IssueMark message={route.reason} /> : undefined}
                       disabled={route.usable === false}
                       onSelect={() => store.setDraftRoute(route.id)}
                     />
                   ))}
-                  <MenuNote>
-                    On another provider the runtime loses web search, subagent fan-out and
-                    reasoning display, and its system prompt is tuned for its own models.
-                    Expect rougher results.
-                  </MenuNote>
                 </Submenu>
               )}
 
+              <MenuSeparator />
+              {/* The only honest answer when the model you want is not on the
+                  list — the list is a setting, not the catalogue. */}
+              {runtime && (
+                <MenuItem
+                  icon={<SlidersIcon size={14} />}
+                  label="Manage models…"
+                  title="Choose which of this runtime's models the picker offers."
+                  onSelect={() => store.askSettings('models')}
+                />
+              )}
               <RuntimeBuildNote />
             </Menu>
           )}
@@ -840,24 +855,16 @@ const RuntimeBuildNote = () => {
   const checked = describeChecked(runtime)
   const update = describeUpdate(runtime)
   if (!version && !update) return null
+  const build = version ? `${version}${checked ? ` · ${checked}` : ''}` : null
   return (
     <>
-      <MenuSeparator />
       <MenuItem
         icon={<RetryIcon size={14} />}
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
-        title="Ask the runtime again what it offers; picks up models added since."
+        title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
         disabled={refreshing}
         onSelect={() => void store.refreshCatalog()}
       />
-      <MenuNote>
-        {version && (
-          <div data-testid="runtime-build">
-            {version}
-            {checked && ` · ${checked}`}
-          </div>
-        )}
-      </MenuNote>
       {update && <MenuItem
         label={`Update ${runtime.presentation.name} to ${runtime.update?.version ?? ''}`}
         title={update.command ?? update.url ?? undefined}
@@ -1088,12 +1095,12 @@ export const AgentControl = () => {
                     icon={<RuntimeMark runtime={owner} />}
                     selected
                     label={seated ? `As ${seated.name ?? 'an Agent'}, on ${seat}` : `Reply here with ${owner.presentation.name}`}
-                    title={
+                    title={[
                       seated
                         ? 'The seat it took, as read back when it opened. Replies continue it.'
-                        : 'This conversation belongs to it; replies continue it.'
-                    }
-                    hint={attachmentsHintText}
+                        : 'This conversation belongs to it; replies continue it.',
+                      attachmentsHintText,
+                    ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
                   />
                   {/* What a hand-off does is said once, over the group, rather
@@ -1104,10 +1111,10 @@ export const AgentControl = () => {
                   {others.length > 0 && <Submenu
                     label="Hand off to"
                     icon={<HandoffIcon size={16} />}
+                    title="Starts a new conversation there with what happened here."
                     wide
                     icons="all"
                   >
-                    <MenuNote>Starts a new conversation there with what happened here.</MenuNote>
                     {others.map((entry) => (
                       <MenuItem
                         key={entry.id}
@@ -1305,6 +1312,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   }
 
   const place = snapshot.draftPlace
+  const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
   const automatic = place === null && !carried && canIsolateDraft(workspace)
   const folder = workspace.path.split('/').filter(Boolean).at(-1) ?? workspace.path
@@ -1460,8 +1468,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               icon={<NewWorktreeIcon size={14} />}
               label={armed ? 'New worktree' : 'New worktree…'}
               value={armedBranch ?? undefined}
-              hint={armed ? `Made when you send, from ${armed.fromDefault ? 'the default branch' : armed.base ?? 'HEAD'}.` : undefined}
-              title={armedBranch ?? 'A checkout of its own, on a branch of its own.'}
+              title={armed ? `${armedBranch ?? 'New worktree'} — made when you send, from ${armed.fromDefault ? 'the default branch' : armed.base ?? 'HEAD'}.` : 'A checkout of its own, on a branch of its own.'}
               selected={automatic || armed !== null}
               disabled={branch ? false : workspace.repo === undefined && workspace.git === undefined
                 ? 'Repository information is unavailable.'
@@ -1478,7 +1485,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
-                    label={entry.branch ?? '(detached)'}
+                    label={entry.branch ? sessions.label(entry.branch) : '(detached)'}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}

@@ -17,9 +17,9 @@ const permissionMode = {
   currentValue: 'manual', collaboration: { planValue: 'planning', actValue: 'manual' },
   choices: [{ value: 'manual', label: 'Manual' }, { value: 'edit', label: 'Accept edits' }, { value: 'planning', label: 'Plan' }],
 } as ConfigOption
-const draw = (option: ConfigOption) => {
+const draw = (option: ConfigOption, optionNotes = false) => {
   const state = { ...emptySnapshot(), activeRuntime: runtimeId('test'),
-    runtimes: [{ id: runtimeId('test'), presentation: { name: 'Agent' }, capabilities: {} } as RuntimeInfo], draftOptions: [option] }
+    runtimes: [{ id: runtimeId('test'), presentation: { name: 'Agent' }, capabilities: { optionNotes } } as unknown as RuntimeInfo], draftOptions: [option] }
   const setOption = vi.fn(async (_id: string, value: string | boolean) => { state.draftOptions = [{ ...option, currentValue: value } as ConfigOption]; render() })
   const store = { getSnapshot: () => state, subscribe: () => () => {}, setOption } as unknown as AppStore
   const render = () => act(() => root.render(<StoreProvider store={store}><PermissionControl /><ModeControl /></StoreProvider>))
@@ -32,6 +32,12 @@ const choose = async (track: string, label: string) => {
   expect(row).toBeDefined()
   await act(async () => row.click())
 }
+it.each([true, false])('shows adapter option notes only with the capability (enabled=%s)', enabled => {
+  const setOption = draw({ ...permissionMode, notes: ['calendar / create_event: You'] } as ConfigOption, enabled)
+  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
+  expect(document.body.textContent?.includes('calendar / create_event: You')).toBe(enabled)
+  expect(setOption).not.toHaveBeenCalled()
+})
 it('splits adapter-declared permission modes into one Permissions slot and a collaboration control', () => {
   draw(permissionMode)
   expect(container.querySelector('[title="This agent has no permission setting"]')).toBeNull()
@@ -83,23 +89,24 @@ const claudeModes = {
     { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Runs everything without asking.', risk: 'high' },
   ],
 } as ConfigOption
-it('names the current mode on the chip and says what each mode allows when the agent describes every one', () => {
+it('names the current mode on the chip and says what each mode allows on hover', () => {
   draw(claudeModes)
   expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('Auto')
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual([
-    'ManualAsks before every edit and command.',
-    'Accept editsEdits files without asking; commands still ask.',
-    'AutoClaude decides which actions need your approval.',
-    'Bypass permissionsRuns everything without asking.',
+  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Auto', 'Bypass permissions'])
+  expect(rows.map(row => row.title)).toEqual([
+    'Asks before every edit and command.',
+    'Edits files without asking; commands still ask.',
+    'Claude decides which actions need your approval.',
+    'Runs everything without asking.',
   ])
 })
 it('keeps the second line off a permission list that is not mode-shaped', () => {
   draw({ ...claudeModes, collaboration: undefined } as ConfigOption)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissionsRuns everything without asking.'])
+  expect(rows.map(row => row.textContent)).toEqual(['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass permissions'])
 })
 it('does not hang a permission level\'s sentence on Act or Plan', () => {
   draw(claudeModes)

@@ -461,12 +461,12 @@ export const create = async (
   ])
   let slug = slugify(options.name)
   let attempt = 1
-  while (existing.has(`harnessdesk/${slug}`)) {
+  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`)) {
     attempt += 1
     slug = `${slugify(options.name)}-${attempt}`
   }
   const path = join(home, slug)
-  const branch = `harnessdesk/${slug}`
+  const branch = `${SESSION_BRANCH_PREFIX}${slug}`
   let base = options.base
   if (!base && options.fromDefault) {
     const remote = await git(main, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(out => out.trim(), () => '')
@@ -936,6 +936,95 @@ export const branchExists = async (root: string, branch: string): Promise<boolea
     if ((error as { code?: number }).code === 1) return false
     throw error
   })
+
+/** The namespace every branch a conversation's worktree is cut on lives in (`create`). */
+export const SESSION_BRANCH_PREFIX = 'harnessdesk/'
+
+/** Every local branch's tip, by short name. */
+const branchTips = async (main: string): Promise<Map<string, string>> => {
+  const listed = await git(main, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads/'])
+  const tips = new Map<string, string>()
+  for (const line of listed.split(/\r?\n/)) {
+    const at = line.indexOf(' ')
+    if (at > 0 && line.slice(at + 1).startsWith('refs/heads/')) tips.set(line.slice(at + 1 + 'refs/heads/'.length), line.slice(0, at))
+  }
+  return tips
+}
+
+/** Whether the branch `base` already has the commit `tip`, as `git branch -d` asks before deleting. */
+const containedIn = async (main: string, tip: string, base: string): Promise<boolean> =>
+  git(main, ['merge-base', '--is-ancestor', tip, `refs/heads/${base}`]).then(() => true, (error: unknown) => {
+    if ((error as { code?: number }).code === 1) return false
+    throw error
+  })
+
+/**
+ * The session branches among `names` that no worktree has checked out, with
+ * whether the main checkout's branch already has them. A name outside
+ * `SESSION_BRANCH_PREFIX`, or one git no longer has, is left out.
+ */
+export const sessionBranchFacts = async (root: string, names: readonly string[], stateDir: string): Promise<{
+  readonly main: string
+  readonly base: string | null
+  readonly branches: readonly { readonly name: string; readonly tip: string; readonly merged: boolean }[]
+}> => {
+  const main = await repositoryRoot(root)
+  if (!main) throw new Error(`${root} is not a git repository.`)
+  const listed = await list(main, stateDir)
+  const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+  const checkedOut = new Set(listed.map((entry) => entry.branch).filter((branch): branch is string => branch !== null))
+  const tips = await branchTips(main)
+  const branches: { name: string; tip: string; merged: boolean }[] = []
+  for (const name of [...new Set(names)].sort()) {
+    const tip = tips.get(name)
+    if (!name.startsWith(SESSION_BRANCH_PREFIX) || tip === undefined || checkedOut.has(name)) continue
+    branches.push({ name, tip, merged: base !== null && await containedIn(main, tip, base) })
+  }
+  return { main, base, branches }
+}
+
+/**
+ * Deletes one session branch, with `git branch -d`'s care and none of its
+ * reach: only a branch under `SESSION_BRANCH_PREFIX` that `isSession` vouches
+ * for, never one a worktree has checked out (a folder deleted by hand still
+ * counts until git prunes it), only while it still points at `tip` (the
+ * commit the person was shown; omitted, whatever it points at now), and
+ * without `force` only when the main checkout's branch already has that
+ * commit. `-d` measures against the branch's upstream when it has one; a
+ * session branch pushed for review has one, and "merged" here means merged
+ * where the work goes, so the check is this one. The ref goes in one
+ * compare-and-delete (`update-ref -d <ref> <old>`), then its configuration.
+ */
+export const deleteSessionBranch = async (
+  root: string,
+  branch: { readonly name: string; readonly tip?: string },
+  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean },
+): Promise<void> => {
+  const main = await repositoryRoot(root)
+  if (!main) throw new Error(`${root} is not a git repository.`)
+  const { name } = branch
+  if (!name.startsWith(SESSION_BRANCH_PREFIX) || !options.isSession(name)) {
+    throw new Error(`${name} is not a branch a conversation's worktree was cut on, so it is not deleted from here.`)
+  }
+  await withGitMutation(main, async () => {
+    const listed = await list(main, options.stateDir)
+    const holder = listed.find((entry) => entry.branch === name)
+    if (holder) throw new Error(`${name} is checked out in ${holder.path}, so it stays.`)
+    const tip = (await branchTips(main)).get(name)
+    if (tip === undefined) throw new Error(`${name} is already gone.`)
+    if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
+    if (!options.force) {
+      const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+      if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
+      if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
+    }
+    await git(main, ['update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
+      throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)
+    })
+    // What `git branch -d` also drops: the branch's upstream and merge settings.
+    await git(main, ['config', '--remove-section', `branch.${name}`]).catch(() => {})
+  })
+}
 
 /** Recreate the same managed path from its retained branch; no new branch. */
 export const restore = async (root: string, path: string, branch: string, stateDir: string): Promise<void> => {

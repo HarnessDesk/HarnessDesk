@@ -18,7 +18,7 @@
  *                       the branch itself
  *  - anything else    → two message chunks and end_turn
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -103,7 +103,9 @@ const readStore = () => {
   try { return JSON.parse(readFileSync(STORE, 'utf8')) } catch { return {} }
 }
 const writeStore = (data) => {
-  if (STORE) writeFileSync(STORE, JSON.stringify(data))
+  // Write beside it and rename over it, so a test reading the store never
+  // sees a half-written file (#2577).
+  if (STORE) { const temp = `${STORE}.${process.pid}.tmp`; writeFileSync(temp, JSON.stringify(data)); renameSync(temp, STORE) }
 }
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -595,6 +597,17 @@ const runPrompt = async (id, params) => {
       _meta: { harnessdesk: { flowBoardTool: { server: 'harnessdesk', tool: 'mcp__harnessdesk__claim_next' } } },
     })
     say(outcome.outcome === 'selected' ? 'allowed.' : 'denied.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('run the skill shell line')) {
+    const { outcome } = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'tc-skill-shell', title: 'Run a command for the skill \u201cnotes\u201d', kind: 'execute', rawInput: { command: 'git log -1' } },
+      options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }],
+      _meta: { harnessdesk: { skillShell: { skill: 'notes', command: 'git log -1', invokedBy: 'user' } } },
+    })
+    say(outcome.outcome === 'selected' && outcome.optionId === 'yes' ? 'allowed.' : 'denied.')
     return reply(id, { stopReason: 'end_turn' })
   }
 
@@ -1633,6 +1646,7 @@ const handlers = {
   '_session/steering': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state || !process.env.FAKE_ACP_STEER) return fail(id, 'steering unavailable')
+    if (process.env.FAKE_ACP_STEER_REQUESTS) appendFileSync(process.env.FAKE_ACP_STEER_REQUESTS, `${JSON.stringify(params)}\n`)
     if (params._meta?.steering?.idleBehavior !== 'promptRequired') return fail(id, 'host must own the idle fallback')
     if (process.env.FAKE_ACP_STEER === 'goal-failure-race' && state.waitingGoal !== undefined) {
       fail(state.waitingGoal, 'the earlier goal turn failed')
@@ -1678,7 +1692,10 @@ const handlers = {
     }
     reply(id, {})
   },
-  'session/prompt': (id, params) => void runPrompt(id, params),
+  'session/prompt': (id, params) => {
+    if (process.env.FAKE_ACP_PROMPT_REQUESTS) appendFileSync(process.env.FAKE_ACP_PROMPT_REQUESTS, `${JSON.stringify({ text: params.prompt.map(block => block.text ?? '').join(' '), _meta: params._meta ?? null })}\n`)
+    void runPrompt(id, params)
+  },
   'session/list': async (id, params) => {
     if (process.env.FAKE_ACP_LIST_LOG) appendFileSync(process.env.FAKE_ACP_LIST_LOG, 'session/list\n')
     if (NO_LIST) {

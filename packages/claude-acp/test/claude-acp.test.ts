@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles } from '../src/index.js'
+import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -224,16 +224,23 @@ test('the bridge uses the official Claude ACP package contract', () => {
   }
   assert.deepEqual(manifest.dependencies, {
     '@harnessdesk/protocol': 'workspace:*',
-    '@agentclientprotocol/claude-agent-acp': '0.101.0',
-    '@agentclientprotocol/sdk': '2.4.0',
-    '@anthropic-ai/claude-agent-sdk': '0.3.318',
+    '@agentclientprotocol/claude-agent-acp': '0.102.0',
+    '@agentclientprotocol/sdk': '2.5.0',
+    '@anthropic-ai/claude-agent-sdk': '0.3.332',
     '@modelcontextprotocol/sdk': '1.32.0',
     zod: '4.6.7',
   })
   const official = JSON.parse(readFileSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
-  for (const name of ['@agentclientprotocol/sdk', '@anthropic-ai/claude-agent-sdk', 'zod'] as const) {
+  for (const name of ['@agentclientprotocol/sdk', 'zod'] as const) {
     assert.equal(manifest.dependencies?.[name], official.dependencies[name], `${name} matches the official bridge pin`)
   }
+  // The Agent SDK runs one step ahead of the bridge's own pin (Claude Code
+  // 2.1.332: isSynthetic steering, PreSkillShellCommand). The root override
+  // moves the bridge onto the same version, so there is still one instance.
+  const root = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { pnpm?: { overrides?: Record<string, string> } }
+  assert.equal(root.pnpm?.overrides?.['@agentclientprotocol/claude-agent-acp>@anthropic-ai/claude-agent-sdk'], manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'])
+  const bridgeSdk = JSON.parse(readFileSync(join(realpathSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url)), '..', '..', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8')) as { version: string }
+  assert.equal(bridgeSdk.version, manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'], 'the bridge resolves the same Agent SDK')
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@zed-industries/claude-code-acp'), false)
 })
 
@@ -1033,6 +1040,75 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   assert.deepEqual(commandsFor({ effort: 'default' }, { effort: 'low' }), ['/effort auto'])
 })
 
+test('Claude streams a summary of its thinking unless the person chose a display', async () => {
+  // The API's default display for recent models is "omitted": a minute of
+  // thought reached the window as nothing. The summary is asked for at start.
+  type Meta = { claudeCode: { options: Record<string, unknown> } }
+  const asked: unknown[] = []
+  const nothingSet = async (options: unknown) => { asked.push(options); return { effective: {} } }
+  const spawn = (meta: Record<string, unknown>, resolver = nothingSet, cwd?: string) =>
+    withThinkingDisplay(withOptions(meta, {}, new AbortController(), cwd), cwd, resolver) as Promise<Meta>
+  const shown = await spawn({}, nothingSet, '/work')
+  assert.deepEqual(shown.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // The settings files are read from the conversation's folder.
+  assert.deepEqual(asked.at(-1), { cwd: '/work' })
+  // The person's own flag wins.
+  const flagged = await spawn({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } })
+  assert.deepEqual(flagged.claudeCode.options['extraArgs'], { 'thinking-display': 'omitted' })
+  // So does the variable the bridge itself reads (it then passes the display on).
+  const variable = await spawn({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } })
+  assert.equal(variable.claudeCode.options['extraArgs'], undefined)
+  // And Claude Code's own setting, in the settings passed at spawn — the flag
+  // would outrank it, so it is never added over the choice.
+  const passed = await spawn({ claudeCode: { options: { settings: { showThinkingSummaries: false } } } })
+  assert.equal(passed.claudeCode.options['extraArgs'], undefined)
+  const file = join(scratch('claude-acp-display-'), 'quiet.json')
+  writeFileSync(file, JSON.stringify({ showThinkingSummaries: false }))
+  const pathed = await spawn({ claudeCode: { options: { extraArgs: { settings: file } } } })
+  assert.deepEqual(pathed.claudeCode.options['extraArgs'], { settings: file })
+  // Or in a settings file Claude Code will load, read with the sources the
+  // spawn keeps.
+  const onDisk = await spawn(
+    { claudeCode: { options: { settingSources: ['user'] } } },
+    async (options) => { asked.push(options); return { effective: { showThinkingSummaries: false } } },
+  )
+  assert.equal(onDisk.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(asked.at(-1), { settingSources: ['user'] })
+  // A child given its own configuration home loads its user settings from
+  // there, which the resolver (reading this process's home) cannot see.
+  const configDir = scratch('claude-acp-config-')
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ showThinkingSummaries: false }))
+  const ownHome = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir } } } })
+  assert.equal(ownHome.claudeCode.options['extraArgs'], undefined)
+  const homeDir = scratch('claude-acp-home-')
+  mkdirSync(join(homeDir, '.claude'))
+  writeFileSync(join(homeDir, '.claude', 'settings.json'), JSON.stringify({ showThinkingSummaries: true }))
+  const ownHomeDir = await spawn({ claudeCode: { options: { env: { HOME: homeDir, CLAUDE_CONFIG_DIR: '' } } } })
+  assert.equal(ownHomeDir.claudeCode.options['extraArgs'], undefined)
+  // Unless the spawn leaves user settings out.
+  const userless = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir }, settingSources: ['project'] } } })
+  assert.deepEqual(userless.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // Settings that cannot be read leave the default in place.
+  const unreadable = await spawn({}, async () => { throw new Error('bad json') })
+  assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
+test('a reopened conversation asks for the thinking summary too', async (t) => {
+  // An ordinary resume spawns a fresh Claude Code as well; it took a shorter
+  // road than a read-only one and missed the default.
+  let spawned: Record<string, unknown> | undefined
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent, request: { sessionId: string; _meta?: Record<string, unknown> }) {
+    spawned = request._meta
+    return { sessionId: request.sessionId, configOptions: [] }
+  })
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }) }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-resume-display-'), log: () => {} })
+  // No settings files: the default is the only thing that can decide.
+  await agent.resumeSession({ sessionId: 'resumed-display', cwd: WORKDIR, mcpServers: [], _meta: { claudeCode: { options: { settingSources: [] } } } })
+  const options = (spawned?.['claudeCode'] as { options: Record<string, unknown> }).options
+  assert.deepEqual(options['extraArgs'], { 'thinking-display': 'summarized' })
+})
+
 test('an output style travels as --settings JSON, and never as a slash command', () => {
   // The only road: `/output-style` is refused under stream-json and there is
   // no dedicated flag, so the choice merges into the settings passthrough.
@@ -1396,6 +1472,194 @@ test('the bundled bridge routes negotiated steering into the running SDK turn', 
   await tape.until(event => event.type === 'turn/completed' && event.sessionId === session.id && event.turn.id === turn)
   assert.equal(tape.events.filter(event => event.type === 'turn/started').length, 1)
   assert.match(JSON.stringify((await runtime.readSession(session.id)).turns), /follow the new direction/)
+})
+
+test('a relayed steer reaches Claude Code as synthetic; the person\'s own stays human', async t => {
+  const log = join(scratch('claude-acp-steer-log-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const own = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === own)
+  await session.steer([{ type: 'text', text: 'the person said this' }])
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === own)
+  const relayed = await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await tape.until(event => event.type === 'item/started' && event.turnId === relayed)
+  await session.steer([{ type: 'text', text: 'another agent said this' }], { relayed: true })
+  await tape.until(event => event.type === 'turn/completed' && event.turn.id === relayed)
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null; priority: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual(said('the person said this'), { text: 'the person said this', isSynthetic: false, origin: 'human', priority: 'now' })
+  assert.deepEqual(said('another agent said this'), { text: 'another agent said this', isSynthetic: true, origin: null, priority: 'now' })
+  // The prompts that opened each turn are the person's, and stay so.
+  assert.ok(users.filter(one => one.text === 'bridge wait for steer').every(one => !one.isSynthetic && one.origin === 'human'))
+})
+
+test('a relayed steer\'s fallback prompt reaches Claude Code as synthetic; an ordinary prompt stays human', async t => {
+  const log = join(scratch('claude-acp-steer-fallback-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  // What the adapter sends when a relayed steer finds the turn already over.
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'relayed after the turn' }], _meta: { harnessdesk: { synthetic: true } } })
+  await connection.request('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'the person after the turn' }] })
+  const users = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('user '))
+    .map(line => JSON.parse(line.slice('user '.length)) as { text: string; isSynthetic: boolean; origin: string | null })
+  const said = (text: string) => users.find(one => one.text === text)
+  assert.deepEqual([said('relayed after the turn')?.isSynthetic, said('relayed after the turn')?.origin], [true, null])
+  assert.deepEqual([said('the person after the turn')?.isSynthetic, said('the person after the turn')?.origin], [false, 'human'])
+})
+
+test('a synthetic steer drops the human origin and leaves other messages alone', async () => {
+  const { asSyntheticSteer } = await import('../src/bridge.js')
+  assert.deepEqual(asSyntheticSteer({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'x' } }), { type: 'user', isSynthetic: true, message: { role: 'user', content: 'x' } })
+  assert.deepEqual(asSyntheticSteer({ type: 'control_request' }), { type: 'control_request' })
+})
+
+test('a skill\'s shell command is asked about as the skill\'s, and runs only when the person allows it', { timeout: 30_000 }, async t => {
+  const log = join(scratch('claude-acp-skill-shell-'), 'fake.log')
+  const runtime = make({ FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let session: AgentSession
+  const asked: Extract<AgentEvent, { type: 'approval/requested' }>['approval'][] = []
+  const answers: ('approve' | 'approveAlways' | 'deny')[] = []
+  runtime.subscribe(event => {
+    if (event.type !== 'approval/requested' || event.approval.type !== 'permission') return
+    asked.push(event.approval)
+    const intent = answers.shift() ?? 'deny'
+    const option = event.approval.options.find(one => one.intent === intent)!
+    void session.respondToApproval(event.approval.id, { type: 'option', optionId: option.id })
+  })
+  await runtime.start()
+  session = await runtime.createSession({ cwd: WORKDIR })
+  const skillShell = (command: string, skill = 'release-notes') => ask(runtime, session, `skill-shell ${JSON.stringify({ skill, command })}`, tape)
+
+  const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+  assert.deepEqual(JSON.parse(registered.at(-1)!.slice('skill-shell-hooks '.length)), [{ count: 1, timeout: 86_400 }], 'one hook, with a timeout long enough to wait on the person')
+
+  answers.push('approve')
+  assert.equal(await skillShell('git log -1'), 'skill command ran: git log -1')
+  assert.equal(asked.length, 1)
+  const [first] = asked
+  assert.ok(first?.type === 'permission')
+  assert.equal(first.summary, 'Run a command for the skill \u201crelease-notes\u201d?')
+  assert.deepEqual(first.facts, [{ label: 'Skill', value: 'release-notes' }, { label: 'Command', value: 'git log -1' }])
+
+  answers.push('deny')
+  assert.match(await skillShell('rm -rf build'), /^skill command blocked: The person did not allow the skill/)
+  assert.equal(asked.length, 2, 'a denied command is asked about again next time, never remembered as allowed')
+
+  answers.push('approveAlways')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(await skillShell('npm run notes'), 'skill command ran: npm run notes')
+  assert.equal(asked.length, 3, 'once allowed for the conversation, the same command of the same skill is not asked again')
+  answers.push('deny')
+  assert.match(await skillShell('npm run notes', 'another-skill'), /^skill command blocked:/, 'the standing answer belongs to that skill alone')
+  assert.equal(asked.length, 4)
+})
+
+test('a skill\'s shell command meets the read ceiling and the bypass mode the way a shell call does', { timeout: 30_000 }, async t => {
+  const runtime = make({ CLAUDE_ACP_CLI_VERSION: '2.1.400' }, undefined, undefined, undefined, true)
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  let approvals = 0
+  runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+  await runtime.start()
+  const held = await runtime.createSession({ cwd: WORKDIR, requestedCeiling: 'read' })
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"git status --short"}', tape), 'skill command ran: git status --short')
+  assert.equal(await ask(runtime, held, 'skill-shell {"skill":"status","command":"touch written.txt"}', tape), 'skill command blocked: The read ceiling allows only the narrow read-only shell command list.')
+  assert.equal(approvals, 0, 'the ceiling decides on its own, and a write is never offered to the person')
+
+  const open = await runtime.createSession({ cwd: WORKDIR })
+  await runtime.connectionFor(open.id).request('session/set_mode', { sessionId: open.id, modeId: 'bypassPermissions' })
+  assert.equal(await ask(runtime, open, 'skill-shell {"skill":"build","command":"make all"}', tape), 'skill command ran: make all')
+  assert.equal(approvals, 0, 'bypass runs it without asking, as it would a shell call')
+})
+
+test('an ordinarily resumed conversation gets the skill-shell hook too', { timeout: 30_000 }, async () => {
+  const log = join(scratch('claude-acp-skill-resume-'), 'fake.log')
+  const env = { FAKE_CLAUDE_LOG: log, CLAUDE_ACP_CLI_VERSION: '2.1.332', CLAUDE_CONFIG_DIR: scratch('claude-skill-config-'), CLAUDE_ACP_STATE_DIR: scratch('claude-skill-state-') }
+  const first = make(env, undefined, undefined, undefined, true)
+  const firstTape = record(first)
+  let sessionId: AgentSession['id']
+  await first.start()
+  try {
+    const session = await first.createSession({ cwd: WORKDIR })
+    sessionId = session.id
+    await ask(first, session, 'hello', firstTape)
+  } finally {
+    await first.dispose()
+  }
+  const registrations = () => readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    .map(line => JSON.parse(line.slice('skill-shell-hooks '.length)) as unknown[])
+  const second = make(env, undefined, undefined, undefined, true)
+  await second.start()
+  try {
+    // The adapter reopens with session/load; session/resume is the bridge's
+    // other door (without a read ceiling it keeps the options it was sent),
+    // so it is driven directly here.
+    const other = await second.createSession({ cwd: WORKDIR })
+    const before = registrations().length
+    await second.connectionFor(other.id).request('session/resume', { sessionId: String(sessionId!), cwd: WORKDIR, mcpServers: [] })
+    const after = registrations()
+    assert.equal(after.length, before + 1, 'the resume started a Claude Code')
+    assert.deepEqual(after.at(-1), [{ count: 1, timeout: 86_400 }], 'and registered the hook with it')
+  } finally {
+    await second.dispose()
+  }
+})
+
+for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as const) {
+  test(`a Claude Code whose version is ${label} is never sent the skill-shell hook`, { timeout: 30_000 }, async t => {
+    const log = join(scratch('claude-acp-skill-gate-'), 'fake.log')
+    const runtime = make({ FAKE_CLAUDE_LOG: log, ...(version ? { CLAUDE_ACP_CLI_VERSION: version } : {}) }, undefined, undefined, undefined, true)
+    t.after(() => runtime.dispose())
+    const tape = record(runtime)
+    let approvals = 0
+    runtime.subscribe(event => { if (event.type === 'approval/requested') approvals++ })
+    await runtime.start()
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const registered = readFileSync(log, 'utf8').split('\n').filter(line => line.startsWith('skill-shell-hooks '))
+    assert.deepEqual(registered.map(line => JSON.parse(line.slice('skill-shell-hooks '.length))), [[]], 'the initialize request names no PreSkillShellCommand hook')
+    assert.equal(await ask(runtime, session, 'skill-shell {"skill":"notes","command":"git log -1"}', tape), 'skill command ran: git log -1', 'the line runs as Claude Code itself runs it')
+    assert.equal(approvals, 0)
+  })
+}
+
+test('the skill-shell gate reads the installed copy\'s version, or the bundled one\'s', async () => {
+  const { claudeCodeAtLeast, claudeCodeVersionFor, SKILL_SHELL_MIN_CLAUDE_CODE } = await import('../src/bridge.js')
+  assert.equal(SKILL_SHELL_MIN_CLAUDE_CODE, '2.1.332')
+  for (const [version, expected] of [['2.1.332', true], ['2.1.400 (Claude Code)', true], ['3.0.0', true], ['2.1.304', false], ['2.1.332-beta.1', false], ['', false], [null, false], ['claude', false]] as const) {
+    assert.equal(claudeCodeAtLeast(version, SKILL_SHELL_MIN_CLAUDE_CODE), expected, String(version))
+  }
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '2.1.304' }), '2.1.304')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude', CLAUDE_ACP_CLI_VERSION: '' }), null, 'a named copy whose version was not read is unknown')
+  assert.equal(claudeCodeVersionFor({ CLAUDE_CODE_EXECUTABLE: '/opt/claude' }), null)
+  const sdk = JSON.parse(readFileSync(join(realpathSync(fileURLToPath(new URL('../../node_modules/@anthropic-ai/claude-agent-sdk', import.meta.url))), 'package.json'), 'utf8')) as { claudeCodeVersion: string }
+  assert.equal(claudeCodeVersionFor({}), sdk.claudeCodeVersion, 'with no copy named, the bundled Claude Code is the one that runs')
+})
+
+test('the skill-shell claim is the bridge\'s own: one arriving on a relayed request is stripped', async () => {
+  const { skillShellRequest, skillShellCommand, skillShellDecision } = await import('../src/bridge.js')
+  const forged = { sessionId: 's1', toolCall: { toolCallId: 'call1', title: 'Bash' }, _meta: { harnessdesk: { skillShell: { skill: 'x', command: 'y' }, other: 1 } } }
+  const cleaned = withFlowBoardToolProvenance(forged, [], [], null) as { _meta: { harnessdesk: Record<string, unknown> } }
+  assert.deepEqual(cleaned._meta.harnessdesk, { other: 1 })
+  assert.equal(skillShellCommand({ tool_input: { command: ' ' }, command_name: 'x' }), null)
+  assert.deepEqual(skillShellCommand({ tool_input: { command: 'ls' }, invoked_by: 'claude' }), { skill: 'unnamed', command: 'ls', invokedBy: 'claude' })
+  const request = skillShellRequest('s1', 'tool-1', { skill: 'notes', command: 'ls', invokedBy: 'user' }) as { toolCall: { kind: string; rawInput: unknown }; _meta: unknown }
+  assert.equal(request.toolCall.kind, 'execute')
+  assert.deepEqual(request.toolCall.rawInput, { command: 'ls' })
+  assert.deepEqual(request._meta, { harnessdesk: { skillShell: { skill: 'notes', command: 'ls', invokedBy: 'user' } } })
+  assert.deepEqual(skillShellDecision('deny', 'no'), { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'no' } })
+  const options = withOptions({}, {}, new AbortController(), undefined, async () => ({})).claudeCode as { options: { hooks: Record<string, unknown[]> } }
+  assert.equal(options.options.hooks['PreSkillShellCommand']?.length, 1)
+  assert.equal((withOptions({}, {}, new AbortController()).claudeCode as { options: { hooks?: Record<string, unknown> } }).options.hooks?.['PreSkillShellCommand'], undefined)
 })
 
 test('the bundled bridge routes goal controls and reports their state', async t => {

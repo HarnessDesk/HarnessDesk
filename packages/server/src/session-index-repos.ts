@@ -126,16 +126,22 @@ export class SessionIndexRepos {
           const prior = JSON.parse(cached.identity) as Fingerprint
           if (await fingerprint(cwd, prior.paths.map(one => one.path)) === cached.identity) return
         }
-        const watched = new Set<string>()
+        const ancestors: string[] = []
         // A negative answer must notice a repository added to any ancestor.
         for (let folder = resolve(cwd); ; folder = dirname(folder)) {
-          watched.add(join(folder, '.git'))
+          ancestors.push(join(folder, '.git'))
           if (dirname(folder) === folder) break
         }
+        const watched = new Set(ancestors)
+        const before = await fingerprint(cwd, ancestors)
         const folder = await optionalStat(cwd)
         exists = folder?.isDirectory() ?? false
         if (exists) repo = await repository(cwd, this.#options, watched)
         identity = await fingerprint(cwd, [...watched])
+        // The folder changed while it was measured (a worktree removed mid-check):
+        // keep the answer but not the identity, so the next read measures again
+        // instead of matching an identity taken after the answer.
+        if (await fingerprint(cwd, ancestors) !== before) identity = undefined
       }
       this.#index.putRepo(cwd, { repo, exists, checkedAt: (this.#options.now ?? Date.now)(), ...(identity ? { identity } : {}) })
       this.#options.onResolved?.(cwd, repo)

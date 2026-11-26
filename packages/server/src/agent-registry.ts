@@ -111,7 +111,9 @@ const TEMPLATES: readonly AgentTemplate[] = [
       login: { command: 'claude', args: ['auth', 'login'], pasteCode: CLAUDE_PASTE_PROMPT, pasteCodeRejected: CLAUDE_PASTE_REJECTED },
       logout: { command: 'claude', args: ['auth', 'logout'] },
     },
-    executable: { command: 'claude', env: 'CLAUDE_CODE_EXECUTABLE' },
+    // The version gates the bridge's skill-shell guard: a Claude Code too old
+    // for the hook event is never sent it.
+    executable: { command: 'claude', env: 'CLAUDE_CODE_EXECUTABLE', versionEnv: 'CLAUDE_ACP_CLI_VERSION' },
     requires: {
       command: 'claude',
       // The bridge ships an embedded copy, so a machine without the CLI still

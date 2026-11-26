@@ -14,6 +14,7 @@ export {
 export type { AcpUsage } from '@harnessdesk/transport-acp'
 export { parseStatus, type AcpAccountCommands, type AcpCommandSpec, type AcpLoginSpec } from './account.js'
 export {
+  executableEnvironment,
   resolveExecutable,
   versionAtLeast,
   versionIn,

@@ -147,7 +147,7 @@ test('effort, speed and the mode switch appear only when the catalogue supports 
       ['permissions', '_permissions'],
       ['approvals', '_permissions'],
       ['approvalsReviewer', '_permissions'],
-      ['serviceTier', 'other'],
+      ['serviceTier', '_speed'],
     ],
   )
   const effort = byId(options, 'effort')
@@ -262,6 +262,7 @@ test('a settings notification replaces the state wholesale, keeping only the roo
   const next = stateFromThreadSettings(
     {
       disabledPluginIds: [],
+      environments: [],
       cwd: '/elsewhere',
       approvalPolicy: 'never',
       approvalsReviewer: 'guardian_subagent',

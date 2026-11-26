@@ -132,8 +132,10 @@ const mount = async (script: Script) => {
   })
   const setDetailsTab = vi.fn()
   const openDetailsTab = vi.fn()
+  const openChangesFor = vi.fn()
   const notice = vi.fn()
   const openWorkspace = vi.fn(async () => {})
+  const openCheckout = vi.fn(async () => true)
   const newSession = vi.fn(async () => 'claude:new-1')
   // Slow on purpose: `turn/send` does not resolve the instant it is called,
   // and the dialog must not wait on it.
@@ -170,12 +172,14 @@ const mount = async (script: Script) => {
     readProvenanceSeat: vi.fn(async () => ({ seat: null, session: null, unavailable: null })),
     setDetailsTab,
     openDetailsTab,
+    openChangesFor,
     notice,
     checkoutBranch: vi.fn(async () => true),
     abortMerge: vi.fn(async () => 'The merge is aborted; the checkout is as it was before it.'),
     openFile: vi.fn(),
     loadWorkspaces: vi.fn(async () => {}),
     openWorkspace,
+    openCheckout,
     revealWorkspace: vi.fn(async () => {}),
     newSession,
     send,
@@ -205,7 +209,7 @@ const mount = async (script: Script) => {
     snapshot = { ...snapshot, ...next }
     for (const listener of subscribers) listener()
   }
-  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, newSession, send, store, updateSnapshot }
+  return { request, setDetailsTab, openDetailsTab, openChangesFor, notice, openWorkspace, openCheckout, newSession, send, store, updateSnapshot }
 }
 
 const button = (label: string): HTMLButtonElement => {
@@ -463,7 +467,7 @@ it('writes no tilde before the host has said where home is', async () => {
 })
 
 it('pins the dirty working tree as one row that opens Changes', async () => {
-  const { setDetailsTab } = await mount({
+  const { setDetailsTab, openChangesFor } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [
       { path: 'a.ts', status: 'modified', staged: false },
@@ -475,7 +479,9 @@ it('pins the dirty working tree as one row that opens Changes', async () => {
   )
   expect(row).toBeTruthy()
   await act(async () => row!.click())
-  expect(setDetailsTab).toHaveBeenCalledWith('changes')
+  // Open, on this repository — not a toggle of the conversation's own (#2442).
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
+  expect(setDetailsTab).not.toHaveBeenCalled()
 })
 
 it('opens a commit on click, and a patch only when a file is chosen', async () => {
@@ -532,17 +538,19 @@ it('the toolbar carries the client verbs, counting work to commit and push', asy
 })
 
 it('pull reports its summary, and a conflicted pull opens the Changes surface', async () => {
-  const { notice, setDetailsTab, openDetailsTab, request } = await mount({
+  const { notice, setDetailsTab, openChangesFor, request } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     status: DIRTY,
     on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
   })
   await act(async () => button('Pull').click())
   expect(request).toHaveBeenCalledWith('git/pull', { root: '/repo/app' })
-  expect(notice).toHaveBeenCalledWith('warning', 'The pull hit 1 conflict; resolve and commit.')
+  // The bar says it, in git's words, and withdraws itself when the merge is
+  // over; a warning toast said it again and stayed over the diff (#2446).
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
   // Open, never toggle — a Changes panel already showing must stay showing,
   // so the toggling setter is exactly the wrong door here.
-  expect(openDetailsTab).toHaveBeenCalledWith('changes')
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
   expect(setDetailsTab).not.toHaveBeenCalled()
 })
 
@@ -633,6 +641,50 @@ it('a branch row answers with the SourceTree menu, and delete asks in red first'
   expect(request).not.toHaveBeenCalledWith('git/deleteBranch', expect.anything())
   await act(async () => button('Delete').click())
   expect(request).toHaveBeenCalledWith('git/deleteBranch', { root: '/repo/app', name: 'feat/graph' })
+})
+
+it('Create pull request… is grey with its reason when the remote is not a forge (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: null } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(item.textContent).toContain('The remote is not a forge this can open a pull request on.')
+})
+
+it('Create pull request… asks again each time the menu opens (#2342)', async () => {
+  let forge = false
+  const { request } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    on: { 'git/pullRequestUrl': () => ({ url: forge ? 'https://github.com/acme/app/compare/feat/graph' : null }) },
+  })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  const item = (): HTMLElement => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  await rightClick(row)
+  expect(item().textContent).toContain('not a forge')
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+
+  forge = true
+  await rightClick(row)
+  expect(request.mock.calls.filter(([method]) => method === 'git/pullRequestUrl')).toHaveLength(2)
+  expect(item().textContent).not.toContain('not a forge')
+})
+
+it('Create pull request… stays enabled on a forge remote (#2342)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/pullRequestUrl': { url: 'https://github.com/acme/app/compare/feat/graph' } } })
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.title.startsWith('feat/graph —'))!
+  await rightClick(row)
+
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+    node.textContent?.includes('Create pull request…'),
+  )!
+  expect(item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true').toBe(false)
+  expect(item.textContent).not.toContain('not a forge')
 })
 
 it('a branch’s Review… opens the front door bound to that branch, without checking it out', async () => {
@@ -886,7 +938,7 @@ it('a checkout holding only ignored files still says what would be deleted', asy
 })
 
 it('opening a checkout switches workspace, and the one you are in cannot be opened', async () => {
-  const { openWorkspace } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
+  const { openCheckout } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   await act(async () => button('Worktrees').click())
 
   const dialog = document.querySelector('[role="dialog"]')!
@@ -895,7 +947,7 @@ it('opening a checkout switches workspace, and the one you are in cannot be open
 
   const other = dialog.querySelector('[title="/repo/app-feature"]')!.parentElement!
   await act(async () => [...other.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.click())
-  expect(openWorkspace).toHaveBeenCalledWith('/repo/app-feature')
+  expect(openCheckout).toHaveBeenCalledWith('/repo/app-feature')
 })
 
 it('prune is offered only when a record is actually stale', async () => {
@@ -996,15 +1048,15 @@ it('a branch another checkout holds is offered greyed, not withdrawn', async () 
 // ------------------------------------------------------- ask an agent
 
 it('conflicts left behind stay on screen with the way out, not just in a toast', async () => {
-  const { notice, openDetailsTab } = await mount({
+  const { notice, openChangesFor } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     on: { 'git/pull': { summary: 'The pull hit 2 conflicts; resolve and commit to conclude the merge.', conflicts: ['src/a.ts', 'src/b.ts'] } },
   })
   await act(async () => button('Pull').click())
 
-  expect(notice).toHaveBeenCalledWith('warning', expect.stringContaining('2 conflicts'))
-  expect(openDetailsTab).toHaveBeenCalledWith('changes')
-  // The half-made merge outlives the notice that announced it.
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
+  // The half-made merge is on screen for as long as it lasts, and no longer.
   const strip = document.body.querySelector('[role="status"]')!
   expect(strip.textContent).toContain('The pull hit 2 conflicts')
   expect(strip.textContent).toContain('Ask a runtime to fix this')
@@ -1277,6 +1329,152 @@ it('the conflict banner goes when the tree no longer has conflicts', async () =>
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
   expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+// A checkout can be mid-merge without this pane having started it: a merge
+// run in a terminal, by an agent, or before the window was reloaded. The bar
+// is a claim about the tree, so the tree raises it, not only the pane's own
+// verbs (#2442).
+it('a checkout found mid-merge raises the bar on its first read, with the merge\'s way out (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: {
+      root: '/repo/app', branch: 'main', ahead: 0, behind: 0,
+      files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }, { path: 'src/b.ts', status: 'modified', staged: true }],
+      concluding: 'merge', mergeHead: 'beef0000123',
+    },
+  })
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('A merge is underway with 1 conflict')
+  expect(strip.textContent).toContain('Ask a runtime to fix this')
+  expect(strip.textContent).toContain('Open Changes')
+  await act(async () => button('Abort merge').click())
+  // The merge the read found, by its commit — so a bar left over from it
+  // cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app', { mergeHead: 'beef0000123', branch: 'main' })
+})
+
+it('a cherry-pick with nothing left conflicted still holds the bar until a commit concludes it, without Abort merge (#2442)', async () => {
+  await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/a.ts', status: 'modified', staged: true }], concluding: 'cherry-pick', mergeHead: null },
+  })
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('A cherry-pick is underway; commit to conclude it.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  // Only a commit is left, which is not a conflict to hand an agent.
+  expect(strip.textContent).not.toContain('Ask a runtime to fix this')
+})
+
+/** Re-read the tree as `status` says it is now, the way the window coming back does. */
+const reread = async (store: { transport: { request: unknown } }, status: GitStatus): Promise<void> => {
+  ;(store.transport.request as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
+    if (method === 'git/status') return status
+    if (method === 'git/log') return { commits: [commit('aaaa1111111', 'tip')], hasMore: false }
+    if (method === 'git/refs') return REFS
+    if (method === 'git/worktrees') return []
+    throw new Error(`unscripted ${method}`)
+  })
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+}
+
+it('a bar dismissed before the read after a pull lands stays dismissed for that merge (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
+  })
+  await act(async () => button('Pull').click())
+  const dismiss = document.body.querySelector('[role="status"] button[aria-label="Dismiss"]') as HTMLButtonElement
+  await act(async () => dismiss.click())
+  await reread(store, { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' })
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('a merge that ended under the bar takes its Abort merge with it when another operation starts (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' },
+  })
+  expect(button('Abort merge')).toBeTruthy()
+  await reread(store, { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/b.ts', status: 'conflicted', staged: false }], concluding: 'cherry-pick', mergeHead: null })
+  expect(document.body.querySelector('[role="status"]')!.textContent).toContain('A cherry-pick is underway')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+})
+
+it('a bar dismissed stays dismissed while the tree is the same, and the next read does not raise it again (#2442)', async () => {
+  const conflicted: GitStatus = {
+    root: '/repo/app', branch: 'main', ahead: 0, behind: 0,
+    files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+  }
+  await mount({ log: [commit('aaaa1111111', 'tip')], status: conflicted })
+  const dismiss = document.body.querySelector('[role="status"] button[aria-label="Dismiss"]') as HTMLButtonElement
+  await act(async () => dismiss.click())
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('Open Changes opens Changes on the folder History is showing, not the conversation\'s (#2442)', async () => {
+  const { openChangesFor, setDetailsTab, openDetailsTab } = await mount({
+    root: '/repo/other',
+    log: [commit('aaaa1111111', 'tip')],
+    status: {
+      root: '/repo/other', branch: 'main', ahead: 0, behind: 0,
+      files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+    },
+  })
+  await act(async () => button('Open Changes').click())
+  expect(openChangesFor).toHaveBeenLastCalledWith('/repo/other')
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes('Uncommitted changes · 1 file'))!
+  await act(async () => row.click())
+  expect(openChangesFor).toHaveBeenCalledTimes(2)
+  expect(openChangesFor).toHaveBeenLastCalledWith('/repo/other')
+  expect(setDetailsTab).not.toHaveBeenCalled()
+  expect(openDetailsTab).not.toHaveBeenCalled()
+})
+
+it('the bar names the folder when the conflict is not in the conversation\'s own, and only then (#2442)', async () => {
+  const status = (root: string): GitStatus => ({
+    root, branch: 'main', ahead: 0, behind: 0,
+    files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+  })
+  const elsewhere = await mount({ root: '/home/u/work/other', home: '/home/u', log: [commit('aaaa1111111', 'tip')], status: status('/home/u/work/other') })
+  await act(async () => elsewhere.updateSnapshot({ workspace: { path: '/home/u/work/app', name: 'app' } } as unknown as Partial<AppSnapshot>))
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('~/work/other')
+  // The folder is the conversation's own: the strip above already says where
+  // this is, and the bar says nothing more.
+  await act(async () => elsewhere.updateSnapshot({ workspace: { path: '/home/u/work/other', name: 'other' } } as unknown as Partial<AppSnapshot>))
+  expect(document.body.querySelector('[role="status"]')!.textContent).not.toContain('~/work/other')
+})
+
+it('a merge from the dialog that stops on a conflict says so once, without a toast that outstays the merge (#2446)', async () => {
+  const { notice, openChangesFor, request } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    on: { 'git/merge': { summary: 'The merge hit 1 conflict; resolve and commit to conclude it.', conflicts: ['src/a.ts'] } },
+  })
+  await act(async () => button('Merge').click())
+  // Nothing is preselected (#2444): the person names what to merge.
+  const pick = document.querySelector<HTMLSelectElement>('[role="dialog"] select[aria-label="What to merge"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(pick, 'feat/graph')
+    pick.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const confirm = [...document.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === 'Merge') as HTMLButtonElement
+  await act(async () => confirm.click())
+  expect(request).toHaveBeenCalledWith('git/merge', expect.objectContaining({ root: '/repo/app', ref: 'feat/graph' }))
+  // A passing line, not a warning that persists over the diff and the
+  // editor; the Changes pane it opens carries the conflict until it is over.
+  expect(notice).toHaveBeenCalledWith('info', 'The merge hit 1 conflict; resolve and commit to conclude it.')
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
 })
 
 it('a branch whose upstream is gone says so, and Pull says why it cannot', async () => {
@@ -1567,4 +1765,23 @@ it('leaves room for the Graph header before any column resize',async()=>{
  const graph=head().querySelector<HTMLElement>('[role="columnheader"]')!
  expect(graph.textContent).toContain('Graph')
  expect(Number.parseFloat(graph.style.width)).toBeGreaterThanOrEqual(64)
+})
+
+it('the refs filter matches a session branch by its conversation title (#2444)', async () => {
+  const session = { name: 'harnessdesk/session-abc', sha: 'cccc333', current: false, committedAt: 1, upstream: null, ahead: 0, behind: 0, gone: false }
+  const { updateSnapshot } = await mount({ refs: { ...REFS, branches: [...REFS.branches, session] } })
+  await act(async () => updateSnapshot({
+    history: [{
+      id: 'abc', runtime: 'sample-agent', title: 'Fix the parser', preview: null, cwd: '/w/abc', status: { type: 'idle' }, createdAt: 1, updatedAt: 1,
+      worktree: { path: '/w/abc', branch: 'harnessdesk/session-abc', state: 'present' },
+    }] as unknown as AppSnapshot['history'],
+  }))
+  const filter = container.querySelector<HTMLInputElement>('input[aria-label="Filter refs"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(filter, 'parser')
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const rail = container.querySelector('aside[aria-label^="Branches"]')!
+  expect(rail.querySelector('[data-git-ref="harnessdesk/session-abc"]')).not.toBeNull()
+  expect(rail.querySelector('[data-git-ref="main"]')).toBeNull()
 })

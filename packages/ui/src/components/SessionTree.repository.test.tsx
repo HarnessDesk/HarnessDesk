@@ -564,3 +564,21 @@ it('never takes a conversation’s name from a summary an agent wrote of its own
   expect(names.some((name) => name.includes('Primary Request'))).toBe(false)
   expect(names.some((name) => name.includes('being continued'))).toBe(false)
 })
+
+it('keeps a conversation whose own worktree was removed under its project, while its branch is recorded (#2443)', () => {
+  const tree = '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/synthetic-task'
+  const gone = new Map([[tree, 'This folder no longer exists.']])
+  mount([
+    row('live', WIDGETS),
+    // The host names the repository from the conversation's worktree record once the folder is gone.
+    row('removed by hand', tree, { repo: { root: WIDGETS, worktree: true }, folderGone: true,
+      worktree: { path: tree, branch: 'harnessdesk/synthetic-task', state: 'present' } }),
+    // Its branch is not recorded: nothing to put back, so it goes with the gone folders.
+    row('branch forgotten', '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', { repo: null, folderGone: true,
+      worktree: { path: '/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', branch: null, state: 'removed' } }),
+  ], { foldersGone: new Map([...gone, ['/Users/a/.harnessdesk/worktrees/widgets-0a1b2c3d4e/old', 'gone']]) })
+  expect(projects()).toEqual(['widgets'])
+  expect(titles()).toEqual(expect.arrayContaining(['live', 'removed by hand']))
+  expect(titles()).not.toContain('branch forgotten')
+  expect(goneLine()?.textContent).toContain('1 folder is gone')
+})

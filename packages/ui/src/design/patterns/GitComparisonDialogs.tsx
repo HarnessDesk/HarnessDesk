@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { GitMergeOutcome, GitRefsSummary } from '@harnessdesk/protocol'
 
 import { useStore } from '../../state/context'
+import { useSessionBranches } from '../../lib/session-branches'
 import { DiffFilesView, splitByFile } from '../../editor'
 import { DiffIcon, MergeIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
@@ -47,7 +48,13 @@ export const MergeDialog = ({
     const tags = refs.tags.map((tag) => tag.name)
     return [...locals, ...remotes, ...tags]
   }, [refs, fixedRef])
-  const [ref, setRef] = useState(fixedRef ?? preselect ?? choices[0] ?? '')
+  // The first branch in the list is nobody's choice, and with sessions it is
+  // another conversation's: preselect the one in front, or nothing (#2444).
+  // In the conversation's own checkout its branch is the one merged into, so
+  // the likely ask is bringing the main line in: offer that instead.
+  const sessions = useSessionBranches()
+  const mainLine = current !== null && current === sessions.focused ? choices.find((choice) => choice === 'main' || choice === 'master') : undefined
+  const [ref, setRef] = useState(fixedRef ?? preselect ?? (sessions.focused && choices.includes(sessions.focused) ? sessions.focused : mainLine ?? ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -59,7 +66,7 @@ export const MergeDialog = ({
       await beforeMerge?.()
       if (performMerge) { await performMerge(); onDone(true); return }
       const outcome = await store.transport.request('git/merge', { root, ref, ...(expectedBranch ? {expectedBranch} : {}) })
-      settle(store, outcome)
+      settle(store, root, outcome)
       if (outcome.conflicts.length === 0) await onMerged?.(outcome)
       onDone(true)
     } catch (raised) {
@@ -91,11 +98,16 @@ export const MergeDialog = ({
           aria-label="What to merge"
           onChange={(event) => setRef(event.target.value)}
         >
-          {choices.map((choice) => (
-            <option key={choice} value={choice}>
-              {choice}
-            </option>
-          ))}
+          {ref === '' && <option value="" disabled>Choose what to merge…</option>}
+          {choices.map((choice) => {
+            const label = sessions.label(choice)
+            // The ref goes on hover only when a conversation's title stands in for it.
+            return (
+              <option key={choice} value={choice} {...(label === choice ? {} : { title: choice })}>
+                {label}
+              </option>
+            )
+          })}
         </NativeSelect>
         <Note>
           A conflict is not a failure: the files stay in the working tree, named, and committing concludes the
@@ -109,15 +121,17 @@ export const MergeDialog = ({
   )
 }
 
-/** One warning for every conflicted outcome, and the surface that shows it. */
-const settle = (store: ReturnType<typeof useStore>, outcome: GitMergeOutcome): void => {
-  if (outcome.conflicts.length > 0) {
-    store.notice('warning', outcome.summary)
-    // Open, never toggle: a Changes panel already showing must stay.
-    store.openDetailsTab('changes')
-  } else {
-    store.notice('info', outcome.summary)
-  }
+/**
+ * Every outcome said once, in git's words, as a passing line: a conflict is
+ * state, and the Changes surface opened for it carries that state until the
+ * merge is concluded or aborted. A warning persists, so it outstayed the
+ * merge over the diff and the editor (#2446).
+ */
+const settle = (store: ReturnType<typeof useStore>, root: string, outcome: GitMergeOutcome): void => {
+  store.notice('info', outcome.summary)
+  // Open, never toggle: a Changes panel already showing must stay. On the
+  // folder merged in, which need not be the conversation's (#2442).
+  if (outcome.conflicts.length > 0) store.openChangesFor(root)
 }
 
 // -------------------------------------------------------------- range diff

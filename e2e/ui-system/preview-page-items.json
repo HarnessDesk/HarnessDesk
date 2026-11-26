@@ -206,6 +206,16 @@
       "title": "Preview pane \u2014 a file from the tools surface"
     },
     {
+      "selector": "[data-frame-id=\"transcript-preview-csv\"] > div",
+      "id": "transcript-preview-csv",
+      "title": "Preview pane \u2014 a CSV file as a table"
+    },
+    {
+      "selector": "[data-frame-id=\"transcript-preview-markdown\"] > div",
+      "id": "transcript-preview-markdown",
+      "title": "Preview pane \u2014 Markdown with the Source / Preview switch"
+    },
+    {
       "selector": "[data-frame-id=\"transcript-missing-folder\"] > div",
       "id": "transcript-missing-folder",
       "title": "A folder that no longer exists"
@@ -304,6 +314,11 @@
       "selector": "[data-frame-id=\"coverage-row-alerts\"] > div",
       "id": "coverage-row-alerts",
       "title": "Rows \u2014 usage and worktree alerts"
+    },
+    {
+      "selector": "[data-frame-id=\"coverage-session-worktrees\"] > div",
+      "id": "coverage-session-worktrees",
+      "title": "Session worktrees \u2014 recreate, branches left behind, archive setting"
     },
     {
       "selector": "[data-frame-id=\"coverage-usage-history\"] > div",

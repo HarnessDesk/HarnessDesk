@@ -167,7 +167,7 @@ it('keeps the ordinary Profile choice explanation in its title', () => {
   expect(none.getAttribute('title')).toBe('Use the ordinary configuration unchanged.')
 })
 
-it('keeps visible Permissions hints only on Full access and Never ask', () => {
+it('keeps every Permissions description on hover, the risky ones too', () => {
   const permissions = {
     id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'workspace',
     choices: [
@@ -186,12 +186,11 @@ it('keeps visible Permissions hints only on Full access and Never ask', () => {
   expect(menu.querySelector('[data-menu-icon]')).toBeNull()
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Workspace', 'Read only']) {
+  for (const label of ['Workspace', 'Full access', 'Never ask', 'Read only']) {
     expect(item(label).querySelector('[data-menu-hint]')).toBeNull()
-    expect(item(label).title).toBeDefined()
   }
-  expect(item('Full access').querySelector('[data-menu-hint]')?.textContent).toBe('Can make changes anywhere.')
-  expect(item('Never ask').querySelector('[data-menu-hint]')?.textContent).toBe('Runs without another question.')
+  expect(item('Full access').title).toBe('Can make changes anywhere.')
+  expect(item('Never ask').title).toBe('Runs without another question.')
   expect(item('Workspace').getAttribute('aria-checked')).toBe('true')
   expect(item('Workspace').querySelector('[data-menu-trailing] svg')).not.toBeNull()
 })
@@ -204,7 +203,7 @@ it('draws Work in for drafts and leaves its track out of a live conversation', (
   expect(container.querySelector('[data-composer-track="work-in"]')).toBeNull()
 })
 
-it('a named permission profile earns its description and selection state in its group', () => {
+it('a named permission profile keeps its description on hover and its selection state in its group', () => {
   const profile: ConfigOption = { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'ci',
     choices: [{ value: ':workspace', label: 'Workspace write' }, { value: 'ci', label: 'ci', group: 'Profiles', description: 'Checks files using the project configuration.' }] }
   const state = { ...snapshot(), draftOptions: [profile] }
@@ -212,6 +211,6 @@ it('a named permission profile earns its description and selection state in its 
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button')!.click())
   const row = document.querySelector('[role="menuitemradio"][aria-checked="true"]')!
-  expect(row.textContent).toContain('Checks files using the project configuration.')
+  expect(row.textContent).not.toContain('Checks files using the project configuration.')
   expect(row.getAttribute('title')).toBe('Checks files using the project configuration.')
 })

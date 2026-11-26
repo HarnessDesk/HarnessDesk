@@ -8,6 +8,7 @@ import { lanePreferences } from './goal.js'
 import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
 import type { TriggerBudget, TriggerCommentFrom, TriggerDefinition, TriggerField, TriggerOn, TriggerSource } from './intake.js'
 import { QUESTION_WAIT_PREFERENCE, QUESTION_WAITS } from './question-wait.js'
+import { ARCHIVE_WORKTREE_MODES, ARCHIVE_WORKTREE_PREFERENCE } from './archive-worktree.js'
 import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOnDecision } from './carry-on.js'
 import { CEILING_LEVELS } from './ceiling.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
@@ -1000,6 +1001,9 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
     if (key === QUESTION_WAIT_PREFERENCE && !(QUESTION_WAITS as readonly unknown[]).includes(patch[key])) {
       throw new ValidationError(`${path}.${key}`, `expected one of: ${QUESTION_WAITS.join(', ')}`)
     }
+    if (key === ARCHIVE_WORKTREE_PREFERENCE && !(ARCHIVE_WORKTREE_MODES as readonly unknown[]).includes(patch[key])) {
+      throw new ValidationError(`${path}.${key}`, `expected one of: ${ARCHIVE_WORKTREE_MODES.join(', ')}`)
+    }
     if (key === CARRY_ON_PREFERENCE) carryOnPolicyValidator(patch[key], `${path}.${key}`)
   }
   return patch
@@ -1379,6 +1383,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
+  'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
   'session/pins': shape({}),
@@ -1413,13 +1418,14 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
 
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
-  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
+  'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
   'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent }),
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
+  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/clear': shape({ runtime: isString, sessionId: isString }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
@@ -1523,6 +1529,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/bringHome': shape({ path: isString }),
   'worktree/mergeState': shape({ path: isString }),
   'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
+  'worktree/sessionBranches': shape({ root: isString }),
+  'worktree/deleteSessionBranches': shape({ root: isString, branches: arrayOf(shape({ name: isString, tip: isString })), force: optional(isBoolean) }),
 
   'team/state': shape({ room: isString }),
   'team/add': shape({
@@ -1742,6 +1750,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/record/list': shape({ root: isString, branch: optional(isString), number: optional(goalInteger(1)), view: optional(literalUnion('all', 'outside', 'refused')), limit: optional(goalInteger(1)), before: optional(isString) }),
   'git/record/attribute': shape({ root: isString, branch: isString, sha: isString }),
   'git/status': shape({ root: isString }),
+  'git/concludingMessage': shape({ root: isString }),
+  'git/conflictMarkerSize': shape({ root: isString, path: isString }),
   'git/branches': shape({ root: isString }),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),

@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 
 import { editorConversation } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
+import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
@@ -539,6 +540,9 @@ export const Conversation = ({
   ) : <ConversationEmpty height={emptyHeight} onSignIn={onSignIn} onOpenRuntimes={onOpenRuntimes} />
   const busy = session ? isBusy(session) : false
   const live = session ? currentTurn(session) : undefined
+  // The caret and the live line ask the same question; a finished sentence
+  // followed by a silent think wears neither a caret nor more writing.
+  const writing = useWriting(busy ? live?.items[live.items.length - 1] : undefined)
 
   // A native scroll event is not proof of user input: late layout and scroll
   // anchoring can deliver it after a programmatic scroll's frame has ended.
@@ -754,7 +758,7 @@ export const Conversation = ({
               // which is not the order the events arrived in.
               const view = splitTurn(turn)
               const streamingId =
-                busy && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
+                busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
                 <div key={turn.id} data-turn={turn.id}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
