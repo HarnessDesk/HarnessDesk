@@ -1327,8 +1327,11 @@ turn**, so the steer is visible before the click; ⌘-clicking it steers. Escape
 in the composer stops the running turn and keeps the draft — except in an
 expanded side-by-side tile, where Escape closes the tile. Stop ignores the
 second click of a double-click and the tail of the click that sent the
-message, and reads **Stopping** — disabled — until the host answers, while
-the placeholder says the next message is sent once the turn has stopped.
+message, and reads **Stopping** — disabled — until the turn has actually
+stopped (a runtime's answer to the cancel is not that), while the placeholder
+says the next message is sent once the turn has stopped. A refused stop gives
+Stop back at once, and a turn that runs on ten seconds after it gives Stop
+back for another try.
 Stop and the queue button sit
 side by side while a turn runs, so the primary position never changes meaning
 under a pointer already moving toward it. Stop stays after the turn ends while

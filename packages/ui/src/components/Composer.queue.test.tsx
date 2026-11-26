@@ -652,7 +652,9 @@ describe('stopping a running turn', () => {
   })
 
   it('keeps one conversation’s Stopping out of the next, whose Stop is pressable at once', () => {
-    calls.interrupt.mockImplementation(() => new Promise<void>(() => {}))
+    // Neither host answers while the test runs: one pending stop each.
+    const never = () => new Promise<void>(() => {})
+    calls.interrupt.mockImplementationOnce(never).mockImplementationOnce(never)
     mount({ busy: true })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
     expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
@@ -675,17 +677,49 @@ describe('stopping a running turn', () => {
     expect(calls.interrupt).toHaveBeenCalledTimes(2)
   })
 
-  it('says it is stopping and takes no second press until the host answers', async () => {
-    let settle = (): void => {}
-    calls.interrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
-    mount({ busy: true })
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
-    const stopping = container.querySelector<HTMLButtonElement>('[aria-label="Stopping"]')
-    expect(stopping?.disabled).toBe(true)
-    act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(calls.interrupt).toHaveBeenCalledTimes(1)
-    await act(async () => { settle(); await Promise.resolve() })
-    expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+  it('says it is stopping and takes no second press until the turn has stopped', async () => {
+    vi.useFakeTimers()
+    try {
+      let settle = (): void => {}
+      calls.interrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
+      mount({ busy: true })
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+      const stopping = container.querySelector<HTMLButtonElement>('[aria-label="Stopping"]')
+      expect(stopping?.disabled).toBe(true)
+      act(() => { textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(calls.interrupt).toHaveBeenCalledTimes(1)
+      // The host answering is not the turn ending: an ACP cancel answers at once.
+      await act(async () => { settle(); await Promise.resolve() })
+      expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
+      // The turn ends: Stopping is over.
+      act(() => {
+        mountedSnapshot = { ...mountedSnapshot, sessions: new Map([[KEY, session(false, [], KEY.split(':').slice(1).join(':'), false)]]) }
+        mountedListeners.forEach((listener) => listener())
+      })
+      expect(container.querySelector('[aria-label="Stopping"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives Stop back at once when the stop is refused, and after a while when the turn ignores it', async () => {
+    vi.useFakeTimers()
+    try {
+      calls.interrupt.mockImplementationOnce(async () => { throw new Error('refused') })
+      mount({ busy: true })
+      await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click(); await Promise.resolve() })
+      expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+      // Accepted, but the turn runs on: a second try opens after ten seconds.
+      await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click(); await Promise.resolve() })
+      expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
+      act(() => { vi.advanceTimersByTime(9_000) })
+      expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
+      act(() => { vi.advanceTimersByTime(1_500) })
+      expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+      expect(calls.interrupt).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('ignores the tail of the click that sent, when Stop appears under it', () => {

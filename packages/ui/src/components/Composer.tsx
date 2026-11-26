@@ -312,6 +312,8 @@ const CHORD_PREVIEW_MS = 150
 
 /** How long a just-shown Stop ignores the pointer: the tail of the click that sent. */
 const STOP_SETTLE_MS = 400
+/** A turn still running this long after its Stop gets the button back, for a second try. */
+const STOP_RETRY_MS = 10_000
 
 export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderChoice }) => {
   const store = useStore()
@@ -382,18 +384,21 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
   const stoppable = session ? isStoppable(session) : false
-  /* One stop at a time: from the press until the host has answered, Stop
-     says it is stopping and takes no second press. And Stop appears in the
+  /* One stop at a time: from the press until the turn has actually stopped,
+     Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
      — or a click that was already on its way — lands on it; the turn that
      click started is not the person's to lose. */
   // Held by conversation: one composer serves every conversation its pane
   // opens, and another conversation's Stop is not this one's.
-  const [stoppingKeys, setStoppingKeys] = useState<ReadonlySet<NonNullable<typeof key>>>(() => new Set())
+  // Each press holds a ticket, so a late timer from an earlier stop cannot end
+  // a later one.
+  const [stoppingKeys, setStoppingKeys] = useState<ReadonlyMap<NonNullable<typeof key>, number>>(() => new Map())
   const stopping = key !== null && stoppingKeys.has(key)
-  const settled = useCallback((done: NonNullable<typeof key>) => setStoppingKeys((current) => {
-    if (!current.has(done)) return current
-    const next = new Set(current)
+  const stopTicket = useRef(0)
+  const settled = useCallback((done: NonNullable<typeof key>, ticket?: number) => setStoppingKeys((current) => {
+    if (!current.has(done) || (ticket !== undefined && current.get(done) !== ticket)) return current
+    const next = new Map(current)
     next.delete(done)
     return next
   }), [])
@@ -410,8 +415,16 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [key, stoppable, settled])
   const stop = useCallback(() => {
     if (!key || stopping) return
-    setStoppingKeys((current) => new Set(current).add(key))
-    void store.interrupt(key).finally(() => settled(key))
+    const ticket = ++stopTicket.current
+    setStoppingKeys((current) => new Map(current).set(key, ticket))
+    // A runtime may answer as soon as it has sent the cancel, well before the
+    // turn ends, so the answer is not the end: Stopping lasts until the turn
+    // is no longer stoppable (the effect above). A refusal ends it at once,
+    // and a turn that ignores the cancel gets its Stop back for another try.
+    void store.interrupt(key).then(
+      () => { window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS) },
+      () => settled(key, ticket),
+    )
   }, [key, settled, stopping, store])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
