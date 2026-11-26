@@ -89,6 +89,14 @@
         "filter": [
           "hd-ios-control"
         ]
+      },
+      {
+        "from": "../cordis-host/dist/native/darwin-${arch}",
+        "to": "native/mac",
+        "filter": [
+          "hd-mac-control",
+          "MacControl_MacControlCore.bundle/**"
+        ]
       }
     ],
     "asarUnpack": [
@@ -118,7 +126,8 @@
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "binaries": [
         "Contents/Resources/lead-node/bin/node",
-        "Contents/Resources/native/ios/hd-ios-control"
+        "Contents/Resources/native/ios/hd-ios-control",
+        "Contents/Resources/native/mac/hd-mac-control"
       ],
       "notarize": false,
       "gatekeeperAssess": false,
