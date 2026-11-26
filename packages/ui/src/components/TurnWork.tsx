@@ -17,6 +17,7 @@ import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
 import { useWriting } from '../lib/use-writing'
+import { elapsedSince } from '../lib/clock'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
@@ -87,19 +88,20 @@ const activityKey = (turn: Turn, activity: string | null): string | null => {
  * question a silent minute of thinking raises. Undefined, not "0s", below
  * the threshold, so a quick step never wears a second number.
  *
- * The step's own start, when its items carry one, so a conversation opened
- * on a command five minutes in says five minutes rather than starting over;
- * otherwise the moment this view first saw the step.
+ * The step's own start, when its items carry one that can be believed
+ * (`elapsedSince`, which every clock here goes through), so a conversation
+ * opened on a command five minutes in says five minutes rather than starting
+ * over; otherwise the moment this view first saw the step.
  */
 const useStepClock = (key: string | null, now: number, began: number | undefined): string | undefined => {
   const [since, setSince] = useState<{ readonly key: string; readonly at: number } | null>(null)
-  const at = key === null ? null : began !== undefined ? Math.min(began, now) : since?.key === key ? since.at : null
+  const believed = elapsedSince(began, now)
+  const ran = key === null ? null : believed ?? (since?.key === key ? now - since.at : null)
   useEffect(() => {
     if (key === null) setSince(null)
     else if (since?.key !== key) setSince({ key, at: Date.now() })
   }, [key, since?.key])
-  if (at === null) return undefined
-  const ran = now - at
+  if (ran === null) return undefined
   return ran >= STEP_CLOCK_AFTER_MS ? `· ${formatElapsed(ran)}` : undefined
 }
 

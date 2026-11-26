@@ -240,6 +240,15 @@ it('counts a step from when it started, not from when the view opened', () => {
       root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>)
     })
     expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 5m 0s')
+    // A stamp that cannot be an instant (seconds, a sentinel) is not believed:
+    // the step counts from first sight instead of reading thousands of hours.
+    const odd: Turn = { ...turn, items: [{ ...running, id: 'command-odd', startedAt: 1 } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={odd} work={odd.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')).toBeNull()
+    act(() => { vi.advanceTimersByTime(12_000) })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 12s')
   } finally {
     vi.useRealTimers()
   }
