@@ -189,8 +189,19 @@ export const gitMethods = {
   // is stricter — the verb acts only on a path git itself reports as a
   // worktree of a repository the user has open, and a new one may only
   // land beside that repository.
-  'git/worktrees': async (ctx, params) =>
-    gitWorktree.list(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory),
+  'git/worktrees': async (ctx, params) => {
+    const listed = await gitWorktree.list(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory)
+    // Which checkouts something open already stands on, by real path: a
+    // conversation's folder is as it was spelled, and git lists real paths.
+    const opened = await Promise.all(ctx.workspaces.openRoots().map((entry) => ctx.workspaces.realPath(entry)))
+    return Promise.all(
+      listed.map(async (entry) => {
+        const real = await ctx.workspaces.realPath(entry.path)
+        const inside = (outer: string, inner: string): boolean => inner === outer || inner.startsWith(`${outer.replace(/\/$/, '')}/`)
+        return { ...entry, open: opened.some((path) => inside(real, path) || inside(path, real)) }
+      }),
+    )
+  },
 
   'git/worktreeAdd': async (ctx, params) =>
     gitWorktree.add(await ctx.workspaces.confineGitRoot(params.root), params.path, params.checkout, ctx.state.directory),
