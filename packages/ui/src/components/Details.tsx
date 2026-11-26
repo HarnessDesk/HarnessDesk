@@ -542,6 +542,7 @@ const Changes = ({
                   {file.status === 'conflicted' ? (
                     <ConflictView
                       path={fromTop(file.path)}
+                      repository={{ root: root ?? git?.root ?? '', path: file.path }}
                       {...(session?.runtime ? { runtime: session.runtime } : {})}
                       branch={git?.branch ?? null}
                       mergeMessage={mergeMessage}

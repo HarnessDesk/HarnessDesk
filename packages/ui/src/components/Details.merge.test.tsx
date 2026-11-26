@@ -102,6 +102,8 @@ describe('Changes during a merge', () => {
     expect(view.host.textContent).toContain('Current · main')
     expect(view.host.textContent).toContain('Incoming · feature')
     expect(view.calls('workspace/readFile')).toContainEqual(expect.objectContaining({ path: '/fixture/src/data.js' }))
+    // Its marker size is asked of git by the path status gave.
+    expect(view.calls('git/conflictMarkerSize')).toContainEqual({ root: '/fixture', path: 'src/data.js' })
   })
 
   // History opens Changes on the repository it shows, which can be another

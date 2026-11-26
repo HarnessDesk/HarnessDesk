@@ -1868,6 +1868,16 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: null
   }
+  /**
+   * Sends one waiting message now, whatever is running. Idle, it goes first.
+   * Mid-turn, a runtime that can be steered takes it into the running turn;
+   * one that cannot has its turn stopped, and the message opens the next.
+   * An id that has already gone is not an error.
+   */
+  'turn/queue/now': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    result: null
+  }
   /** Throws the whole queue away. */
   'turn/queue/clear': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -2777,6 +2787,12 @@ export interface HostMethods {
    * as `git commit` would. Null when nothing is underway or none was written.
    */
   'git/concludingMessage': { params: { readonly root: string }; result: { readonly message: string | null } }
+  /**
+   * How long the conflict markers git writes into a file are: seven, or the
+   * file's `conflict-marker-size` attribute. `path` is relative to the
+   * repository's top, as `git/status` gives it.
+   */
+  'git/conflictMarkerSize': { params: { readonly root: string; readonly path: string }; result: { readonly size: number } }
   'git/branches': {
     params: { readonly root: string }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number }[]

@@ -35,8 +35,8 @@ const PINNED = '4be1c0de'.repeat(5)
 
 /** Three conflicts git left in the file; the first is already settled. */
 const TWO_OF_THREE = [
-  "import { request } from './request'",
-  "import { retry } from './retry'",
+  "const endpoint = '/api/checkout'",
+  'const backoffMs = 250',
   '',
   'export const checkout = async (cart: Cart) => {',
   '  const body = JSON.stringify(cart)',
@@ -102,6 +102,7 @@ const repository = (files: readonly GitFileStatus[], disk: Record<string, string
     switch (method) {
       case 'git/status': return status
       case 'git/concludingMessage': return { message: MERGE_MESSAGE }
+      case 'git/conflictMarkerSize': return { size: 7 }
       case 'git/diff': return { diff: asked.staged && asked.path === 'src/api/retry.ts' ? STAGED_DIFF : '' }
       case 'workspace/readFile': {
         const content = disk[asked.path ?? '']
@@ -181,7 +182,7 @@ const FileScene = ({ content }: { content: string }) => {
   return (
     <FrameStore request={request}>
       <div className="w-[600px] bg-(--hd-background) p-3">
-        <ConflictView path={path} branch={BRANCH} mergeMessage={MERGE_MESSAGE} onResolved={() => {}} />
+        <ConflictView path={path} repository={{ root: ROOT, path: 'src/api/limits.ts' }} branch={BRANCH} mergeMessage={MERGE_MESSAGE} onResolved={() => {}} />
       </div>
     </FrameStore>
   )

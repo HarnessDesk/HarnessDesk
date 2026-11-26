@@ -29,9 +29,10 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
   const mixed = fixture.locator('[data-permissions-agent="Claude Code"]')
   await mixed.getByRole('button', { name: 'Permissions — Accept edits' }).click()
   await expect(page.getByRole('menuitemradio', { name: 'Plan', exact: true })).toHaveCount(0)
-  // Every mode of this list says what it allows, on the row, without a hover.
+  // Every mode of this list says what it allows on hover; the row itself carries only the name.
   for (const line of ['Asks before every edit and command.', 'Edits files without asking; commands still ask.', 'Decides which actions need your approval.', 'Runs everything without asking.']) {
-    await expect(page.getByRole('menu').getByText(line)).toBeVisible()
+    await expect(page.getByRole('menu').getByText(line)).toHaveCount(0)
+    await expect(page.getByRole('menu').locator(`[role="menuitemradio"][title="${line}"]`)).toHaveCount(1)
   }
   await page.getByRole('menuitemradio', { name: /^Manual/ }).click()
   await expect(mixed.getByRole('button', { name: 'Permissions — Manual' })).toContainText('Manual')

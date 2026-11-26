@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WORKSPACE_TEXT_LIMIT_BYTES, type RuntimeId } from '@harnessdesk/protocol'
 
 import { Button, CodeBlock, ListRow, ListRowDetail, ListRows, Note, PatchHeader, Text } from '../design'
-import { conflictSides, parseConflicts, resolveConflict, type ConflictBlock, type ConflictChoice } from '../lib/conflict-markers'
+import { DEFAULT_MARKER_SIZE, conflictSides, parseConflicts, resolveConflict, type ConflictBlock, type ConflictChoice } from '../lib/conflict-markers'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
 import { useStore } from '../state/context'
 import { ChevronIcon } from './Icons'
@@ -18,12 +18,17 @@ import { ChevronIcon } from './Icons'
  * (`file/save`), against the hash the file was read at, so a file that moved
  * under the view is read again rather than overwritten. With no markers left,
  * the file is marked resolved by staging it, which is what git counts.
+ * Markers are read at the length git wrote them, which a file's
+ * `conflict-marker-size` attribute can change, so git is asked for it beside
+ * the read: a file of longer markers is never taken for one without any.
  *
  * The reading is `lib/conflict-markers.ts`; this is only its presentation.
  */
 export interface ConflictViewProps {
   /** The file, absolute, as the editor would open it. */
   readonly path: string
+  /** The same file for git: a folder of its repository, and its path from the repository's top. */
+  readonly repository: { readonly root: string; readonly path: string }
   readonly runtime?: RuntimeId
   /** The branch checked out, which git calls `HEAD` in the markers. */
   readonly branch: string | null
@@ -41,7 +46,7 @@ export interface ConflictViewProps {
 
 type Read =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'text'; readonly content: string; readonly hash: string }
+  | { readonly kind: 'text'; readonly content: string; readonly hash: string; readonly markerSize: number }
   | { readonly kind: 'unusable'; readonly why: string }
 
 const CHOICES: readonly { readonly choice: ConflictChoice; readonly label: string; readonly title: string }[] = [
@@ -50,7 +55,7 @@ const CHOICES: readonly { readonly choice: ConflictChoice; readonly label: strin
   { choice: 'both', label: 'Keep both', title: 'Keep this branch’s lines, then the incoming lines' },
 ]
 
-export const ConflictView = ({ path, runtime, branch, mergeMessage, revision, onResolved, onWritten, busy = false }: ConflictViewProps) => {
+export const ConflictView = ({ path, repository, runtime, branch, mergeMessage, revision, onResolved, onWritten, busy = false }: ConflictViewProps) => {
   const store = useStore()
   const [read, setRead] = useState<Read>({ kind: 'reading' })
   const [at, setAt] = useState(0)
@@ -58,21 +63,24 @@ export const ConflictView = ({ path, runtime, branch, mergeMessage, revision, on
   const blocksRef = useRef(new Map<number, HTMLElement>())
   const name = path.split('/').pop() ?? path
 
+  const { root: gitRoot, path: gitPath } = repository
   useEffect(() => {
     let cancelled = false
-    void store.transport
-      .request('workspace/readFile', { path, ...(runtime ? { runtime } : {}), maxBytes: WORKSPACE_TEXT_LIMIT_BYTES })
-      .then((file) => {
+    // Unanswered, the size is git's default: what the view read before it asked.
+    const size = store.transport.request('git/conflictMarkerSize', { root: gitRoot, path: gitPath })
+      .then((answer) => (typeof answer?.size === 'number' ? answer.size : DEFAULT_MARKER_SIZE), () => DEFAULT_MARKER_SIZE)
+    void Promise.all([store.transport.request('workspace/readFile', { path, ...(runtime ? { runtime } : {}), maxBytes: WORKSPACE_TEXT_LIMIT_BYTES }), size])
+      .then(([file, markerSize]) => {
         if (cancelled) return
-        if (file.kind === 'text' && !file.truncated) setRead({ kind: 'text', content: file.content, hash: file.hash })
+        if (file.kind === 'text' && !file.truncated) setRead({ kind: 'text', content: file.content, hash: file.hash, markerSize })
         else if (file.kind === 'missing') setRead({ kind: 'unusable', why: 'This file is deleted on one side of the merge. Open it, or ask the agent to settle it.' })
         else setRead({ kind: 'unusable', why: 'This file cannot be shown here. Open it to settle its conflicts.' })
       })
       .catch(() => { if (!cancelled) setRead({ kind: 'unusable', why: 'This file could not be read. Open it to settle its conflicts.' }) })
     return () => { cancelled = true }
-  }, [path, runtime, revision, store])
+  }, [path, gitRoot, gitPath, runtime, revision, store])
 
-  const blocks = useMemo(() => (read.kind === 'text' ? parseConflicts(read.content) : []), [read])
+  const blocks = useMemo(() => (read.kind === 'text' ? parseConflicts(read.content, read.markerSize) : []), [read])
   const current = Math.min(at, Math.max(blocks.length - 1, 0))
 
   const go = useCallback((next: number) => {
@@ -88,12 +96,12 @@ export const ConflictView = ({ path, runtime, branch, mergeMessage, revision, on
     try {
       const result = await store.transport.request('file/save', { path, ...(runtime ? { runtime } : {}), content, expectedHash: read.hash })
       if (result.saved) {
-        setRead({ kind: 'text', content, hash: result.hash })
+        setRead({ kind: 'text', content, hash: result.hash, markerSize: read.markerSize })
         setAt(block.index)
         onWritten?.()
       } else if ('conflict' in result) {
         // Someone else wrote it since it was read: show theirs, write nothing.
-        setRead({ kind: 'text', content: result.conflict.content, hash: result.conflict.hash })
+        setRead({ kind: 'text', content: result.conflict.content, hash: result.conflict.hash, markerSize: read.markerSize })
         store.notice('warning', `${name} changed on disk, so nothing was written. Its conflicts are shown as they are now.`)
       } else {
         setRead({ kind: 'unusable', why: 'This file cannot be shown here. Open it to settle its conflicts.' })

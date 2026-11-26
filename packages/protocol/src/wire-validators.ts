@@ -1420,6 +1420,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
+  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/clear': shape({ runtime: isString, sessionId: isString }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
@@ -1743,6 +1744,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/record/attribute': shape({ root: isString, branch: isString, sha: isString }),
   'git/status': shape({ root: isString }),
   'git/concludingMessage': shape({ root: isString }),
+  'git/conflictMarkerSize': shape({ root: isString, path: isString }),
   'git/branches': shape({ root: isString }),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),

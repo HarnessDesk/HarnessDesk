@@ -104,6 +104,21 @@ export const concluding = async (root: string, signal?: AbortSignal): Promise<Gi
 }
 
 /**
+ * What starts a comment line in a message git prepares. `core.commentChar`
+ * and `core.commentString` are one setting under two names (git 2.45+ takes
+ * a string of any length under either), so the one set last wins, as git
+ * reads them. `auto` picks a character per message when `git commit` opens
+ * it; what git wrote into the file before then used `#`.
+ */
+const commentPrefix = async (root: string, signal?: AbortSignal): Promise<string> => {
+  // `-z` answers `<name>\n<value>\0` per entry, so a value is read whole.
+  const entries = (await git(root, ['config', '-z', '--get-regexp', '^core\\.comment(char|string)$'], signal).catch(() => '')).split('\0').filter(Boolean)
+  const last = entries.at(-1)
+  const value = last && last.includes('\n') ? last.slice(last.indexOf('\n') + 1) : ''
+  return value.length === 0 || value.includes('\n') || value.toLowerCase() === 'auto' ? '#' : value
+}
+
+/**
  * The message git has waiting for the commit that concludes what is underway
  * — `MERGE_MSG`, which a merge, a cherry-pick or a revert that stopped on a
  * conflict writes — as `git commit` would offer it to edit: its comment lines
@@ -119,12 +134,31 @@ export const concludingMessage = async (root: string, signal?: AbortSignal): Pro
   if (!where) return null
   const text = await readFile(resolve(root, where), 'utf8').catch(() => null)
   if (text === null) return null
-  // `auto` picks a character per message; git then writes `#` unless the message uses it.
-  const configured = (await git(root, ['config', '--get', 'core.commentChar'], signal).catch(() => '')).trim()
-  const comment = configured.length === 1 ? configured : '#'
+  const comment = await commentPrefix(root, signal)
   const kept = text.replace(/\r\n/g, '\n').split('\n').filter((line) => !line.startsWith(comment)).join('\n')
   const message = kept.replace(/\n{3,}/g, '\n\n').trim()
   return message.length > 0 ? message : null
+}
+
+/** What git writes a conflict's markers at when no attribute says otherwise. */
+const DEFAULT_CONFLICT_MARKER_SIZE = 7
+
+/**
+ * How long the conflict markers git writes into `path` are: its
+ * `conflict-marker-size` attribute, read as git's merge reads it — a positive
+ * whole number at the front of the value, and anything else (unset, `set`,
+ * a word, zero) the default seven. `path` is relative to the repository's
+ * top, as `status` reports it, so the attributes are asked from there,
+ * whichever folder of the repository `root` is. Outside a repository it is
+ * the default.
+ */
+export const conflictMarkerSize = async (root: string, path: string, signal?: AbortSignal): Promise<number> => {
+  const top = (await git(root, ['rev-parse', '--show-toplevel'], signal).catch(() => '')).trim()
+  if (!top) return DEFAULT_CONFLICT_MARKER_SIZE
+  // `-z` answers `<path>\0<attribute>\0<value>\0`, whatever the path holds.
+  const answer = await git(top, ['check-attr', '-z', 'conflict-marker-size', '--', path.replaceAll('\\', '/')], signal).catch(() => '')
+  const size = Number.parseInt(answer.split('\0')[2] ?? '', 10)
+  return Number.isSafeInteger(size) && size > 0 ? size : DEFAULT_CONFLICT_MARKER_SIZE
 }
 
 /** Returns null when `root` is not inside a repository, which is not an error. */
