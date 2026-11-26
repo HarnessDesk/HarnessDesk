@@ -390,6 +390,7 @@ const ChoiceRows = ({
 const OptionRows = ({ option }: { option: ConfigOption }) => {
   const store = useStore()
   const key = useSessionKey()
+  const notes = useRuntime()?.capabilities.optionNotes ? option.notes : undefined
   const { ask, dialog } = useOptionConfirm()
   return (
     <>
@@ -410,6 +411,7 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
           <UnavailableChoice option={option} />
           {option.disabled && <MenuNote>{option.disabled}</MenuNote>}
           <ChoiceRows option={option} />
+          {notes?.map((note, index) => <MenuNote key={index}>{note}</MenuNote>)}
         </>
       )}
       {dialog}

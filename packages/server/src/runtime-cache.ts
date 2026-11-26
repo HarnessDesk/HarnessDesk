@@ -51,6 +51,7 @@ const optionsDisplay = (options: readonly ConfigOption[]): readonly ConfigOption
   ...(entry.recommendedValue !== undefined ? { recommendedValue: entry.recommendedValue } : {}),
   ...(entry.description !== undefined ? { description: entry.description } : {}),
   ...(entry.category !== undefined ? { category: entry.category } : {}),
+  ...(Array.isArray(entry.notes) ? { notes: entry.notes.filter(note => typeof note === 'string') } : {}),
   ...(entry.disabled !== undefined ? { disabled: entry.disabled } : {}),
   ...(entry.modelStatus !== undefined ? { modelStatus: entry.modelStatus } : {}),
   ...(entry.type === 'select' && entry.collaboration ? { collaboration: {

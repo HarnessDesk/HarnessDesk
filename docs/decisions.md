@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## Tool reviewers remain the agent's configuration — 2026-11-25
+
+Codex 0.172.0 exposes `apps.<app>.tools.<tool>.approvals_reviewer` through
+`config/read`. The adapter reads the effective configuration in the session's
+folder and declares explicit tool reviewers as read-only option notes. The
+generic UI renders those notes only with the `optionNotes` capability, beside
+the existing session reviewer. Null and inherited settings are not tool
+overrides. Managed policy still wins; this list does not claim to resolve it.
+
+The session control writes `thread/settings/update`, not configuration.
+There is no existing reviewer config-write path to extend, so tool reviewers
+stay read-only. A catalogue refresh re-reads them. HarnessDesk neither edits
+the file nor keeps a second reviewer policy.
+
 ## A running background task reads the log it will keep — 2026-11-22
 
 A background server's card said "Nothing printed yet" until Stop, even though the agent had already named its output file and written its address there (#2327). The bridge now reads that same file once a second while the task runs and publishes only changed snapshots through the existing task extension. Each read carries at most the last 64 KiB, preferring whole lines; the existing card keeps its command, state, Stop and scrollable output.

@@ -78,6 +78,7 @@ import { CodexTasks } from './tasks.js'
 import { loginParamsFor, mapAccount, mapLoginStart, signInMethods } from './mapping/account.js'
 import { mapThrown } from './mapping/errors.js'
 import { threadIdsOf } from './mapping/items.js'
+import { mcpStatus } from './mapping/mcp.js'
 import { keepObservedCap, mapNotification, mapRateLimits } from './mapping/notifications.js'
 import { mapAccountActivity } from './mapping/account-usage.js'
 import {
@@ -205,6 +206,7 @@ const CAPABILITIES = {
   skills: true,
   plans: true,
   reasoning: true,
+  optionNotes: true,
   metered: true,
   account: true,
   goals: true,
@@ -805,8 +807,9 @@ export class CodexRuntime implements AgentRuntime {
     const where = cwd ?? homedir()
     let snapshot = this.#lastDefaults.get(where)
     if (!this.#idleStopped) {
-      const [{ config }, catalog] = await Promise.all([
-        this.#server.request('config/read', { cwd: where }), this.#catalog.load(where),
+      const reading = this.#server.request('config/read', { cwd: where }).then(response => response.config)
+      const [config, catalog] = await Promise.all([
+        reading, this.#catalog.load(where, reading),
       ])
       snapshot = { config, catalog }
       this.#lastDefaults.set(where, snapshot)
@@ -991,8 +994,10 @@ export class CodexRuntime implements AgentRuntime {
             threadId: session, detail: 'toolsAndAuthOnly', cursor, limit: 500,
           }, { timeoutMs: remaining })
           for (const server of page.data) {
+            const status = mcpStatus(server)
             if (items.length < 500) items.push({ name: server.name, group: null, origin: null,
-              path: null, tokens: null, count: Object.keys(server.tools).length, enabled: null })
+              path: null, tokens: null, count: Object.keys(server.tools).length, enabled: null,
+              ...(status ? { status } : {}) })
             else more++
           }
           cursor = page.nextCursor

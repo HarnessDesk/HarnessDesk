@@ -1,6 +1,7 @@
 import type { CodexAppServer, CodexProtocol } from '@harnessdesk/codex'
 
 import { iconDataUri } from './icon-uri.js'
+import { mcpStatus } from './mapping/mcp.js'
 import type {
   ImportableConfig,
   McpAuth,
@@ -125,12 +126,16 @@ export class CodexExtensions implements RuntimeExtensions {
       detail: 'toolsAndAuthOnly',
       ...(cwd ? { threadId: null } : {}),
     })
-    return response.data.map((server) => ({
-      name: server.name,
-      tools: Object.keys(server.tools),
-      resources: server.resources.length,
-      auth: mapAuth(server.authStatus),
-    }))
+    return response.data.map((server) => {
+      const status = mcpStatus(server)
+      return {
+        name: server.name,
+        tools: Object.keys(server.tools),
+        resources: server.resources.length,
+        auth: mapAuth(server.authStatus),
+        ...(status ? { status } : {}),
+      }
+    })
   }
 
   async mcpLogin(name: string): Promise<string> {

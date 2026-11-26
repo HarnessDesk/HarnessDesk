@@ -1797,6 +1797,11 @@ turned off). An account with more than half of a window unused and that window
 about to refill, close meaning inside a quarter of the window's length, carries
 a **Use it first** chip whose hover gives the figure and the reset.
 
+An agent that reports tool-specific approval reviewers lists them beside
+**Reviewed by**, in Settings and the conversation's Permissions menu. These
+are read-only facts from the agent's configuration; changing the session
+reviewer leaves them in place, and managed policy still applies.
+
 It has a page per runtime (health, update, the runtime's own options) or per account;
 an agent's page leads with who it signs in as — its accounts, then the defaults
 for new sessions, then its options, update and processes;
@@ -1812,7 +1817,13 @@ duplicates take unused roster tints, including their ranked faces, so the table
 continues to identify the series. Customize's loading tiles are spaced so each mark
 stays whole. Extensions
 is always listed; its page has contents only for a runtime with a store or MCP
-servers to show, which today means Codex alone, and otherwise opens Runtimes. A runtime whose sign-in the desk cannot ask about — an ACP
+servers to show, which today means Codex alone, and otherwise opens Runtimes.
+When an agent reports an MCP server as not started, its row says **Not started
+yet** and **Starts when first used**, retaining the cached tool count. A missing
+connection state remains unreported; a cached catalogue alone never proves
+that a server is connected.
+
+A runtime whose sign-in the desk cannot ask about — an ACP
 runtime with no status command and no stored key — is described by what its own
 answers showed: "Signed in" once a conversation has opened, its declared
 sign-in methods in its own words when it refused one for want of

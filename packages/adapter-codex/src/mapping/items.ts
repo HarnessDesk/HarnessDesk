@@ -25,6 +25,37 @@ type FileUpdateChange = CodexProtocol.v2.FileUpdateChange
 type CodexCommandAction = CodexProtocol.v2.CommandAction
 type UserInput = CodexProtocol.v2.UserInput
 
+/** Display instructions apply to both live items and recovered history. Keep
+ * this as ordinary transcript text: server strings still take the renderer's
+ * untrusted Markdown path. A completed item replaces any earlier deltas. */
+const agentMessageText = (item: Extract<ThreadItem, { type: 'agentMessage' }>): string => {
+  const display = item.moderation?.display
+  if (!display) return item.text
+  const withheld = 'This message was withheld.'
+  switch (display.mode) {
+    case 'show':
+      if (display.annotation?.kind === 'wellbeingHelpline') {
+        const subject = display.annotation.subject === 'prompt' ? 'what you shared' : 'this response'
+        return `${item.text}\n\nNote: A wellbeing helpline can offer support with ${subject}.`
+      }
+      return item.text
+    case 'hide':
+      // The wire supplies a replacement kind, not replacement prose.
+      return display.replacement.kind === 'wellbeingPromptHelpline'
+        ? `${withheld}\n\nA wellbeing helpline can offer support with what you shared.`
+        : withheld
+    case 'block':
+      switch (display.reason.kind) {
+        case 'protection': return `${withheld}\n\nReason: ${display.reason.protectionType}`
+        case 'cyber': return `${withheld}\n\nReason: Cyber safety.`
+        default: return withheld
+      }
+    default:
+      // An unfamiliar display instruction must not disclose the original.
+      return withheld
+  }
+}
+
 /**
  * Whether a field arrived at all.
  *
@@ -447,7 +478,7 @@ export const mapItem = (item: ThreadItem): AgentItem => {
       return {
         id,
         type: 'assistantMessage',
-        text: item.text,
+        text: agentMessageText(item),
         // 0.167's `partial_answer` is answer text the turn may not finish:
         // shown as prose, but never marked final, so nothing that wants the
         // turn's terminal answer (a consult, a summary) takes it for one.

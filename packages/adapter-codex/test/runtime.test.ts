@@ -16,6 +16,7 @@ import {
   runtimeId,
   type Session,
   type SessionOptions,
+  type ConfigOption,
   wrapContext,
   deskContextContent,
   splitContextContent,
@@ -27,6 +28,7 @@ import { CodexRuntime, type CodexRuntimeOptions } from '../src/index.js'
 import { CODEX_PROFILE_OPTION_ID } from '../src/profiles.js'
 import { nameFromMessage, mapSummary, stripContext } from '../src/mapping/session.js'
 import { testProcessEnv } from './fixtures/test-process-env.js'
+import { moderationCases } from './fixtures/items.js'
 
 /**
  * End-to-end through a real child process: spawn, handshake, thread start, turn
@@ -108,6 +110,72 @@ test('models exclude hidden entries and carry reasoning efforts', async (t) => {
   )
   assert.equal(models[0]?.supportsImages, true)
   assert.equal(models[0]?.supportsFast, true)
+})
+
+test('tool reviewers from config/read accompany draft and live reviewer choices and refresh', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-tool-reviewers-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = join(dir, 'config.json')
+  await writeFile(config, JSON.stringify({ apps: {
+    _default: { approvals_reviewer: 'auto_review' },
+    calendar: { approvals_reviewer: 'auto_review', tools: {
+      create_event: { approvals_reviewer: 'user' },
+      list_events: { approvals_reviewer: 'auto_review' },
+      inherited: { approvals_reviewer: null },
+    }, links: { account: { approvals_reviewer: 'auto_review' } } },
+    files: { tools: { write: { approvals_reviewer: 'guardian_subagent' } } },
+  } }))
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_TOOL_REVIEWERS_FILE: config })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const notes = (options: readonly ConfigOption[]) =>
+    (options.find(option => option.id === 'approvalsReviewer') as ConfigOption & { notes?: readonly string[] })?.notes
+  const expected = [
+    'Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    'calendar / create_event: You',
+    'calendar / list_events: Automatic review',
+    'files / write: Guardian sub-agent',
+  ]
+  assert.deepEqual(notes(await runtime.defaultSessionOptions('/w')), expected)
+  const session = await runtime.createSession({ cwd: '/w' })
+  assert.deepEqual(notes(session.options()), expected)
+  await session.setOption('approvalsReviewer', 'auto_review')
+  assert.deepEqual(notes(session.options()), expected, 'changing the session default does not replace tool reviewers')
+  await writeFile(config, '{}')
+  await runtime.refreshCatalog()
+  assert.equal(notes(session.options()), undefined, 'a refresh removes deleted tool overrides')
+  assert.equal(notes(await runtime.defaultSessionOptions('/w')), undefined)
+})
+
+test('lazy MCP connection status keeps cached tools and follows the runtime into connected', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-lazy-mcp-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'status')
+  await writeFile(file, 'notStarted')
+  const runtime = makeRuntime({ FAKE_CODEX_VERSION: '0.172.0', FAKE_CODEX_MCP_STATUS_FILE: file })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const live = await runtime.createSession({ cwd: '/w' })
+  const expected = { id: 'notStarted', label: 'Not started yet', description: 'Starts when first used.' }
+  const servers = await runtime.extensions.mcpServers('/w')
+  const lazy = servers.find(server => server.name === 'optional-cached')!
+  assert.deepEqual((lazy as typeof lazy & { status?: unknown }).status, expected)
+  assert.deepEqual(lazy.tools, ['read'])
+  assert.deepEqual(servers.find(server => server.name === 'required')?.status, { id: 'connected', label: 'Connected' })
+  assert.deepEqual(servers.find(server => server.name === 'broken')?.status,
+    { id: 'failed', label: 'Failed', description: 'Tool discovery failed.' })
+  assert.equal(servers.find(server => server.name === 'unreported')?.status, undefined, 'null is unknown, not notStarted')
+  const report = await runtime.loadout(live.id, '/w')
+  assert.ok(report.mcp.reported)
+  assert.equal(report.mcp.items[0]?.count, 1)
+  assert.deepEqual((report.mcp.items[0] as { status?: unknown }).status, expected)
+  assert.equal(report.mcp.items[0]?.enabled, null, 'not started does not mean disabled')
+  await writeFile(file, 'connected')
+  const connected = (await runtime.extensions.mcpServers()).find(server => server.name === 'optional-cached')!
+  assert.deepEqual((connected as typeof connected & { status?: unknown }).status, { id: 'connected', label: 'Connected' })
+  const active = await runtime.loadout(live.id, '/w')
+  assert.ok(active.mcp.reported)
+  assert.deepEqual((active.mcp.items[0] as { status?: unknown }).status, { id: 'connected', label: 'Connected' })
 })
 
 test('account and rate limits are normalised, including no-credits', async (t) => {
@@ -534,6 +602,35 @@ test('reading a session brings every turn item', async (t) => {
     items.map((item) => item.type),
     ['userMessage', 'assistantMessage'],
   )
+})
+
+test('moderation replaces streamed text and survives completed turns and history reads', async (t) => {
+  const runtime = makeRuntime({
+    FAKE_CODEX_VERSION: '0.172.0',
+    FAKE_CODEX_MODERATION_ITEMS: JSON.stringify(moderationCases.map(({ item }) => item)),
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'Exercise moderation displays.' }])
+  await tape.until(events => events.some(event => event.type === 'turn/completed'))
+
+  for (const { name, item, expected } of moderationCases) {
+    const completion = tape.events.findIndex(event => event.type === 'item/completed' && event.item.id === item.id)
+    assert.ok(completion >= 0, name)
+    const before = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(before?.type === 'assistantMessage' && before.text, item.text, `${name}: deltas really showed the original`)
+    const after = allItems(reduceAll(baseSession(String(session.id)), tape.events.slice(0, completion + 1)))
+      .find(candidate => candidate.id === item.id)
+    assert.equal(after?.type === 'assistantMessage' && after.text, expected, `${name}: completion replaces the deltas`)
+  }
+
+  const expected = moderationCases.map(({ expected }) => expected)
+  const texts = (session: Session) => allItems(session).flatMap(item => item.type === 'assistantMessage' ? [item.text] : [])
+  assert.deepEqual(texts(reduceAll(baseSession(String(session.id)), tape.events)), expected)
+  assert.deepEqual(texts(await runtime.readSession(session.id)), expected)
 })
 
 test('a full turn streams through as an ordered event sequence', async (t) => {

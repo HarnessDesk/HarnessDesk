@@ -83,6 +83,8 @@ interface OptionBase {
   readonly label: string
   readonly description?: string
   readonly category?: OptionCategory
+  /** Read-only configuration facts supplied by an agent with `optionNotes`. */
+  readonly notes?: readonly string[]
   /** Agent-declared state shown beside the current model, on its label line. */
   readonly modelStatus?: string
   /**

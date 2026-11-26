@@ -262,6 +262,7 @@ test('a settings notification replaces the state wholesale, keeping only the roo
   const next = stateFromThreadSettings(
     {
       disabledPluginIds: [],
+      environments: [],
       cwd: '/elsewhere',
       approvalPolicy: 'never',
       approvalsReviewer: 'guardian_subagent',
