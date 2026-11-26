@@ -419,10 +419,12 @@ fails when:
   [table below](#every-host-the-code-names) does not list, or the table lists a
   host the code no longer names;
 - a module the script does not name as a reader names an agent's credential
-  or identity file; a reader reaches the HarnessDesk account, picture, push or
-  relay client through its imports, or one of those reaches a reader; a
-  reader names a host whose row does not carry that reader's own vendor; a
-  reader names an environment variable that can move an endpoint without
+  or identity file, or a reader names one belonging to a vendor other than its
+  own; a reader reaches the HarnessDesk account, picture, push or relay client
+  through its imports, or one of those reaches a reader; a reader names a host
+  whose row does not carry that reader's own vendor, or a host the table marks
+  as only a name without saying why the string is not a request; a reader
+  names an environment variable that can move an endpoint without
   saying what it does with it; or a reader hashes without saying what it
   derives and where that stays.
 

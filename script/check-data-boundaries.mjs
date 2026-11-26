@@ -87,24 +87,26 @@ export const SOURCE_ROOTS = ['packages/*/src', 'packages/desktop/electron', 'pac
  */
 export const NOT_SHIPPED = [/^packages\/ui\/src\/preview\//, /^packages\/ui\/src\/design\/explorer\//]
 
-/** An agent's credential or identity file, and whose it is. Matched as a whole path segment. */
+/** An agent's credential or identity file, and whose it can be. Matched as a whole path segment. */
 export const SIGN_IN_FILES = [
-  { name: 'auth.json', vendor: 'codex, opencode' },
-  { name: '.claude.json', vendor: 'claude' },
-  { name: '.credentials.json', vendor: 'claude' },
-  { name: 'oauth_creds.json', vendor: 'gemini' },
-  { name: 'google_accounts.json', vendor: 'gemini' },
-  { name: 'acp_token.json', vendor: 'antigravity' },
-  { name: 'providers.json', vendor: 'cline' },
-  { name: 'credentials.json', vendor: 'devin' },
-  { name: 'github-copilot', vendor: 'copilot' },
-  { name: 'state.vscdb', vendor: 'cursor' },
+  { name: 'auth.json', vendors: ['codex', 'opencode'] },
+  { name: '.claude.json', vendors: ['claude'] },
+  { name: '.credentials.json', vendors: ['claude'] },
+  { name: 'oauth_creds.json', vendors: ['gemini'] },
+  { name: 'google_accounts.json', vendors: ['gemini'] },
+  { name: 'acp_token.json', vendors: ['antigravity'] },
+  { name: 'providers.json', vendors: ['cline'] },
+  { name: 'credentials.json', vendors: ['devin'] },
+  { name: 'github-copilot', vendors: ['copilot'] },
+  { name: 'state.vscdb', vendors: ['cursor'] },
 ]
 
 /**
  * The modules allowed to name a sign-in file, and why.
  *
  * - `vendors`: whose files it reads; the only sign-ins it may carry anywhere.
+ *   Every sign-in file it names must be one of these vendors' (`*` for a
+ *   module that only lists them).
  * - `role`: `reads` opens the file; `names` only lists it (and may not import
  *   the file system at all).
  * - `derives`: what it hashes, and where the hash stays. Required exactly when
@@ -114,11 +116,15 @@ export const SIGN_IN_FILES = [
  *   module does with it. A sign-in may follow the agent's own setting to the
  *   address the agent itself sends it to, and nowhere the agent would not.
  *   Required exactly for the variables the module names.
+ * - `names`: each host it names whose inventory row is `name`, and why the
+ *   string is not a request. A `name` row carries no sign-in, so a reader may
+ *   not lean on one silently. Required exactly for those hosts.
  */
 export const READERS = new Map([
   ['packages/server/src/accounts.ts', {
     vendors: ['codex'], role: 'reads',
     derives: 'a local fingerprint of the Codex sign-in, compared between account slots on this machine and never sent',
+    names: { 'api.openai.com': "the namespace of a claim inside the id token, read on this machine; nothing is requested" },
   }],
   ['packages/server/src/installs/identity.ts', {
     vendors: ['gemini', 'opencode', 'cline', 'devin'], role: 'reads',
@@ -435,6 +441,9 @@ export const signInFilesIn = (text, files = SIGN_IN_FILES) => {
   return files.filter(({ name }) => segments.has(name)).map(({ name }) => name)
 }
 
+/** Whose a sign-in file can be. */
+const vendorsOf = (name, files) => files.find((file) => file.name === name)?.vendors ?? []
+
 /** An environment variable's name that can move where a request goes. */
 const ENDPOINT_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:URL|BASE|BASE_URL|HOST|ENDPOINT|ORIGIN)$/
 
@@ -489,6 +498,14 @@ export const signInProblems = (modules, rows, { readers = READERS, clients = ACC
       continue
     }
     if (!naming.has(file)) problems.push(`READERS: ${file} no longer names a sign-in file — remove the entry`)
+    if (!reader.vendors.includes('*')) {
+      for (const { name, line } of naming.get(file) ?? []) {
+        const owners = vendorsOf(name, files)
+        if (!owners.some((vendor) => reader.vendors.includes(vendor))) {
+          problems.push(`${file}:${line}: names ${name}, ${owners.join(' or ')}'s sign-in, but reads only ${reader.vendors.join('/')} sign-ins — add the vendor to its READERS entry, where a reviewer sees it`)
+        }
+      }
+    }
     if (reader.role === 'names' && module.imports.some((specifier) => /^(?:node:)?fs(?:\/promises)?$/.test(specifier))) {
       problems.push(`${file}: is listed as only naming sign-in files, but imports the file system`)
     }
@@ -511,14 +528,26 @@ export const signInProblems = (modules, rows, { readers = READERS, clients = ACC
       if (!named.has(variable)) problems.push(`READERS: ${file} declares the endpoint ${variable} but no longer names it — remove it`)
     }
     if (reader.role === 'reads') {
+      const declaredNames = reader.names ?? {}
+      const namedHosts = new Set()
       for (const { text, line } of module.strings) {
         for (const host of hostsIn(text)) {
           const row = rows.get(host)
-          if (isExempt(host) || row === undefined || row.kind === 'name') continue
+          if (isExempt(host) || row === undefined) continue
+          if (row.kind === 'name') {
+            namedHosts.add(host)
+            if (!(host in declaredNames)) {
+              problems.push(`${file}:${line}: reads sign-ins and names ${host}, whose row says it is never requested. Say why this string is not a request (\`names\` in READERS), or give the row its vendor`)
+            }
+            continue
+          }
           if (!reader.vendors.some((vendor) => row.vendors.includes(vendor))) {
             problems.push(`${file}:${line}: reads ${reader.vendors.join('/')} sign-ins and names ${host}, whose row in ${INVENTORY_DOC} lists ${row.vendors.length ? row.vendors.join(', ') : 'no sign-in'} — a sign-in goes only to its own vendor`)
           }
         }
+      }
+      for (const host of Object.keys(declaredNames)) {
+        if (!namedHosts.has(host)) problems.push(`READERS: ${file} declares the name ${host} but no longer names it as a \`name\` row — remove it`)
       }
     }
   }

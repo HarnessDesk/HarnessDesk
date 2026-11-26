@@ -18,7 +18,7 @@ const CLIENT = 'packages/app/src/account.ts'
 const options = {
   readers: new Map([[READER, { vendors: ['acme'], role: 'reads' }]]),
   clients: [CLIENT],
-  files: [{ name: 'auth.json', vendor: 'acme' }],
+  files: [{ name: 'auth.json', vendors: ['acme'] }, { name: 'providers.json', vendors: ['other'] }],
   notSignIn: [],
 }
 
@@ -244,6 +244,30 @@ test('a declared endpoint variable passes, and one no longer named fails', () =>
   try {
     assert.deepEqual(check(base, follows({ ACME_API_BASE_URL: "the agent's own API address" })), [])
     assert.match(check(base, follows({ ACME_API_BASE_URL: 'x', ACME_HOST: 'y' })).join('\n'), /declares the endpoint ACME_HOST but no longer names it/)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a reader naming another vendor\'s sign-in file fails', () => {
+  failsWith((files) => ({
+    ...files,
+    [READER]: files[READER] + "export const other = (home: string) => readFileSync(join(home, '.other', 'providers.json'), 'utf8')\n",
+  }), /usage\.ts:7: names providers\.json, other's sign-in, but reads only acme sign-ins/)
+})
+
+test('a reader naming a host whose row says it is only a name fails unless it says why', () => {
+  const change = (files) => ({
+    ...files,
+    [READER]: files[READER] + "export const send = (token: string) => fetch('https://ns.acme.dev/claims', { body: token })\n",
+    'docs/data-boundaries.md': files['docs/data-boundaries.md'].trimEnd() + '\n| `ns.acme.dev` | name | — | a namespace |\n',
+  })
+  failsWith(change, /usage\.ts:7: reads sign-ins and names ns\.acme\.dev, whose row says it is never requested/)
+  const base = fixture(change)
+  try {
+    const declared = (names) => ({ ...options, readers: new Map([[READER, { vendors: ['acme'], role: 'reads', names }]]) })
+    assert.deepEqual(check(base, declared({ 'ns.acme.dev': 'a claim namespace, never requested' })), [])
+    assert.match(check(base, declared({ 'ns.acme.dev': 'x', 'old.acme.dev': 'y' })).join('\n'), /declares the name old\.acme\.dev but no longer names it/)
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
