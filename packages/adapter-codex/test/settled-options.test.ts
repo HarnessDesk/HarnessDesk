@@ -221,3 +221,21 @@ test('a base URL in config.toml leaves the model to Codex', async (t) => {
   const session = await runtime.createSession({ cwd: '/w' })
   assert.equal(modelOf(session), 'gpt-6.2-sol')
 })
+
+test('a model that came from a profile is held to the same check as the configured one', async (t) => {
+  const home = emptyHome()
+  writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
+  const { runtime } = await codex(t, {}, undefined, home)
+  const shown = (await runtime.defaultSessionOptions('/w', { codexProfile: 'sol' })).find((option) => option.id === 'model')?.currentValue
+  assert.equal(shown, 'gpt-5.5')
+  const session = await runtime.createSession({ cwd: '/w', options: { codexProfile: 'sol' } })
+  assert.equal(modelOf(session), shown)
+})
+
+test('an explicit model is never replaced, even beside a profile', async (t) => {
+  const home = emptyHome()
+  writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
+  const { runtime } = await codex(t, {}, undefined, home)
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.3-sol', options: { codexProfile: 'sol' } })
+  assert.equal(modelOf(session), 'gpt-6.3-sol')
+})

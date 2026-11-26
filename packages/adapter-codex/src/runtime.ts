@@ -1363,8 +1363,11 @@ export class CodexRuntime implements AgentRuntime {
     const dynamicTools = this.#projectTools(projection, { workspaceRoot: options.cwd }, options.withheldTools)
     const { start, after } = await this.#startParamsFor(options)
     // Only a thread on the provider the catalogue describes can be told its model.
-    if (!start.model && !start.modelProvider && !start.config?.['model_provider']) {
-      const served = await this.#servedModelFor(options.cwd)
+    // A model that came only from the chosen profile is not a person's pick: it
+    // is held to the same check as the configured one, as the picker holds it.
+    const fromProfile = !options.model && start.model && profileSelection(options.options) ? start.model : undefined
+    if ((!start.model || fromProfile) && !start.modelProvider && !start.config?.['model_provider']) {
+      const served = await this.#servedModelFor(options.cwd, fromProfile)
       if (served) start.model = served
     }
     const gitCaller = await this.#steerStart(options.cwd, start)
@@ -1627,23 +1630,24 @@ export class CodexRuntime implements AgentRuntime {
    * run the model the draft did not show, which the account refuses. Naming
    * the shown model keeps what runs equal to what was offered.
    */
-  async #servedModelFor(cwd: string | undefined): Promise<string | null> {
+  async #servedModelFor(cwd: string | undefined, profileModel?: string): Promise<string | null> {
     if (this.#idleStopped) return null
     try {
       const where = cwd ?? homedir()
       const [{ config }, catalog] = await Promise.all([
         this.#server.request('config/read', { cwd: where }), this.#catalog.load(where),
       ])
-      const configured = config.model
+      const effective = profileModel ? { ...config, model: profileModel } : config
+      const configured = effective.model
       if (!configured || catalog.models.some((entry) => entry.id === configured)) return null
       // Another provider's model is not in the catalogue by design.
-      const provider = config.model_provider
+      const provider = effective.model_provider
       if (provider && provider !== 'openai') return null
       // Unset or openai can still be redirected (a base URL in the launch
       // environment or any config layer): then the catalogue may not describe
       // the endpoint either. Only a provably OpenAI one is told its model.
       if ((await this.#resolveProvider(cwd)) !== 'openai') return null
-      return stateFromConfig(config, catalog, where).model || null
+      return stateFromConfig(effective, catalog, where).model || null
     } catch {
       return null
     }
