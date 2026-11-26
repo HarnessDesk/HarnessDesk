@@ -1435,6 +1435,7 @@ class PreviewStore {
     if (next) this.#workbench(next)
   }
   openDetailsTab(kind: 'changes' | 'activity' | 'trajectory' | 'agents' | 'tasks'): void { this.showViewIn('right', { kind }) }
+  openChangesFor(root: string): void { this.showViewIn('right', { kind: 'changes', root }) }
   showView(kind: PaneView['kind']): void {
     if (kind === 'changes' || kind === 'activity' || kind === 'trajectory' || kind === 'agents' || kind === 'tasks') this.setDetailsTab(kind)
     else if (kind === 'browser') this.openBrowser()

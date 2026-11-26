@@ -7,6 +7,8 @@ import { useWorkingTree } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useMount } from '../panels/mount'
+import { changesRoot } from '../state/layout'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
 import { inView } from '../lib/git-view'
 import { Activity } from './Activity'
@@ -285,8 +287,12 @@ const Changes = ({
   const [discarding, setDiscarding] = useState<readonly GitFileStatus[] | null>(null)
   const [working, setWorking] = useState(false)
 
-  const root = session?.cwd ?? snapshot.workspace?.path ?? null
-  const turn = session ? currentTurn(session) : undefined
+  // A Changes History opened on its own repository shows that folder; the
+  // conversation's turn is about its own folder, and stays out of it (#2442).
+  const pinned = changesRoot(useMount()?.view)
+  const root = pinned ?? session?.cwd ?? snapshot.workspace?.path ?? null
+  const ownTurn = pinned === undefined || pinned === session?.cwd
+  const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
   const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
 

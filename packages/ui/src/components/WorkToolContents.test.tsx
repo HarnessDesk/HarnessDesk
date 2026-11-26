@@ -8,6 +8,7 @@ import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
 import { overviewTeamStore, overviewRun } from '../preview/team-overview-fixture'
 import { views } from '../panels/views'
 import '../panels/builtins'
+import { MountProvider } from '../panels/mount'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: ReturnType<typeof createRoot>[] = []
@@ -80,4 +81,19 @@ it.each(['conversation', 'room'] as const)('Changes opens git history in the mou
   expect(request).toHaveBeenCalledWith('git/log', expect.objectContaining({ root: folder }))
   expect(container.querySelector('[aria-label="Repository history"]')).not.toBeNull()
   expect(container.querySelector('[aria-label="Search history"]')).not.toBeNull()
+})
+
+it.each(['conversation', 'room'] as const)('Changes opened on a folder shows that folder in a %s, its History included (#2442)', async kind => {
+  const seed = kind === 'room' ? overviewTeamStore('running').getSnapshot() : previewStore().getSnapshot()
+  const store = previewStore(seed)
+  const request = vi.spyOn(store.transport, 'request')
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  const Changes = views.get('changes')!.component
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: kind === 'room' ? { kind: 'room', room: 'overview-team' } : { kind: 'conversation', session: PREVIEW_SESSION_KEY }, sessionKey: kind === 'room' ? null : PREVIEW_SESSION_KEY }}>
+    <MountProvider scope={{ area: 'right', id: 'changes-1', view: { kind: 'changes', root: '/work/other-checkout' }, fixed: true }}><Changes /></MountProvider>
+  </PaneProvider></StoreProvider>))
+  const history = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(one => one.textContent === 'History')!
+  await act(async () => history.click())
+  expect(request).toHaveBeenCalledWith('git/log', expect.objectContaining({ root: '/work/other-checkout' }))
 })
