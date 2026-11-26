@@ -6,7 +6,7 @@ import type { GitWorktree } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import { WorktreeDialog } from './GitWorktrees'
+import { AddWorktreeDialog, WorktreeDialog } from './GitWorktrees'
 
 /**
  * The Worktrees dialog reads the repository through the folder it was opened
@@ -191,4 +191,41 @@ it('continues through a surviving checkout a conversation holds under a symlinke
   expect(document.body.textContent).not.toContain('The folder this list was read from is gone')
   await act(async () => button('Add worktree…')!.click())
   expect(onAdd).toHaveBeenCalledWith(MAIN)
+})
+
+it('Add worktree opens what it made through openCheckout, so a conversation does not stay in front (#2342)', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return []
+    if (method === 'git/worktreeAdd') return { path: '/work/storefront-new', branch: 'feature/new' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const openCheckout = vi.fn(async () => true)
+  const openWorkspace = vi.fn(async () => true)
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ ...emptySnapshot(), status: 'open' }) as unknown as AppSnapshot,
+    transport: { request },
+    notice: vi.fn(),
+    openCheckout,
+    openWorkspace,
+  } as unknown as AppStore
+  const onDone = vi.fn()
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <AddWorktreeDialog root={MAIN} refs={null} onDone={onDone} />
+      </StoreProvider>,
+    )
+  })
+  const field = document.querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'feature/new')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    ;[...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => /^(Add|Make|Create)/.test(entry.textContent?.trim() ?? ''))!.click()
+  })
+  expect(openCheckout).toHaveBeenCalledWith('/work/storefront-new')
+  expect(openWorkspace).not.toHaveBeenCalled()
+  expect(onDone).toHaveBeenCalledWith(true)
 })

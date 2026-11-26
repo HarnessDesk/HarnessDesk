@@ -670,7 +670,7 @@ export const AddWorktreeDialog = ({
       .request('git/worktreeAdd', { root, path: where, checkout })
       .then((made) => {
         store.notice('info', `Made ${folderOf(made.path)}${made.branch ? ` on ${made.branch}` : ''}.`)
-        if (andOpen) void store.openWorkspace(made.path)
+        if (andOpen) void store.openCheckout(made.path)
         onDone(true)
       })
       .catch((raised: unknown) => {
