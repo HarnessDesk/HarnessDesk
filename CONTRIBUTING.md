@@ -74,7 +74,7 @@ server fixtures), the Lead group (supervisor, service, client, assembly
 child and host repair) on its runtime, and the plugin-confinement file on the
 same runtime — the Swift simulator tests (macOS with Xcode 27; otherwise skipped), the UI typecheck, the layering rules,
 the half-applied-fixes check, a tracked-secrets scan, the
-reachable-methods check, the third-party notices check, the design-system
+reachable-methods check, the data-boundaries check, the third-party notices check, the design-system
 gates, the UI-system architecture gate, interface drift, the command-line reference check, the recorded-claims link, the doc-paths check, the
 check that holds this gate and CI to one list, Codex protocol drift, and the
 check that this paragraph and AGENTS.md name every step the gate runs. CI runs

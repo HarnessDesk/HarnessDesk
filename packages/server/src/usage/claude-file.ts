@@ -133,6 +133,13 @@ const planFor = (tier: string | null | undefined, type: string | null | undefine
     .join(' ')
 }
 
+/**
+ * Claude Code's own account file under a config folder. Named here, and only
+ * here and in the other readers `script/check-data-boundaries.mjs` lists, so a
+ * caller that only chooses the folder never handles the path to a sign-in.
+ */
+export const claudeAccountFile = (configDir: string): string => join(configDir, '.claude.json')
+
 export class ClaudeFileMeter implements UsageMeter {
   readonly id = 'claude-code'
   readonly source = { kind: 'file', label: 'from its own cache' } as const
@@ -140,7 +147,7 @@ export class ClaudeFileMeter implements UsageMeter {
   readonly #path: string
 
   constructor(path?: string) {
-    this.#path = path ?? join(process.env['CLAUDE_CONFIG_DIR'] ?? homedir(), '.claude.json')
+    this.#path = path ?? claudeAccountFile(process.env['CLAUDE_CONFIG_DIR'] ?? homedir())
   }
 
   watchPaths(): readonly string[] {
