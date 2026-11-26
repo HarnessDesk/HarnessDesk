@@ -7,7 +7,9 @@
  * `show(control)` settles only once every display shows the indicator, and the
  * engine grants control only then: nothing reaches the helper before the person
  * can see how to stop it. A display change paints a new set while the old one
- * stays up, so the indicator never leaves the screen during a lease.
+ * stays up, so the indicator never leaves the screen during a lease. A shown
+ * indicator that closes or whose page dies, other than by our own hand, takes
+ * control away: the agent never keeps the computer with nothing on screen.
  */
 const READY_MS = 5_000
 
@@ -21,6 +23,10 @@ const page = agentName => {
 
 export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, stop, readyMs = READY_MS }) => {
   const windows = new Set()
+  /** Windows on screen now; only losing one of these revokes control. */
+  const shown = new Set()
+  /** Windows whose page died before they could be shown. */
+  const gone = new WeakSet()
   let active = null
   let registered = false
   let generation = 0
@@ -29,7 +35,14 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
   const displayEvents = ['display-added', 'display-removed', 'display-metrics-changed']
   const close = window => {
     windows.delete(window)
+    shown.delete(window)
     if (!window.isDestroyed()) window.close()
+  }
+  const lost = window => {
+    gone.add(window)
+    if (!shown.has(window)) return
+    clear()
+    stop()
   }
   const clear = () => {
     generation++
@@ -66,19 +79,20 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
         window.setContentProtection(true)
         window.setAlwaysOnTop(true, 'screen-saver')
         window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+        window.once('closed', () => lost(window))
+        window.webContents.on('render-process-gone', () => lost(window))
       }
       let timer
       const late = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('The computer use indicator did not appear, so control was not granted.')), readyMs)
-        timer.unref?.()
       })
       try { await Promise.race([Promise.all(batch.map(window => window.loadURL(url))), late]) }
       finally { clearTimeout(timer) }
       if (generation !== own) throw new Error('Computer use stopped before its indicator appeared.')
       // A newer display layout is being painted; control waits for that one.
       if (id !== painting) return latest
-      if (batch.some(window => window.isDestroyed())) throw new Error('The computer use indicator was closed, so control was not granted.')
-      for (const window of batch) window.showInactive()
+      if (batch.some(window => window.isDestroyed() || gone.has(window))) throw new Error('The computer use indicator was closed, so control was not granted.')
+      for (const window of batch) { window.showInactive(); shown.add(window) }
       for (const previous of [...windows]) if (!batch.includes(previous)) close(previous)
     })()
     done.catch(() => { for (const window of batch) close(window) })

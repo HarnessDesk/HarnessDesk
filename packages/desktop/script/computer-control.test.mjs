@@ -9,7 +9,14 @@ import { createComputerControl } from '../electron/computer-control.mjs'
 function rig({ registered = true, displays = null, load = async () => {}, readyMs } = {}) {
   const windows = [], shortcuts = new Map(), calls = [], listeners = new Map()
   class Window {
-    constructor(options) { this.options = options; windows.push(this) }
+    constructor(options) {
+      this.options = options
+      this.handlers = {}
+      // Electron reports 'closed' after any close, ours included.
+      this.webContents = { on: (event, handler) => { this.handlers[event] = handler } }
+      windows.push(this)
+    }
+    once(event, handler) { this.handlers[event] = handler }
     isDestroyed() { return this.destroyed === true }
     setIgnoreMouseEvents(...args) { calls.push(['ignoreMouse', ...args]) }
     setContentProtection(value) { calls.push(['protected', value]) }
@@ -17,7 +24,10 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
     setVisibleOnAllWorkspaces(...args) { calls.push(['spaces', ...args]) }
     loadURL(url) { this.url = url; return load(this) }
     showInactive() { this.shown = true; calls.push(['showInactive']) }
-    close() { this.destroyed = true; calls.push(['close']) }
+    close() { this.destroyed = true; calls.push(['close']); this.handlers.closed?.() }
+    /** Closed by something other than the indicator itself. */
+    vanish() { this.destroyed = true; this.handlers.closed?.() }
+    crash() { this.handlers['render-process-gone']?.() }
   }
   const globalShortcut = {
     register(key, callback) { calls.push(['register', key]); if (registered) shortcuts.set(key, callback); return registered },
@@ -139,4 +149,42 @@ test('a replacement that cannot show takes control away rather than act unseen',
   assert.equal(r.stopped(), 1)
   assert.equal(r.shortcuts.size, 0)
   assert.ok(r.windows.every(w => w.destroyed))
+})
+
+test('a shown indicator that closes or whose page dies takes control away', async () => {
+  for (const loss of ['vanish', 'crash']) {
+    const r = rig({ displays: [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1000, height: 800 } }] })
+    await r.control.show(agent)
+    r.windows[1][loss]()
+    assert.equal(r.stopped(), 1, loss)
+    assert.equal(r.shortcuts.size, 0, loss)
+    assert.equal(r.windows[0].destroyed, true, loss)
+    assert.equal(r.listeners.size, 0, loss)
+  }
+})
+
+test('closing the indicator ourselves never counts as losing it', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }]
+  const r = rig({ displays })
+  await r.control.show(agent)
+  displays.push({ workArea: { x: 1000, y: 0, width: 1000, height: 800 } })
+  r.listeners.get('display-added')()
+  await settled()
+  assert.equal(r.windows[0].destroyed, true)
+  r.control.show(null)
+  await r.control.show(agent)
+  r.control.dispose()
+  assert.equal(r.stopped(), 0)
+})
+
+test('a page that dies before it shows refuses control', async () => {
+  let resolve
+  const r = rig({ load: () => new Promise(done => { resolve = done }) })
+  const shown = r.control.show(agent)
+  r.windows[0].crash()
+  resolve()
+  await assert.rejects(shown, /was closed, so control was not granted/)
+  assert.equal(r.windows[0].shown, undefined)
+  assert.equal(r.stopped(), 0)
+  assert.equal(r.shortcuts.size, 0)
 })

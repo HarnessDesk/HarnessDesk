@@ -105,7 +105,9 @@ on every connected display, including the active one. Control is granted only
 once every display shows it: nothing reaches the helper before then, calls that
 arrive meanwhile wait for the same indicator, and an indicator that does not
 appear within five seconds refuses control. A display change paints a new set
-while the old one stays up, and if the new set cannot show, control ends. The
+while the old one stays up, and if the new set cannot show, control ends. An
+indicator that closes or whose page dies while it is shown ends control too, so
+the agent never keeps the computer with nothing on screen. The
 name comes from the runtime's presentation. The
 indicator stays above apps, ignores mouse events and is excluded from helper
 captures. Esc is registered globally only during control; failure to register
