@@ -24,12 +24,12 @@ afterEach(async () => {
 
 const MARKED = 'a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> ' + 'd'.repeat(40) + '\n'
 
-const open = async (files: readonly GitFileStatus[], concluding: GitConclusion | null, content = MARKED, pinned?: string) => {
+const open = async (files: readonly GitFileStatus[], concluding: GitConclusion | null, content = MARKED, pinned?: string, workspace = '/fixture') => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const key = sessionKey('fixture', 'one')
-  const snapshot = { ...emptySnapshot(), workspace: { path: '/fixture', name: 'Fixture', lastOpenedAt: 1 } }
+  const snapshot = { ...emptySnapshot(), workspace: { path: workspace, name: 'Fixture', lastOpenedAt: 1 } }
   const request = vi.fn(async (method: string, _params?: unknown) => {
     if (method === 'git/status') return { root: pinned ?? '/fixture', branch: 'main', ahead: 0, behind: 0, files, concluding }
     if (method === 'git/concludingMessage') return { message: concluding ? "Merge branch 'feature' into main" : null }
@@ -53,7 +53,11 @@ const open = async (files: readonly GitFileStatus[], concluding: GitConclusion |
     await act(async () => row.click())
   }
   const calls = (method: string) => request.mock.calls.filter((call) => call[0] === method).map((call) => call[1])
-  return { host, select, calls }
+  const filter = async (value: string) => {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Filter files"]')!
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
+  }
+  return { host, select, calls, filter, store }
 }
 
 const conflict: GitFileStatus = { path: 'src/data.js', status: 'conflicted', staged: false }
@@ -87,6 +91,23 @@ describe('Changes during a merge', () => {
     const view = await open(MERGED, 'merge')
     expect(view.host.textContent).toContain('No conflicts left. Commit to conclude the merge.')
     expect(view.host.textContent).toContain('Staged for the merge · 3')
+  })
+
+  it('lets a filter that matches only staged merge files show them, with no empty line', async () => {
+    const view = await open([conflict, ...MERGED], 'merge')
+    await view.filter('README')
+    expect(view.host.textContent).toContain('Staged for the merge · 1')
+    expect(view.host.textContent).not.toContain('No files match that filter.')
+    await view.filter('nothing-like-this')
+    expect(view.host.textContent).toContain('No files match that filter.')
+  })
+
+  it("opens a merged file from the repository's top level when the folder is a subdirectory", async () => {
+    const view = await open([conflict, ...MERGED], 'merge', MARKED, undefined, '/fixture/src')
+    await view.select('README.md')
+    const openButton = [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Open')!
+    await act(async () => openButton.click())
+    expect(view.store.openFile).toHaveBeenCalledWith('/fixture/README.md')
   })
 
   it('keeps staged files out of the working-tree view with no merge underway', async () => {
