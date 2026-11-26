@@ -8,6 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **Sign out works while your account is unreachable.** If the account service is down or offline, Sign out still signs this desk out instead of failing; the desk stays listed on your account until you remove it from another device, and the confirmation says so before you click.
+- **A conversation from before this release still warns when its model is gone.** A remembered model on a control the agent has since renamed or removed is now reported once and updated, the same as for a newer conversation (#2570).
 
 ## 0.7.2 — 2026-11-24
 

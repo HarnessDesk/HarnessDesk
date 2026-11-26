@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -323,6 +323,67 @@ for (const control of ['renamed', 'removed'] as const) test(`a remembered model 
       assert.equal(saved.entries[0]?.picks['engine'], undefined, 'the stale control is forgotten')
       if (control === 'renamed') assert.equal(saved.entries[0]?.picks['model'], 'fake-1', 'the replacement records the current model')
     }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+/** Rewrites the saved picks as an older release wrote them: no categories. */
+const asLegacy = async (stateDir: string, picks?: { picks: Record<string, string>, labels: Record<string, string> }): Promise<void> => {
+  const path = join(stateDir, 'session-picks.json')
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { entries: Record<string, unknown>[] }
+  for (const entry of saved.entries) { delete entry['categories']; if (picks) Object.assign(entry, picks) }
+  await writeFile(path, JSON.stringify(saved), 'utf8')
+}
+
+test('a legacy pick without categories on a removed custom model control is reported once and rewritten', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-legacy-'))
+  try {
+    const first = await launch(stateDir)
+    let id = ''
+    try {
+      calledEngine(first.runtime)
+      const opened = await first.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as Session
+      id = opened.id
+      const params = { runtime: 'fake', sessionId: id }
+      await first.client.call('session/options/set', { ...params, optionId: 'engine', value: 'fake-2' })
+      await first.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Hello' }] })
+      const record = first.host.registry.get(runtimeId('fake'), sessionId(id))!
+      await until(() => record.session.turns.length > 0)
+      ;(record.live as FakeSession).finish('Done')
+      await until(() => record.running.size === 0)
+    } finally { await first.quit() }
+    await asLegacy(stateDir)
+    for (let reopen = 0; reopen < 2; reopen++) {
+      const launched = await launch(stateDir)
+      try {
+        const resume = launched.runtime.resumeSession.bind(launched.runtime)
+        launched.runtime.resumeSession = async (...args) => {
+          const live = await resume(...args) as FakeSession
+          const options = live.options.bind(live)
+          live.options = () => options().filter(option => option.id !== 'model')
+          return live
+        }
+        await launched.client.call('session/resume', { runtime: 'fake', sessionId: id })
+        await until(() => noticesAbout(launched.host, id) === 1)
+      } finally { await launched.quit() }
+      const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+      assert.equal(saved.entries[0]?.picks['engine'], undefined, 'the stale control is forgotten')
+    }
+  } finally { await rm(stateDir, { recursive: true, force: true }) }
+})
+
+test('a legacy effort pick on a removed control does not raise the model notice', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-picks-legacy-effort-'))
+  try {
+    const id = await ranOn(stateDir, 'fake-2')
+    await asLegacy(stateDir, { picks: { effort: 'high' }, labels: { effort: 'High' } })
+    const launched = await launch(stateDir)
+    try {
+      await launched.client.call('session/resume', { runtime: 'fake', sessionId: id })
+      await new Promise(resolve => setTimeout(resolve, 100))
+      assert.equal(noticesAbout(launched.host, id), 0)
+    } finally { await launched.quit() }
+    const saved = JSON.parse(await readFile(join(stateDir, 'session-picks.json'), 'utf8')) as { entries: { picks: Record<string, string> }[] }
+    assert.equal(saved.entries[0]?.picks['effort'], 'high', 'the effort pick is left as it was')
   } finally { await rm(stateDir, { recursive: true, force: true }) }
 })
 

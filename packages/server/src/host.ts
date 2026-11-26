@@ -324,6 +324,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
+const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+
 /**
  * The host.
  *
@@ -9535,7 +9538,19 @@ export class Host {
     const remembered = held?.restedOptions ? null : this.#lastPicks.of(runtime.info.id, id)
     const stored: Record<string, unknown> | undefined = held?.restedOptions ?? remembered?.picks
     if (!stored) return
-    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' }
+    // An entry written before categories were kept (#2570) can only have held a
+    // model or a thought level, since those are the only picks ever saved. A
+    // control the agent has since renamed or removed is told apart by its value:
+    // an effort word, or a choice of a thought-level control it still has, is an
+    // effort; anything else was the model. A control still present is read from
+    // its own category, as before.
+    const legacyModel = (optionId: string): boolean => {
+      if (!remembered || remembered.categories || live.options().some(option => option.id === optionId)) return false
+      const value = String(remembered.picks[optionId])
+      return !LEGACY_EFFORT_WORDS.has(value.toLowerCase()) &&
+        !live.options().some(option => option.type === 'select' && option.category === 'thought_level' && option.choices.some(choice => choice.value === value))
+    }
+    const isModel = (optionId: string): boolean => { const one = live.options().find(option => option.id === optionId); return optionId === 'model' || one?.category === 'model' || remembered?.categories?.[optionId] === 'model' || legacyModel(optionId) }
     // What this reopen named itself (its options, its route, a seat's or
     // role's configured model) was asked for just now, and wins over what a
     // turn once ran on. A model named for the reopen (`model` stands for it,
@@ -9566,7 +9581,10 @@ export class Host {
               message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
             // Said once: forget the stale control and remember its replacement,
             // or clear the entry when the agent no longer exposes a model.
-            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories: { ...remembered.categories } }
+            // A legacy entry is migrated as it is rewritten: what is kept is classified once.
+            const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
+            if (!remembered.categories) for (const key of Object.keys(remembered.picks)) categories[key] = isModel(key) ? 'model' : 'thought_level'
+            const next = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
             delete next.picks[optionId]; delete next.labels[optionId]; delete next.categories[optionId]
             if (current?.type === 'select') {
               next.picks[current.id] = String(current.currentValue)
