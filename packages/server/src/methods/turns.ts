@@ -70,6 +70,7 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
  */
 async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>): Promise<void> {
+  ctx.computerStop?.(params.runtime, params.sessionId)
   const live = await ctx.sessions.live(params)
   let undo: unknown
   try { undo = ctx.personStopping(`${params.runtime}:${params.sessionId}`) } catch { /* A stop is never held up by the ledger. */ }

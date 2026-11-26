@@ -235,7 +235,7 @@ export class ToolGateway {
           const tools = this.backend.listTools(listCaller).map((tool) => ({
             namespace: tool.namespace,
             name: tool.name,
-            description: tool.description,
+            description: tool.namespaceDescription ? `${tool.namespaceDescription}\n\n${tool.description}` : tool.description,
             inputSchema: tool.inputSchema,
           }))
           reply({ result: { tools } })
