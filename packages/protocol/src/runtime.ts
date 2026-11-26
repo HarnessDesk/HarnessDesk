@@ -1379,8 +1379,17 @@ export interface AgentSession {
    * already accepted when it aborts is interrupted.
    */
   send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }): Promise<TurnId>
-  /** Add to the turn already in flight without interrupting it. */
-  steer(input: readonly UserContent[]): Promise<void>
+  /**
+   * Add to the turn already in flight without interrupting it.
+   *
+   * `relayed: true` says no person typed these words into this conversation:
+   * another agent's message, the Lead passing something on, or text the desk
+   * wrote itself. A runtime whose agent tells the two apart (Claude Code
+   * reads a mid-turn message as the person's own unless it is marked
+   * synthetic) passes it on; one that cannot ignores it. Omitted is the
+   * person's own text.
+   */
+  steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void>
   interrupt(): Promise<void>
 
   respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>
