@@ -479,7 +479,8 @@ const Changes = ({
         ) : undefined}
       />
       {files.length === 0 ? (
-        <PanelEmpty>
+        // A filter that matches only the merge's staged files is answered by them.
+        needle.length > 0 && mergedFiles.length > 0 ? null : <PanelEmpty>
           {git === undefined
             ? 'Reading the working tree…'
             : git
@@ -577,7 +578,7 @@ const Changes = ({
               {selected === file.path && (
                 <ListRowDetail>
                   <div className={styles.fileActions}>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(absolute(file.path))}>Open</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>
                   </div>
                   {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
                 </ListRowDetail>
