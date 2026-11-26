@@ -201,14 +201,15 @@ test('command strip waits for approval before saying it is running', async ({ pa
     await page.getByRole('button', { name: /Workspace write/ }).last().click()
     const menu = page.getByRole('menu')
     await expect(menu.getByText('Profiles', { exact: true })).toBeVisible()
-    const row = menu.getByRole('menuitemradio', { name: 'ci Checks files using the project configuration.', exact: true })
+    const row = menu.getByRole('menuitemradio', { name: 'ci', exact: true })
     await expect(row).toHaveAttribute('aria-checked', 'false')
+    await expect(row).toHaveAttribute('title', 'Checks files using the project configuration.')
     const box = await row.boundingBox()
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.x + box!.width).toBeLessThanOrEqual(width)
     await row.click()
     await page.getByRole('button', { name: 'Permissions — ci' }).click()
-    await expect(page.getByRole('menuitemradio', { name: 'ci Checks files using the project configuration.', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByRole('menuitemradio', { name: 'ci', exact: true })).toHaveAttribute('aria-checked', 'true')
 
 
   })
