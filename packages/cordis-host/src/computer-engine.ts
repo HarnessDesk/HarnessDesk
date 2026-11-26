@@ -64,13 +64,22 @@ export class ComputerEngine implements ComputerCapability {
       try { this.dependencies.onControl?.({ conversationId: invocation.conversationId, agentName: invocation.agentName }) }
       catch (error) { this.#release(); throw error }
     }
-    const inputSignal=currentComputerInputSignal()
-    return { conversationId: invocation.conversationId, signal: inputSignal ? AbortSignal.any([this.#owner.controller.signal,inputSignal]) : this.#owner.controller.signal }
+    const signals=[this.#owner.controller.signal,invocation.inputSignal,currentComputerInputSignal()].filter((signal):signal is AbortSignal=>signal!==undefined)
+    return { conversationId: invocation.conversationId, signal: signals.length>1 ? AbortSignal.any(signals) : this.#owner.controller.signal }
   }
   async #request(request: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if(signal)currentComputerInvocation()
     if (signal?.aborted) throw stopped()
-    try { const result = await this.#helper.request(request, signal); if (signal?.aborted) throw stopped(); return result }
-    catch (error) { if (signal?.aborted) throw stopped(); throw error }
+    try {
+      const result = await this.#helper.request(request, signal)
+      if(signal)currentComputerInvocation()
+      if (signal?.aborted) throw stopped()
+      return result
+    } catch (error) {
+      if(signal)currentComputerInvocation()
+      if (signal?.aborted) throw stopped()
+      throw error
+    }
   }
   async permissions(signal?: AbortSignal): Promise<ComputerPermissions> {
     const value = await this.#request({ operation: 'permissions' }, signal)
@@ -113,10 +122,21 @@ export class ComputerEngine implements ComputerCapability {
     if (decision === undefined) {
       // Store the pending decision before yielding: parallel tool calls must
       // ask once and share the person's answer, including a refusal.
-      decision = Promise.resolve().then(async () => settings.alwaysAllow.some(value => value.toLowerCase() === id) || await this.dependencies.approve?.({ conversationId: owner.conversationId, app, tier, signal: owner.signal }) === true)
+      decision = Promise.resolve().then(async () => {
+        currentComputerInvocation()
+        if(owner.signal.aborted)throw stopped()
+        const answer=settings.alwaysAllow.some(value => value.toLowerCase() === id) || await this.dependencies.approve?.({ conversationId: owner.conversationId, app, tier, signal: owner.signal }) === true
+        // Cancelling a question is not the person's choice to deny the app.
+        if(owner.signal.aborted)throw stopped()
+        currentComputerInvocation()
+        return answer
+      })
       grants.set(id, decision)
     }
-    const granted=await decision
+    let granted:boolean
+    try {granted=await decision}
+    catch(error){if(grants.get(id)===decision)grants.delete(id);throw error}
+    currentComputerInvocation()
     if (owner.signal.aborted) throw stopped()
     if (!granted) throw new Error('Computer use for this app was denied for this conversation.')
     // Settings can change while a person is considering an approval.

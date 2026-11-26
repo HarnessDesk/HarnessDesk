@@ -209,3 +209,64 @@ test('native action frames are returned once and validated against the approved 
     assert.deepEqual(calls,['resolve','permissions','click'])
   }
 })
+
+test('a plugin timer inherits no computer authority after its tool returns; the conversation keeps control for the next tool', async t=>{
+  const {ExtensionKernel}=await import('../src/kernel.js')
+  const f=fixture(),kernel=new ExtensionKernel({computerEngine:f.engine})
+  t.after(()=>kernel.dispose())
+  let observed!:(value:string)=>void
+  const background=new Promise<string>(resolve=>{observed=resolve})
+  await kernel.load({manifest:{id:'computer-background',name:'Synthetic computer lifecycle',permissions:{computer:true}},plugin:{name:'computer-background',inject:['tools','computer'],apply(ctx:import('../src/context.js').HarnessContext){
+    ctx.tools.register({name:'computer_schedule',description:'Synthetic delayed capability request.',inputSchema:{type:'object',properties:{}},execute:async()=>{
+      await ctx.computer.read('TextEdit')
+      setTimeout(()=>{void ctx.computer.read('TextEdit').then(()=>observed('unexpectedly allowed'),error=>observed(String(error)))},10)
+      return 'scheduled'
+    }})
+    ctx.tools.register({name:'computer_next',description:'Synthetic next live request.',inputSchema:{type:'object',properties:{}},execute:()=>ctx.computer.read('TextEdit')})
+  }}})
+  const first=kernel.list('tool').find(tool=>tool.name==='computer_schedule')!
+  assert.equal((await f.run(()=>kernel.invokeTool(first.id,{},{}))).ok,true)
+  assert.match(await background,/live conversation invocation|invocation.*ended/i)
+  assert.equal(f.calls.filter(call=>call.operation==='read').length,1)
+  assert.deepEqual(f.controls,[{conversationId:'conversation-a',agentName:'Assistant'}])
+  const next=kernel.list('tool').find(tool=>tool.name==='computer_next')!
+  assert.equal((await f.run(()=>kernel.invokeTool(next.id,{},{}))).ok,true)
+  assert.equal(f.calls.filter(call=>call.operation==='read').length,2)
+  assert.equal(f.controls.length,1,'per-call authority expiry does not release conversation control')
+})
+
+test('cancellation of a pending approval does not become a lasting denial on the next turn',async()=>{
+  const f=fixture()
+  let entered=()=>{},approvals=0
+  const pending=new Promise<void>(resolve=>{entered=resolve})
+  const engine=new ComputerEngine({getSettings:()=>f.settings,helper:{request:async q=>q.operation==='resolve'?{app}:q.operation==='read'?{outline:'window ref_1'}:{accessibility:true,screenRecording:true}},approve:async({signal})=>{
+    if(++approvals===1){entered();return new Promise<boolean>(resolve=>signal.addEventListener('abort',()=>resolve(false),{once:true}))}
+    return true
+  }})
+  const first=f.run(()=>engine.read('TextEdit'))
+  await pending;engine.stop('conversation-a')
+  await assert.rejects(first,/Stopped by the person/)
+  engine.release('conversation-a')
+  await f.run(()=>engine.read('TextEdit'))
+  assert.equal(approvals,2)
+})
+
+test('per-call expiry aborts unawaited native work while retaining the conversation lease',async()=>{
+  const f=fixture()
+  let entered=()=>{},observed!:(value:string)=>void
+  const dispatched=new Promise<void>(resolve=>{entered=resolve})
+  const stoppedWork=new Promise<string>(resolve=>{observed=resolve})
+  const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:[app.bundleId],alwaysDeny:[]}),onControl:control=>f.controls.push(control),helper:{request:async(q,signal)=>{
+    if(q.operation==='resolve')return {app}
+    if(q.operation==='permissions')return {accessibility:true,screenRecording:true}
+    entered()
+    return new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('input aborted')),{once:true}))
+  }}})
+  await f.run(async()=>{
+    void engine.interact('TextEdit',{kind:'click',ref:'ref_1'}).then(()=>observed('unexpectedly completed'),error=>observed(String(error)))
+    await dispatched
+  })
+  assert.match(await stoppedWork,/live conversation invocation|Stopped by the person/)
+  assert.deepEqual(f.controls,[{conversationId:'conversation-a',agentName:'Assistant'}])
+  engine.release('conversation-a')
+})
