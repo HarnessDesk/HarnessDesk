@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { computerPlugin } from '../src/computer.js'
-interface Tool { name: string; description: string; inputSchema: { properties: Record<string, unknown>; additionalProperties: boolean; oneOf?: unknown[] }; execute(args: Record<string, unknown>): Promise<unknown> }
+interface Tool { name: string; description: string; inputSchema: { properties: Record<string, unknown>; additionalProperties: boolean; required?: string[]; oneOf?: unknown[] }; execute(args: Record<string, unknown>): Promise<unknown> }
 function fixture() {
   const calls: unknown[][] = [], tools = new Map<string, Tool>()
   const frame = { app: 'com.apple.TextEdit', url: 'data:image/png;base64,iVBORw0KGgo=', width: 100, height: 80, scale: 2 }
@@ -34,4 +34,10 @@ test('click schema admits exactly one ref or pixel target', () => {
   const schema=fixture().tools.get('computer_click')!.inputSchema
   assert.equal(schema.oneOf?.length,2)
   assert.match(JSON.stringify(schema),/ref_\[0-9\]/)
+})
+
+test('screenshot schema requires an app and describes its capture boundary', () => {
+  const tool = fixture().tools.get('computer_screenshot')!
+  assert.deepEqual(tool.inputSchema.required, ['app'])
+  assert.match(tool.description, /whole-display capture is refused/)
 })

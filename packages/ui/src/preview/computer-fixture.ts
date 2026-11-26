@@ -5,7 +5,7 @@ export const computerApprovalFixture = (tier: 'View only' | 'Click only' | 'Full
   id: approvalId(`computer-${tier}`), sessionId: sessionId('computer-preview'), requestedAt: 0,
   type: 'permission', gateway: true,
   summary: `Allow computer use of ${tier === 'View only' ? 'Web browser' : tier === 'Click only' ? 'Code editor' : 'TextEdit'}?`,
-  reason: `${tier === 'View only' ? 'View only. Use the browser tools to operate web pages.' : tier === 'Click only' ? 'Click only. Typing and key presses are refused.' : 'Full access. The agent can see and operate this app.'} Access lasts for this conversation.`,
+  reason: `${tier === 'View only' ? 'View only. Use the browser tools to operate web pages.' : tier === 'Click only' ? 'Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.' : 'Full access. The agent can see and operate this app.'} Access lasts for this conversation.`,
   facts: [{ label: 'App', value: tier === 'Full' ? 'com.apple.TextEdit' : 'com.acme.App' }, { label: 'Access', value: tier }],
   options: [{ id: 'allow', label: 'Allow for this conversation', intent: 'approve' }, { id: 'refuse', label: 'Deny', intent: 'deny' }],
 })

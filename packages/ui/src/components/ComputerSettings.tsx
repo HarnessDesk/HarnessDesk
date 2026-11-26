@@ -47,7 +47,7 @@ export const ComputerSettingsSection = () => {
     </div>
     <div><SectionHead name="Access tiers" level="label" /><Rows>
       <Row title="Web browsers" titleChip={<Chip tone="neutral">View only</Chip>} desc="Agents use the browser tools to operate web pages." />
-      <Row title="Terminals and code editors" titleChip={<Chip tone="neutral">Click only</Chip>} desc="Typing and key presses are refused." />
+      <Row title="Terminals, editors and script runners" titleChip={<Chip tone="neutral">Click only</Chip>} desc="Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused." />
       <Row title="Other apps" titleChip={<Chip tone="neutral">Full</Chip>} desc="Each app needs approval for this conversation unless you have saved a rule below." />
     </Rows><Note>HarnessDesk, security settings, Keychain Access and known password managers are never allowed. Saved rules cannot override these restrictions.</Note></div>
     {(['alwaysAllow', 'alwaysDeny'] as const).map(kind => {

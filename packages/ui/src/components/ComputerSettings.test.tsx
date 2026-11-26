@@ -82,3 +82,8 @@ it('lets the person turn computer use off when an enabled helper becomes unavail
   expect(control.getAttribute('aria-checked')).toBe('false')
   expect(control.getAttribute('aria-disabled')).toBe('true')
 })
+it('explains the enforced click tier for apps that can run commands', async () => {
+  await mount()
+  expect(document.body.textContent).toContain('Terminals, editors and script runners')
+  expect(document.body.textContent).toContain('Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.')
+})
