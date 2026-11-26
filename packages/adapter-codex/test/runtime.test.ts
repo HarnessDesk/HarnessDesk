@@ -1161,7 +1161,7 @@ test('start model precedence is route, ordinary option, legacy option, then prof
   const { join } = await import('node:path')
   const codexHome = mkdtempSync(join(tmpdir(), 'codex-profile-runtime-'))
   writeFileSync(join(codexHome, 'sol.config.toml'), 'model = "profile-model"\n')
-  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STARTS: '1' }, { codexHome })
+  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STARTS: '1', FAKE_CODEX_ADDITIONAL_MODEL: 'profile-model' }, { codexHome })
   t.after(() => runtime.dispose())
   t.after(() => rmSync(codexHome, { recursive: true, force: true }))
   await runtime.start()
