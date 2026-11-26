@@ -127,6 +127,27 @@ export const concludingMessage = async (root: string, signal?: AbortSignal): Pro
   return message.length > 0 ? message : null
 }
 
+/** What git writes a conflict's markers at when no attribute says otherwise. */
+const DEFAULT_CONFLICT_MARKER_SIZE = 7
+
+/**
+ * How long the conflict markers git writes into `path` are: its
+ * `conflict-marker-size` attribute, read as git's merge reads it — a positive
+ * whole number at the front of the value, and anything else (unset, `set`,
+ * a word, zero) the default seven. `path` is relative to the repository's
+ * top, as `status` reports it, so the attributes are asked from there,
+ * whichever folder of the repository `root` is. Outside a repository it is
+ * the default.
+ */
+export const conflictMarkerSize = async (root: string, path: string, signal?: AbortSignal): Promise<number> => {
+  const top = (await git(root, ['rev-parse', '--show-toplevel'], signal).catch(() => '')).trim()
+  if (!top) return DEFAULT_CONFLICT_MARKER_SIZE
+  // `-z` answers `<path>\0<attribute>\0<value>\0`, whatever the path holds.
+  const answer = await git(top, ['check-attr', '-z', 'conflict-marker-size', '--', path.replaceAll('\\', '/')], signal).catch(() => '')
+  const size = Number.parseInt(answer.split('\0')[2] ?? '', 10)
+  return Number.isSafeInteger(size) && size > 0 ? size : DEFAULT_CONFLICT_MARKER_SIZE
+}
+
 /** Returns null when `root` is not inside a repository, which is not an error. */
 export const status = async (root: string, signal?: AbortSignal): Promise<GitStatus | null> => {
   let top: string

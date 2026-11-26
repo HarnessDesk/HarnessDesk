@@ -8,10 +8,12 @@
  * a `||||||| label` section between the current side and the separator holds
  * the common ancestor's text.
  *
- * Read the way git writes them, and no looser: a marker is exactly seven
- * characters at the start of a line, then the end of the line or a space and
- * a label (the separator takes no label). Anything else — indented, eight
- * long, glued to a word — is the file's own text, which is what keeps a
+ * Read the way git writes them, and no looser: a marker is exactly the
+ * file's marker size at the start of a line — seven unless `.gitattributes`
+ * gives the file a `conflict-marker-size`, which the host asks git for —
+ * then the end of the line or a space and a label (the separator takes no
+ * label). Anything else — indented, one longer or shorter, glued to a word —
+ * is the file's own text, which is what keeps a
  * document *about* conflict markers from being mistaken for one. A block
  * that is never closed is text as well; a second opening marker before a
  * close starts over there, so an unfinished stray before a real block cannot
@@ -31,7 +33,7 @@ export interface ConflictBlock {
   readonly end: number
   /** 1-based line of the opening marker. */
   readonly line: number
-  /** What git wrote after `<<<<<<<` — `HEAD`, a branch, or nothing. */
+  /** What git wrote after the opening marker (`<<<<<<<`) — `HEAD`, a branch, or nothing. */
   readonly currentLabel: string
   /** What git wrote after `>>>>>>>` — a branch, a commit id, or nothing. */
   readonly incomingLabel: string
@@ -47,14 +49,21 @@ export interface ConflictBlock {
 
 export type ConflictChoice = 'current' | 'incoming' | 'both'
 
-const SIZE = 7
+/** The size git writes markers at when nothing configures another (`DEFAULT_CONFLICT_MARKER_SIZE`). */
+export const DEFAULT_MARKER_SIZE = 7
 
-/** A marker of `char`, alone or followed by a space and a label: the label, or null for a line that is not one. */
-const marker = (body: string, char: string, labelled: boolean): string | null => {
-  if (body.length < SIZE || body.slice(0, SIZE) !== char.repeat(SIZE)) return null
-  if (body.length === SIZE) return ''
-  if (!labelled || body[SIZE] !== ' ') return null
-  return body.slice(SIZE + 1)
+/**
+ * A marker of `size` × `char`, alone or followed by a space and a label: the
+ * label, or null for a line that is not one. Compared a character at a time,
+ * so a size a repository wrote into its attributes costs no more than the
+ * line it is checked against.
+ */
+const marker = (body: string, char: string, size: number, labelled: boolean): string | null => {
+  if (body.length < size) return null
+  for (let at = 0; at < size; at++) if (body[at] !== char) return null
+  if (body.length === size) return ''
+  if (!labelled || body[size] !== ' ') return null
+  return body.slice(size + 1)
 }
 
 interface Line {
@@ -78,13 +87,18 @@ const linesOf = (text: string): Line[] => {
   return lines
 }
 
-export const parseConflicts = (text: string): readonly ConflictBlock[] => {
+/**
+ * The file's blocks, at its marker size: `conflict-marker-size` as git reads
+ * it (any positive whole number; anything else is the default).
+ */
+export const parseConflicts = (text: string, markerSize: number = DEFAULT_MARKER_SIZE): readonly ConflictBlock[] => {
+  const size = Number.isInteger(markerSize) && markerSize > 0 ? markerSize : DEFAULT_MARKER_SIZE
   const blocks: ConflictBlock[] = []
   const lines = linesOf(text)
   type Open = { line: number; start: number; label: string; section: 'current' | 'base' | 'incoming'; current: [number, number]; base: [number, number] | null; baseLabel: string | null; incoming: [number, number] }
   let open: Open | null = null
   lines.forEach((line, number) => {
-    const opening = marker(line.body, '<', true)
+    const opening = marker(line.body, '<', size, true)
     if (opening !== null) {
       open = { line: number + 1, start: line.start, label: opening, section: 'current', current: [line.end, line.end], base: null, baseLabel: null, incoming: [line.end, line.end] }
       return
@@ -92,7 +106,7 @@ export const parseConflicts = (text: string): readonly ConflictBlock[] => {
     if (!open) return
     const block: Open = open
     if (block.section === 'current') {
-      const base = marker(line.body, '|', true)
+      const base = marker(line.body, '|', size, true)
       if (base !== null) {
         block.section = 'base'
         block.baseLabel = base
@@ -100,13 +114,13 @@ export const parseConflicts = (text: string): readonly ConflictBlock[] => {
         return
       }
     }
-    if (block.section !== 'incoming' && marker(line.body, '=', false) !== null) {
+    if (block.section !== 'incoming' && marker(line.body, '=', size, false) !== null) {
       block.section = 'incoming'
       block.incoming = [line.end, line.end]
       return
     }
     if (block.section === 'incoming') {
-      const closing = marker(line.body, '>', true)
+      const closing = marker(line.body, '>', size, true)
       if (closing !== null) {
         blocks.push({
           index: blocks.length,

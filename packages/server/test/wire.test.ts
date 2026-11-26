@@ -1954,6 +1954,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/record/attribute': { branch: 'x', sha: 'a'.repeat(40) },
   'git/status': {},
   'git/concludingMessage': {},
+  'git/conflictMarkerSize': { path: 'a.txt' },
   'git/branches': {},
   'git/checkout': { branch: 'not-a-branch' },
   'git/diff': {},

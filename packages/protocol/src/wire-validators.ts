@@ -1744,6 +1744,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/record/attribute': shape({ root: isString, branch: isString, sha: isString }),
   'git/status': shape({ root: isString }),
   'git/concludingMessage': shape({ root: isString }),
+  'git/conflictMarkerSize': shape({ root: isString, path: isString }),
   'git/branches': shape({ root: isString }),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),

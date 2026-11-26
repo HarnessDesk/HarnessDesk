@@ -30,10 +30,11 @@ afterEach(async () => {
   for (const undo of mounted.splice(0)) await undo()
 })
 
-const open = async (content: string, save?: (params: { content: string; expectedHash: string }) => unknown) => {
+const open = async (content: string, save?: (params: { content: string; expectedHash: string }) => unknown, markerSize = 7) => {
   let disk = { content, hash: 'h0' }
   let writes = 0
   const request = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'git/conflictMarkerSize') return { size: markerSize }
     if (method === 'workspace/readFile') return { kind: 'text', content: disk.content, hash: disk.hash, truncated: false }
     if (method === 'file/save') {
       const asked = params as { content: string; expectedHash: string }
@@ -53,7 +54,7 @@ const open = async (content: string, save?: (params: { content: string; expected
   const root = createRoot(host)
   await act(async () => root.render(
     <StoreProvider store={store}>
-      <ConflictView path="/repo/src/a.ts" branch="main" mergeMessage="Merge branch 'feature' into main" onResolved={onResolved} onWritten={onWritten} />
+      <ConflictView path="/repo/src/a.ts" repository={{ root: '/repo/src', path: 'src/a.ts' }} branch="main" mergeMessage="Merge branch 'feature' into main" onResolved={onResolved} onWritten={onWritten} />
     </StoreProvider>,
   ))
   mounted.push(async () => { await act(async () => root.unmount()); host.remove() })
@@ -64,7 +65,7 @@ const open = async (content: string, save?: (params: { content: string; expected
   }
   const saved = () => request.mock.calls.filter(([method]) => method === 'file/save').map(([, params]) => params as { content: string; expectedHash: string; path: string })
   const current = () => host.querySelector('[data-current]')?.getAttribute('aria-label')
-  return { host, buttons, click, saved, current, store, onResolved, onWritten, disk: () => disk.content }
+  return { host, buttons, click, saved, current, store, request, onResolved, onWritten, disk: () => disk.content }
 }
 
 describe('ConflictView', () => {
@@ -123,6 +124,17 @@ describe('ConflictView', () => {
     expect(view.host.textContent).toContain('No conflicts are left in this file.')
     await view.click(view.buttons('Mark resolved')[0])
     expect(view.onResolved).toHaveBeenCalledTimes(1)
+  })
+
+  it("reads markers at the size git gives the file, and never calls one written at another size resolved", async () => {
+    const ten = (char: string) => char.repeat(10)
+    const text = ['top', `${ten('<')} HEAD`, 'mine', `${ten('|')} base`, 'base', ten('='), 'theirs', `${ten('>')} feature`, 'end', ''].join('\n')
+    const view = await open(text, undefined, 10)
+    expect(view.request).toHaveBeenCalledWith('git/conflictMarkerSize', { root: '/repo/src', path: 'src/a.ts' })
+    expect(view.host.querySelectorAll('section')).toHaveLength(1)
+    expect(view.buttons('Mark resolved')).toHaveLength(0)
+    await view.click(view.buttons('Keep incoming')[0])
+    expect(view.disk()).toBe('top\ntheirs\nend\n')
   })
 
   it('writes nothing over a file that changed on disk, and shows it as it is now', async () => {

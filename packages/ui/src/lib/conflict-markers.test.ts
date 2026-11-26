@@ -84,6 +84,34 @@ describe('parseConflicts', () => {
     expect(resolveConflict(text, block!, 'current')).toBe('<<<<<<< stray\nnot closed\nmine\n')
   })
 
+  it('reads markers of the size the file is configured for (conflict-marker-size=32)', () => {
+    const [open, separator, close] = ['<', '=', '>'].map((char) => char.repeat(32))
+    const text = ['top', `${open} HEAD`, 'mine', '<<<<<<< HEAD', '=======', separator, 'theirs', '>>>>>>> feature', `${close} feature`, 'end', ''].join('\n')
+    // At git's default size this file has no conflict in it at all: only a block of seven-long markers inside the real one.
+    expect(parseConflicts(text).map((block) => block.line)).toEqual([4])
+    const blocks = parseConflicts(text, 32)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ line: 2, currentLabel: 'HEAD', incomingLabel: 'feature', current: 'mine\n<<<<<<< HEAD\n=======\n', incoming: 'theirs\n>>>>>>> feature\n' })
+    expect(resolveConflict(text, blocks[0]!, 'current')).toBe('top\nmine\n<<<<<<< HEAD\n=======\nend\n')
+  })
+
+  it('reads a diff3 block of size ten, CRLF and with no final newline, as git writes one', () => {
+    const text = 'x\r\n<<<<<<<<<< HEAD\r\nmine\r\n|||||||||| 10f8644\r\nbase\r\n==========\r\ntheirs\r\n>>>>>>>>>> side'
+    const [block] = parseConflicts(text, 10)
+    expect(block).toMatchObject({ line: 2, current: 'mine\r\n', baseLabel: '10f8644', base: 'base\r\n', incoming: 'theirs\r\n', incomingLabel: 'side', end: text.length })
+    expect(resolveConflict(text, block!, 'incoming')).toBe('x\r\ntheirs')
+    // Seven, eleven or ten-and-glued is the file's own text at size ten.
+    expect(parseConflicts('<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> side\n', 10)).toEqual([])
+    const [loose] = parseConflicts('<<<<<<<<<< HEAD\n<<<<<<<<<<< eleven\n<<<<<<<<<<x\n==========\n>>>>>>>>>>> eleven\n>>>>>>>>>> side\n', 10)
+    expect(loose).toMatchObject({ current: '<<<<<<<<<<< eleven\n<<<<<<<<<<x\n', incoming: '>>>>>>>>>>> eleven\n' })
+  })
+
+  it('takes any size it is told as git does, and seven for one that is not a size', () => {
+    expect(parseConflicts('<<< a\nmine\n===\ntheirs\n>>> b\n', 3)).toHaveLength(1)
+    expect(parseConflicts(TWO, 0)).toHaveLength(2)
+    expect(parseConflicts(TWO, Number.NaN)).toHaveLength(2)
+  })
+
   it('reads a closing marker with no newline at the end of the file', () => {
     const text = 'top\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature'
     const [block] = parseConflicts(text)
