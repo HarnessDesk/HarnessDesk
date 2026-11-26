@@ -1861,6 +1861,16 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: null
   }
+  /**
+   * Sends one waiting message now, whatever is running. Idle, it goes first.
+   * Mid-turn, a runtime that can be steered takes it into the running turn;
+   * one that cannot has its turn stopped, and the message opens the next.
+   * An id that has already gone is not an error.
+   */
+  'turn/queue/now': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    result: null
+  }
   /** Throws the whole queue away. */
   'turn/queue/clear': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }

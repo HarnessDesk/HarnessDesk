@@ -201,7 +201,7 @@ const seatedFixture = () => {
 
 const settle = () => act(async () => {})
 
-it('a not-loaded declaration earns a hint the seat label alone cannot carry, read by the Seat’s own immutable id', async () => {
+it('a not-loaded declaration rides on the seat row’s hover, read by the Seat’s own immutable id', async () => {
   const snapshot = seatedFixture()
   const store = {
     transport: { request: vi.fn(async () => null) },
@@ -236,7 +236,9 @@ it('a not-loaded declaration earns a hint the seat label alone cannot carry, rea
   await settle()
   const trigger = document.querySelector<HTMLButtonElement>('button[title="Seated as Code reviewer on Claude · Opus 5 · High"]')
   click(trigger!)
-  expect(document.body.textContent).toContain('1 attachment did not load')
+  const seat = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.title.includes('1 attachment did not load'))
+  expect(seat).toBeDefined()
+  expect(seat!.querySelector('[data-menu-hint]')).toBeNull()
 })
 
 it('a fully loaded seat earns no hint — silence is not "nothing to say", it is nothing wrong', async () => {
