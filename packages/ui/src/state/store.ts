@@ -3034,12 +3034,20 @@ export class AppStore {
    * came back, there is nothing to add.
    */
   async openCheckout(path: string): Promise<boolean> {
-    const before = this.#snapshot.activeSessionKey
+    // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
+    // conversation docked beside a draft that is already the new-session page.
+    const inMain = (): SessionKey | null => {
+      const layout = this.#snapshot.layout
+      const focused = findPane(layout, layout.focused)
+      const pane = focused && focused.view.kind === 'conversation' ? focused : panes(layout.root).find(one => one.view.kind === 'conversation')
+      return pane?.view.kind === 'conversation' ? pane.view.session : null
+    }
+    const before = inMain()
     const opened = await this.openWorkspace(path)
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only a conversation the switch left in front is set aside: when the
     // destination brought back its own saved panes, those are the new view.
-    if (before !== null && this.#snapshot.activeSessionKey === before) this.newDraft()
+    if (before !== null && inMain() === before) this.newDraft()
     return opened
   }
 
