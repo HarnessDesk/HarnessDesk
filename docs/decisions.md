@@ -6828,6 +6828,7 @@ Not done here: a per-hunk conflict view, a drafted commit message in the commit 
 - **The merge's staged files are named for what status can tell.** "Staged for the merge", not "Merged cleanly": a conflict settled and staged by hand looks the same to `git status` as a file git merged by itself. They appear only while a merge is underway and Staged is off, and a file changed again since is listed once, in the working tree.
 - **The concluding commit starts from git's message** for a merge, cherry-pick or revert, with comment lines removed — those starting with the whole prefix `core.commentChar` or `core.commentString` names, whichever was set last, as git reads the two (`#` for `auto`, which git only resolves when `git commit` opens the message), and never replaces what was already typed.
 - **No toast for a conflict.** A warning toast persists until dismissed, so it outlived the merge. The Git pane's conflict bar already carries the state in git's words and withdraws itself on the next read with nothing conflicted; the Merge dialog, which has no bar, says its outcome once as a passing line and opens Changes. Rejected: withdrawing the toast by id when the merge ends — a second place that has to notice the end of a merge, for a message the bar and Changes already carry.
+
 ## A removed session worktree is recreated on the person's word, from its branch — 2026-11-25
 
 Removing a conversation's own worktree from History › Worktrees left the
