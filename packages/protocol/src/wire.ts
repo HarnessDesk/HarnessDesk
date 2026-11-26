@@ -2781,6 +2781,18 @@ export interface HostMethods {
   'git/record/attribute': { params: { readonly root: string; readonly branch: string; readonly sha: string }; result: ForgeRequester | 'outside' }
 
   'git/status': { params: { readonly root: string }; result: GitStatus | null }
+  /**
+   * The message git has waiting for the commit that concludes a stopped
+   * merge, cherry-pick or revert (`MERGE_MSG`), its comment lines taken out
+   * as `git commit` would. Null when nothing is underway or none was written.
+   */
+  'git/concludingMessage': { params: { readonly root: string }; result: { readonly message: string | null } }
+  /**
+   * How long the conflict markers git writes into a file are: seven, or the
+   * file's `conflict-marker-size` attribute. `path` is relative to the
+   * repository's top, as `git/status` gives it.
+   */
+  'git/conflictMarkerSize': { params: { readonly root: string; readonly path: string }; result: { readonly size: number } }
   'git/branches': {
     params: { readonly root: string }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number }[]

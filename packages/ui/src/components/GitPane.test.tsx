@@ -541,7 +541,9 @@ it('pull reports its summary, and a conflicted pull opens the Changes surface', 
   })
   await act(async () => button('Pull').click())
   expect(request).toHaveBeenCalledWith('git/pull', { root: '/repo/app' })
-  expect(notice).toHaveBeenCalledWith('warning', 'The pull hit 1 conflict; resolve and commit.')
+  // The bar says it, in git's words, and withdraws itself when the merge is
+  // over; a warning toast said it again and stayed over the diff (#2446).
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
   // Open, never toggle — a Changes panel already showing must stay showing,
   // so the toggling setter is exactly the wrong door here.
   expect(openDetailsTab).toHaveBeenCalledWith('changes')
@@ -1048,9 +1050,9 @@ it('conflicts left behind stay on screen with the way out, not just in a toast',
   })
   await act(async () => button('Pull').click())
 
-  expect(notice).toHaveBeenCalledWith('warning', expect.stringContaining('2 conflicts'))
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
   expect(openDetailsTab).toHaveBeenCalledWith('changes')
-  // The half-made merge outlives the notice that announced it.
+  // The half-made merge is on screen for as long as it lasts, and no longer.
   const strip = document.body.querySelector('[role="status"]')!
   expect(strip.textContent).toContain('The pull hit 2 conflicts')
   expect(strip.textContent).toContain('Ask a runtime to fix this')
@@ -1323,6 +1325,22 @@ it('the conflict banner goes when the tree no longer has conflicts', async () =>
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
   expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('a merge from the dialog that stops on a conflict says so once, without a toast that outstays the merge (#2446)', async () => {
+  const { notice, openDetailsTab, request } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    on: { 'git/merge': { summary: 'The merge hit 1 conflict; resolve and commit to conclude it.', conflicts: ['src/a.ts'] } },
+  })
+  await act(async () => button('Merge').click())
+  const confirm = [...document.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === 'Merge') as HTMLButtonElement
+  await act(async () => confirm.click())
+  expect(request).toHaveBeenCalledWith('git/merge', expect.objectContaining({ root: '/repo/app' }))
+  // A passing line, not a warning that persists over the diff and the
+  // editor; the Changes pane it opens carries the conflict until it is over.
+  expect(notice).toHaveBeenCalledWith('info', 'The merge hit 1 conflict; resolve and commit to conclude it.')
+  expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
+  expect(openDetailsTab).toHaveBeenCalledWith('changes')
 })
 
 it('a branch whose upstream is gone says so, and Pull says why it cannot', async () => {

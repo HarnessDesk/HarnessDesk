@@ -34,7 +34,7 @@ import {
   setGitRunnerForTest,
   unstageFiles,
 } from '../src/git-actions.js'
-import { status } from '../src/git.js'
+import { concludingMessage, conflictMarkerSize, status } from '../src/git.js'
 import { withGitMutation } from '../src/git-mutation.js'
 
 /**
@@ -693,6 +693,92 @@ test('a merge from a remote-tracking branch, and a conflicted one, keep the name
   // The message waiting for the conclusion carries the name as well.
   const waiting = await readFile(join(work, '.git', 'MERGE_MSG'), 'utf8')
   assert.equal(waiting.split('\n')[0], "Merge remote-tracking branch 'origin/main'")
+})
+
+test("the commit that concludes a stopped merge starts from git's own message, without its comment lines (#2340)", async () => {
+  const plain = await seedRepo()
+  assert.equal(await concludingMessage(plain), null)
+
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'clash')
+  await writeFile(join(dir, 'a.txt'), 'clash\n')
+  await git(dir, 'commit', '-qam', 'clash line')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main line\n')
+  await git(dir, 'commit', '-qam', 'main line')
+  assert.deepEqual((await merge(dir, 'clash')).conflicts, ['a.txt'])
+  // What git left: the subject, then its list of conflicts as comment lines.
+  assert.match(await readFile(join(dir, '.git', 'MERGE_MSG'), 'utf8'), /^# Conflicts:/m)
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
+
+  // A configured comment character is the one git strips.
+  await git(dir, 'config', 'core.commentChar', ';')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n; Conflicts:\n;\ta.txt\n# kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept")
+
+  // A comment string of more than one character (git 2.45+), under either name, is stripped whole.
+  await git(dir, 'config', 'core.commentString', '//')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n// Conflicts:\n//\ta.txt\n# kept\n/ kept too\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n# kept\n/ kept too")
+  await git(dir, 'config', '--unset', 'core.commentString')
+  await git(dir, 'config', 'core.commentChar', ';;')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n;; Conflicts:\n;;\ta.txt\n; kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n; kept")
+  // The two names are one setting to git, so the one set last is the one it uses.
+  await git(dir, 'config', 'core.commentString', '%%')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n%% Conflicts:\n;; kept\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'\n\n;; kept")
+  // `auto` leaves the merge's comment lines in git's default `#`.
+  await git(dir, 'config', '--unset', 'core.commentChar')
+  await git(dir, 'config', 'core.commentString', 'auto')
+  await writeFile(join(dir, '.git', 'MERGE_MSG'), "Merge branch 'clash'\n\n# Conflicts:\n#\ta.txt\n")
+  assert.equal(await concludingMessage(dir), "Merge branch 'clash'")
+  await git(dir, 'config', '--unset', 'core.commentString')
+
+  // Concluded, there is nothing to start from.
+  await writeFile(join(dir, 'a.txt'), 'settled\n')
+  await commitAll(dir, 'settle the merge')
+  assert.equal(await concludingMessage(dir), null)
+})
+
+test("a conflicted file's marker size is the one its attributes give git, from any folder of the repository (#2340)", async () => {
+  const dir = await seedRepo()
+  await mkdir(join(dir, 'docs'))
+  await writeFile(join(dir, '.gitattributes'), '*.adoc conflict-marker-size=32\ndocs/odd.txt conflict-marker-size=lots\n')
+  // The size the conflict was written at, which is what the parser has to read.
+  await writeFile(join(dir, 'docs', 'guide.adoc'), 'base\n')
+  await commitAll(dir, 'attributes')
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'docs', 'guide.adoc'), 'theirs\n')
+  await git(dir, 'commit', '-qam', 'side')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'docs', 'guide.adoc'), 'mine\n')
+  await git(dir, 'commit', '-qam', 'main')
+  assert.deepEqual((await merge(dir, 'side')).conflicts, ['docs/guide.adoc'])
+  assert.match(await readFile(join(dir, 'docs', 'guide.adoc'), 'utf8'), new RegExp(`^${'<'.repeat(32)} HEAD$`, 'm'))
+
+  assert.equal(await conflictMarkerSize(dir, 'docs/guide.adoc'), 32)
+  // The path is the one status gives, from the repository's top, wherever the session's folder is.
+  assert.equal(await conflictMarkerSize(join(dir, 'docs'), 'docs/guide.adoc'), 32)
+  // Unconfigured, or configured with something that is not a size: git's own seven.
+  assert.equal(await conflictMarkerSize(dir, 'a.txt'), 7)
+  assert.equal(await conflictMarkerSize(dir, 'docs/odd.txt'), 7)
+  assert.equal(await conflictMarkerSize(await tempDir(), 'a.txt'), 7)
+})
+
+test('a stopped merge in a linked worktree has its message read where git keeps it (#2340)', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'a.txt'), 'side\n')
+  await git(dir, 'commit', '-qam', 'side')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'main\n')
+  await git(dir, 'commit', '-qam', 'main')
+  const linked = join(await tempDir(), 'linked')
+  await git(dir, 'worktree', 'add', '-q', '-b', 'work', linked, 'main')
+  await configureIdentity(linked)
+  assert.deepEqual((await merge(linked, 'side')).conflicts, ['a.txt'])
+  assert.equal(await concludingMessage(linked), "Merge branch 'side' into work")
 })
 
 test('a conflicted rebase aborts itself and leaves nothing changed', async () => {

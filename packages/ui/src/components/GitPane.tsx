@@ -521,13 +521,15 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   )
 
   /**
-   * A merge-like verb's outcome. Conflicts are state, not failure: warn in
-   * the verb's own words and open the surface that shows the files.
+   * A merge-like verb's outcome. Conflicts are state, not failure: the bar
+   * says so in the verb's own words and the Changes surface shows the files.
+   * No toast: a warning persists, so it sat over the diff and the editor
+   * after the merge was concluded or aborted, where the bar withdraws itself
+   * on the next read (#2446).
    */
   const settled = useCallback(
     (attempt: string, outcome: GitMergeOutcome, merge = false): string | null => {
       if (outcome.conflicts.length > 0) {
-        store.notice('warning', outcome.summary)
         // Open, never toggle: a Changes panel already showing must stay.
         store.openDetailsTab('changes')
         setConflicted({

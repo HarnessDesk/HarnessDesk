@@ -117,15 +117,16 @@ export const MergeDialog = ({
   )
 }
 
-/** One warning for every conflicted outcome, and the surface that shows it. */
+/**
+ * Every outcome said once, in git's words, as a passing line: a conflict is
+ * state, and the Changes surface opened for it carries that state until the
+ * merge is concluded or aborted. A warning persists, so it outstayed the
+ * merge over the diff and the editor (#2446).
+ */
 const settle = (store: ReturnType<typeof useStore>, outcome: GitMergeOutcome): void => {
-  if (outcome.conflicts.length > 0) {
-    store.notice('warning', outcome.summary)
-    // Open, never toggle: a Changes panel already showing must stay.
-    store.openDetailsTab('changes')
-  } else {
-    store.notice('info', outcome.summary)
-  }
+  store.notice('info', outcome.summary)
+  // Open, never toggle: a Changes panel already showing must stay.
+  if (outcome.conflicts.length > 0) store.openDetailsTab('changes')
 }
 
 // -------------------------------------------------------------- range diff

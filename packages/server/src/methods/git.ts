@@ -37,6 +37,14 @@ export const gitMethods = {
     return status ? { ...status, resolvedRoot } : null
   },
 
+  'git/concludingMessage': async (ctx, params) => ({
+    message: await gitService.concludingMessage(await ctx.workspaces.confineGitRoot(params.root)),
+  }),
+
+  'git/conflictMarkerSize': async (ctx, params) => ({
+    size: await gitService.conflictMarkerSize(await ctx.workspaces.confineGitRoot(params.root), params.path),
+  }),
+
   'git/branches': async (ctx, params) => gitOps.listBranches(await ctx.workspaces.confineGitRoot(params.root)),
 
   'git/checkout': async (ctx, params) => {

@@ -113,13 +113,33 @@ the window's ⌘ table on the Keyboard shortcuts page.
 In the Changes pane, an open file row offers **Stage** (**Unstage** in the staged
 view) and **Discard changes…**, and each section header offers the same for all
 its files (**Stage all**, **Unstage all**, **Discard all…**). A conflicted file
-offers neither: it is resolved in the editor and concluded by a commit. Staging
+offers neither. Staging
 changes only the index. Discarding asks first, names the file, and says
 HarnessDesk cannot bring the changes back; a new file goes to the Trash instead,
 where it can be put back. A new folder shown as one row and a submodule (its own
 repository) offer Stage but no discard, and **Discard all…** leaves them out. The
 staged view has no discard. The review page stays a
 reading surface.
+
+While a merge is stopped on conflicts, Changes reads it as a merge. A
+conflicted file opens as its conflicts rather than as a diff: one row per block
+with its line and **Keep current**, **Keep incoming** and **Keep both**, the
+sides named by branch (the one checked out, and the one coming in, read from
+git's merge message where the markers carry only a commit id), a diff3 base
+shown between them, and a count ("2 of 3 conflicts") with previous and next.
+Each choice is written through the editor's own save, against the file as it
+was read; a file that changed on disk in the meantime is read again and nothing
+is written. With no markers left, **Mark resolved** stages the file, which is
+what git counts. The merge's other files — the ones git staged by itself, and
+any conflict already marked resolved — stay listed under **Staged for the
+merge**, and open their staged diff; with no conflicts left the working tree
+reads "No conflicts left. Commit to conclude the merge." The commit that
+concludes a merge, cherry-pick or revert starts from git's own message for it
+(its comment lines left out), unless something was already typed. A conflict
+raises no lasting notice: the Git pane's conflict bar says it in git's words
+and goes on the next read once nothing is conflicted, after the merge is
+concluded or aborted; a merge started from the Merge dialog says its outcome
+once, as a passing line, and opens Changes.
 
 Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
