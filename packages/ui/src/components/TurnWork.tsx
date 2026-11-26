@@ -72,6 +72,30 @@ const useNow = (running: boolean): number => {
 /** Past this, a step has run long enough that a person wonders whether it moved. */
 const STEP_CLOCK_AFTER_MS = 10_000
 
+/**
+ * How long a message may sit still before the pause reads as thinking rather
+ * than writing. Tokens arrive many times a second; a message that has not
+ * grown for this long is finished, whether or not the runtime said so.
+ */
+const WRITING_QUIET_MS = 3_000
+
+/**
+ * Whether the turn's last item is a message still being written. A message
+ * the runtime marked complete is not; one that stopped growing a few seconds
+ * ago is not either — ACP agents never say a message ended, so a long think
+ * after a finished sentence would otherwise read as more writing to come.
+ */
+const useWriting = (last: AgentItem | undefined, now: number): boolean => {
+  const message = last?.type === 'assistantMessage' ? last : undefined
+  const mark = message ? `${message.id}:${message.text.length}` : null
+  const [grew, setGrew] = useState<{ readonly mark: string; readonly at: number } | null>(null)
+  useEffect(() => {
+    if (mark !== null && grew?.mark !== mark) setGrew({ mark, at: Date.now() })
+  }, [mark, grew?.mark])
+  if (!message || message.completedAt !== undefined) return false
+  return grew?.mark !== mark || now - grew.at < WRITING_QUIET_MS
+}
+
 /** One step's identity: the item it is and what the line says about it. */
 const activityKey = (turn: Turn, activity: string | null): string | null => {
   if (!activity) return null
@@ -145,8 +169,9 @@ export const TurnWork = ({
   const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
 
   // Text arriving this second wears its own caret; anything else, with no
-  // step in progress, is the agent thinking between steps.
-  const writing = turn.items[turn.items.length - 1]?.type === 'assistantMessage'
+  // step in progress, is the agent thinking between steps — including a
+  // pause after a message it has finished.
+  const writing = useWriting(running ? turn.items[turn.items.length - 1] : undefined, now)
   const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
   // A hook, so before the early return below: hooks run in the same order
   // on every render.
@@ -208,7 +233,7 @@ export const TurnWork = ({
                   key={node.item.id}
                   item={node.item}
                   root={root}
-                  streaming={streamingItemId === node.item.id}
+                  streaming={writing && streamingItemId === node.item.id}
                   register="light"
                 />
               ),

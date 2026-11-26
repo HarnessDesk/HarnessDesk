@@ -203,6 +203,22 @@ it('says Thinking through a silent stretch between steps, and how long once it i
       root.render(<StoreProvider store={store}><TurnWork turn={writing} work={[command]} root="/work" /></StoreProvider>)
     })
     expect(live()).toBeUndefined()
+    // A finished sentence followed by a silent think: once the text has sat
+    // still for a few seconds, the line says Thinking again.
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(live()).toBe('Thinking')
+    // More text is writing again.
+    const more: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more' } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={more} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBeUndefined()
+    // A message the runtime marked complete is not being written.
+    const ended: Turn = { ...turn, items: [command, { ...answer, text: 'Here is more', completedAt: Date.now() } as AgentItem] }
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={ended} work={[command]} root="/work" /></StoreProvider>)
+    })
+    expect(live()).toBe('Thinking')
   } finally {
     vi.useRealTimers()
   }
