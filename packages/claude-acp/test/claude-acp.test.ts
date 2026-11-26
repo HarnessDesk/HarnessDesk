@@ -1074,6 +1074,20 @@ test('Claude streams a summary of its thinking unless the person chose a display
   )
   assert.equal(onDisk.claudeCode.options['extraArgs'], undefined)
   assert.deepEqual(asked.at(-1), { settingSources: ['user'] })
+  // A child given its own configuration home loads its user settings from
+  // there, which the resolver (reading this process's home) cannot see.
+  const configDir = scratch('claude-acp-config-')
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ showThinkingSummaries: false }))
+  const ownHome = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir } } } })
+  assert.equal(ownHome.claudeCode.options['extraArgs'], undefined)
+  const homeDir = scratch('claude-acp-home-')
+  mkdirSync(join(homeDir, '.claude'))
+  writeFileSync(join(homeDir, '.claude', 'settings.json'), JSON.stringify({ showThinkingSummaries: true }))
+  const ownHomeDir = await spawn({ claudeCode: { options: { env: { HOME: homeDir, CLAUDE_CONFIG_DIR: '' } } } })
+  assert.equal(ownHomeDir.claudeCode.options['extraArgs'], undefined)
+  // Unless the spawn leaves user settings out.
+  const userless = await spawn({ claudeCode: { options: { env: { CLAUDE_CONFIG_DIR: configDir }, settingSources: ['project'] } } })
+  assert.deepEqual(userless.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
   // Settings that cannot be read leave the default in place.
   const unreadable = await spawn({}, async () => { throw new Error('bad json') })
   assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })

@@ -397,6 +397,10 @@ const readableFlagSettings = (value: unknown, cwd?: string): unknown => {
   try { return flagSettingsOf(value, cwd) } catch { return undefined }
 }
 
+/** Where Claude Code keeps a person's own settings, for the environment it runs in. */
+const configHomeOf = (environment: NodeJS.ProcessEnv): string =>
+  environment['CLAUDE_CONFIG_DIR'] || join(environment['HOME'] || homedir(), '.claude')
+
 type SettingsResolver = (options: ResolveSettingsOptions) => Promise<Pick<ResolvedSettings, 'effective'>>
 
 /**
@@ -419,10 +423,17 @@ export const withThinkingDisplay = async (
   const options = (meta['claudeCode'] as { options: Record<string, unknown> }).options
   const extraArgs = (options['extraArgs'] as Record<string, string | null> | undefined) ?? {}
   if (Object.hasOwn(extraArgs, THINKING_DISPLAY_FLAG)) return meta
-  if ({ ...process.env, ...(options['env'] as NodeJS.ProcessEnv | undefined) }['CLAUDE_CODE_THINKING_DISPLAY']) return meta
+  const child = { ...process.env, ...(options['env'] as NodeJS.ProcessEnv | undefined) }
+  if (child['CLAUDE_CODE_THINKING_DISPLAY']) return meta
   if (choosesThinkingDisplay(options['settings'])) return meta
   if (extraArgs['settings'] && choosesThinkingDisplay(readableFlagSettings(extraArgs['settings'], cwd))) return meta
   const sources = options['settingSources']
+  // The resolver reads this process's configuration home. A child given its
+  // own (HOME or CLAUDE_CONFIG_DIR) loads its user settings from there, so
+  // that file is read here as Claude Code will read it.
+  const home = configHomeOf(child)
+  if (home !== configHomeOf(process.env) && (!Array.isArray(sources) || sources.includes('user')) &&
+    choosesThinkingDisplay(readableFlagSettings(join(home, 'settings.json')))) return meta
   try {
     const resolved = await resolver({
       ...(cwd ? { cwd } : {}),
