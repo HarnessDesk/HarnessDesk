@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -224,16 +224,23 @@ test('the bridge uses the official Claude ACP package contract', () => {
   }
   assert.deepEqual(manifest.dependencies, {
     '@harnessdesk/protocol': 'workspace:*',
-    '@agentclientprotocol/claude-agent-acp': '0.101.0',
-    '@agentclientprotocol/sdk': '2.4.0',
-    '@anthropic-ai/claude-agent-sdk': '0.3.318',
+    '@agentclientprotocol/claude-agent-acp': '0.102.0',
+    '@agentclientprotocol/sdk': '2.5.0',
+    '@anthropic-ai/claude-agent-sdk': '0.3.332',
     '@modelcontextprotocol/sdk': '1.32.0',
     zod: '4.6.7',
   })
   const official = JSON.parse(readFileSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
-  for (const name of ['@agentclientprotocol/sdk', '@anthropic-ai/claude-agent-sdk', 'zod'] as const) {
+  for (const name of ['@agentclientprotocol/sdk', 'zod'] as const) {
     assert.equal(manifest.dependencies?.[name], official.dependencies[name], `${name} matches the official bridge pin`)
   }
+  // The Agent SDK runs one step ahead of the bridge's own pin (Claude Code
+  // 2.1.332: isSynthetic steering, PreSkillShellCommand). The root override
+  // moves the bridge onto the same version, so there is still one instance.
+  const root = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { pnpm?: { overrides?: Record<string, string> } }
+  assert.equal(root.pnpm?.overrides?.['@agentclientprotocol/claude-agent-acp>@anthropic-ai/claude-agent-sdk'], manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'])
+  const bridgeSdk = JSON.parse(readFileSync(join(realpathSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url)), '..', '..', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8')) as { version: string }
+  assert.equal(bridgeSdk.version, manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'], 'the bridge resolves the same Agent SDK')
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@zed-industries/claude-code-acp'), false)
 })
 
