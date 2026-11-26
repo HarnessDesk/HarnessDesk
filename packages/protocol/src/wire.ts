@@ -369,6 +369,13 @@ export interface GitStatus {
    * exists — so a surface that offers a narrower commit needs to know.
    */
   readonly concluding?: GitConclusion | null
+  /**
+   * The commit a merge underway is bringing in (`MERGE_HEAD`); `null` with
+   * no merge underway. With `branch`, it is the merge as it stopped, which
+   * `git/mergeAbort` names — so a surface that finds a merge it did not
+   * start can still offer to abort exactly that one. Absent from an older host.
+   */
+  readonly mergeHead?: string | null
 }
 
 /** One commit as the history table shows it. Times are epoch milliseconds. */
@@ -491,6 +498,13 @@ export interface GitWorktree {
    * is gone — which is not the same fact as a clean tree.
    */
   readonly dirty: number | null
+  /**
+   * An open workspace or conversation already stands on this checkout, compared
+   * by real path on the host (a folder opened through `/tmp` is the one git
+   * lists as `/private/tmp`). Only `git/worktrees` fills it. The pane reads it
+   * to know which surviving checkout it may keep reading through.
+   */
+  readonly open?: boolean
 }
 
 /**
@@ -647,6 +661,29 @@ export interface WorktreeMergeState {
   readonly mergeHead: string | null
   /** The files that merge left in conflict; empty once they are all resolved. */
   readonly conflicts: readonly string[]
+}
+
+/**
+ * A branch a conversation's own worktree was cut on, read when no worktree
+ * has it checked out any more: what archiving and removal leave behind.
+ */
+export interface SessionBranch {
+  /** The branch's short name (`harnessdesk/…`). */
+  readonly name: string
+  /** The commit it points at, which a deletion must still find there. */
+  readonly tip: string
+  /** The main checkout's branch already has every commit on it. False when the main checkout is detached. */
+  readonly merged: boolean
+  /** The title of a conversation that worked on it, when one is recorded. */
+  readonly conversation: string | null
+}
+
+export interface SessionBranches {
+  /** The main checkout the list was read through. */
+  readonly root: string
+  /** The main checkout's branch, which `merged` is measured against; null when it is detached. */
+  readonly base: string | null
+  readonly branches: readonly SessionBranch[]
 }
 
 /**
@@ -1697,6 +1734,18 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: { readonly changes: WorktreeChanges; readonly stamp: string }
   }
+  /**
+   * Puts back a conversation's own worktree that was removed while the
+   * conversation stayed — History › Worktrees › Remove, or a merged
+   * worktree's Remove — from the branch git kept, at the same path. Only on
+   * the person's word: reading or reopening such a conversation does not
+   * recreate it. Refused, in words, when the worktree is still there or its
+   * branch is gone, and while the conversation is working.
+   */
+  'session/restoreWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: { readonly cwd: string }
+  }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }
@@ -1803,6 +1852,12 @@ export interface HostMethods {
       readonly runtime: RuntimeId
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
+      /**
+       * The host's own callers set this when the words are not the person's:
+       * relayed for someone else, or written by the desk. See
+       * `AgentSession.steer`. A window never sets it.
+       */
+      readonly relayed?: boolean
     }
     result: null
   }
@@ -2151,6 +2206,24 @@ export interface HostMethods {
    */
   /** `base` is the branch the person was offered; a main checkout on another branch now is refused. */
   'worktree/mergeBack': { params: { readonly path: string; readonly base?: string }; result: WorktreeMergeBack }
+  /**
+   * The branches conversations' own worktrees were cut on that no worktree
+   * has checked out, in a repository opened here. A branch counts only when
+   * a conversation's worktree record names it and it is under the
+   * `harnessdesk/` prefix: a branch the person made is never listed.
+   */
+  'worktree/sessionBranches': { params: { readonly root: string }; result: SessionBranches }
+  /**
+   * Deletes listed session branches, each only if it still points at `tip`,
+   * is still a session branch, and no worktree has it checked out. Without
+   * `force` a branch the main checkout's branch does not already contain is
+   * refused, as `git branch -d` refuses; `force` is the person's confirmed
+   * `-D`. Each refusal is returned in words, never thrown, so the rest go.
+   */
+  'worktree/deleteSessionBranches': {
+    params: { readonly root: string; readonly branches: readonly { readonly name: string; readonly tip: string }[]; readonly force?: boolean }
+    result: { readonly deleted: readonly string[]; readonly refused: readonly { readonly branch: string; readonly reason: string }[] }
+  }
 
   // -- the team: one board and one channel per workspace, host-owned.
   // Agents reach the same state through plugin tools; these methods are the
@@ -2774,6 +2847,18 @@ export interface HostMethods {
   'git/record/attribute': { params: { readonly root: string; readonly branch: string; readonly sha: string }; result: ForgeRequester | 'outside' }
 
   'git/status': { params: { readonly root: string }; result: GitStatus | null }
+  /**
+   * The message git has waiting for the commit that concludes a stopped
+   * merge, cherry-pick or revert (`MERGE_MSG`), its comment lines taken out
+   * as `git commit` would. Null when nothing is underway or none was written.
+   */
+  'git/concludingMessage': { params: { readonly root: string }; result: { readonly message: string | null } }
+  /**
+   * How long the conflict markers git writes into a file are: seven, or the
+   * file's `conflict-marker-size` attribute. `path` is relative to the
+   * repository's top, as `git/status` gives it.
+   */
+  'git/conflictMarkerSize': { params: { readonly root: string; readonly path: string }; result: { readonly size: number } }
   'git/branches': {
     params: { readonly root: string }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number }[]

@@ -34,6 +34,10 @@ import {
   QUESTION_WAIT_PREFERENCE,
   questionWaitOf,
   type QuestionWait,
+  ARCHIVE_WORKTREE_PREFERENCE,
+  DEFAULT_ARCHIVE_WORKTREE,
+  archiveWorktreeOf,
+  type ArchiveWorktreeMode,
   mergeRead,
   canonicalTranscriptBody,
   PendingConversationNotices,
@@ -618,6 +622,19 @@ export class AppStore {
 
   async setQuestionWait(value: QuestionWait): Promise<boolean> {
     return this.#writePreference({ [QUESTION_WAIT_PREFERENCE]: value }, 'How long a question waits when nobody is here')
+  }
+
+  /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */
+  async loadArchiveWorktree(): Promise<ArchiveWorktreeMode> {
+    try {
+      return archiveWorktreeOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return DEFAULT_ARCHIVE_WORKTREE
+    }
+  }
+
+  async setArchiveWorktree(value: ArchiveWorktreeMode): Promise<boolean> {
+    return this.#writePreference({ [ARCHIVE_WORKTREE_PREFERENCE]: value }, 'What archiving does with a worktree')
   }
 
   /**
@@ -3025,6 +3042,36 @@ export class AppStore {
     if (this.#snapshot.promptLinkDraft) this.#patch({ promptLinkDraft: null })
   }
 
+  /**
+   * Switches the window to a checkout from a menu: that folder is the
+   * workspace, and the middle shows its new-session page. Opening the
+   * workspace alone changed only the sidebar's selection while a conversation
+   * was in front: the conversation keeps its own folder, so nothing on screen
+   * moved. With no conversation in front, or when the folder's own saved panes
+   * came back, there is nothing to add.
+   */
+  async openCheckout(path: string): Promise<boolean> {
+    // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
+    // conversation docked beside a draft that is already the new-session page.
+    // A conversation or a room is set aside; a new-session page is left alone.
+    const shown = (): boolean => {
+      const layout = this.#snapshot.layout
+      const focused = findPane(layout, layout.focused)
+      const pane = focused && focused.view.kind === 'conversation' ? focused : panes(layout.root).find(one => one.view.kind === 'conversation')
+      if (pane) return pane.view.kind === 'conversation' && pane.view.session !== null
+      return focused?.view.kind === 'room'
+    }
+    const before = this.#snapshot.layout
+    const wasShown = shown()
+    const opened = await this.openWorkspace(path)
+    if (!opened || this.#snapshot.workspace?.path !== path) return opened
+    // Only the view the switch left untouched is set aside: when the
+    // destination brought back its own saved panes, those are the new view,
+    // even if they hold the same conversation.
+    if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
+    return opened
+  }
+
   /** One click on a workspace group's +: that folder, a fresh draft. */
   async startSessionIn(path: string): Promise<void> {
     if (this.#snapshot.workspace?.path !== path) await this.openWorkspace(path)
@@ -5093,6 +5140,36 @@ export class AppStore {
   async openCopyElsewhere(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
     await this.handOff(splitSessionKey(key).runtime, 'summary', key, { cwd: null })
+  }
+
+  /**
+   * Puts back a conversation's own worktree from the branch git kept, after
+   * it was removed while the conversation stayed, and carries the
+   * conversation on there (`session/restoreWorktree`). Resolves to null when
+   * it is back, or to the host's refusal in its own words — the notice that
+   * asked shows it where the click was.
+   *
+   * The folder is the same path as before, so the gone mark keyed on it is
+   * cleared before the reopen, and the reopen is an ordinary open: a read and
+   * a resume in the folder that exists again.
+   */
+  async recreateWorktree(key = this.#snapshot.activeSessionKey): Promise<string | null> {
+    if (!key) return null
+    const { runtime, id } = splitSessionKey(key)
+    let cwd: string
+    try {
+      cwd = (await this.transport.request('session/restoreWorktree', { runtime, sessionId: id })).cwd
+    } catch (error) {
+      return describe(error)
+    }
+    const before = this.#snapshot.sessions.get(key)?.cwd
+    const left = new Map(this.#snapshot.foldersGone)
+    let changed = left.delete(cwd)
+    if (before && left.delete(before)) changed = true
+    if (changed) this.#patch({ foldersGone: left })
+    this.#lastResumeRefusal.delete(key)
+    await this.openSession(id, { runtime })
+    return null
   }
 
   /** Sets or clears the session's standing objective. */
@@ -9811,6 +9888,15 @@ export class AppStore {
   /** Opens a tab without the toggle behaviour, for callers that mean "show me". */
   openDetailsTab(tab: Exclude<AppSnapshot['detailsTab'], null>): void {
     this.showViewIn('right', { kind: tab })
+  }
+
+  /**
+   * Opens Changes on one folder rather than the focused conversation's —
+   * History's repository, which can be another checkout (#2442). Opens,
+   * never toggles, and re-points a Changes already on screen.
+   */
+  openChangesFor(root: string): void {
+    this.showViewIn('right', { kind: 'changes', root })
   }
 
   /**

@@ -1027,6 +1027,14 @@ test.describe('preview coverage', () => {
       await expect(boardFrame.getByRole('table', { name: 'Jobs', exact: true })).toBeVisible()
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
+    test(`coverage page: conflict view`, async () => {
+      const page = getPage(); test.setTimeout(360_000);
+      await page.goto('/preview.html?conflict-view=pane')
+      await expect(page.locator('[data-frame-id="conflict-view-pane"]').getByRole('button', { name: 'Keep current' }).first()).toBeVisible()
+      const conflictCoverage = await collectCoverage(page)
+      expect(conflictCoverage.covered).toContain('components/ConflictView.tsx#ConflictView')
+      for (const component of conflictCoverage.covered) covered.add(component)
+    })
 
     for (const [item, query] of (['', '?composer']).entries()) test(`coverage page 16: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);

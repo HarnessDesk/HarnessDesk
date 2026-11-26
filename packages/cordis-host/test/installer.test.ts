@@ -205,6 +205,14 @@ test('redactCredentials scrubs SCP credentials embedded in error messages', () =
   assert.equal(userOnlyRedacted, 'npm pack [redacted]@github.com:org/repo.git failed: code 1')
 })
 
+test('redactCredentials scrubs OAT02 runner credentials but keeps ordinary prefix words', () => {
+  const runnerToken = 'oat02-' + 'EXAMPLE'.repeat(3)
+  assert.equal(redactCredentials(`runner ${runnerToken}`), 'runner [redacted]')
+  assert.equal(redactCredentials(`runner ${'sk-ant-oat01-' + 'EXAMPLE'.repeat(3)}`), 'runner [redacted]')
+  assert.equal(redactCredentials(`runner ${'sk-ant-oat02-' + 'EXAMPLE'.repeat(3)}`), 'runner [redacted]')
+  assert.equal(redactCredentials('runner oat02-mode'), 'runner oat02-mode')
+})
+
 test('installing copies the plugin into HarnessDesk’s own directory', async (t) => {
   const root = await withPluginsRoot(t)
   const installed = await install(FIXTURE)

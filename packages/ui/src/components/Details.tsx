@@ -7,9 +7,12 @@ import { useWorkingTree } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
 import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useMount } from '../panels/mount'
+import { changesRoot } from '../state/layout'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
 import { inView } from '../lib/git-view'
 import { Activity } from './Activity'
+import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
 import { SeatRecordBlock } from './SeatRecordBlock'
 import { FileIcon, ReviewIcon } from './Icons'
@@ -284,8 +287,15 @@ const Changes = ({
   const [discarding, setDiscarding] = useState<readonly GitFileStatus[] | null>(null)
   const [working, setWorking] = useState(false)
 
-  const root = session?.cwd ?? snapshot.workspace?.path ?? null
-  const turn = session ? currentTurn(session) : undefined
+  // A Changes History opened on its own repository shows that folder; the
+  // conversation's turn is about its own folder, and stays out of it (#2442).
+  const pinned = changesRoot(useMount()?.view)
+  const root = pinned ?? session?.cwd ?? snapshot.workspace?.path ?? null
+  // History names a checkout by its top level, so a conversation in one of
+  // its subfolders is still at home there.
+  const cwd = session?.cwd
+  const ownTurn = pinned === undefined || (cwd != null && (cwd === pinned || cwd.startsWith(`${pinned.replace(/\/$/, '')}/`)))
+  const turn = session && ownTurn ? currentTurn(session) : undefined
   const turnDiff = turn?.diff ?? null
   const knownRoots = knownOpenRoots(snapshot.workspaces, snapshot.workspace, [...snapshot.sessions.values()].map(item => item.cwd), session?.cwd)
 
@@ -298,6 +308,37 @@ const Changes = ({
   const busy = session?.status.type === 'active'
   const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff, moved], !busy)
 
+  /*
+   * Mid-merge, git stages every file the merge settled by itself and leaves
+   * only the conflicts in the working tree, so the working-tree view read
+   * "Working tree · 1" in the middle of a six-file merge (#2340). While a
+   * merge is underway those staged files are listed beside the conflicts,
+   * without turning Staged on. Named for what status can tell — staged for
+   * the merge — since a conflict settled and staged by hand looks the same
+   * as one git merged by itself. A file changed again since is already in
+   * the working-tree list, once.
+   */
+  const merging = !staged && git?.concluding === 'merge'
+  const mergedPaths = useMemo(() => {
+    if (!merging || !git) return new Set<string>()
+    const inTree = new Set(git.files.filter((file) => inView(file, false)).map((file) => file.path))
+    return new Set(git.files.filter((file) => file.staged && file.status !== 'conflicted' && !inTree.has(file.path)).map((file) => file.path))
+  }, [merging, git])
+  // A merged row shows what the merge staged; every other row, the view it is in.
+  const diffStaged = staged || (selected !== null && mergedPaths.has(selected))
+
+  /* What git will offer as the merge's message, which names the branch that
+     came in when the markers carry only its commit id. */
+  const [mergeMessage, setMergeMessage] = useState<string | null>(null)
+  const conflictedCount = git?.files.filter((file) => file.status === 'conflicted').length ?? 0
+  useEffect(() => {
+    if (!root || !git?.concluding || conflictedCount === 0) { setMergeMessage(null); return }
+    let cancelled = false
+    void store.transport.request('git/concludingMessage', { root })
+      .then((waiting) => { if (!cancelled) setMergeMessage(typeof waiting?.message === 'string' ? waiting.message : null) }, () => {})
+    return () => { cancelled = true }
+  }, [root, git?.concluding, conflictedCount, store])
+
   // One file's diff, re-read when the tree's diff moved under it.
   const shown = useRef('')
   useEffect(() => {
@@ -306,12 +347,12 @@ const Changes = ({
       return
     }
     let cancelled = false
-    const key = JSON.stringify([root, selected, staged])
+    const key = JSON.stringify([root, selected, diffStaged])
     // A refresh of the same file keeps what is drawn; another file (or the other view) must not
     // leave the previous diff on screen, where its lines would be quotable under the new path.
     if (shown.current !== key) setFileDiff('')
     void store.transport
-      .request('git/diff', { root, path: selected, ...(staged ? { staged: true } : {}) })
+      .request('git/diff', { root, path: selected, ...(diffStaged ? { staged: true } : {}) })
       .then((result) => {
         if (cancelled) return
         shown.current = key
@@ -321,7 +362,7 @@ const Changes = ({
     return () => {
       cancelled = true
     }
-  }, [root, selected, staged, store, treeDiff])
+  }, [root, selected, diffStaged, store, treeDiff])
 
   /** How many lines each path gained and lost, read once from the tree diff. */
   const counts = useMemo(() => {
@@ -339,6 +380,11 @@ const Changes = ({
         .filter((file) => inView(file, staged))
         .filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [git, staged, needle],
+  )
+  const mergedFiles = useMemo(
+    () => (git?.files ?? []).filter((file) => file.staged && mergedPaths.has(file.path))
+      .filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    [git, mergedPaths, needle],
   )
   const turnFiles = useMemo(
     () =>
@@ -391,6 +437,8 @@ const Changes = ({
   }
   const revise = (path: string): void => toComposer(`Please revise your change to ${path}: `)
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
+  /** A status path is relative to the repository's top, which the session's folder may be below. */
+  const fromTop = (path: string): string => (git?.root ? `${git.root}/${path}` : absolute(path))
 
   /** A conflict is resolved in the editor and concluded by a commit; neither staging nor discarding is the way. */
   const shapeable = files.filter((file) => file.status !== 'conflicted')
@@ -440,7 +488,8 @@ const Changes = ({
         ) : undefined}
       />
       {files.length === 0 ? (
-        <PanelEmpty>
+        // A filter that matches only the merge's staged files is answered by them.
+        needle.length > 0 && mergedFiles.length > 0 ? null : <PanelEmpty>
           {git === undefined
             ? 'Reading the working tree…'
             : git
@@ -448,7 +497,9 @@ const Changes = ({
                 ? 'No files match that filter.'
                 : staged
                   ? 'Nothing staged.'
-                  : 'No uncommitted changes.'
+                  : merging
+                    ? 'No conflicts left. Commit to conclude the merge.'
+                    : 'No uncommitted changes.'
               : 'This folder is not a git repository, so there is nothing to compare against.'}
         </PanelEmpty>
       ) : (
@@ -492,7 +543,20 @@ const Changes = ({
                       </>
                     ))}
                   </div>
-                  {fileDiff ? (
+                  {file.status === 'conflicted' ? (
+                    <ConflictView
+                      path={fromTop(file.path)}
+                      repository={{ root: root ?? git?.root ?? '', path: file.path }}
+                      // Another checkout's files are the host's, never a conversation runtime's view.
+                      {...(session?.runtime && ownTurn ? { runtime: session.runtime } : {})}
+                      branch={git?.branch ?? null}
+                      mergeMessage={mergeMessage}
+                      revision={treeDiff}
+                      busy={working}
+                      onResolved={() => void stage([file.path])}
+                      onWritten={() => setMoved((count) => count + 1)}
+                    />
+                  ) : fileDiff ? (
                     <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} />
                   ) : (
                     <PanelEmpty>
@@ -506,6 +570,32 @@ const Changes = ({
             </div>
           )
         })
+      )}
+      {mergedFiles.length > 0 && (
+        <>
+          <GroupLine left={`Staged for the merge · ${mergedFiles.length}`} />
+          {mergedFiles.map((file) => (
+            <div key={file.path}>
+              <PanelRow
+                mark={<FileIcon size={13} />}
+                title={basename(file.path)}
+                sub={where(file.path, STATUS_WORD[file.status] ?? file.status)}
+                subPath={dirname(file.path) !== ''}
+                tooltip={file.path}
+                selected={selected === file.path}
+                onClick={() => setSelected(selected === file.path ? null : file.path)}
+              />
+              {selected === file.path && (
+                <ListRowDetail>
+                  <div className={styles.fileActions}>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>
+                  </div>
+                  {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
+                </ListRowDetail>
+              )}
+            </div>
+          ))}
+        </>
       )}
       {discarding && (
         <ConfirmDialog

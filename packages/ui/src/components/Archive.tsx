@@ -11,6 +11,7 @@ import { DeleteSession } from './DeleteSession'
 import { ArchiveIcon, FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
+import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
 
 /**
  * The archive: everything taken out of the session list, and the two things
@@ -136,6 +137,8 @@ export const ArchiveSection = () => {
   return (
     <>
       <PageExplanation>Conversations taken out of the list. Nothing here has been deleted; restore one and it goes back where it was.</PageExplanation>
+
+      <ArchiveWorktreeSection />
 
       {unreachable.length > 0 && (
         <Note>

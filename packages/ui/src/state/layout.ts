@@ -196,8 +196,14 @@ export type PaneView =
    * `activity`, which is about the repository; a view that reads its subject
    * from the app rather than from its own identity has nothing to key on, and
    * `sameView` says so below.
+   *
+   * `changes` may be pointed at a folder instead (`root`): History opens it
+   * on the repository it is showing, which need not be the conversation's
+   * (#2442). Still one Changes per subject — `sameView` ignores the folder,
+   * and opening it again re-points the one on screen — and the folder is not
+   * restored: after a reload Changes follows the conversation again.
    */
-  | { readonly kind: 'changes' }
+  | { readonly kind: 'changes'; readonly root?: string }
   | { readonly kind: 'trajectory' }
   | { readonly kind: 'agents' }
   | { readonly kind: 'activity' }
@@ -240,6 +246,10 @@ export interface Pane {
   readonly id: PaneId
   readonly view: PaneView
 }
+
+/** The folder a Changes view was pointed at, if it was (#2442). */
+export const changesRoot = (view: PaneView | undefined): string | undefined =>
+  view?.kind === 'changes' ? view.root : undefined
 
 /** The conversation a pane shows, if it shows one. */
 export const sessionOf = (pane: Pane): SessionKey | null =>

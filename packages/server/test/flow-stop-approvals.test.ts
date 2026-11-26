@@ -92,6 +92,8 @@ test('Stop refuses host-held answers immediately without sending their ids to th
   const receiver = peers.find(peer => peer.sessionId === session.id)!
   assert.match(await d.host.teamPlane.send({ to: receiver.nickname, text: 'Open the pull request.', wake: true },
     { runtime: runtimeId(sender.session.runtime), sessionId: sender.session.sessionId }), /^Delivered into /)
+  // Another agent's words: steered in as relayed, never as the person's own.
+  assert.deepEqual(session.steers.map(one => one.relayed), [true])
   const notifications: WireNotification[] = []
   t.after(d.host.addBroadcaster(notification => notifications.push(notification)))
   const forwarded: string[] = []

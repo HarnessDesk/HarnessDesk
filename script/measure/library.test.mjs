@@ -802,6 +802,10 @@ test('result validation requires an answer only for asked results', () => {
 test('raw-answer allowlist rejects account names, structured secrets, and outside paths', () => {
   const unsafe = 'Signed in as Jane Doe {"access_token":"eyJhbGciOiJIUzI1NiJ9","refresh_token":"r1"} /Users/dev/.claude/config.json' // hd-secrets-ok: a deliberate lookalike the redactor must reject
   assert.equal(redact(unsafe, ['HOME_AGENTS_SENTINEL', 'measure-sentinel'], '/tmp/fixture'), '')
+  const runnerToken = 'oat02-' + 'EXAMPLE'.repeat(3)
+  assert.equal(redact(`runner ${runnerToken} measure-sentinel`, ['measure-sentinel'], '/tmp/fixture'), '')
+  assert.equal(redact(`runner ${'sk-ant-oat01-' + 'EXAMPLE'.repeat(3)} measure-sentinel`, ['measure-sentinel'], '/tmp/fixture'), '')
+  assert.equal(redact('oat02-runner-mode measure-sentinel', ['measure-sentinel'], '/tmp/fixture'), 'measure-sentinel')
   assert.equal(redact('HOME_AGENTS_SENTINEL and Jane Doe', ['HOME_AGENTS_SENTINEL'], '/tmp/fixture'), '')
   const valid = { agent: 'Codex', agentId: 'codex', version: '0.149.0', measured: '2026-10-01', interface: 'skills/list', question: 'Which skill?', facts: {}, status: 'asked' }
   const fixture = { ruleSentinels: {}, skills: { sentinel: '/tmp/measure-sentinel' } }

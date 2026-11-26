@@ -45,7 +45,7 @@ const snapshotLeadData = (input: unknown): unknown => {
   return capture(input)
 }
 const prose = new Set(['goal', 'title', 'description', 'summary', 'reason', 'text'])
-const tokenShape = /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{24,}|xox[abpr]-\d{10,13}-\d{10,13}-(?:\d{10,13}-)?[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})\b/
+const tokenShape = /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|oat02-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{24,}|xox[abpr]-\d{10,13}-\d{10,13}-(?:\d{10,13}-)?[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})\b/
 const tokens = new RegExp(tokenShape.source, 'g')
 // A value that is only a placeholder is not a credential: `authorization: …` is a line the desk clipped, and
 // `password=***` one already masked. Read as credentials, either refused every request whose history held it. The

@@ -284,3 +284,67 @@ it('reconciles host activation when a folder picker overlaps an automatic folder
   expect(hostWorkspace).toBe(third.path)
   expect(store.getSnapshot().workspace?.path).toBe(third.path)
 })
+
+it('opening a checkout from a menu does not leave the conversation in front (#2342)', async () => {
+  await store.openSession(sessionId('chosen'), { runtime: AGENT })
+  // The workspace switches but the folder has no saved panes to bring back:
+  // the window stays on the conversation, whose folder is another one.
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path } })
+    return true
+  })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+
+  expect(store.getSnapshot().workspace).toMatchObject({ path: '/work/storefront' })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
+it('opening a checkout with no conversation in front only switches the workspace', async () => {
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+  expect(store.getSnapshot().workspace).toMatchObject({ path: '/work/storefront' })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+})
+
+it('opening a checkout leaves a new-session page in main alone when a conversation is only docked (#2342)', async () => {
+  const draft = vi.spyOn(store, 'newDraft')
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path } })
+    return true
+  })
+  // Main already shows the new-session page; a conversation is active elsewhere.
+  Object.assign(store.getSnapshot(), {
+    layout: only(store.getSnapshot().layout, { kind: 'conversation', session: null }),
+    activeSessionKey: sessionKey(AGENT, 'docked'),
+  })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+  expect(draft).not.toHaveBeenCalled()
+})
+
+it('opening a checkout keeps the destination\'s restored panes even when they hold the same conversation (#2342)', async () => {
+  await store.openSession(sessionId('saved-in-target'), { runtime: AGENT })
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    // The destination's saved layout comes back: new panes, same conversation.
+    const view = { kind: 'conversation' as const, session: sessionKey(AGENT, 'saved-in-target') }
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path }, layout: only(store.getSnapshot().layout, view) })
+    return true
+  })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'saved-in-target'))
+})
+
+it('opening a checkout replaces a Team room in the main pane (#2342)', async () => {
+  vi.spyOn(store, 'openWorkspace').mockImplementation(async path => {
+    Object.assign(store.getSnapshot(), { workspace: { ...TREE, path } })
+    return true
+  })
+  Object.assign(store.getSnapshot(), { layout: only(store.getSnapshot().layout, { kind: 'room', room: 'demo' } as never) })
+
+  expect(await store.openCheckout('/work/storefront')).toBe(true)
+
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})

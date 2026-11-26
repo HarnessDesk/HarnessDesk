@@ -35,6 +35,7 @@ test('mixed permission collaboration survives cache updates and reload without e
     id: 'mode', label: 'Mode', type: 'select', category: '_permissions', currentValue: 'plan',
     choices: [{ value: 'manual', label: 'Manual' }, { value: 'plan', label: 'Plan' }],
     collaboration,
+    notes: ['calendar / create_event: You'],
   }
   const expected = { ...option, collaboration: { planValue: 'plan', actValue: 'manual' } }
   const cache = new RuntimeCache(path, error => { throw error })

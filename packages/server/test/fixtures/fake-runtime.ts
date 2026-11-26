@@ -829,6 +829,8 @@ export class FakeSession implements AgentSession {
   #pendingApproval: { id: ApprovalId; resolve: (decision: ApprovalDecision) => void } | null = null
   title: string | null = null
   readonly decisions: ApprovalDecision[] = []
+  /** Every steer, with whether the host said it was relayed rather than the person's own. */
+  readonly steers: { readonly input: readonly UserContent[]; readonly relayed: boolean }[] = []
 
   #values: Record<string, OptionValue>
 
@@ -1045,8 +1047,9 @@ export class FakeSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[]): Promise<void> {
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
     if (!this.#activeTurn) throw new Error('no turn is currently running')
+    this.steers.push({ input, relayed: opts?.relayed === true })
     const first = input[0]
     this.host.emit({
       type: 'item/delta',

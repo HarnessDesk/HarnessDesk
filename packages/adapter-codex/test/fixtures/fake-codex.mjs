@@ -355,7 +355,9 @@ const settingsState = {
   sandboxMode: 'workspace-write',
   sandboxConfig: { writable_roots: ['/w'], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
   sandboxPolicy: null,
-  model: 'gpt-5.5',
+  // FAKE_CODEX_CONFIGURED_MODEL is `model` in config.toml: what a thread runs
+  // when `thread/start` names no model.
+  model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] ?? 'gpt-5.5',
   serviceTier: null,
   // FAKE_CODEX_CONFIGURED_EFFORT is `model_reasoning_effort` in config.toml.
   effort: process.env['FAKE_CODEX_CONFIGURED_EFFORT'] ?? null,
@@ -890,6 +892,23 @@ const playLimit = () => {
     threadId: THREAD,
     turn: { id: TURN, items: [], itemsView: 'full', status: 'failed', error, startedAt: turnStartedAt },
   })
+  notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
+}
+
+// Moderation may first arrive on completion, after the original was streamed.
+// Keep the same completed items for both full turn completion and history.
+const playModeration = (items) => {
+  for (const message of turnOpening()) send(message)
+  for (const item of items) {
+    notify('item/started', { threadId: THREAD, turnId: TURN, item: { ...item, text: '', moderation: null } })
+    notify('item/agentMessage/delta', { threadId: THREAD, turnId: TURN, itemId: item.id, delta: item.text })
+    notify('item/completed', { threadId: THREAD, turnId: TURN, item })
+  }
+  const turn = pastTurn(TURN, [openingUserItem(), ...items], turnStartedAt)
+  const history = historyOf(THREAD)
+  history.stored = true
+  history.turns = [turn]
+  notify('turn/completed', { threadId: THREAD, turn })
   notify('thread/status/changed', { threadId: THREAD, status: { type: 'idle' } })
 }
 
@@ -2174,6 +2193,19 @@ rl.on('line', (line) => {
       return
 
     case 'mcpServerStatus/list':
+      if (process.env.FAKE_CODEX_MCP_STATUS_FILE) {
+        send({ id, result: { data: [
+          { name: 'optional-cached', runtimeStatus: readFileSync(process.env.FAKE_CODEX_MCP_STATUS_FILE, 'utf8').trim(),
+            tools: { read: {} }, toolsError: null, resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'required', runtimeStatus: 'connected', tools: { run: {} }, toolsError: null,
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'broken', runtimeStatus: 'failed', tools: {}, toolsError: 'Tool discovery failed.',
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+          { name: 'unreported', runtimeStatus: null, tools: {}, toolsError: null,
+            resources: [], resourceTemplates: [], authStatus: 'unsupported' },
+        ], nextCursor: null } })
+        return
+      }
       if (process.env.FAKE_CODEX_LOADOUT_MCP === 'thread') {
         const names = params.threadId
           ? nativeServersFor(cwdByThread.get(params.threadId)).filter(name => mcpConfigByThread.get(params.threadId)?.mcp_servers?.[name]?.enabled !== false)
@@ -2516,7 +2548,11 @@ rl.on('line', (line) => {
     case 'config/read':
       send({
         id,
-        result: { config: { forced_login_method: forcedLoginMethod, ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
+        result: { config: { forced_login_method: forcedLoginMethod,
+          ...(process.env['FAKE_CODEX_CONFIGURED_MODEL'] ? { model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] } : {}),
+          ...(process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] ? { model_provider: process.env['FAKE_CODEX_CONFIGURED_PROVIDER'] } : {}),
+          ...(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE ? JSON.parse(readFileSync(process.env.FAKE_CODEX_TOOL_REVIEWERS_FILE, 'utf8')) : {}),
+          ...(nativeServers ? { mcp_servers: Object.fromEntries(nativeServersFor(params?.cwd).map(name => [name, { command: 'synthetic', enabled: true }])) } : {}) }, origins: {}, layers: null },
       })
       return
 
@@ -2597,6 +2633,11 @@ rl.on('line', (line) => {
       workingThreads.add(THREAD)
       lastInput = params.input ?? null
       const response = { id, result: { turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null } } }
+      if (process.env.FAKE_CODEX_MODERATION_ITEMS) {
+        send(response)
+        setImmediate(() => playModeration(JSON.parse(process.env.FAKE_CODEX_MODERATION_ITEMS)))
+        return
+      }
       const said = (params.input ?? [])
         .filter((part) => part.type === 'text')
         .map((part) => part.text)

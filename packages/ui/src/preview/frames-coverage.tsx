@@ -16,6 +16,7 @@ import { FlowStart } from '../components/FlowStart'
 import { TroubleNote } from '../components/GitAskAgent'
 import { ConfirmDialog } from '../components/GitDialogs'
 import { AddWorktreeDialog } from '../components/GitWorktrees'
+import { SessionBranchesDialog } from '../components/SessionBranches'
 import { AdjacentTranscript } from '../components/AdjacentTranscript'
 import { PlanSteps, StepNameScope } from '../components/Items'
 import { ImportDialog, LibraryFlows, PlanDialog, ResolveDialog } from '../components/LibraryActions'
@@ -26,6 +27,7 @@ import { AddAgents, PlanSection, UsageMeter, UsageSection } from '../components/
 import { AsleepAlert, Card, Runway } from '../components/usage/shared'
 import { UncommittedFiles, WorktreeProblem } from '../components/WorktreeAlerts'
 import { Boundary } from './boundary'
+import { SessionWorktreesCoverage } from './frames-session-worktrees'
 import { Dial, Frame } from './main'
 import { libraryColumnsFor, LIBRARY, PREVIEW_AGENTS, PREVIEW_ROOM, PREVIEW_SESSION_KEY, previewStore, store } from './harness'
 import { PREVIEW_ROOT, previewUsage } from './sidebar-fixture'
@@ -192,7 +194,7 @@ const NoticeLayoutFrame = ({ id, title, options }: { readonly id: string; readon
     </div>
   </Frame>
 }
-const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'import', 'resolve', 'plan', 'library flow', 'add agents'] as const
+const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'session branches', 'import', 'resolve', 'plan', 'library flow', 'add agents'] as const
 type Dialog = (typeof DIALOGS)[number]
 
 const flowSceneStore = (preview: FlowPreview): AppStore => new Proxy(store, {
@@ -268,6 +270,7 @@ export const CoverageFrames = () => {
         {dialog === 'handoff' && <HandoffSheet from="Alpha" to="Beta" onCancel={() => setDialog('off')} onConfirm={() => setDialog('off')} />}
         {dialog === 'confirm' && <ConfirmDialog title="Confirm this change" body="Review the change before continuing." confirmLabel="Continue" act={async () => null} onDone={() => setDialog('off')} />}
         {dialog === 'worktree' && <AddWorktreeDialog root={PREVIEW_ROOT} refs={null} onDone={() => setDialog('off')} />}
+        {dialog === 'session branches' && <SessionBranchesDialog root={PREVIEW_ROOT} onDone={() => setDialog('off')} />}
         {dialog === 'import' && <ImportDialog library={LIBRARY as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'resolve' && <ResolveDialog entry={LIBRARY.entries[0]! as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'plan' && <PlanDialog title="Preview library change" intents={[]} columns={COLUMNS} cwd={PREVIEW_ROOT} onClose={() => setDialog('off')} onApplied={() => setDialog('off')} />}
@@ -322,6 +325,9 @@ export const CoverageFrames = () => {
           <WorktreeProblem>This checkout could not be updated.</WorktreeProblem>
           <TroubleNote message="This checkout needs attention." trouble={null} onAsk={() => {}} />
         </div>
+      </Frame>
+      <Frame id="coverage-session-worktrees" title="Session worktrees — recreate, branches left behind, archive setting">
+        <SessionWorktreesCoverage />
       </Frame>
       <Frame id="coverage-usage-history" title="Usage — an earlier unverified reading">
         <StoreProvider store={coverageStore}>

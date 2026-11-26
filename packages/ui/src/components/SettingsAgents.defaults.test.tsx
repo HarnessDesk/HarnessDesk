@@ -78,3 +78,13 @@ it('keeps a refused short select disabled and shows its full reason alongside it
   expect(host.querySelector('[data-slot="row-desc"]')?.textContent).toContain(refusal)
   expect(write).not.toHaveBeenCalled()
 })
+
+it.each([true, false])('shows read-only option notes on defaults when declared (enabled=%s)', async enabled => {
+  const store = setup()
+  vi.spyOn(store, 'newSessionDefaultsFor').mockResolvedValue([{ ...access, notes: ['calendar / create_event: You'] } as ConfigOption])
+  const write = vi.spyOn(store, 'setNewSessionDefault')
+  await act(async () => root.render(<StoreProvider store={store}><NewSessionDefaults
+    info={{ ...info, capabilities: { optionNotes: enabled } } as unknown as RuntimeInfo} /></StoreProvider>))
+  expect(host.textContent?.includes('calendar / create_event: You')).toBe(enabled)
+  expect(write).not.toHaveBeenCalled()
+})

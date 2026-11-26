@@ -106,7 +106,7 @@ const INSTRUCTIONS: readonly RegExp[] = [
 ]
 /** Credentials by shape, beyond the journal's own screen: keys, private-key blocks, assignments and long random runs. */
 const SECRETS: readonly RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{20,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bglpat-[A-Za-z0-9_-]{20,}/, /\bAIza[0-9A-Za-z_-]{30,}/, /\bnpm_[A-Za-z0-9]{30,}/,
+  /\bsk-[A-Za-z0-9_-]{20,}/, /\boat02-[A-Za-z0-9_-]{20,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bglpat-[A-Za-z0-9_-]{20,}/, /\bAIza[0-9A-Za-z_-]{30,}/, /\bnpm_[A-Za-z0-9]{30,}/,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/, /\bgh[pousr]_[A-Za-z0-9]{20,}/, /\bgithub_pat_[A-Za-z0-9_]{20,}/, /\bAKIA[A-Z0-9]{12,}/,
   /\b(?:password|passwd|pwd|secret|token|api[ _-]?key|access[ _-]?key|client[ _-]?secret|private[ _-]?key)\b\s*(?:is|=|:)\s*["']?[^\s"']{6,}/i,
 ]
@@ -118,7 +118,7 @@ const randomRun = (text: string): boolean => (text.match(/[A-Za-z0-9+/_=-]{32,}/
 /** Keys by their fixed prefix, matched again with the spaces and line breaks between pieces taken out, so a key broken
  * across lines still reads as one. A piece starts where a word starts, and the pieces after it hold no punctuation. */
 const SPLIT_SECRETS: readonly RegExp[] = [
-  /^sk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/, /^glpat-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/, /^AIza[0-9A-Za-z_-]{30,}/, /^npm_[A-Za-z0-9]{30,}/,
+  /^sk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/, /^oat02-(?=[A-Z0-9_-]*[a-z])(?=[a-zA-Z_-]*\d)[A-Za-z0-9_-]{20,}/, /^glpat-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/, /^AIza[0-9A-Za-z_-]{30,}/, /^npm_[A-Za-z0-9]{30,}/,
   /^xox[abposr]-(?=[A-Za-z-]*\d)[A-Za-z0-9-]{10,}/, /^gh[pousr]_[A-Za-z0-9]{20,}/, /^github_pat_[A-Za-z0-9_]{20,}/, /^AKIA[A-Z0-9]{12,}/,
   /^-----BEGIN[A-Z]*PRIVATEKEY-----/,
 ]

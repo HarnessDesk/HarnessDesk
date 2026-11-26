@@ -70,6 +70,8 @@ export interface KnownAgent {
       readonly args: readonly string[]
       /** The variable the bridge reads the CLI's path from. */
       readonly executableEnv: string
+      /** The variable the bridge reads the CLI's version from, when it gates a feature on it. */
+      readonly executableVersionEnv?: string
       readonly minVersion?: string
     }
   }
@@ -662,7 +664,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
       commands: ['claude'],
       paths: ['~/.local/bin/claude', '~/.claude/local/claude'],
     },
-    acp: { args: [], bridge: { command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE' } },
+    acp: { args: [], bridge: { command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE', executableVersionEnv: 'CLAUDE_ACP_CLI_VERSION' } },
     publish: {
       npm: '@anthropic-ai/claude-code',
       selfUpdate: 'claude update',

@@ -175,6 +175,9 @@ const namesViolations = (page: Page) =>
     }
     for (const el of document.querySelectorAll('h1, h2, h3, h4, [data-slot$="-title"]')) {
       if (checked.has(el) || el.closest('[data-slot="text"]') || el.closest('[data-preview-caption]')) continue
+      // A rendered document's own headings are its content, sized by the prose
+      // ladder in Markdown.module.css, not names the interface draws.
+      if (el.closest('[data-slot="markdown"]')) continue
       // A heading whose whole name is drawn by a Text inside it (SectionHead's
       // band heading keeps its h2 and draws `section` inside) is measured
       // through that Text's own role above, not by the box around it.
