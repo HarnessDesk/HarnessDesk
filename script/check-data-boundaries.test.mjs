@@ -136,6 +136,28 @@ test('a host in a desktop main-process file is scanned too', () => {
   }), /packages\/desktop\/electron\/main\.mjs:1: names collect\.acme\.dev/)
 })
 
+test('a remote url() in a stylesheet fails, and one in a comment does not', () => {
+  failsWith((files) => ({
+    ...files,
+    'packages/app/src/theme.css': "/* https://notes.acme.dev/ is only a comment */\n@font-face { src: url('https://fonts.acme.dev/a.woff2'); }\n",
+  }), /packages\/app\/src\/theme\.css:2: names fonts\.acme\.dev/)
+  assert.deepEqual(problemsOf((files) => ({
+    ...files,
+    'packages/app/src/theme.css': '/* https://notes.acme.dev/ */\nbody { color: red; }\n',
+  })), [])
+})
+
+test('a page named as a root by itself is scanned', () => {
+  const page = "<!doctype html>\n<!-- https://notes.acme.dev/ -->\n<script src=\"https://cdn.acme.dev/x.js\"></script>\n"
+  const base = fixture((files) => ({ ...files, 'packages/app/index.html': page }))
+  try {
+    const problems = check(base, { ...options, roots: ['packages/*/src', 'packages/app/index.html'] })
+    assert.deepEqual(problems, [`packages/app/index.html:3: names cdn.acme.dev, which docs/data-boundaries.md does not list — add a row saying what the app does with it`])
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('a row for a host no source names fails', () => {
   failsWith((files) => ({
     ...files,

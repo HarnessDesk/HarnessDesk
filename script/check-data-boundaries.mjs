@@ -79,7 +79,7 @@ export const ANALYTICS = [
 ]
 
 /** Where shipping source lives, relative to the repository. */
-export const SOURCE_ROOTS = ['packages/*/src', 'packages/desktop/electron']
+export const SOURCE_ROOTS = ['packages/*/src', 'packages/desktop/electron', 'packages/ui/index.html', 'packages/ui/design.html']
 
 /**
  * Source under the roots that never ships: the preview rig and the design
@@ -190,7 +190,19 @@ export const lockfileProblems = (text, patterns = ANALYTICS) => {
 // ---------------------------------------------------------------------------
 // Reading source
 
-const SOURCE_FILE = /\.(?:m|c)?[jt]sx?$/
+const SOURCE_FILE = /\.(?:(?:m|c)?[jt]sx?|css|html)$/
+/** A stylesheet or page: no imports, and its `url(...)`, `src` and `href` request hosts too. */
+const MARKUP_FILE = /\.(?:css|html)$/
+
+/**
+ * A stylesheet's or page's text, one entry per line, with its comments blanked
+ * so a note is never a finding and line numbers stay true.
+ */
+export const markupStringsOf = (text) =>
+  text
+    .replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '))
+    .split('\n')
+    .map((line, index) => ({ text: line, line: index + 1 }))
 const SKIPPED_DIR = new Set(['node_modules', 'test', '__tests__', 'fixtures', 'dist'])
 const isTestFile = (name) => /\.(?:test|spec)\.[^.]+$/.test(name) || name.endsWith('.d.ts')
 
@@ -216,6 +228,8 @@ export const shippingFiles = (base, roots = SOURCE_ROOTS, notShipped = NOT_SHIPP
       for (const entry of readdirSync(parent, { withFileTypes: true })) {
         if (entry.isDirectory()) walk(join(parent, entry.name, tail))
       }
+    } else if (existsSync(join(base, pattern)) && statSync(join(base, pattern)).isFile()) {
+      files.push(pattern)
     } else {
       walk(join(base, pattern))
     }
@@ -534,9 +548,10 @@ export const check = (base = root, options = {}) => {
   while (pending.length > 0) {
     const file = pending.shift()
     const text = readFileSync(join(base, file), 'utf8')
-    const source = parse(file, text)
-    const strings = stringsOf(file, text, source)
-    const imports = valueImportsOf(file, text, source)
+    const markup = MARKUP_FILE.test(file)
+    const source = markup ? null : parse(file, text)
+    const strings = markup ? markupStringsOf(text) : stringsOf(file, text, source)
+    const imports = markup ? [] : valueImportsOf(file, text, source)
     const resolved = imports.map((specifier) => resolveImport(base, file, specifier, packages)).filter((path) => path !== null)
     modules.set(file, { strings, imports, resolved, text })
     for (const next of resolved) {

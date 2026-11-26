@@ -543,8 +543,8 @@ cleanup succeeded.
 
 ### Every host the code names
 
-Every `http(s)://` and `ws(s)://` host that the app's own source names is in
-this table, and `script/check-data-boundaries.mjs` fails when the two differ.
+Every `http(s)://` and `ws(s)://` host that the app's own source names, its
+stylesheets and the renderer's pages included, is in this table, and `script/check-data-boundaries.mjs` fails when the two differ.
 That covers the hosts the app reaches on its own, and the ones it only shows
 or opens on request.
 **request** means the app may send a request there itself. **link** means the
