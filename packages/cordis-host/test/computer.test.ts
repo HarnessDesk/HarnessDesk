@@ -6,7 +6,7 @@ import type { ComputerSettings } from '@harnessdesk/protocol'
 
 const app = { name: 'TextEdit', bundleId: 'com.apple.TextEdit', pid: 42, frontmost: true }
 const png = 'data:image/png;base64,iVBORw0KGgo='
-function fixture(settings: ComputerSettings = { enabled: true, alwaysAllow: [], alwaysDeny: [] }) {
+function fixture(settings: ComputerSettings = { enabled: true, alwaysAllow: [], alwaysDeny: [] }, indicator?: (control: unknown) => unknown) {
   const calls: Record<string, unknown>[] = [], approvals: unknown[] = [], controls: unknown[] = []
   let target = app, granted = true
   const helper = { request: async (request: Record<string, unknown>, signal?: AbortSignal) => {
@@ -19,7 +19,7 @@ function fixture(settings: ComputerSettings = { enabled: true, alwaysAllow: [], 
     if (request.operation === 'read') return { outline: 'button "Save" ref_1' }
     return { url: png, width: 100, height: 80, scale: 2, app: target.bundleId }
   } }
-  const engine = new ComputerEngine({ helper, getSettings: () => settings, approve: async input => { approvals.push(input); return granted }, onControl: control => controls.push(control) })
+  const engine = new ComputerEngine({ helper, getSettings: () => settings, approve: async input => { approvals.push(input); return granted }, onControl: control => { controls.push(control); return indicator?.(control) } })
   const run = <T>(fn: () => T, conversationId = 'conversation-a') => withComputerInvocation({ conversationId, agentName: 'Assistant' }, fn)
   return { engine, calls, approvals, controls, run, settings, target: (value: typeof app) => { target = value }, deny: () => { granted = false } }
 }
@@ -118,6 +118,39 @@ test('overlay acquisition failure releases its reservation', async () => {
   await assert.rejects(f.run(()=>engine.read('TextEdit')),/Esc/)
   fail=false
   await f.run(()=>engine.read('TextEdit'),'b')
+})
+const native = (calls: Record<string, unknown>[]) => calls.map(q => q.operation).filter(op => op === 'type' || op === 'read').sort()
+const drained = () => new Promise(resolve => setImmediate(resolve))
+test('nothing reaches the helper until the stop indicator shows, and a parallel call waits for the same one', async () => {
+  let shown!: () => void
+  const f = fixture({ enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [] }, control => control ? new Promise<void>(resolve => { shown = resolve }) : undefined)
+  const first = f.run(() => f.engine.interact('TextEdit', { kind: 'type', text: 'hello' }))
+  const second = f.run(() => f.engine.read('TextEdit'))
+  await drained()
+  assert.deepEqual(native(f.calls), [])
+  assert.equal(f.controls.length, 1)
+  shown()
+  await Promise.all([first, second])
+  assert.deepEqual(native(f.calls), ['read', 'type'])
+})
+test('an indicator that cannot show refuses control and frees the computer', async () => {
+  let fail = true
+  const f = fixture({ enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [] }, control => control && fail ? Promise.reject(new Error('The computer use indicator did not appear, so control was not granted.')) : undefined)
+  await assert.rejects(f.run(() => f.engine.interact('TextEdit', { kind: 'type', text: 'hello' })), /did not appear/)
+  assert.deepEqual(native(f.calls), [])
+  assert.equal(f.controls.at(-1), null)
+  fail = false
+  await f.run(() => f.engine.read('TextEdit'), 'conversation-b')
+})
+test('a release while the indicator is coming up stops the call before it acts', async () => {
+  let shown!: () => void
+  const f = fixture({ enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [] }, control => control ? new Promise<void>(resolve => { shown = resolve }) : undefined)
+  const call = f.run(() => f.engine.interact('TextEdit', { kind: 'type', text: 'hello' }))
+  await drained()
+  f.engine.release('conversation-a')
+  shown()
+  await assert.rejects(call, /^Error: Stopped by the person\.$/)
+  assert.deepEqual(native(f.calls), [])
 })
 test('invalid action bounds are rejected before native dispatch', async () => {
   const f=fixture()

@@ -237,7 +237,8 @@ export interface BootstrapOptions {
    */
   readonly iosHelperPath?: string
   readonly macHelperPath?: string
-  readonly onComputerControl?: (control: ComputerLease | null) => void
+  /** Shows or withdraws the stop indicator; control waits for a returned promise. */
+  readonly onComputerControl?: (control: ComputerLease | null) => unknown
   readonly browserEngine?: BrowserEngine
 }
 

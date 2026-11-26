@@ -754,7 +754,8 @@ const start = async () => {
     onComputerControl: control => {
       // Keep the key through a stop callback; it is never rendered in the indicator.
       if (control) computerConversation = control.conversationId
-      computerIndicator.show(control)
+      // Control is granted once this settles: every display shows the indicator.
+      return computerIndicator.show(control)
     },
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.

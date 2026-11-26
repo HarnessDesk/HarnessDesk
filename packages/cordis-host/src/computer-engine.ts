@@ -23,14 +23,19 @@ function loadPolicy(): readonly PolicyEntry[] {
 }
 export interface ComputerApproval { readonly conversationId: string; readonly app: ComputerApp; readonly tier: ComputerTier; readonly signal: AbortSignal }
 export type ComputerApprovalDecision = 'allowed' | 'denied' | 'unanswered'
-interface ComputerOwner extends ComputerControl { controller: AbortController; cleanup: () => void }
+interface ComputerOwner extends ComputerControl { controller: AbortController; cleanup: () => void; ready: Promise<unknown> }
 interface ComputerAuthorization { app:ComputerApp; signal:AbortSignal; acquired:ComputerOwner|null }
 export interface ComputerControl { readonly conversationId: string; readonly agentName: string }
 export interface ComputerEngineDependencies {
   readonly helper?: ComputerHelperTransport
   readonly getSettings?: () => ComputerSettings
   readonly approve?: (request: ComputerApproval) => Promise<ComputerApprovalDecision | boolean>
-  readonly onControl?: (control: ComputerControl | null) => void
+  /**
+   * The shell's stop indicator. Control is granted only once a returned
+   * promise settles, so nothing reaches the helper before the person can see
+   * how to stop it; a rejection refuses control.
+   */
+  readonly onControl?: (control: ComputerControl | null) => unknown
   /** How long an approval may wait for the person; tests shorten it. */
   readonly approvalMs?: number
 }
@@ -74,7 +79,7 @@ export class ComputerEngine implements ComputerCapability {
     const signals=[turn.signal,invocation.signal,invocation.inputSignal,currentComputerInputSignal()].filter((signal):signal is AbortSignal=>signal!==undefined)
     return {conversationId:invocation.conversationId,signal:AbortSignal.any(signals)}
   }
-  #claim(caller:{conversationId:string;signal:AbortSignal}): {signal:AbortSignal;acquired:ComputerOwner|null} {
+  async #claim(caller:{conversationId:string;signal:AbortSignal}): Promise<{signal:AbortSignal;acquired:ComputerOwner|null}> {
     if(caller.signal.aborted)throw stopped()
     this.#caller()
     let acquired:ComputerOwner|null=null
@@ -83,11 +88,24 @@ export class ComputerEngine implements ComputerCapability {
       const cancel=()=>{if(this.#owner?.conversationId===caller.conversationId)this.#release()}
       turn.signal.addEventListener('abort',cancel,{once:true})
       invocation.signal?.addEventListener('abort',cancel,{once:true})
-      this.#owner=acquired={conversationId:caller.conversationId,agentName:invocation.agentName,controller:new AbortController(),cleanup:()=>{turn.signal.removeEventListener('abort',cancel);invocation.signal?.removeEventListener('abort',cancel)}}
-      try{this.dependencies.onControl?.({conversationId:caller.conversationId,agentName:invocation.agentName})}
-      catch(error){this.#release();throw error}
+      const owner:ComputerOwner={conversationId:caller.conversationId,agentName:invocation.agentName,controller:new AbortController(),cleanup:()=>{turn.signal.removeEventListener('abort',cancel);invocation.signal?.removeEventListener('abort',cancel)},ready:Promise.resolve()}
+      this.#owner=acquired=owner
+      try{owner.ready=Promise.resolve(this.dependencies.onControl?.({conversationId:caller.conversationId,agentName:invocation.agentName}))}
+      catch(error){owner.ready=Promise.reject(error)}
+      owner.ready.catch(()=>{})
     }
-    return {signal:AbortSignal.any([caller.signal,this.#owner.controller.signal]),acquired}
+    // Every call from the owning conversation waits for the same indicator,
+    // including calls that arrive while the first one is still putting it up.
+    const owner=this.#owner
+    try{await owner.ready}
+    catch(error){
+      if(this.#owner===owner)this.#release()
+      if(caller.signal.aborted)throw stopped()
+      throw error
+    }
+    if(caller.signal.aborted||this.#owner!==owner)throw stopped()
+    currentComputerInvocation()
+    return {signal:AbortSignal.any([caller.signal,owner.controller.signal]),acquired}
   }
   async #perform<T>(authorization:ComputerAuthorization,run:()=>Promise<T>):Promise<T>{
     try{return await run()}
@@ -177,7 +195,7 @@ export class ComputerEngine implements ComputerCapability {
     this.#enabled()
     if (this.#settings().alwaysDeny.some(value => value.toLowerCase() === id)) throw new Error('Computer use for this app is denied in Settings.')
     if (owner.signal.aborted) throw stopped()
-    return {app,...this.#claim(owner)}
+    return {app,...(await this.#claim(owner))}
   }
   /**
    * The person's answer, or 'unanswered' once the approval bound passes. The
@@ -225,7 +243,7 @@ export class ComputerEngine implements ComputerCapability {
     const owner = this.#owner
     if (!owner) return
     this.#owner = null; owner.cleanup(); owner.controller.abort()
-    try { this.dependencies.onControl?.(null) } catch { /* Cleanup may run after the shell has closed. */ }
+    try { void Promise.resolve(this.dependencies.onControl?.(null)).catch(() => {}) } catch { /* Cleanup may run after the shell has closed. */ }
   }
   startTurn(conversationId:string):void {
     this.#stopped.delete(conversationId)

@@ -2,8 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createComputerControl } from '../electron/computer-control.mjs'
 
-function rig({ registered = true } = {}) {
-  const windows = [], shortcuts = new Map(), calls = []
+/**
+ * `load` decides what each window's page load does: by default it resolves at
+ * once; a test can hold it open or fail it.
+ */
+function rig({ registered = true, displays = null, load = async () => {}, readyMs } = {}) {
+  const windows = [], shortcuts = new Map(), calls = [], listeners = new Map()
   class Window {
     constructor(options) { this.options = options; windows.push(this) }
     isDestroyed() { return this.destroyed === true }
@@ -11,8 +15,8 @@ function rig({ registered = true } = {}) {
     setContentProtection(value) { calls.push(['protected', value]) }
     setAlwaysOnTop(...args) { calls.push(['top', ...args]) }
     setVisibleOnAllWorkspaces(...args) { calls.push(['spaces', ...args]) }
-    async loadURL(url) { this.url = url }
-    showInactive() { calls.push(['showInactive']) }
+    loadURL(url) { this.url = url; return load(this) }
+    showInactive() { this.shown = true; calls.push(['showInactive']) }
     close() { this.destroyed = true; calls.push(['close']) }
   }
   const globalShortcut = {
@@ -22,18 +26,24 @@ function rig({ registered = true } = {}) {
   const screen = {
     getCursorScreenPoint: () => ({ x: 1400, y: 500 }),
     getDisplayNearestPoint: () => ({ workArea: { x: 1200, y: 20, width: 1000, height: 800 } }),
+    ...(displays ? { getAllDisplays: () => displays } : {}),
+    on: (event, handler) => listeners.set(event, handler),
+    removeListener: event => listeners.delete(event),
   }
   let stopped = 0
-  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: () => stopped++ })
-  return { control, windows, shortcuts, calls, stopped: () => stopped }
+  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: () => stopped++, ...(readyMs ? { readyMs } : {}) })
+  return { control, windows, shortcuts, calls, listeners, stopped: () => stopped }
 }
+
+const settled = () => new Promise(resolve => setImmediate(resolve))
+const agent = { conversationId: 'demo', agentName: 'Example Agent' }
 
 test('control is visible, mouse transparent, on the active display and Esc exists only during a lease', async () => {
   const r = rig()
   assert.equal(r.shortcuts.size, 0)
-  r.control.show({ conversationId: 'demo', agentName: 'Example Agent' })
-  await Promise.resolve()
+  await r.control.show(agent)
   assert.equal(r.windows.length, 1)
+  assert.equal(r.windows[0].shown, true)
   assert.equal(r.windows[0].options.focusable, false)
   assert.equal(r.windows[0].options.webPreferences.sandbox, true)
   assert.ok(r.windows[0].options.x >= 1200)
@@ -47,50 +57,86 @@ test('control is visible, mouse transparent, on the active display and Esc exist
   assert.equal(r.windows[0].destroyed, true)
 })
 
-test('agent names are text, stale window completion cannot show after release, and repeated release is safe', async () => {
+test('agent names are text, a release before the page loads refuses control, and repeated release is safe', async () => {
   const r = rig()
-  r.control.show({ conversationId: 'demo', agentName: '<img src=x onerror=alert(1)>' })
+  const shown = r.control.show({ conversationId: 'demo', agentName: '<img src=x onerror=alert(1)>' })
   const url = decodeURIComponent(r.windows[0].url)
   assert.ok(url.includes('&lt;img'))
   assert.ok(!url.includes('<img'))
   r.control.show(null)
   r.control.show(null)
-  await Promise.resolve()
+  await assert.rejects(shown, /stopped before its indicator appeared/)
   assert.equal(r.calls.filter(c => c[0] === 'showInactive').length, 0)
   assert.equal(r.shortcuts.size, 0)
 })
 
 test('failure to reserve Esc refuses control without leaving a window or shortcut', () => {
   const r = rig({ registered: false })
-  assert.throws(() => r.control.show({ conversationId: 'demo', agentName: 'Example Agent' }), /Esc to stop/)
+  assert.throws(() => r.control.show(agent), /Esc to stop/)
   assert.equal(r.windows.length, 0)
   assert.equal(r.shortcuts.size, 0)
 })
 
-test('every display carries the stop indicator throughout a lease and display changes rebuild it safely', async () => {
-  const r = rig()
+test('control is granted only once every display shows the indicator', async () => {
+  const pending = []
+  const r = rig({
+    displays: [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1200, height: 800 } }],
+    load: () => new Promise(resolve => pending.push(resolve)),
+  })
+  let granted = false
+  const shown = r.control.show(agent).then(() => { granted = true })
+  pending[0]()
+  await settled()
+  assert.equal(granted, false)
+  assert.equal(r.windows.filter(w => w.shown).length, 0)
+  pending[1]()
+  await shown
+  assert.equal(r.windows.filter(w => w.shown).length, 2)
+})
+
+test('a page that never loads refuses control and leaves no window or shortcut', async () => {
+  const r = rig({ load: () => new Promise(() => {}), readyMs: 10 })
+  await assert.rejects(r.control.show(agent), /did not appear/)
+  assert.ok(r.windows.every(w => w.destroyed && !w.shown))
+  assert.equal(r.shortcuts.size, 0)
+  assert.equal(r.listeners.size, 0)
+})
+
+test('a display change keeps the indicator up until its replacement shows', async () => {
   const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }, { workArea: { x: 1000, y: 0, width: 1200, height: 800 } }]
-  const listeners = new Map()
-  // Supply a new controller with a display-aware screen through the same fake window constructor.
-  const controller = createComputerControl({ BrowserWindow: class {
-    constructor(options) { this.options = options; r.windows.push(this) }
-    isDestroyed() { return !!this.destroyed }
-    setIgnoreMouseEvents() {} setContentProtection() {} setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {}
-    async loadURL() {} showInactive() {} close() { this.destroyed = true }
-  }, globalShortcut: { register: () => true, unregister() {} }, screen: {
-    getAllDisplays: () => displays,
-    on: (event, handler) => listeners.set(event, handler),
-    removeListener: event => listeners.delete(event),
-  }, stop() {} })
-  controller.show({ conversationId: 'demo', agentName: 'Example Agent' })
+  let held = null
+  const r = rig({ displays, load: () => held ? new Promise(resolve => held.push(resolve)) : Promise.resolve() })
+  await r.control.show(agent)
   assert.equal(r.windows.length, 2)
   assert.ok(r.windows[0].options.x < 1000)
   assert.ok(r.windows[1].options.x >= 1000)
   displays.push({ workArea: { x: -1000, y: 0, width: 1000, height: 800 } })
-  listeners.get('display-added')()
+  held = []
+  r.listeners.get('display-added')()
   assert.equal(r.windows.length, 5)
+  await settled()
+  // The old pair is still on screen while the new set loads.
+  assert.ok(r.windows.slice(0, 2).every(w => w.shown && !w.destroyed))
+  for (const resolve of held) resolve()
+  await settled()
   assert.ok(r.windows.slice(0, 2).every(w => w.destroyed))
-  controller.dispose()
-  assert.equal(listeners.size, 0)
+  assert.ok(r.windows.slice(2).every(w => w.shown && !w.destroyed))
+  assert.equal(r.stopped(), 0)
+  r.control.dispose()
+  assert.equal(r.listeners.size, 0)
+  assert.ok(r.windows.every(w => w.destroyed))
+})
+
+test('a replacement that cannot show takes control away rather than act unseen', async () => {
+  const displays = [{ workArea: { x: 0, y: 0, width: 1000, height: 800 } }]
+  let fail = false
+  const r = rig({ displays, load: async () => { if (fail) throw new Error('load failed') } })
+  await r.control.show(agent)
+  fail = true
+  displays.push({ workArea: { x: 1000, y: 0, width: 1000, height: 800 } })
+  r.listeners.get('display-added')()
+  await settled()
+  assert.equal(r.stopped(), 1)
+  assert.equal(r.shortcuts.size, 0)
   assert.ok(r.windows.every(w => w.destroyed))
 })
