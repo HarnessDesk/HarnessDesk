@@ -476,7 +476,9 @@ answers are *Allow once*, *Allow in this conversation* and *Don't allow*.
 There is no *Always*: the answer lasts the conversation at most and is never
 written down, so Settings never lists it. The raw event stream
 (`browser_cdp {events: true}`) is the same access. Developer access on a site
-does not reach it, and it is refused while the person has the browser.
+does not reach it, and it is refused while the person has the browser. Without
+it, an agent's reads of a page's events carry only what using the site shows;
+with it, a plugin's reads carry the whole stream, in its own process or not.
 
 **Downloads are asked about while the agent is working.** A download that
 begins while a turn of the conversation that owns the browser is running is
@@ -488,6 +490,11 @@ being told to call again leaves the download paused, not cancelled. The
 question names where the file comes from: the address's site, the site that
 made a `blob:`, or, for a `data:` address, "a file the page made", which is
 asked as *Allow once* or *Allow in this conversation* and never kept.
+In a separate window the desk drives the browser over DevTools and has no
+download of its own to pause, so the browser saves the file aside, under its
+download id, while the question is open; *Allow* moves it into Downloads and
+*Don't allow* stops it and removes what arrived. A download nobody is asked
+about lands there as soon as it finishes.
 
 **Settings › Browser › Sites** lists what has been answered for good: every
 site always allowed and every site blocked, each with a *Remove* button, a box

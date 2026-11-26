@@ -103,6 +103,8 @@ export const plugin = { name: 'escape', inject: ['tools', 'fs', 'http', 'shell',
   ctx.tools.register({ name: 'raw', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) => speak('capability/call', args.params) })
   ctx.tools.register({ name: 'send', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) =>
     speak('browser/send', { invocation: lease, method: args.method, ...(args.params ? { params: args.params } : {}) }) })
+  ctx.tools.register({ name: 'stream', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () =>
+    JSON.stringify((await ctx.browser.events()).map((event) => event.method)) })
   ctx.tools.register({ name: 'look', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () => JSON.stringify({
     page: await ctx.browser.page().catch((error) => error.message),
     value: await ctx.browser.evaluate('1').catch((error) => error.message),
@@ -132,6 +134,8 @@ interface HarnessOptions {
   readonly page?: string
   /** The scope every call is made in. */
   readonly scope?: ScopeQuery
+  /** What the browser reports, delivered at the first read of its events. */
+  readonly events?: readonly { readonly method: string; readonly params: Record<string, unknown> }[]
 }
 
 const harness = async (
@@ -164,9 +168,11 @@ const harness = async (
   const uploaded: string[][] = []
   const sent: string[] = []
   let page = options.page ?? 'http://localhost:5173/'
+  const reported = [...(options.events ?? [])]
   const browserEngine = {
     async ensure() {
       return {
+        drain: async () => reported.splice(0),
         async send(method: string, params?: Record<string, unknown>) {
           // Where the page is, asked before an agent's call acts in it.
           if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: page, title: 'Page' }] }
@@ -332,9 +338,14 @@ test("a confined plugin's saved PDFs and uploads are files the host writes and f
 })
 
 /** A gate standing in for the host's: records what it was asked, refuses what `refuse` names. */
-const recordingGate = (t: TestContext, refuse: (request: BrowserAccessRequest) => string | null = () => null) => {
+const recordingGate = (
+  t: TestContext,
+  refuse: (request: BrowserAccessRequest) => string | null = () => null,
+  holdsBrowser?: () => boolean,
+) => {
   const asked: { kind: string; url: string; caller?: string }[] = []
   const gate: BrowserAccess = {
+    ...(holdsBrowser ? { holdsBrowser } : {}),
     async admit(request, identity) {
       asked.push({ kind: request.kind, url: request.url, ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
       const refused = refuse(request)
@@ -385,6 +396,21 @@ test("a confined process's own polite asks cross the process boundary for a site
   assert.ok(onSite.some((entry) => entry.kind === 'site'), JSON.stringify(asked))
   assert.ok(onSite.some((entry) => entry.kind === 'devtools'), JSON.stringify(asked))
   assert.ok(onSite.every((entry) => entry.caller === 's1'), 'for the conversation the lease names')
+})
+
+test("a confined plugin's raw event read carries the whole stream only once its conversation has full access to the browser", async (t) => {
+  const events = [
+    { method: 'Target.targetCreated', params: { targetInfo: { type: 'page', url: 'https://acme.dev/other' } } },
+    { method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: 'hello' }] } },
+  ]
+  for (const holds of [false, true]) {
+    const asked = recordingGate(t, () => null, () => holds)
+    const { invoke } = await harness(t, true, undefined, 20_000, { page: 'https://example.com/a', scope: conversation, events })
+    const methods = await invoke('stream') as string[]
+    assert.ok(asked.some((entry) => entry.kind === 'browser' && entry.caller === 's1'), 'reading the raw stream asks for the whole browser')
+    assert.equal(methods.includes('Runtime.consoleAPICalled'), true, JSON.stringify(methods))
+    assert.equal(methods.includes('Target.targetCreated'), holds, holds ? 'given full access, nothing is filtered away' : 'without it, only what using the site shows')
+  }
 })
 
 test('with no gate to ask, a confined call that belongs to a conversation is refused in the parent', async (t) => {

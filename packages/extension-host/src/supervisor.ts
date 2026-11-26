@@ -1485,9 +1485,12 @@ export class PluginHostProcess {
           const sender = await engine.ensure(identity)
           await this.#admitBrowser(String(invocation), identity, async () => [{ kind: 'site', url: await browserPageAddress(sender) }])
           // An agent's call collects what using the site shows: the page's
-          // console and its requests without their headers, never the rest.
+          // console and its requests without their headers, never the rest —
+          // until the person gives its conversation full access to the
+          // browser, which is what reading the raw stream asks for.
           const drained = (await sender.drain?.()) ?? []
-          reply({ response: request.request, result: this.#agentBrowserLeases.has(String(invocation)) ? browserSiteEvents(drained) : drained })
+          const whole = !this.#agentBrowserLeases.has(String(invocation)) || (browserAccess()?.holdsBrowser?.(identity) ?? false)
+          reply({ response: request.request, result: whole ? drained : browserSiteEvents(drained) })
           return
         }
         case 'browser/close':

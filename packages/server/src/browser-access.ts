@@ -365,6 +365,16 @@ export class BrowserAccessGate {
    * The question names where the file comes from: the download address's
    * site, the site that made a `blob:`, or "a file the page made".
    */
+  /**
+   * Whether the conversation has full access to its browser now, without
+   * asking: what lets a raw read of its events carry the whole stream. Never
+   * while the person has the browser.
+   */
+  holdsBrowser(caller: BrowserCaller): boolean {
+    const conversation = this.#conversations.get(conversationKey(caller))
+    return !!conversation && !conversation.handoff && granted(conversation, { kind: 'browser' })
+  }
+
   download(caller: BrowserCaller, url: string, signal?: AbortSignal): Promise<boolean> | null {
     if (!(this.#options.turnRunning?.(caller) ?? false)) return null
     const conversation = this.#conversation(caller)

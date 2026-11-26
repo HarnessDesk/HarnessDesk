@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
+import { HeldDownloads } from './browser-downloads.js'
 import { PAGE_HELPERS, callHelper } from './browser-page.js'
 import {
   BrowserScopes,
@@ -286,6 +287,18 @@ export interface BrowserAccess {
    * the turn ends first.
    */
   handoff(reason: string, identity: BrowserIdentity, signal?: AbortSignal): Promise<string>
+  /**
+   * Whether the conversation has full access to its browser now, without
+   * asking: a raw read of the event stream then carries the whole stream.
+   */
+  holdsBrowser?(identity: BrowserIdentity): boolean
+  /**
+   * A download in a browser the desk drives over DevTools — a separate
+   * window — named by the profile it runs in. Null when nobody is asked;
+   * otherwise whether the file may be kept. `signal` is the download going
+   * away first.
+   */
+  download?(profile: string, url: string, signal?: AbortSignal): Promise<boolean> | null
 }
 
 /** One thing the person's say covers: a kind of access to an address, or the whole browser. */
@@ -1289,6 +1302,8 @@ export class BrowserService extends Service {
   async events(options: { method?: string; limit?: number } = {}): Promise<readonly CdpEvent[]> {
     const cdp = await this.acting('browser')
     this.assertSubscribable(cdp, 'protocol events')
+    // What arrived since the last call, collected under the access just given.
+    await pump(cdp)
     const state = scopes.current()
     let kept = state.events
     if (options.method) {
@@ -1924,6 +1939,11 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     mkdirSync(profile, { recursive: true })
     rmSync(join(profile, 'DevToolsActivePort'), { force: true })
     state.profileDir = profile
+    // Where this window's downloads wait for the person's word. What an
+    // earlier connection left there was never kept, so it goes now.
+    const staging = join(profile, 'HarnessDesk held downloads')
+    rmSync(staging, { recursive: true, force: true })
+    mkdirSync(staging, { recursive: true })
 
     if (!state.child || state.child.exitCode !== null) {
       state.child = spawn(
@@ -1970,6 +1990,14 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     })
 
     const connection: CdpConnection = { socket, pending: new Map(), events: [], nextId: 0 }
+    // No download item here is the desk's to pause, so each file is saved
+    // aside and kept on the person's word, as the pane's would be.
+    const held = new HeldDownloads({
+      staging,
+      downloads: join(homedir(), 'Downloads'),
+      ask: (url, signal) => access?.download?.(state.profile, url, signal) ?? null,
+      cancel: (guid) => send(state, 'Browser.cancelDownload', { guid }),
+    })
     socket.addEventListener('message', (event) => {
       let message: { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: string } }
       try {
@@ -1980,6 +2008,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
       // No id and a method: this is the browser talking, not answering.
       if (message.id === undefined) {
         if (!message.method) return
+        if (message.method.startsWith('Browser.download')) held.event(message.method, message.params ?? {})
         connection.events.push({ method: message.method, params: message.params ?? {} })
         if (connection.events.length > EVENT_CAP) connection.events.splice(0, connection.events.length - EVENT_CAP)
         return
@@ -1993,6 +2022,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     socket.addEventListener('close', () => {
       for (const waiter of connection.pending.values()) waiter.reject(new Error('Chrome closed the connection.'))
       connection.pending.clear()
+      held.dispose()
       if (state.connection === connection) state.connection = null
     })
     state.connection = connection
@@ -2001,6 +2031,18 @@ async function ensureChrome(state: BrowserState): Promise<void> {
     // Console and network are what makes this a debugger rather than a
     // remote control. A browser that refuses either still drives.
     await enableQuietly(state, ['Log.enable', 'Network.enable'])
+    // Downloads are saved aside, by id, and announced, for `HeldDownloads`.
+    // A browser that cannot do that refuses them rather than letting one
+    // past the person's question.
+    try {
+      await send(state, 'Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: staging, eventsEnabled: true })
+    } catch {
+      try {
+        await send(state, 'Page.setDownloadBehavior', { behavior: 'deny' })
+      } catch {
+        // An engine with neither has no downloads to hold.
+      }
+    }
   }
 
 /** Domains whose absence is a smaller loss than a failed `browser_open`. */

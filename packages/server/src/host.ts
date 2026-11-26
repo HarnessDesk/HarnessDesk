@@ -9192,6 +9192,12 @@ export class Host {
       if (!caller) throw new BrowserRefusal('Only an agent in a conversation can hand the browser to the person.')
       return this.#browserSites.handoff(caller, reason, signal)
     },
+    holdsBrowser: (identity) => {
+      const caller = this.#browserCaller(identity)
+      return !!caller && this.#browserSites.holdsBrowser(caller)
+    },
+    // A separate window's download, asked about exactly as the pane's is.
+    download: (profile, url, signal) => this.browserDownloadAllowed(profile, url, signal),
   }
 
   /**

@@ -95,6 +95,31 @@ test('a call that waited while the person took the browser does nothing, whateve
   await assert.rejects(again)
 })
 
+test('full access to the browser is held only once given, by its own conversation, and never while the person has it', async () => {
+  const { gate, next } = rig()
+  assert.equal(gate.holdsBrowser(jane), false)
+  // Allow once lasts the turn.
+  const once = gate.admit(jane, 'browser', '')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await once
+  assert.equal(gate.holdsBrowser(jane), true)
+  assert.equal(gate.holdsBrowser(other), false)
+  gate.endTurn(jane)
+  assert.equal(gate.holdsBrowser(jane), false)
+  // Allow in this conversation outlasts it, except while the browser is the person's.
+  const kept = gate.admit(jane, 'browser', '')
+  ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
+  await kept
+  gate.endTurn(jane)
+  assert.equal(gate.holdsBrowser(jane), true)
+  const handoff = gate.handoff(jane, 'Sign in')
+  const held = await next()
+  assert.equal(gate.holdsBrowser(jane), false)
+  held.answer(BROWSER_RETURNED)
+  await handoff
+  assert.equal(gate.holdsBrowser(jane), true)
+})
+
 test('a turn that ends or is stopped while the rules are read asks nothing, so no answer can reach the next turn', async () => {
   for (const [end, words] of [['endTurn', 'ended before'], ['stopTurn', 'was stopped before']] as const) {
     const { gate, asked, next } = rig()
