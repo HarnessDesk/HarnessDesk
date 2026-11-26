@@ -402,7 +402,9 @@ and no analytics or telemetry SDK is among its dependencies, directly or through
 another package. It never sends an identifier derived from an agent's sign-in —
 not the account id, not an address, and not a hash of either — to the
 HarnessDesk account service, its relay, or anyone except the vendor that issued
-that sign-in. Two modules do derive a hash from a sign-in, for use on this
+that sign-in. A sign-in goes only where the agent itself sends it: when an
+agent's own setting moves its API address (Cline's `CLINE_API_BASE_URL`), the
+meter that reads its usage asks that same address, as the agent does. Two modules do derive a hash from a sign-in, for use on this
 machine only: `packages/server/src/accounts.ts` fingerprints a Codex sign-in to
 tell two account slots apart, and `packages/server/src/usage/cursor.ts` keys the
 local usage ledger's Cursor rows on a hash of the account's subject. Neither
@@ -419,8 +421,10 @@ fails when:
 - a module the script does not name as a reader names an agent's credential
   or identity file; a reader reaches the HarnessDesk account, picture, push or
   relay client through its imports, or one of those reaches a reader; a
-  reader names a host whose row does not carry that reader's own vendor; or a
-  reader hashes without saying what it derives and where that stays.
+  reader names a host whose row does not carry that reader's own vendor; a
+  reader names an environment variable that can move an endpoint without
+  saying what it does with it; or a reader hashes without saying what it
+  derives and where that stays.
 
 The check reads source, not running code, so it is a fence rather than a
 proof. What it guarantees is that changing any of the above means changing
@@ -566,7 +570,7 @@ relay an account session names, is described in the sections above.
 | `aistudio.google.com` | link | — | Where to make a Gemini API key, opened in your browser |
 | `antigravity.google` | link | — | An agent's documentation page |
 | `api.anthropic.com` | request | `lead-key` | The Lead's model requests, digests, memory tidy and comment assessments, with the provider key you gave it (`packages/server/src/lead/service.ts`, `packages/server/src/intake/assess.ts`) |
-| `api.cline.bot` | request | `cline` | What a Cline account has left (`packages/server/src/usage/cline.ts`) |
+| `api.cline.bot` | request | `cline` | What a Cline account has left (`packages/server/src/usage/cline.ts`), or the address the agent's own `CLINE_API_BASE_URL` names instead |
 | `api.deepseek.com` | request | `deepseek` | A DeepSeek balance, with that agent's own key (`packages/server/src/usage/deepseek.ts`) |
 | `api.github.com` | request | `copilot` `forge` | A Copilot quota, with Copilot's own sign-in (`packages/server/src/usage/copilot.ts`); forge reads, with your forge login |
 | `api.openai.com` | name | — | The namespace of a claim inside Codex's id token, read on this machine (`packages/server/src/accounts.ts`) |

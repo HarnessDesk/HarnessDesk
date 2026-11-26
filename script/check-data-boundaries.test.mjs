@@ -228,6 +228,27 @@ test('a reader naming another vendor\'s host fails', () => {
   }), /usage\.ts:7: reads acme sign-ins and names app\.acme\.dev/)
 })
 
+test('a reader that follows an endpoint variable without saying so fails', () => {
+  failsWith((files) => ({
+    ...files,
+    [READER]: files[READER].replace("fetch('https://api.acme.dev/usage'", "fetch((process.env['ACME_API_BASE_URL'] ?? 'https://api.acme.dev') + '/usage'"),
+  }), /usage\.ts:5: reads sign-ins and names ACME_API_BASE_URL/)
+})
+
+test('a declared endpoint variable passes, and one no longer named fails', () => {
+  const follows = (endpoints) => ({ ...options, readers: new Map([[READER, { vendors: ['acme'], role: 'reads', endpoints }]]) })
+  const base = fixture((files) => ({
+    ...files,
+    [READER]: files[READER].replace("fetch('https://api.acme.dev/usage'", "fetch((process.env['ACME_API_BASE_URL'] ?? 'https://api.acme.dev') + '/usage'"),
+  }))
+  try {
+    assert.deepEqual(check(base, follows({ ACME_API_BASE_URL: "the agent's own API address" })), [])
+    assert.match(check(base, follows({ ACME_API_BASE_URL: 'x', ACME_HOST: 'y' })).join('\n'), /declares the endpoint ACME_HOST but no longer names it/)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('a reader entry for a module that no longer names a sign-in fails', () => {
   failsWith((files) => ({
     ...files,

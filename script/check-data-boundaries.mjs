@@ -109,16 +109,27 @@ export const SIGN_IN_FILES = [
  *   the file system at all).
  * - `derives`: what it hashes, and where the hash stays. Required exactly when
  *   the module hashes anything.
+ * - `endpoints`: each environment variable it reads that can move an endpoint
+ *   (a name ending in a URL, base, host, endpoint or origin), and what the
+ *   module does with it. A sign-in may follow the agent's own setting to the
+ *   address the agent itself sends it to, and nowhere the agent would not.
+ *   Required exactly for the variables the module names.
  */
 export const READERS = new Map([
   ['packages/server/src/accounts.ts', {
     vendors: ['codex'], role: 'reads',
     derives: 'a local fingerprint of the Codex sign-in, compared between account slots on this machine and never sent',
   }],
-  ['packages/server/src/installs/identity.ts', { vendors: ['gemini', 'opencode', 'cline', 'devin'], role: 'reads' }],
+  ['packages/server/src/installs/identity.ts', {
+    vendors: ['gemini', 'opencode', 'cline', 'devin'], role: 'reads',
+    endpoints: { GOOGLE_GEMINI_BASE_URL: 'only whether it is set, to tell a gateway sign-in apart; nothing is sent' },
+  }],
   ['packages/server/src/installs/known-agents.ts', { vendors: ['*'], role: 'names' }],
   ['packages/server/src/usage/claude-file.ts', { vendors: ['claude'], role: 'reads' }],
-  ['packages/server/src/usage/cline.ts', { vendors: ['cline'], role: 'reads' }],
+  ['packages/server/src/usage/cline.ts', {
+    vendors: ['cline'], role: 'reads',
+    endpoints: { CLINE_API_BASE_URL: "the Cline agent's own API address, where the agent itself sends this token; the meter asks the same address" },
+  }],
   ['packages/server/src/usage/copilot.ts', { vendors: ['copilot'], role: 'reads' }],
   ['packages/server/src/usage/cursor.ts', {
     vendors: ['cursor'], role: 'reads',
@@ -424,6 +435,9 @@ export const signInFilesIn = (text, files = SIGN_IN_FILES) => {
   return files.filter(({ name }) => segments.has(name)).map(({ name }) => name)
 }
 
+/** An environment variable's name that can move where a request goes. */
+const ENDPOINT_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:URL|BASE|BASE_URL|HOST|ENDPOINT|ORIGIN)$/
+
 /** Whether a module's code hashes, through `node:crypto` or Web Crypto. */
 export const hashes = (text, imports) =>
   imports.some((specifier) => specifier === 'node:crypto' || specifier === 'crypto') && /\bcreate(?:Hash|Hmac)\s*\(/.test(text) ||
@@ -483,6 +497,19 @@ export const signInProblems = (modules, rows, { readers = READERS, clients = ACC
       problems.push(`${file}: reads a sign-in and hashes — a hashed account id is still the account id. Say what it derives and where it stays (\`derives\` in READERS)`)
     }
     if (!hashing && reader.derives) problems.push(`READERS: ${file} declares \`derives\` but no longer hashes — remove it`)
+    const declared = reader.endpoints ?? {}
+    const named = new Map()
+    for (const { text, line } of module.strings) {
+      if (ENDPOINT_VARIABLE.test(text) && !named.has(text)) named.set(text, line)
+    }
+    for (const [variable, line] of named) {
+      if (!(variable in declared)) {
+        problems.push(`${file}:${line}: reads sign-ins and names ${variable}, which can move where a request goes. Say what it does with it (\`endpoints\` in READERS)`)
+      }
+    }
+    for (const variable of Object.keys(declared)) {
+      if (!named.has(variable)) problems.push(`READERS: ${file} declares the endpoint ${variable} but no longer names it — remove it`)
+    }
     if (reader.role === 'reads') {
       for (const { text, line } of module.strings) {
         for (const host of hostsIn(text)) {
