@@ -10366,7 +10366,10 @@ export class Host {
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
     this.registry.moveQueued(record, id, 0)
-    if (!this.#queueBusy(record)) {
+    // A turn that is actually running, or a send on its way — not the status,
+    // which trails a finished turn: steering then would reach no turn at all.
+    const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(recordKey(record))
+    if (!turnRunning()) {
       // Nothing to wait for: this is a flush with this message at the head.
       this.registry.resumeQueue(record)
       this.#pushQueue(record)
@@ -10387,6 +10390,15 @@ export class Host {
         record.queue = {
           ...record.queue,
           messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
+        }
+        if (!turnRunning() && record.queue.messages.some((message) => message.id === id)) {
+          // The turn ended while the steer was on its way: nothing to add to,
+          // so the message goes as the next turn, as the person asked.
+          this.registry.moveQueued(record, id, 0)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          await this.#drain(record)
+          return
         }
         this.#pushQueue(record)
         if (!this.#queueBusy(record)) void this.#drain(record)

@@ -649,3 +649,23 @@ test('“Send now” on a held queue sends that message first and lets the rest 
   // A message that has already gone is not an error.
   await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
 })
+
+test('“Send now” between a held turn’s end and the agent saying it is idle sends, never steers into nothing', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const [, third] = await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+  // The turn is gone, but the status that trails it still says active.
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  assert.equal(record.running.size, 0)
+  record.session = { ...record.session, status: { type: 'active' } }
+
+  await client.call('turn/queue/now', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: third! })
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
+})
