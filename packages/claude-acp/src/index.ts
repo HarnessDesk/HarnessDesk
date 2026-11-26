@@ -7,6 +7,7 @@ export {
   readCeilingDecision,
   readOnlyShellCommand,
   withOptions,
+  withThinkingDisplay,
   withFlowBoardToolProvenance,
   withReadGuardAdmission,
   noteReadGuardAdmission,

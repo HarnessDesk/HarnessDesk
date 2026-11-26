@@ -208,6 +208,27 @@ it('says Thinking through a silent stretch between steps, and how long once it i
   }
 })
 
+it('counts a step from when it started, not from when the view opened', () => {
+  vi.useFakeTimers()
+  try {
+    // A conversation opened on a command already five minutes in.
+    const running = {
+      id: 'command-long', type: 'command', command: 'pnpm test', cwd: '/work', origin: 'agent',
+      actions: [{ type: 'unknown', command: 'pnpm test' }], status: 'inProgress', output: '',
+      startedAt: Date.now() - 300_000,
+    } as unknown as AgentItem
+    const turn: Turn = { id: turnId('turn-long'), items: [running], status: 'inProgress', startedAt: Date.now() - 310_000, diff: null } as Turn
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => {
+      root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>)
+    })
+    expect(container.querySelector('[data-mark="turn-work-live-trail"]')?.textContent).toBe('· 5m 0s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('survives a running turn that ends with nothing to show', () => {
   const snapshot = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore

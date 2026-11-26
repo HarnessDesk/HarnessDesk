@@ -502,6 +502,22 @@ export const liveActivity = (work: readonly AgentItem[], { writing = true }: { r
   return writing ? null : 'Thinking'
 }
 
+/**
+ * When the step `liveActivity` names began, as far as the items say: the
+ * running item's start, the thought's start, or — thinking between steps —
+ * when the last step finished. Undefined when nothing says, so a caller can
+ * fall back to the moment it first saw the step.
+ */
+export const liveActivitySince = (work: readonly AgentItem[]): number | undefined => {
+  for (let index = work.length - 1; index >= 0; index -= 1) {
+    const item = work[index] as AgentItem
+    if ('status' in item && item.status === 'inProgress') return item.startedAt
+  }
+  const last = work[work.length - 1]
+  if (!last) return undefined
+  return last.type === 'reasoning' ? last.startedAt : last.completedAt
+}
+
 export const activityLabel = (item: AgentItem): string => {
   switch (item.type) {
     case 'command': {

@@ -15,7 +15,7 @@ import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
 import { wrapContext, type AgentEvent, type AgentItem, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
 
-import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles } from '../src/index.js'
+import { acpSafeToolContent, classifyReplayed, commandsFor, firstPromptOf, optionsIn, storedTitle, unwrap, withFlowBoardToolProvenance, withOptions, withRealTitles, withThinkingDisplay } from '../src/index.js'
 
 /**
  * claude-acp through HarnessDesk's ACP adapter, against a fake Claude Code
@@ -925,7 +925,7 @@ test('the shell guard keeps a raw SDK settings path out of inline process argume
   const { claudeCode } = withOptions({
     claudeCode: { options: { extraArgs: { settings: 'private.json' } } },
   }, {}, new AbortController(), cwd) as { claudeCode: { options: Record<string, unknown> } }
-  assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json', 'thinking-display': 'summarized' })
+  assert.deepEqual(claudeCode.options['extraArgs'], { settings: 'private.json' })
   assert.equal(claudeCode.options['settings'], undefined)
   assert.deepEqual(claudeCode.options['env'], { CLAUDE_CODE_DISABLE_SHELL_HEAD_START: '1' })
 })
@@ -1020,11 +1020,11 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   }
   assert.equal(meta.claudeCode.options['effort'], 'high')
   // `--autocompact` is not an option the SDK types; it rides its passthrough.
-  assert.deepEqual(meta.claudeCode.options['extraArgs'], { autocompact: '500k', 'thinking-display': 'summarized' })
+  assert.deepEqual(meta.claudeCode.options['extraArgs'], { autocompact: '500k' })
   assert.ok(meta.claudeCode.options['abortController'] instanceof AbortController)
   const none = withOptions({}, { effort: 'default', autocompact: 'default' }, new AbortController()) as typeof meta
   assert.equal(none.claudeCode.options['effort'], undefined)
-  assert.deepEqual(none.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  assert.equal(none.claudeCode.options['extraArgs'], undefined)
   assert.deepEqual(optionsIn({ harnessdesk: { options: { effort: 'low', model: 'sonnet' } } }), { effort: 'low' })
   assert.deepEqual(optionsIn({}), {})
   // Only what differs from the running process is asked for, and `default`
@@ -1033,18 +1033,43 @@ test('an effort survives the bridge being restarted: the loaded session resumes 
   assert.deepEqual(commandsFor({ effort: 'default' }, { effort: 'low' }), ['/effort auto'])
 })
 
-test('Claude streams a summary of its thinking unless the person chose a display', () => {
+test('Claude streams a summary of its thinking unless the person chose a display', async () => {
   // The API's default display for recent models is "omitted": a minute of
   // thought reached the window as nothing. The summary is asked for at start.
   type Meta = { claudeCode: { options: Record<string, unknown> } }
-  const shown = withOptions({}, {}, new AbortController()) as Meta
+  const asked: unknown[] = []
+  const nothingSet = async (options: unknown) => { asked.push(options); return { effective: {} } }
+  const spawn = (meta: Record<string, unknown>, resolver = nothingSet, cwd?: string) =>
+    withThinkingDisplay(withOptions(meta, {}, new AbortController(), cwd), cwd, resolver) as Promise<Meta>
+  const shown = await spawn({}, nothingSet, '/work')
   assert.deepEqual(shown.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  // The settings files are read from the conversation's folder.
+  assert.deepEqual(asked.at(-1), { cwd: '/work' })
   // The person's own flag wins.
-  const flagged = withOptions({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } }, {}, new AbortController()) as Meta
+  const flagged = await spawn({ claudeCode: { options: { extraArgs: { 'thinking-display': 'omitted' } } } })
   assert.deepEqual(flagged.claudeCode.options['extraArgs'], { 'thinking-display': 'omitted' })
   // So does the variable the bridge itself reads (it then passes the display on).
-  const variable = withOptions({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } }, {}, new AbortController()) as Meta
+  const variable = await spawn({ claudeCode: { options: { env: { CLAUDE_CODE_THINKING_DISPLAY: 'omitted' } } } })
   assert.equal(variable.claudeCode.options['extraArgs'], undefined)
+  // And Claude Code's own setting, in the settings passed at spawn — the flag
+  // would outrank it, so it is never added over the choice.
+  const passed = await spawn({ claudeCode: { options: { settings: { showThinkingSummaries: false } } } })
+  assert.equal(passed.claudeCode.options['extraArgs'], undefined)
+  const file = join(scratch('claude-acp-display-'), 'quiet.json')
+  writeFileSync(file, JSON.stringify({ showThinkingSummaries: false }))
+  const pathed = await spawn({ claudeCode: { options: { extraArgs: { settings: file } } } })
+  assert.deepEqual(pathed.claudeCode.options['extraArgs'], { settings: file })
+  // Or in a settings file Claude Code will load, read with the sources the
+  // spawn keeps.
+  const onDisk = await spawn(
+    { claudeCode: { options: { settingSources: ['user'] } } },
+    async (options) => { asked.push(options); return { effective: { showThinkingSummaries: false } } },
+  )
+  assert.equal(onDisk.claudeCode.options['extraArgs'], undefined)
+  assert.deepEqual(asked.at(-1), { settingSources: ['user'] })
+  // Settings that cannot be read leave the default in place.
+  const unreadable = await spawn({}, async () => { throw new Error('bad json') })
+  assert.deepEqual(unreadable.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
 })
 
 test('an output style travels as --settings JSON, and never as a slash command', () => {
@@ -1075,7 +1100,7 @@ test('an output style travels as --settings JSON, and never as a slash command',
     new AbortController(),
   ) as typeof styled
   assert.deepEqual(bare.claudeCode.options['settings'], { env })
-  assert.deepEqual(bare.claudeCode.options['extraArgs'], { 'thinking-display': 'summarized' })
+  assert.equal(bare.claudeCode.options['extraArgs'], undefined)
   // Style changes are respawns, never commands — the command is refused.
   assert.deepEqual(commandsFor({ output_style: 'Explanatory' }, {}), [])
 })

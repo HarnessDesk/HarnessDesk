@@ -16,7 +16,7 @@ import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
-import { describeTurnWork, formatElapsed, liveActivity } from '../lib/turn-view'
+import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { SubagentCard } from './SubagentFlow'
@@ -85,15 +85,20 @@ const activityKey = (turn: Turn, activity: string | null): string | null => {
  * taken"; this one answers "is it still on the same thing", which is the
  * question a silent minute of thinking raises. Undefined, not "0s", below
  * the threshold, so a quick step never wears a second number.
+ *
+ * The step's own start, when its items carry one, so a conversation opened
+ * on a command five minutes in says five minutes rather than starting over;
+ * otherwise the moment this view first saw the step.
  */
-const useStepClock = (key: string | null, now: number): string | undefined => {
+const useStepClock = (key: string | null, now: number, began: number | undefined): string | undefined => {
   const [since, setSince] = useState<{ readonly key: string; readonly at: number } | null>(null)
+  const at = key === null ? null : began !== undefined ? Math.min(began, now) : since?.key === key ? since.at : null
   useEffect(() => {
     if (key === null) setSince(null)
     else if (since?.key !== key) setSince({ key, at: Date.now() })
   }, [key, since?.key])
-  if (key === null || since?.key !== key) return undefined
-  const ran = now - since.at
+  if (at === null) return undefined
+  const ran = now - at
   return ran >= STEP_CLOCK_AFTER_MS ? `· ${formatElapsed(ran)}` : undefined
 }
 
@@ -145,7 +150,7 @@ export const TurnWork = ({
   const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
   // A hook, so before the early return below: hooks run in the same order
   // on every render.
-  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now)
+  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now, liveActivitySince(work))
 
   // A turn with nothing else to show still has something to show when it is
   // the plan itself — an ACP agent may send only that, with no tool call in
