@@ -753,8 +753,7 @@ export const RoomComposer = ({
                 onSelect={() => setTo([])}
               />
               <MenuSeparator />
-              <MenuLabel>Address only</MenuLabel>
-              <MenuNote>Each one gets the message; nobody else is woken.</MenuNote>
+              <MenuLabel><span title="Each one gets the message; nobody else is woken.">Address only</span></MenuLabel>
               {roster.map((one) => (
                 <MenuToggle
                   key={one.key}
