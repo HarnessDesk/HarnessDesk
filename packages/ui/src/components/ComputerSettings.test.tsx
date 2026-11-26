@@ -64,6 +64,13 @@ it('moves an app between saved lists and requests permissions only from the expl
   })
   await click('Add to always allow')
   expect(api.configureComputer).toHaveBeenCalledWith({ ...state.settings, alwaysAllow: ['com.apple.TextEdit', 'com.acme.Private'], alwaysDeny: [] })
+  // Bundle ids match without case: another spelling moves the same app, and is not listed twice.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'COM.APPLE.TEXTEDIT')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('Add to always allow')
+  expect(api.configureComputer).toHaveBeenLastCalledWith({ ...state.settings, alwaysAllow: ['com.apple.TextEdit', 'com.acme.Private'], alwaysDeny: [] })
   expect(document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value).toBe('')
   await click('Request permissions')
   expect(api.requestComputerPermissions).toHaveBeenCalledOnce()

@@ -22,9 +22,12 @@ export const ComputerSettingsSection = () => {
     if (!state) return
     const app = value.trim()
     if (!app) return
+    // Bundle ids match without case: one spelling per list, and the other list loses it.
+    const same = (id: string) => id.toLowerCase() === app.toLowerCase()
+    const other = kind === 'alwaysAllow' ? 'alwaysDeny' : 'alwaysAllow'
     void run(async () => {
-      await save({ ...state.settings, [kind]: [...new Set([...state.settings[kind], app])],
-        [kind === 'alwaysAllow' ? 'alwaysDeny' : 'alwaysAllow']: state.settings[kind === 'alwaysAllow' ? 'alwaysDeny' : 'alwaysAllow'].filter(id => id !== app) })
+      await save({ ...state.settings, [kind]: state.settings[kind].some(same) ? state.settings[kind] : [...state.settings[kind], app],
+        [other]: state.settings[other].filter(id => !same(id)) })
       if (kind === 'alwaysAllow') setAllow(''); else setDeny('')
     })
   }

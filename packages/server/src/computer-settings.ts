@@ -12,10 +12,14 @@ const checked = (raw: unknown): ComputerSettings => {
   const ids = (list: unknown): string[] => {
     if (!Array.isArray(list) || list.length > 256 || list.some(id => typeof id !== 'string' || id.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(id)))
       throw new Error('Computer use app rules must contain bundle ids.')
-    return [...new Set(list as string[])]
+    // Bundle ids are matched without case, so they are kept without case duplicates too.
+    const seen = new Set<string>()
+    return (list as string[]).filter(id => !seen.has(id.toLowerCase()) && !!seen.add(id.toLowerCase()))
   }
   if (typeof value['enabled'] !== 'boolean') throw new Error('Computer use settings must specify whether it is enabled.')
-  return { enabled: value['enabled'], alwaysAllow: ids(value['alwaysAllow']), alwaysDeny: ids(value['alwaysDeny']) }
+  const alwaysDeny = ids(value['alwaysDeny']), denied = new Set(alwaysDeny.map(id => id.toLowerCase()))
+  // An app in both lists is denied, as the engine would treat it, and listed only once.
+  return { enabled: value['enabled'], alwaysAllow: ids(value['alwaysAllow']).filter(id => !denied.has(id.toLowerCase())), alwaysDeny }
 }
 
 /** Separate from restorable preferences: importing a backup never enables desktop access. */

@@ -34,3 +34,12 @@ test('invalid rules are refused, returned settings cannot widen access, failed s
     assert.equal(store.read().enabled, false)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
+
+test('bundle ids are kept without case duplicates, and an app in both lists is denied', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-computer-settings-'))
+  try {
+    const store = new ComputerSettingsStore(join(dir, 'computer.json'))
+    await store.write({ enabled: true, alwaysAllow: ['com.apple.TextEdit', 'COM.APPLE.TEXTEDIT', 'com.example.Notes'], alwaysDeny: ['com.example.notes', 'com.example.Mail', 'com.example.MAIL'] })
+    assert.deepEqual(store.read(), { enabled: true, alwaysAllow: ['com.apple.TextEdit'], alwaysDeny: ['com.example.notes', 'com.example.Mail'] })
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
