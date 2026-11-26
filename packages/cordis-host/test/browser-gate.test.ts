@@ -99,7 +99,7 @@ const tools: HarnessPlugin = {
       tool('attach', (args) => ctx.browser.upload('ref_1', [args.file]))
       tool('back', () => ctx.browser.history('back'))
       tool('logs', () => ctx.browser.console())
-      tool('requests', () => ctx.browser.network())
+      tool('requests', (args) => ctx.browser.network(args))
       ctx.commands.register({ name: 'go', description: 'Opens an address', run: (url: string) => ctx.browser.open(url) })
     },
   },
@@ -211,6 +211,22 @@ test('what a page logged and fetched is its own document\'s: a new document star
   assert.deepEqual((valueOf(await call('requests')) as { requestId: string }[]).map((entry) => entry.requestId), ['doc'])
 })
 
+test('a response body is read only for a request the page open now made', async (t) => {
+  const { call, emit, calls } = await desk(t, 'https://acme.dev/')
+  const request = (requestId: string, loaderId: string, url: string) => ({ method: 'Network.requestWillBeSent', params: { requestId, loaderId, type: 'Fetch', request: { method: 'GET', url } } })
+  emit(
+    request('old', 'loader-a', 'https://example.com/api'),
+    request('doc', 'loader-b', 'https://acme.dev/'),
+    { method: 'Page.frameNavigated', params: { frame: { id: 'main', loaderId: 'loader-b', url: 'https://acme.dev/' } } },
+  )
+  const bodies = () => calls.filter((entry) => entry.method === 'Network.getResponseBody').map((entry) => entry.params?.['requestId'])
+  // An id learned on the page before, and one never seen, name nothing here.
+  for (const id of ['old', 'never-seen']) assert.match(errorOf(await call('requests', { requestId: id })), /not one the page open now made/, id)
+  assert.deepEqual(bodies(), [], 'neither reached the browser')
+  assert.deepEqual(valueOf(await call('requests', { requestId: 'doc' })), { body: '', base64: false })
+  assert.deepEqual(bodies(), ['doc'])
+})
+
 test('only pages are opened; the browser\'s own pages and code addresses are refused, whoever asks', async (t) => {
   const { call, asked, calls, kernel } = await desk(t, 'about:blank')
   for (const [address, words] of [
@@ -265,7 +281,8 @@ test('a raw protocol call is classified by what the method can reach', () => {
     ['Page.reload', {}, { kinds: ['site'] }],
     // A method nobody has read is never using a page.
     ['Network.enable', undefined, { kinds: ['browser'] }],
-    ['Network.getResponseBody', {}, { kinds: ['site'] }],
+    // A body named by id alone says nothing of which document made it.
+    ['Network.getResponseBody', { requestId: '1' }, { kinds: ['browser'] }],
     ['Network.loadNetworkResource', {}, { kinds: ['browser'] }],
     ['Page.addScriptToEvaluateOnNewDocument', { source: '1' }, { kinds: ['browser'] }],
     ['Page.navigateToHistoryEntry', { entryId: 1 }, { kinds: ['site'], historyEntry: 1 }],

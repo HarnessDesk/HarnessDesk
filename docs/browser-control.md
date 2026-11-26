@@ -158,6 +158,9 @@ page said would send an agent hunting a CSP bug in code that has none.
 
 `browser_network` is one row per request, folded from its four events, with the
 request id that `browser_network {requestId}` turns into the response body.
+The id has to be one the page open now made: an id kept from an earlier page
+is refused, because that body is the earlier site's, and the call was asked
+about the page in front.
 
 **Events are pulled, never pushed.** CDP pushes console and network events, and
 a plugin runs in a child process reached by request and reply. The obvious
@@ -536,7 +539,7 @@ through as using a page.
 | reading and operating the page: `Input.*` events and text, screenshots, the accessibility tree, reading the DOM, the page's history, a plain reload | the page's site |
 | `DOM.setFileInputFiles`, or a drag that carries files | the page's site, and an upload |
 | running code in the page (`Runtime.evaluate`, `callFunctionOn`, `compileScript`, `runScript`, `getProperties`, an isolated world, a reload with a script) or rewriting its DOM | developer access on the page's site |
-| any other method: other tabs, the browser itself, storage and cookies, the network and its headers, request interception, scripts that outlive the page, the debugger, streams, where downloads go | full developer access to the browser |
+| any other method: other tabs, the browser itself, storage and cookies, the network and its headers, a response body named by id (which says nothing of the document that made it), request interception, scripts that outlive the page, the debugger, streams, where downloads go | full developer access to the browser |
 | collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`) |
 | starting or closing the browser | nothing, but refused while the person has the browser |
 

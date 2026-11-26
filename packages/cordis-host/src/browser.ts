@@ -502,9 +502,10 @@ const PAGE_USE_METHODS: ReadonlySet<string> = new Set([
   'Log.disable',
   'Log.clear',
   // What the in-host tools treat as using the page: going back or forward,
-  // the body of a response the page received, throttling and the user agent.
+  // throttling and the user agent. A response body is not here: a raw read
+  // names a request by id alone, with nothing to say which document made it,
+  // so it takes the whole browser.
   'Page.navigateToHistoryEntry',
-  'Network.getResponseBody',
   'Network.emulateNetworkConditions',
   'Emulation.setUserAgentOverride',
 ])
@@ -642,6 +643,10 @@ export interface ConsoleEntry {
   readonly url?: string
   readonly line?: number
 }
+
+/** A body asked for by an id the page in front never used. */
+export const REQUEST_NOT_ON_PAGE =
+  'That request is not one the page open now made. List the requests again and use one of those ids.'
 
 export interface NetworkEntry {
   readonly requestId: string
@@ -1264,7 +1269,15 @@ export class BrowserService extends Service {
     const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'network requests')
     if (options.requestId) {
-      const body = (await cdp.send('Network.getResponseBody', { requestId: options.requestId })) as {
+      // A body is read only for a request the document in front made: an id
+      // learned on an earlier page, whose site this call was never admitted
+      // for, names nothing here (the read starts at the page's own document).
+      const requestId = options.requestId
+      const ours = scopes.current().events.some(
+        (event) => event.method === 'Network.requestWillBeSent' && event.params?.['requestId'] === requestId,
+      )
+      if (!ours) throw new Error(REQUEST_NOT_ON_PAGE)
+      const body = (await cdp.send('Network.getResponseBody', { requestId })) as {
         body?: string
         base64Encoded?: boolean
       }
