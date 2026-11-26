@@ -3036,18 +3036,22 @@ export class AppStore {
   async openCheckout(path: string): Promise<boolean> {
     // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
     // conversation docked beside a draft that is already the new-session page.
-    const inMain = (): SessionKey | null => {
+    // A conversation or a room is set aside; a new-session page is left alone.
+    const shown = (): boolean => {
       const layout = this.#snapshot.layout
       const focused = findPane(layout, layout.focused)
       const pane = focused && focused.view.kind === 'conversation' ? focused : panes(layout.root).find(one => one.view.kind === 'conversation')
-      return pane?.view.kind === 'conversation' ? pane.view.session : null
+      if (pane) return pane.view.kind === 'conversation' && pane.view.session !== null
+      return focused?.view.kind === 'room'
     }
-    const before = inMain()
+    const before = this.#snapshot.layout
+    const wasShown = shown()
     const opened = await this.openWorkspace(path)
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
-    // Only a conversation the switch left in front is set aside: when the
-    // destination brought back its own saved panes, those are the new view.
-    if (before !== null && inMain() === before) this.newDraft()
+    // Only the view the switch left untouched is set aside: when the
+    // destination brought back its own saved panes, those are the new view,
+    // even if they hold the same conversation.
+    if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
     return opened
   }
 
