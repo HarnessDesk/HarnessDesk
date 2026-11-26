@@ -518,13 +518,17 @@ as a courtesy, but the parent is the boundary: before it forwards an agent's
 call it decides what the call reaches and asks the gate itself, whether or not
 the process asked.
 
+The classification is an allowlist: a method nobody has read is never waved
+through as using a page.
+
 | What the process sends | Asked as |
 | --- | --- |
 | `Page.navigate` | the site of the address it goes to |
-| `DOM.setFileInputFiles` | the page's site, and an upload |
-| `Runtime.evaluate`, `callFunctionOn`, `compileScript`, `runScript` | developer access on the page's site |
-| `Target.*`, `Browser.*`, `Storage.*`, `Fetch.*`, `Debugger.*`, `IO.*`, `Network.getAllCookies`, `getCookies`, `setCookie(s)`, `deleteCookies`, `clearBrowserCookies`, `Page.setDownloadBehavior` | full developer access to the browser |
-| any other method, and collecting the events the page sent | the page's site |
+| reading and operating the page: `Input.*` events and text, screenshots, the accessibility tree, reading the DOM, the page's history, a plain reload | the page's site |
+| `DOM.setFileInputFiles`, or a drag that carries files | the page's site, and an upload |
+| running code in the page (`Runtime.evaluate`, `callFunctionOn`, `compileScript`, `runScript`, `getProperties`, an isolated world, a reload with a script) or rewriting its DOM | developer access on the page's site |
+| any other method: other tabs, the browser itself, storage and cookies, the network and its headers, request interception, scripts that outlive the page, the debugger, streams, where downloads go | full developer access to the browser |
+| collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`) |
 | starting or closing the browser | nothing, but refused while the person has the browser |
 
 While the person has the browser, every call is refused. A host with no gate to

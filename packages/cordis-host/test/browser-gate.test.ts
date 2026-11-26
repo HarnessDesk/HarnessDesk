@@ -8,6 +8,7 @@ import {
   BROWSER_UNOWNED,
   ExtensionKernel,
   browserCdpAccess,
+  browserSiteEvents,
   setBrowserAccess,
   setBrowserEngine,
   type BrowserAccess,
@@ -205,7 +206,58 @@ test('a raw protocol call is classified by what the method can reach', () => {
     ['Page.setDownloadBehavior', {}, { kinds: ['browser'] }],
     ['Input.dispatchMouseEvent', {}, { kinds: ['site'] }],
     ['Page.captureScreenshot', undefined, { kinds: ['site'] }],
-    ['Network.enable', undefined, { kinds: ['site'] }],
+    ['Accessibility.getFullAXTree', undefined, { kinds: ['site'] }],
+    ['DOM.getOuterHTML', { nodeId: 1 }, { kinds: ['site'] }],
+    ['Page.reload', {}, { kinds: ['site'] }],
+    // A method nobody has read is never using a page.
+    ['Network.enable', undefined, { kinds: ['browser'] }],
+    ['Network.getResponseBody', {}, { kinds: ['site'] }],
+    ['Network.loadNetworkResource', {}, { kinds: ['browser'] }],
+    ['Page.addScriptToEvaluateOnNewDocument', { source: '1' }, { kinds: ['browser'] }],
+    ['Page.navigateToHistoryEntry', { entryId: 1 }, { kinds: ['site'] }],
+    ['Runtime.addBinding', { name: 'x' }, { kinds: ['browser'] }],
+    ['Made.up', undefined, { kinds: ['browser'] }],
+    // Code in the page, by any route, is developer access on its site.
+    ['Page.reload', { scriptToEvaluateOnLoad: '1' }, { kinds: ['devtools'] }],
+    ['DOM.setOuterHTML', { nodeId: 1, outerHTML: '<img onerror=1>' }, { kinds: ['devtools'] }],
+    ['DOM.setAttributeValue', { nodeId: 1, name: 'onclick', value: '1' }, { kinds: ['devtools'] }],
+    ['Runtime.getProperties', {}, { kinds: ['devtools'] }],
+    ['Page.createIsolatedWorld', {}, { kinds: ['devtools'] }],
+    // A drag that carries files is an upload.
+    ['Input.dispatchDragEvent', { type: 'drop', data: { items: [], files: ['/tmp/a'] } }, { kinds: ['site', 'upload'] }],
+    ['Input.dispatchDragEvent', { type: 'drop', data: { items: [] } }, { kinds: ['site'] }],
   ]
   for (const [method, params, expected] of cases) assert.deepEqual(browserCdpAccess(method, params), expected, method)
+})
+
+test('a site-level drain keeps the console and the requests, and drops headers, cookies and every other event', () => {
+  const kept = browserSiteEvents([
+    { method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: 'ready' }] } },
+    {
+      method: 'Network.requestWillBeSent',
+      params: {
+        requestId: '1',
+        type: 'Fetch',
+        timestamp: 1,
+        request: { method: 'GET', url: 'https://acme.dev/api?token=abc&page=2', headers: { Cookie: 'sid=secret' } },
+      },
+    },
+    { method: 'Network.requestWillBeSentExtraInfo', params: { requestId: '1', headers: { Cookie: 'sid=secret' } } },
+    {
+      method: 'Network.responseReceived',
+      params: { requestId: '1', type: 'Fetch', timestamp: 2, response: { url: 'https://acme.dev/api', status: 200, statusText: 'OK', mimeType: 'application/json', headers: { 'Set-Cookie': 'sid=secret' } } },
+    },
+    { method: 'Network.responseReceivedExtraInfo', params: { requestId: '1', headers: { 'set-cookie': 'sid=secret' } } },
+    { method: 'Network.loadingFinished', params: { requestId: '1', timestamp: 3, encodedDataLength: 12 } },
+    { method: 'Target.attachedToTarget', params: { targetInfo: { url: 'https://example.com/' } } },
+  ])
+  assert.deepEqual(
+    kept.map((event) => event.method),
+    ['Runtime.consoleAPICalled', 'Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFinished'],
+  )
+  const text = JSON.stringify(kept)
+  assert.doesNotMatch(text, /secret/)
+  assert.doesNotMatch(text, /headers/i)
+  assert.deepEqual(kept[1]?.params['request'], { method: 'GET', url: 'https://acme.dev/api?token=%28hidden%29&page=2' })
+  assert.deepEqual(kept[2]?.params['response'], { url: 'https://acme.dev/api', status: 200, statusText: 'OK', mimeType: 'application/json' })
 })

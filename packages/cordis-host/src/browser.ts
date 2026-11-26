@@ -375,16 +375,20 @@ export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (aw
 /**
  * What one raw protocol call reaches, for a plugin process whose calls the
  * parent cannot see the meaning of: the person's say is asked by what the
- * method can do, not by which tool sent it.
+ * method can do, not by which tool sent it. It is an allowlist, so a method
+ * nobody has read is never waved through as using a page.
  *
  * - `Page.navigate` is using the site it goes to.
- * - `DOM.setFileInputFiles` is an upload to the page's site.
- * - Running code in the page (`Runtime.evaluate`, `callFunctionOn`,
- *   `compileScript`, `runScript`) is developer access on its site.
- * - Methods that reach past the page — other tabs, the browser itself,
- *   storage and cookies of every site, request interception, the debugger,
- *   streams and where downloads go — are the whole browser.
- * - Everything else is using the page's site.
+ * - Reading and operating the page — input, screenshots, the accessibility
+ *   tree, reading the DOM, the page's own history — is using its site.
+ * - `DOM.setFileInputFiles`, and a drag that carries files, is an upload to
+ *   the page's site.
+ * - Running code in the page, or rewriting its DOM (which can run code
+ *   through a handler), is developer access on its site.
+ * - Everything else — other tabs, the browser itself, storage and cookies,
+ *   the network and its headers, request interception, scripts that outlive
+ *   the page, the debugger, streams and where downloads go — is full
+ *   developer access to the browser.
  *
  * `url` is the address the call names; without one it is the current page's.
  */
@@ -392,29 +396,142 @@ export const browserCdpAccess = (
   method: string,
   params: Readonly<Record<string, unknown>> | undefined,
 ): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string } => {
-  const domain = method.slice(0, method.indexOf('.') + 1)
-  if (WHOLE_BROWSER_DOMAINS.has(domain) || WHOLE_BROWSER_METHODS.has(method)) return { kinds: ['browser'] }
   if (method === 'Page.navigate') return { kinds: ['site'], url: typeof params?.['url'] === 'string' ? params['url'] : '' }
   if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'] }
+  if (method === 'Input.dispatchDragEvent') {
+    const files = (params?.['data'] as { readonly files?: unknown } | undefined)?.files
+    return { kinds: Array.isArray(files) && files.length > 0 ? ['site', 'upload'] : ['site'] }
+  }
+  // A reload is using the page, unless it brings a script to run in it.
+  if (method === 'Page.reload') return { kinds: params?.['scriptToEvaluateOnLoad'] === undefined ? ['site'] : ['devtools'] }
+  if (PAGE_USE_METHODS.has(method)) return { kinds: ['site'] }
   if (PAGE_CODE_METHODS.has(method)) return { kinds: ['devtools'] }
-  return { kinds: ['site'] }
+  return { kinds: ['browser'] }
 }
 
-const WHOLE_BROWSER_DOMAINS: ReadonlySet<string> = new Set(['Target.', 'Browser.', 'Storage.', 'Fetch.', 'Debugger.', 'IO.'])
-const WHOLE_BROWSER_METHODS: ReadonlySet<string> = new Set([
-  'Network.getAllCookies',
-  'Network.getCookies',
-  'Network.setCookie',
-  'Network.setCookies',
-  'Network.deleteCookies',
-  'Network.clearBrowserCookies',
-  'Page.setDownloadBehavior',
+/** Methods that read or operate the page in front, and reach nothing past it. */
+const PAGE_USE_METHODS: ReadonlySet<string> = new Set([
+  'Page.enable',
+  'Page.disable',
+  'Page.stopLoading',
+  'Page.captureScreenshot',
+  'Page.printToPDF',
+  'Page.getNavigationHistory',
+  'Page.getLayoutMetrics',
+  'Page.getFrameTree',
+  'Page.bringToFront',
+  'Page.setLifecycleEventsEnabled',
+  'Page.handleJavaScriptDialog',
+  'Page.startScreencast',
+  'Page.stopScreencast',
+  'Page.screencastFrameAck',
+  'Input.dispatchMouseEvent',
+  'Input.dispatchKeyEvent',
+  'Input.dispatchTouchEvent',
+  'Input.insertText',
+  'Input.imeSetComposition',
+  'Input.synthesizeScrollGesture',
+  'Input.synthesizeTapGesture',
+  'Input.synthesizePinchGesture',
+  'DOM.enable',
+  'DOM.disable',
+  'DOM.getDocument',
+  'DOM.getFlattenedDocument',
+  'DOM.requestChildNodes',
+  'DOM.querySelector',
+  'DOM.querySelectorAll',
+  'DOM.describeNode',
+  'DOM.getAttributes',
+  'DOM.getOuterHTML',
+  'DOM.getBoxModel',
+  'DOM.getContentQuads',
+  'DOM.getNodeForLocation',
+  'DOM.getFrameOwner',
+  'DOM.resolveNode',
+  'DOM.requestNode',
+  'DOM.pushNodesByBackendIdsToFrontend',
+  'DOM.scrollIntoViewIfNeeded',
+  'DOM.focus',
+  'Accessibility.enable',
+  'Accessibility.disable',
+  'Accessibility.getFullAXTree',
+  'Accessibility.getPartialAXTree',
+  'Accessibility.queryAXTree',
+  'Accessibility.getRootAXNode',
+  'Accessibility.getChildAXNodes',
+  'Accessibility.getAXNodeAndAncestors',
+  'Emulation.setDeviceMetricsOverride',
+  'Emulation.clearDeviceMetricsOverride',
+  'Emulation.setEmulatedMedia',
+  'Emulation.setTouchEmulationEnabled',
+  'Emulation.setFocusEmulationEnabled',
+  'Runtime.enable',
+  'Runtime.disable',
+  'Runtime.releaseObject',
+  'Runtime.releaseObjectGroup',
+  'Log.enable',
+  'Log.disable',
+  'Log.clear',
+  // What the in-host tools treat as using the page: going back or forward,
+  // the body of a response the page received, throttling and the user agent.
+  'Page.navigateToHistoryEntry',
+  'Network.getResponseBody',
+  'Network.emulateNetworkConditions',
+  'Emulation.setUserAgentOverride',
 ])
+
+/**
+ * The events an agent's call may collect from a page on the strength of
+ * using its site: what the page logged, and its requests without their
+ * headers — what the console and network reads show. Headers carry cookies
+ * and tokens, and the rest of the stream is the whole browser's.
+ */
+export const browserSiteEvents = (events: readonly CdpEvent[]): readonly CdpEvent[] =>
+  events.flatMap((event): CdpEvent[] => {
+    const params = event.params ?? {}
+    const pick = (value: unknown, keys: readonly string[]): Record<string, unknown> | undefined => {
+      if (!value || typeof value !== 'object') return undefined
+      const source = value as Record<string, unknown>
+      return Object.fromEntries(
+        keys.filter((key) => key in source).map((key) => [key, key === 'url' && typeof source[key] === 'string' ? scrubUrl(source[key]) : source[key]]),
+      )
+    }
+    switch (event.method) {
+      case 'Runtime.consoleAPICalled':
+      case 'Runtime.exceptionThrown':
+      case 'Log.entryAdded':
+        return [event]
+      case 'Network.requestWillBeSent':
+        return [{ method: event.method, params: { ...pick(params, ['requestId', 'type', 'timestamp']), request: pick(params['request'], ['method', 'url']) } }]
+      case 'Network.responseReceived':
+        return [{ method: event.method, params: { ...pick(params, ['requestId', 'type', 'timestamp']), response: pick(params['response'], ['url', 'status', 'statusText', 'mimeType']) } }]
+      case 'Network.loadingFinished':
+        return [{ method: event.method, params: pick(params, ['requestId', 'timestamp', 'encodedDataLength']) ?? {} }]
+      case 'Network.loadingFailed':
+        return [{ method: event.method, params: pick(params, ['requestId', 'timestamp', 'type', 'errorText', 'canceled']) ?? {} }]
+      default:
+        return []
+    }
+  })
+/** Methods that run code in the page in front, or rewrite its DOM. */
 const PAGE_CODE_METHODS: ReadonlySet<string> = new Set([
   'Runtime.evaluate',
   'Runtime.callFunctionOn',
   'Runtime.compileScript',
   'Runtime.runScript',
+  'Runtime.awaitPromise',
+  'Runtime.getProperties',
+  'Runtime.globalLexicalScopeNames',
+  'Page.createIsolatedWorld',
+  'DOM.setAttributeValue',
+  'DOM.setAttributesAsText',
+  'DOM.removeAttribute',
+  'DOM.setOuterHTML',
+  'DOM.setNodeValue',
+  'DOM.setNodeName',
+  'DOM.removeNode',
+  'DOM.moveTo',
+  'DOM.copyTo',
 ])
 
 const closeAllBrowsers = async (): Promise<void> => {

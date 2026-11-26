@@ -72,6 +72,7 @@ export {
   browserAccess,
   browserCdpAccess,
   browserPageAddress,
+  browserSiteEvents,
   type BrowserAccess,
   type BrowserAccessRequest,
   type BrowserEngine,

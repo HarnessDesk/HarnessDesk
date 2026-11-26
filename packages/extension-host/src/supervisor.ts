@@ -50,6 +50,7 @@ import {
   browserAccess,
   browserCdpAccess,
   browserPageAddress,
+  browserSiteEvents,
   type BrowserAccessRequest,
   type BrowserIdentity,
 } from '@harnessdesk/cordis-host'
@@ -1449,7 +1450,10 @@ export class PluginHostProcess {
           // What the page logged and fetched is read from its site.
           const sender = await engine.ensure(identity)
           await this.#admitBrowser(String(invocation), identity, async () => [{ kind: 'site', url: await browserPageAddress(sender) }])
-          reply({ response: request.request, result: (await sender.drain?.()) ?? [] })
+          // An agent's call collects what using the site shows: the page's
+          // console and its requests without their headers, never the rest.
+          const drained = (await sender.drain?.()) ?? []
+          reply({ response: request.request, result: this.#agentBrowserLeases.has(String(invocation)) ? browserSiteEvents(drained) : drained })
           return
         }
         case 'browser/close':
