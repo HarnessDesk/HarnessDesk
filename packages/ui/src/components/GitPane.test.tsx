@@ -132,6 +132,7 @@ const mount = async (script: Script) => {
   })
   const setDetailsTab = vi.fn()
   const openDetailsTab = vi.fn()
+  const openChangesFor = vi.fn()
   const notice = vi.fn()
   const openWorkspace = vi.fn(async () => {})
   const openCheckout = vi.fn(async () => true)
@@ -171,6 +172,7 @@ const mount = async (script: Script) => {
     readProvenanceSeat: vi.fn(async () => ({ seat: null, session: null, unavailable: null })),
     setDetailsTab,
     openDetailsTab,
+    openChangesFor,
     notice,
     checkoutBranch: vi.fn(async () => true),
     abortMerge: vi.fn(async () => 'The merge is aborted; the checkout is as it was before it.'),
@@ -207,7 +209,7 @@ const mount = async (script: Script) => {
     snapshot = { ...snapshot, ...next }
     for (const listener of subscribers) listener()
   }
-  return { request, setDetailsTab, openDetailsTab, notice, openWorkspace, openCheckout, newSession, send, store, updateSnapshot }
+  return { request, setDetailsTab, openDetailsTab, openChangesFor, notice, openWorkspace, openCheckout, newSession, send, store, updateSnapshot }
 }
 
 const button = (label: string): HTMLButtonElement => {
@@ -465,7 +467,7 @@ it('writes no tilde before the host has said where home is', async () => {
 })
 
 it('pins the dirty working tree as one row that opens Changes', async () => {
-  const { setDetailsTab } = await mount({
+  const { setDetailsTab, openChangesFor } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [
       { path: 'a.ts', status: 'modified', staged: false },
@@ -477,7 +479,9 @@ it('pins the dirty working tree as one row that opens Changes', async () => {
   )
   expect(row).toBeTruthy()
   await act(async () => row!.click())
-  expect(setDetailsTab).toHaveBeenCalledWith('changes')
+  // Open, on this repository — not a toggle of the conversation's own (#2442).
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
+  expect(setDetailsTab).not.toHaveBeenCalled()
 })
 
 it('opens a commit on click, and a patch only when a file is chosen', async () => {
@@ -534,7 +538,7 @@ it('the toolbar carries the client verbs, counting work to commit and push', asy
 })
 
 it('pull reports its summary, and a conflicted pull opens the Changes surface', async () => {
-  const { notice, setDetailsTab, openDetailsTab, request } = await mount({
+  const { notice, setDetailsTab, openChangesFor, request } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     status: DIRTY,
     on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'] } },
@@ -546,7 +550,7 @@ it('pull reports its summary, and a conflicted pull opens the Changes surface', 
   expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
   // Open, never toggle — a Changes panel already showing must stay showing,
   // so the toggling setter is exactly the wrong door here.
-  expect(openDetailsTab).toHaveBeenCalledWith('changes')
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
   expect(setDetailsTab).not.toHaveBeenCalled()
 })
 
@@ -1044,14 +1048,14 @@ it('a branch another checkout holds is offered greyed, not withdrawn', async () 
 // ------------------------------------------------------- ask an agent
 
 it('conflicts left behind stay on screen with the way out, not just in a toast', async () => {
-  const { notice, openDetailsTab } = await mount({
+  const { notice, openChangesFor } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     on: { 'git/pull': { summary: 'The pull hit 2 conflicts; resolve and commit to conclude the merge.', conflicts: ['src/a.ts', 'src/b.ts'] } },
   })
   await act(async () => button('Pull').click())
 
   expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
-  expect(openDetailsTab).toHaveBeenCalledWith('changes')
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
   // The half-made merge is on screen for as long as it lasts, and no longer.
   const strip = document.body.querySelector('[role="status"]')!
   expect(strip.textContent).toContain('The pull hit 2 conflicts')
@@ -1327,8 +1331,132 @@ it('the conflict banner goes when the tree no longer has conflicts', async () =>
   expect(document.body.querySelector('[role="status"]')).toBeNull()
 })
 
+// A checkout can be mid-merge without this pane having started it: a merge
+// run in a terminal, by an agent, or before the window was reloaded. The bar
+// is a claim about the tree, so the tree raises it, not only the pane's own
+// verbs (#2442).
+it('a checkout found mid-merge raises the bar on its first read, with the merge\'s way out (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: {
+      root: '/repo/app', branch: 'main', ahead: 0, behind: 0,
+      files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }, { path: 'src/b.ts', status: 'modified', staged: true }],
+      concluding: 'merge', mergeHead: 'beef0000123',
+    },
+  })
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('A merge is underway with 1 conflict')
+  expect(strip.textContent).toContain('Ask a runtime to fix this')
+  expect(strip.textContent).toContain('Open Changes')
+  await act(async () => button('Abort merge').click())
+  // The merge the read found, by its commit — so a bar left over from it
+  // cannot abort a newer one.
+  expect(store.abortMerge).toHaveBeenCalledWith('/repo/app', { mergeHead: 'beef0000123', branch: 'main' })
+})
+
+it('a cherry-pick with nothing left conflicted still holds the bar until a commit concludes it, without Abort merge (#2442)', async () => {
+  await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/a.ts', status: 'modified', staged: true }], concluding: 'cherry-pick', mergeHead: null },
+  })
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('A cherry-pick is underway; commit to conclude it.')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+  // Only a commit is left, which is not a conflict to hand an agent.
+  expect(strip.textContent).not.toContain('Ask a runtime to fix this')
+})
+
+/** Re-read the tree as `status` says it is now, the way the window coming back does. */
+const reread = async (store: { transport: { request: unknown } }, status: GitStatus): Promise<void> => {
+  ;(store.transport.request as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
+    if (method === 'git/status') return status
+    if (method === 'git/log') return { commits: [commit('aaaa1111111', 'tip')], hasMore: false }
+    if (method === 'git/refs') return REFS
+    if (method === 'git/worktrees') return []
+    throw new Error(`unscripted ${method}`)
+  })
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+}
+
+it('a bar dismissed before the read after a pull lands stays dismissed for that merge (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }] },
+    on: { 'git/pull': { summary: 'The pull hit 1 conflict; resolve and commit.', conflicts: ['src/a.ts'], stopped: { branch: 'main', mergeHead: 'beef0000123' } } },
+  })
+  await act(async () => button('Pull').click())
+  const dismiss = document.body.querySelector('[role="status"] button[aria-label="Dismiss"]') as HTMLButtonElement
+  await act(async () => dismiss.click())
+  await reread(store, { ...DIRTY, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' })
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('a merge that ended under the bar takes its Abort merge with it when another operation starts (#2442)', async () => {
+  const { store } = await mount({
+    log: [commit('aaaa1111111', 'tip')],
+    status: { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123' },
+  })
+  expect(button('Abort merge')).toBeTruthy()
+  await reread(store, { root: '/repo/app', branch: 'main', ahead: 0, behind: 0, files: [{ path: 'src/b.ts', status: 'conflicted', staged: false }], concluding: 'cherry-pick', mergeHead: null })
+  expect(document.body.querySelector('[role="status"]')!.textContent).toContain('A cherry-pick is underway')
+  expect([...document.querySelectorAll('button')].some((node) => node.textContent?.includes('Abort merge'))).toBe(false)
+})
+
+it('a bar dismissed stays dismissed while the tree is the same, and the next read does not raise it again (#2442)', async () => {
+  const conflicted: GitStatus = {
+    root: '/repo/app', branch: 'main', ahead: 0, behind: 0,
+    files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+  }
+  await mount({ log: [commit('aaaa1111111', 'tip')], status: conflicted })
+  const dismiss = document.body.querySelector('[role="status"] button[aria-label="Dismiss"]') as HTMLButtonElement
+  await act(async () => dismiss.click())
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  expect(document.body.querySelector('[role="status"]')).toBeNull()
+})
+
+it('Open Changes opens Changes on the folder History is showing, not the conversation\'s (#2442)', async () => {
+  const { openChangesFor, setDetailsTab, openDetailsTab } = await mount({
+    root: '/repo/other',
+    log: [commit('aaaa1111111', 'tip')],
+    status: {
+      root: '/repo/other', branch: 'main', ahead: 0, behind: 0,
+      files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+    },
+  })
+  await act(async () => button('Open Changes').click())
+  expect(openChangesFor).toHaveBeenLastCalledWith('/repo/other')
+  const row = [...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes('Uncommitted changes · 1 file'))!
+  await act(async () => row.click())
+  expect(openChangesFor).toHaveBeenCalledTimes(2)
+  expect(openChangesFor).toHaveBeenLastCalledWith('/repo/other')
+  expect(setDetailsTab).not.toHaveBeenCalled()
+  expect(openDetailsTab).not.toHaveBeenCalled()
+})
+
+it('the bar names the folder when the conflict is not in the conversation\'s own, and only then (#2442)', async () => {
+  const status = (root: string): GitStatus => ({
+    root, branch: 'main', ahead: 0, behind: 0,
+    files: [{ path: 'src/a.ts', status: 'conflicted', staged: false }], concluding: 'merge', mergeHead: 'beef0000123',
+  })
+  const elsewhere = await mount({ root: '/home/u/work/other', home: '/home/u', log: [commit('aaaa1111111', 'tip')], status: status('/home/u/work/other') })
+  await act(async () => elsewhere.updateSnapshot({ workspace: { path: '/home/u/work/app', name: 'app' } } as unknown as Partial<AppSnapshot>))
+  const strip = document.body.querySelector('[role="status"]')!
+  expect(strip.textContent).toContain('~/work/other')
+  // The folder is the conversation's own: the strip above already says where
+  // this is, and the bar says nothing more.
+  await act(async () => elsewhere.updateSnapshot({ workspace: { path: '/home/u/work/other', name: 'other' } } as unknown as Partial<AppSnapshot>))
+  expect(document.body.querySelector('[role="status"]')!.textContent).not.toContain('~/work/other')
+})
+
 it('a merge from the dialog that stops on a conflict says so once, without a toast that outstays the merge (#2446)', async () => {
-  const { notice, openDetailsTab, request } = await mount({
+  const { notice, openChangesFor, request } = await mount({
     log: [commit('aaaa1111111', 'tip')],
     on: { 'git/merge': { summary: 'The merge hit 1 conflict; resolve and commit to conclude it.', conflicts: ['src/a.ts'] } },
   })
@@ -1340,7 +1468,7 @@ it('a merge from the dialog that stops on a conflict says so once, without a toa
   // editor; the Changes pane it opens carries the conflict until it is over.
   expect(notice).toHaveBeenCalledWith('info', 'The merge hit 1 conflict; resolve and commit to conclude it.')
   expect(notice).not.toHaveBeenCalledWith('warning', expect.anything())
-  expect(openDetailsTab).toHaveBeenCalledWith('changes')
+  expect(openChangesFor).toHaveBeenCalledWith('/repo/app')
 })
 
 it('a branch whose upstream is gone says so, and Pull says why it cannot', async () => {

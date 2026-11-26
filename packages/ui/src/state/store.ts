@@ -9891,6 +9891,15 @@ export class AppStore {
   }
 
   /**
+   * Opens Changes on one folder rather than the focused conversation's —
+   * History's repository, which can be another checkout (#2442). Opens,
+   * never toggles, and re-points a Changes already on screen.
+   */
+  openChangesFor(root: string): void {
+    this.showViewIn('right', { kind: 'changes', root })
+  }
+
+  /**
    * Shows or hides the sidebar, however it is drawn: the column in a wide
    * window, the floating one in a narrow window. One verb, because every
    * caller — the button, ⌘B, the palette — means "the sidebar", not a width.

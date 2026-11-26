@@ -227,6 +227,7 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
     behind,
     files,
     concluding: underway,
+    mergeHead: underway === 'merge' ? (await git(top, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], signal).catch(() => '')).trim() || null : null,
   }
 }
 

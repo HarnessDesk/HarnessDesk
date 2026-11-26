@@ -66,7 +66,7 @@ export const MergeDialog = ({
       await beforeMerge?.()
       if (performMerge) { await performMerge(); onDone(true); return }
       const outcome = await store.transport.request('git/merge', { root, ref, ...(expectedBranch ? {expectedBranch} : {}) })
-      settle(store, outcome)
+      settle(store, root, outcome)
       if (outcome.conflicts.length === 0) await onMerged?.(outcome)
       onDone(true)
     } catch (raised) {
@@ -123,10 +123,11 @@ export const MergeDialog = ({
  * merge is concluded or aborted. A warning persists, so it outstayed the
  * merge over the diff and the editor (#2446).
  */
-const settle = (store: ReturnType<typeof useStore>, outcome: GitMergeOutcome): void => {
+const settle = (store: ReturnType<typeof useStore>, root: string, outcome: GitMergeOutcome): void => {
   store.notice('info', outcome.summary)
-  // Open, never toggle: a Changes panel already showing must stay.
-  if (outcome.conflicts.length > 0) store.openDetailsTab('changes')
+  // Open, never toggle: a Changes panel already showing must stay. On the
+  // folder merged in, which need not be the conversation's (#2442).
+  if (outcome.conflicts.length > 0) store.openChangesFor(root)
 }
 
 // -------------------------------------------------------------- range diff

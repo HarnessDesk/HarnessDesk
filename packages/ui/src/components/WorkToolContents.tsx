@@ -6,6 +6,7 @@ import { ChangesView, TrajectoryCard } from './Details'
 import { BackgroundTasksView } from './BackgroundTasks'
 import { GitPane } from './GitPane'
 import { MountProvider, useMount } from '../panels/mount'
+import { changesRoot } from '../state/layout'
 import { DiffView } from '../editor'
 import { teamSeats, hasConversation } from '../lib/team-seats'
 import { goalRunOf } from '../lib/goal-run'
@@ -42,9 +43,12 @@ const TeamChanges = ({ room }: { room: string }) => {
 export const WorkChangesView = () => {
   const pane = usePane(), mount = useMount(), snapshot = useSnapshot()
   const [view, setView] = useState('changes')
-  const room = pane?.view.kind === 'room' ? pane.view.room : null
-  const root = room ? snapshot.goals.get(room)?.goal.root ?? null
-    : (pane?.sessionKey ? snapshot.sessions.get(pane.sessionKey)?.cwd : null) ?? snapshot.workspace?.path ?? null
+  // Pointed at a folder — History's repository (#2442) — it shows that
+  // folder's changes, never the Team's.
+  const pinned = changesRoot(mount?.view)
+  const room = pinned === undefined && pane?.view.kind === 'room' ? pane.view.room : null
+  const root = pinned ?? (room ? snapshot.goals.get(room)?.goal.root ?? null
+    : (pane?.sessionKey ? snapshot.sessions.get(pane.sessionKey)?.cwd : null) ?? snapshot.workspace?.path ?? null)
   return <FixedPanelBody>
     <ToolBodyControls><Tabs value={view} onValueChange={value => setView(value ?? 'changes')}><TabsList aria-label="Changes view">
       <TabsTrigger value="changes">Changes</TabsTrigger><TabsTrigger value="history" disabled={!root}>History</TabsTrigger>

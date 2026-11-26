@@ -18,6 +18,7 @@ import type {
   GitLogScope,
   GitLogSearch,
   GitMergeOutcome,
+  GitStatus,
   GitStoppedMerge,
   GitRefsSummary,
   GitStashRef,
@@ -192,6 +193,59 @@ type DialogState =
       readonly trouble?: (said: string) => GitTrouble
     }
 
+/**
+ * The bar's state. `merge` is whether the conflict is a merge's — a pull or
+ * a merge — the one operation Abort merge can take back; a revert, a
+ * cherry-pick or a stash apply stops on conflicts too, and is not. `stopped`
+ * is that merge as it stopped, which the abort names. `found` marks a bar a
+ * read of the tree raised rather than one of this pane's verbs.
+ */
+type Conflicted = GitTrouble & {
+  readonly conflicts: readonly string[]
+  readonly merge: boolean
+  readonly stopped: GitStoppedMerge | null
+  readonly found?: true
+}
+
+/**
+ * What a read of the tree says is underway: files left conflicted, or a
+ * merge, cherry-pick or revert waiting for the commit that concludes it.
+ * `null` when neither, which is what withdraws the bar.
+ */
+const underway = (status: GitStatus, root: string): Conflicted | null => {
+  const conflicts = status.files.filter((file) => file.status === 'conflicted').map((file) => file.path)
+  const doing = status.concluding ?? null
+  if (conflicts.length === 0 && doing === null) return null
+  const n = conflicts.length
+  const them = n === 1 ? 'it' : 'them'
+  const said = doing === null
+    ? `${n} file${n === 1 ? ' is' : 's are'} conflicted; resolve ${them} to go on.`
+    : n > 0
+      ? `A ${doing} is underway with ${n} conflict${n === 1 ? '' : 's'}; resolve ${them} and commit to conclude it.`
+      : `A ${doing} is underway; commit to conclude it.`
+  return {
+    attempt: doing ?? 'last operation',
+    root,
+    said,
+    posture: 'conflicted',
+    conflicts,
+    branch: status.branch ?? null,
+    merge: doing === 'merge',
+    stopped: doing === 'merge' && status.mergeHead ? { branch: status.branch ?? null, mergeHead: status.mergeHead } : null,
+    found: true,
+  }
+}
+
+/**
+ * One state of the tree, as far as dismissing its bar goes: a merge by the
+ * commit it is merging (a pull's bar and the read after it are one merge), any
+ * other operation by its name. A merge whose head is not known yet matches any.
+ */
+const underwayKey = (found: Pick<Conflicted, 'attempt' | 'merge' | 'stopped'>): string =>
+  found.merge ? `merge:${found.stopped?.mergeHead ?? ''}` : `${found.attempt}:`
+const sameUnderway = (dismissed: string, key: string): boolean =>
+  dismissed === key || (dismissed === 'merge:' && key.startsWith('merge:'))
+
 export const GitPane = () => {
   const mount = useMount()
   const view = mount?.view.kind === 'git' ? mount.view : null
@@ -213,6 +267,9 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
      path: `~/work/storefront`. Only the label changes; `root` itself stays
      absolute, because that is what git is asked with. */
   const shown = root === null ? '' : shortPath(root, snapshot.home)
+  /** The folder the conversation in front works in, which Changes shows by default. */
+  const own = session?.cwd ?? snapshot.workspace?.path ?? null
+  const elsewhere = root !== null && own !== null && own.replace(/\/+$/, '') !== root.replace(/\/+$/, '')
 
   const [commits, setCommits] = useState<readonly GitLogCommit[]>([])
   const [hasMore, setHasMore] = useState(false)
@@ -278,11 +335,24 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       // after a problem that is over. Only a status that was actually read
       // may do the withdrawing — a failed read is "I do not know", and
       // treating it as "resolved" would drop a real warning on a hiccup.
+      //
+      // And raise it: a checkout can be mid-merge without this pane having
+      // started it — a terminal, an agent, a merge from before a reload — and
+      // the bar is the one place that offers the way out (#2442). A verb's own
+      // words stand while its conflicts do; past them, the tree's words.
       if (status) {
-        const left = status.files.filter((file) => file.status === 'conflicted').map((file) => file.path)
-        setConflicted((current) =>
-          current === null ? null : left.length === 0 ? null : { ...current, conflicts: left },
-        )
+        const found = underway(status, root)
+        if (found === null) dismissed.current = null
+        setConflicted((current) => {
+          if (found === null) return null
+          if (current !== null && !current.found && found.conflicts.length > 0) return { ...current, conflicts: found.conflicts }
+          if (current === null && dismissed.current !== null && sameUnderway(dismissed.current, underwayKey(found))) return null
+          // What the bar knew of a merge carries over only while the read is
+          // still that merge: once another operation is underway, an Abort
+          // merge for the one that ended would act on stale state.
+          const still = current !== null && current.merge && found.merge
+          return { ...found, merge: found.merge, stopped: found.stopped ?? (still ? current.stopped : null) }
+        })
       }
       setLoading(false)
     })
@@ -474,15 +544,15 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const [working, setWorking] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   /**
-   * Conflicts a verb left behind, kept on screen rather than in a toast: the
-   * tree is mid-merge until someone finishes it, and a notice that fades is
-   * the wrong shape for a state that does not.
+   * Conflicts left in the tree — by a verb here or found on a read — kept on
+   * screen rather than in a toast: the tree is mid-merge until someone
+   * finishes it, and a notice that fades is the wrong shape for a state that
+   * does not.
    */
-  // `merge` is whether the conflict is a merge's — a pull or a merge — the
-  // one operation Abort merge can take back; a revert, a cherry-pick or a
-  // stash apply stops on conflicts too, and is not.
-  // `stopped` is that merge as it stopped, which the abort names.
-  const [conflicted, setConflicted] = useState<(GitTrouble & { readonly merge: boolean; readonly stopped: GitStoppedMerge | null }) | null>(null)
+  const [conflicted, setConflicted] = useState<Conflicted | null>(null)
+  // What the person dismissed, as the bar showed it: the next read of the
+  // same tree must not raise a bar they just put away.
+  const dismissed = useRef<string | null>(null)
   const [asking, setAsking] = useState<GitTrouble | null>(null)
 
   /** Every mutation ends here: the table, the refs and the sidebar re-read. */
@@ -530,8 +600,9 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const settled = useCallback(
     (attempt: string, outcome: GitMergeOutcome, merge = false): string | null => {
       if (outcome.conflicts.length > 0) {
-        // Open, never toggle: a Changes panel already showing must stay.
-        store.openDetailsTab('changes')
+        // Open, never toggle: a Changes panel already showing must stay. And
+        // on this repository, which need not be the conversation's (#2442).
+        store.openChangesFor(root!)
         setConflicted({
           attempt,
           root: root!,
@@ -911,12 +982,21 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
       {conflicted && (
         <Alert tone="warning" className={styles.troubleBar} role="status">
-          <Text role="muted" tone="warning" className={styles.troubleWhat}>{conflicted.said}</Text>
-          <Button variant="secondary" size="sm" onClick={() => setAsking(conflicted)}>
-            <AgentIcon size={13} />
-            Ask a runtime to fix this
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => store.openDetailsTab('changes')}>
+          <Text role="muted" tone="warning" className={styles.troubleWhat}>
+            {/* Which checkout, when it is not the conversation's own: a
+                fact that varies, and the one thing that tells this conflict
+                apart from the one the conversation is working in (#2442). */}
+            {elsewhere && <span title={root ?? undefined}>{shown}: </span>}
+            {conflicted.said}
+          </Text>
+          {/* With no file left conflicted only a commit remains, which is not a repair to hand an agent. */}
+          {conflicted.conflicts.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => setAsking(conflicted)}>
+              <AgentIcon size={13} />
+              Ask a runtime to fix this
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => store.openChangesFor(conflicted.root)}>
             Open Changes
           </Button>
           {conflicted.merge && conflicted.stopped && (
@@ -943,7 +1023,10 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             variant="ghost" size="icon-sm" className={styles.troubleClose}
             aria-label="Dismiss"
             title="Dismiss — the conflicts stay in the tree either way"
-            onClick={() => setConflicted(null)}
+            onClick={() => {
+              dismissed.current = underwayKey(conflicted)
+              setConflicted(null)
+            }}
           >
             <CrossIcon size={12} />
           </Button>
@@ -1007,7 +1090,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
         <div className={styles.main}>
           {dirtyCount > 0 && !searching && (
-            <Button type="button" variant="row" size="row" className={styles.dirtyRow} onClick={() => store.setDetailsTab('changes')}>
+            <Button type="button" variant="row" size="row" className={styles.dirtyRow} onClick={() => store.openChangesFor(root!)}>
               <Dot state="limit" />
               Uncommitted changes · {dirtyCount} file{dirtyCount === 1 ? '' : 's'}
               <Text role="meta" className={styles.dirtyHint}>open Changes</Text>

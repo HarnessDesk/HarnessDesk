@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionKey, type GitConclusion, type GitFileStatus } from '@harnessdesk/protocol'
 import { StoreProvider, PaneProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
+import { MountProvider } from '../panels/mount'
 import { ChangesView } from './Details'
 
 /**
@@ -23,14 +24,14 @@ afterEach(async () => {
 
 const MARKED = 'a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> ' + 'd'.repeat(40) + '\n'
 
-const open = async (files: readonly GitFileStatus[], concluding: GitConclusion | null, content = MARKED, workspace = '/fixture') => {
+const open = async (files: readonly GitFileStatus[], concluding: GitConclusion | null, content = MARKED, pinned?: string, workspace = '/fixture') => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const key = sessionKey('fixture', 'one')
   const snapshot = { ...emptySnapshot(), workspace: { path: workspace, name: 'Fixture', lastOpenedAt: 1 } }
   const request = vi.fn(async (method: string, _params?: unknown) => {
-    if (method === 'git/status') return { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files, concluding }
+    if (method === 'git/status') return { root: pinned ?? '/fixture', branch: 'main', ahead: 0, behind: 0, files, concluding }
     if (method === 'git/concludingMessage') return { message: concluding ? "Merge branch 'feature' into main" : null }
     if (method === 'workspace/readFile') return { kind: 'text', content, hash: 'h0', truncated: false }
     if (method === 'git/stage') return null
@@ -40,7 +41,9 @@ const open = async (files: readonly GitFileStatus[], concluding: GitConclusion |
   await act(async () => root.render(
     <StoreProvider store={store}>
       <PaneProvider scope={{ paneId: 'owner', keyboardMountId: 'tool', view: { kind: 'conversation', session: key }, sessionKey: key }}>
-        <ChangesView />
+        <MountProvider scope={{ area: 'right', id: 'changes-1', view: pinned ? { kind: 'changes', root: pinned } : { kind: 'changes' }, fixed: true }}>
+          <ChangesView />
+        </MountProvider>
       </PaneProvider>
     </StoreProvider>,
   ))
@@ -100,7 +103,7 @@ describe('Changes during a merge', () => {
   })
 
   it("opens a merged file from the repository's top level when the folder is a subdirectory", async () => {
-    const view = await open([conflict, ...MERGED], 'merge', MARKED, '/fixture/src')
+    const view = await open([conflict, ...MERGED], 'merge', MARKED, undefined, '/fixture/src')
     await view.select('README.md')
     const openButton = [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Open')!
     await act(async () => openButton.click())
@@ -122,6 +125,16 @@ describe('Changes during a merge', () => {
     expect(view.calls('workspace/readFile')).toContainEqual(expect.objectContaining({ path: '/fixture/src/data.js' }))
     // Its marker size is asked of git by the path status gave.
     expect(view.calls('git/conflictMarkerSize')).toContainEqual({ root: '/fixture', path: 'src/data.js' })
+  })
+
+  // History opens Changes on the repository it shows, which can be another
+  // checkout than the conversation's; the merge to settle is there (#2442).
+  it('reads and settles the folder it was opened on, not the conversation\'s', async () => {
+    const view = await open([conflict, ...MERGED], 'merge', MARKED, '/elsewhere')
+    expect(view.calls('git/status')).toContainEqual(expect.objectContaining({ root: '/elsewhere' }))
+    expect(view.calls('git/status')).not.toContainEqual(expect.objectContaining({ root: '/fixture' }))
+    await view.select('data.js')
+    expect(view.calls('workspace/readFile')).toContainEqual(expect.objectContaining({ path: '/elsewhere/src/data.js' }))
   })
 
   it('marks a conflicted file with no markers left resolved by staging it', async () => {

@@ -32,6 +32,7 @@ import {
   stageFiles,
   stashSave,
   setGitRunnerForTest,
+  stoppedMerge,
   unstageFiles,
 } from '../src/git-actions.js'
 import { concludingMessage, conflictMarkerSize, status } from '../src/git.js'
@@ -219,6 +220,21 @@ test('status names what a commit here would conclude, and nothing when it would 
   await git(reverting, 'commit', '-qam', 'second')
   await git(reverting, 'revert', '--no-commit', 'HEAD')
   assert.equal((await status(reverting))?.concluding, 'revert')
+})
+
+test('status names the merge a checkout stopped in, so a pane that did not start it can abort it (#2442)', async () => {
+  const merging = await repoConcludingAMerge()
+  const read = await status(merging)
+  assert.equal(read?.mergeHead, (await git(merging, 'rev-parse', 'MERGE_HEAD')).trim())
+  assert.deepEqual(await stoppedMerge(merging), { branch: read?.branch ?? null, mergeHead: read?.mergeHead })
+
+  // Nothing underway, or something other than a merge: no merge to name.
+  assert.equal((await status(await seedRepo()))?.mergeHead, null)
+  const reverting = await seedRepo()
+  await writeFile(join(reverting, 'a.txt'), 'second\n')
+  await git(reverting, 'commit', '-qam', 'second')
+  await git(reverting, 'revert', '--no-commit', 'HEAD')
+  assert.equal((await status(reverting))?.mergeHead, null)
 })
 
 test('a conclusion inside a linked worktree is found where git keeps it (#248)', async () => {
