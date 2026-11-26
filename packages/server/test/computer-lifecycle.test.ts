@@ -13,7 +13,7 @@ import { FakeRuntime, FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
-async function rig(t: TestContext) {
+async function rig(t: TestContext, heldWaitMs?: number) {
   const dir = tempDir('hd-computer-life-'), controls: (ComputerLease | null)[] = [], calls: string[] = []
   const settings = new ComputerSettingsStore(join(dir, 'computer.json'))
   await settings.write({ enabled: true, alwaysAllow: [], alwaysDeny: [] })
@@ -34,7 +34,7 @@ async function rig(t: TestContext) {
   const engine = new ComputerEngine({ helper, getSettings: () => settings.read(), approve: request => host.approveComputer(request), onControl: c => controls.push(c) })
   const kernel = new ExtensionKernel({ computerEngine: engine })
   await kernel.load(computerPlugin)
-  host = new Host({ logger: silent, state: new StateStore(join(dir, 'state.json')), computer: new ComputerControl(engine, settings), builtinAgents: tempDir('hd-computer-agents-'), catalogRefreshMs: 0 })
+  host = new Host({ heldWaitMs, logger: silent, state: new StateStore(join(dir, 'state.json')), computer: new ComputerControl(engine, settings), builtinAgents: tempDir('hd-computer-agents-'), catalogRefreshMs: 0 })
   const runtime = new FakeRuntime()
   host.register(runtime)
   await host.start()
@@ -164,4 +164,56 @@ test('idle then a new turn cannot resurrect old authority while the old completi
   await assert.rejects(work, /live conversation invocation/)
   assert.deepEqual(r.controls, [])
   assert.deepEqual(r.calls, [])
+})
+
+
+test('Stop on an idle conversation does not poison its next computer turn', async t => {
+  const r = await rig(t), session = await r.create()
+  r.runtime.sessions.get(String(session.id))!.finish()
+  await assert.rejects(r.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id }), /no turn is currently running/)
+  await r.host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'Start a fresh turn.' }] })
+  const work = r.call(session)
+  await r.approve(session)
+  assert.equal((await work).ok, true)
+})
+
+test('a new turn clears Stop even without an intervening idle or completion event', async t => {
+  const r = await rig(t), session = await r.create()
+  const initial = r.call(session); await r.approve(session); assert.equal((await initial).ok, true)
+  r.engine.stop(JSON.stringify([String(FAKE_RUNTIME_ID), String(session.id)]))
+  assert.deepEqual(await r.call(session), { ok: false, error: 'Stopped by the person.' })
+  r.runtime.emit({ type: 'turn/started', sessionId: session.id, turn: { id: 'fresh-turn' as never, status: 'inProgress', items: [] } })
+  assert.equal((await r.call(session)).ok, true)
+})
+
+test('an unanswered app approval asks again, while an explicit Deny is remembered', async t => {
+  const r = await rig(t, 100), session = await r.create()
+  const unanswered = await r.call(session)
+  assert.equal(unanswered.ok, false)
+  if (!unanswered.ok) assert.match(unanswered.error, /unanswered|timed out/i)
+  const retry = r.call(session)
+  await until(() => !!r.host.registry.get(FAKE_RUNTIME_ID, session.id)?.approvals.size)
+  const approval = [...r.host.registry.get(FAKE_RUNTIME_ID, session.id)!.approvals.values()][0]!
+  await r.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: approval.id, decision: { type: 'option', optionId: 'refuse' } })
+  const denied = await retry
+  assert.equal(denied.ok, false)
+  if (!denied.ok) assert.match(denied.error, /denied/i)
+  const again = await r.call(session)
+  assert.deepEqual(again, denied)
+  assert.equal(r.host.registry.get(FAKE_RUNTIME_ID, session.id)!.approvals.size, 0)
+})
+
+
+test('Stop during a running turn revokes computer access before its first tool', async t => {
+  const r = await rig(t), session = await r.create()
+  const live = r.runtime.sessions.get(String(session.id))!
+  const interrupt = live.interrupt.bind(live)
+  let acknowledge!: () => void
+  live.interrupt = async () => { await new Promise<void>(resolve => { acknowledge = resolve }); await interrupt() }
+  const stopping = r.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
+  await until(() => acknowledge !== undefined)
+  assert.deepEqual(await r.call(session), { ok: false, error: 'Stopped by the person.' })
+  assert.deepEqual(r.calls, [])
+  assert.deepEqual(r.controls, [])
+  acknowledge(); await stopping
 })

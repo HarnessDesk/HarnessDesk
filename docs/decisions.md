@@ -17,8 +17,11 @@ its existing gateway.
 
 Access starts off. Per-app conversation approvals use the existing permission
 card and show the app's view, click or full tier. A single reasoned policy table
-is read by both the helper and service; saved grants never override it. System
-Settings is entirely denied to prevent navigation into its security panes.
+is read by both the helper and service; saved grants never override it. Browsers
+can be opened for viewing. Terminals, editors and command-running utilities allow
+plain left clicks and scrolling; menu targets, other buttons, modifiers and drags
+are refused alongside typing and keys. System Settings is entirely denied to
+prevent navigation into its security panes.
 Tool screenshots require an app because display-wide capture would defeat that
 approval boundary. The native protocol still supports display capture.
 

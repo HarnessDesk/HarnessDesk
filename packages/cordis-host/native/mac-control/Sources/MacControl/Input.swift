@@ -30,13 +30,9 @@ final class NativeInput {
         try checkDesktopAvailable()
         guard !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { throw ControlFailure("focus", "The app lost focus. Computer input stopped; open the app again before continuing.") }
     }
-    func verifyPoint(_ point: CGPoint, app: NSRunningApplication) throws {
+    @discardableResult func verifyPoint(_ point: CGPoint, app: NSRunningApplication) throws -> AXUIElement {
         try verifyTarget(app)
-        var element: AXUIElement?
-        let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element)
-        guard result == .success, let element else { throw ControlFailure("point", "This point is not an accessible part of the selected app.") }
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, pid == app.processIdentifier else { throw ControlFailure("point", "This point is outside the selected app. Capture a fresh screenshot.") }
+        return try elementAtPoint(point, app: app, systemWide: true)
     }
     func mouse(_ point: CGPoint, app: NSRunningApplication, button: CGMouseButton, down: Bool, dragged: Bool = false, count: Int = 1, flags: CGEventFlags = []) throws {
         try verifyTarget(app)
@@ -48,23 +44,25 @@ final class NativeInput {
         event.postToPid(app.processIdentifier)
         if !down && !dragged { heldMouse = nil }
     }
-    func click(_ point: CGPoint, app: NSRunningApplication, button: CGMouseButton, count: Int, flags: CGEventFlags) throws {
-        try verifyPoint(point, app: app)
+    func click(_ point: CGPoint, app: NSRunningApplication, button: CGMouseButton, count: Int, flags: CGEventFlags, authorizeTarget: ((AXUIElement) throws -> Void)? = nil) throws {
         defer { release() }
-        for index in 1...count {
+        try clickSequence(count: count, inspect: {
+            let target = try self.verifyPoint(point, app: app)
+            try authorizeTarget?(target)
+        }, deliver: { index in
             try mouse(point, app: app, button: button, down: true, count: index, flags: flags)
             try waitInput(20)
             try mouse(point, app: app, button: button, down: false, count: index, flags: flags)
             if index < count { try waitInput(50) }
-        }
+        })
     }
     func focusedElement(_ app: NSRunningApplication) throws -> AXUIElement {
         try verifyTarget(app)
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.05)
+        AXUIElementSetMessagingTimeout(root, Float(NativeLimits.accessibilityTimeout))
         guard let value = attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { throw ControlFailure("focus", "The app has no focused accessibility element. Click a text field first.") }
         let focused = unsafeBitCast(value, to: AXUIElement.self)
-        guard !isSecure(focused) else { throw ControlFailure("secure", "Computer use cannot type or press keys in a password or protected field.") }
+        guard try isSecure(focused) == false else { throw ControlFailure("secure", "Computer use cannot type or press keys in a password or protected field.") }
         return focused
     }
     func key(_ code: CGKeyCode, app: NSRunningApplication, flags: CGEventFlags, text: [UniChar]? = nil) throws {
@@ -109,6 +107,16 @@ final class NativeInput {
             try mouse(p, app: app, button: .left, down: true, dragged: true)
         }
         try mouse(to, app: app, button: .left, down: false)
+    }
+    func recoverLeftMouseUp() throws {
+        try checkDesktopAvailable()
+        try requireAccessibility()
+        guard let current = CGEvent(source: nil)?.location else { throw ControlFailure("input", "The current pointer position is unavailable for input recovery.") }
+        let recovery = recoveryMouseUp(at: Point(x: current.x, y: current.y))
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: CGPoint(x: recovery.point.x, y: recovery.point.y), mouseButton: .left) else { throw ControlFailure("input", "The interrupted drag could not release its mouse button.") }
+        // No down event, cursor movement or app activation. The host sends this
+        // operation only after the previous helper died with a drag in flight.
+        event.post(tap: .cghidEventTap)
     }
 }
 func modifiers(_ args: [String: Any]) -> CGEventFlags {

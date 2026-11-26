@@ -1467,8 +1467,10 @@ and Refresh permission status controls; reading status never prompts.
 
 Always allow and Always deny hold exact app bundle ids, added and removed through
 the host. The page explains the enforced tiers: browsers are View only,
-terminals and code editors are Click only, and other apps are Full. An app's
-first use asks through the existing permission approval card, showing App and
+terminals, code editors and command-running utilities are Click only, and
+other apps are Full. Click only permits left clicks and scrolling; menu
+references, dragging, other mouse buttons, modifiers, typing and keys are refused.
+An app's first use asks through the existing permission approval card, showing App and
 Access facts and Allow for this conversation / Deny. Permanent restrictions
 cannot be overridden by a saved rule. Both themes have synthetic settings and
 approval specimens at `preview.html?computer-use&theme=light` and

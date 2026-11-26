@@ -13,6 +13,7 @@ function fixture(settings: ComputerSettings = { enabled: true, alwaysAllow: [], 
     signal?.throwIfAborted(); calls.push(request)
     if (request.operation === 'resolve') return { app: target }
     if (request.operation === 'permissions') return { accessibility: true, screenRecording: true }
+    if (request.operation === 'preflight') return {roles:['AXButton','AXWindow','AXApplication']}
     if (request.operation === 'apps') return { apps: [target] }
     if (request.operation === 'screenshot') return { url: png, width: 100, height: 80, scale: 2, app: target.bundleId }
     if (request.operation === 'read') return { outline: 'button "Save" ref_1' }
@@ -120,7 +121,7 @@ test('overlay acquisition failure releases its reservation', async () => {
 })
 test('invalid action bounds are rejected before native dispatch', async () => {
   const f=fixture()
-  for(const action of [{kind:'click',ref:'ref_1',x:1,y:1},{kind:'click',x:NaN,y:1},{kind:'type',text:'x'.repeat(16385)},{kind:'key',key:'return',count:101},{kind:'drag',from:{x:-1,y:0},to:{x:1,y:1}}])await assert.rejects(f.run(()=>f.engine.interact('TextEdit',action as never)),/invalid|bounds/)
+  for(const action of [{kind:'click',ref:'ref_1',x:1,y:1},{kind:'click',x:NaN,y:1},{kind:'type',text:'x'.repeat(16385)},{kind:'key',key:'return',count:101},{kind:'drag',from:{x:-1,y:0},to:{x:1,y:1}}])await assert.rejects(f.run(()=>f.engine.interact('TextEdit',action as never)),/invalid|bounds|bytes/)
   assert.equal(f.calls.length,0)
 })
 
@@ -156,6 +157,7 @@ test('real kernel services enforce each plugin manifest and preserve namespace i
 test('conversation-scoped stop blocks reacquisition until turn end without stopping another owner', async()=>{
   const f=fixture()
   await f.run(()=>f.engine.read('TextEdit'),'owner')
+  f.engine.startTurn('other')
   f.engine.stop('other')
   await assert.rejects(f.run(()=>f.engine.read('TextEdit'),'other'),/Stopped by the person/)
   assert.notEqual(f.controls.at(-1),null)
@@ -284,4 +286,102 @@ test('an aborted in-flight action reports person-stop even when host liveness ch
   await pending
   live=false;engine.stop('a')
   await assert.rejects(work,{message:'Stopped by the person.'})
+})
+
+test('idle stop does not poison a later turn; a started turn can be stopped before its first tool',async()=>{
+  const f=fixture()
+  f.engine.stop('conversation-a')
+  await f.run(()=>f.engine.apps())
+  f.engine.startTurn('conversation-b')
+  f.engine.stop('conversation-b')
+  await assert.rejects(f.run(()=>f.engine.read('TextEdit'),'conversation-b'),/Stopped by the person/)
+  f.engine.startTurn('conversation-b')
+  await f.run(()=>f.engine.read('TextEdit'),'conversation-b')
+})
+test('app inventory and refused preflight do not claim control or block another conversation',async()=>{
+  const f=fixture()
+  await f.run(()=>f.engine.apps())
+  assert.deepEqual(f.controls,[])
+  f.deny()
+  await assert.rejects(f.run(()=>f.engine.read('TextEdit')),/denied/)
+  assert.deepEqual(f.controls,[])
+  f.settings.alwaysAllow=[app.bundleId]
+  await f.run(()=>f.engine.read('TextEdit'),'conversation-b')
+  assert.equal(f.controls.length,1)
+})
+test('view-only app activation remains available without permitting page input',async()=>{
+  const f=fixture();f.target({...app,bundleId:'com.apple.Safari',name:'Safari'})
+  assert.equal((await f.run(()=>f.engine.open('Safari'))).app,'com.apple.Safari')
+  await assert.rejects(f.run(()=>f.engine.interact('Safari',{kind:'click',x:1,y:1})),/view only/)
+})
+test('click-only apps refuse right clicks, drags and executable menu refs',async()=>{
+  const f=fixture();f.target({...app,bundleId:'com.apple.Terminal',name:'Terminal'})
+  for(const action of [{kind:'click',x:1,y:1,button:'right'},{kind:'drag',from:{x:1,y:1},to:{x:2,y:2}}])await assert.rejects(f.run(()=>f.engine.interact('Terminal',action as never)),/click only|read.*app/i)
+  assert.equal(f.controls.length,0)
+  const engine=new ComputerEngine({getSettings:()=>f.settings,approve:async()=>true,helper:{request:async q=>q.operation==='resolve'?{app:{...app,bundleId:'com.apple.Terminal'}}:q.operation==='preflight'?{roles:(q.action as {ref?:string}).ref==='ref_3'?['AXButton','AXApplication']:['AXMenuItem']}:q.operation==='read'?{outline:'menubaritem "Shell" ref_1\n  menuitem "Run Command" ref_2\n  button "New tab" ref_3'}:q.operation==='permissions'?{accessibility:true,screenRecording:true}:{app:'com.apple.Terminal',url:png,width:100,height:80,scale:2}}})
+  await f.run(()=>engine.read('Terminal'))
+  await assert.rejects(f.run(()=>engine.interact('Terminal',{kind:'click',ref:'ref_1'})),/menu|click only/i)
+  await assert.rejects(f.run(()=>engine.interact('Terminal',{kind:'click',ref:'ref_2'})),/menu|click only/i)
+  await f.run(()=>engine.interact('Terminal',{kind:'click',ref:'ref_3'}))
+})
+test('an unanswered app approval is retryable and distinct from an explicit denial',async()=>{
+  const f=fixture();let approvals=0
+  const engine=new ComputerEngine({getSettings:()=>f.settings,helper:{request:async q=>q.operation==='resolve'?{app}:q.operation==='permissions'?{accessibility:true,screenRecording:true}:{outline:'window ref_1'}},approve:async()=>{approvals++;return approvals===1?'unanswered':'allowed'}})
+  await assert.rejects(f.run(()=>engine.read('TextEdit')),/approval.*(unanswered|timed out)|no answer/i)
+  assert.equal(f.controls.length,0)
+  await f.run(()=>engine.read('TextEdit'))
+  assert.equal(approvals,2)
+})
+test('app names, queries and text use the same UTF8 byte bounds as native control',async()=>{
+  const f=fixture()
+  await assert.rejects(f.run(()=>f.engine.open('é'.repeat(257))),/512.*bytes/)
+  await assert.rejects(f.run(()=>f.engine.read('TextEdit','é'.repeat(513))),/1024.*bytes/)
+  await assert.rejects(f.run(()=>f.engine.interact('TextEdit',{kind:'type',text:'😀'.repeat(4097)})),/16384.*bytes/)
+  await assert.rejects(f.run(()=>f.engine.interact('TextEdit',{kind:'type',text:''})),/bytes/)
+  assert.equal(f.calls.length,0)
+  await f.run(()=>f.engine.interact('TextEdit',{kind:'type',text:'😀'.repeat(4096)}))
+})
+
+test('policy, tier, locked desktop and missing permissions all refuse before ownership',async()=>{
+  for(const failure of ['policy','tier','locked','permission'] as const){
+    const controls:unknown[]=[],target=failure==='policy'?{...app,bundleId:'com.apple.keychainaccess'}:failure==='tier'?{...app,bundleId:'com.apple.Safari'}:app
+    const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:[target.bundleId],alwaysDeny:[]}),onControl:control=>controls.push(control),helper:{request:async q=>{
+      if(q.operation==='resolve'){if(failure==='locked')throw Error('The screen is locked.');return {app:target}}
+      if(q.operation==='permissions')return {accessibility:failure!=='permission',screenRecording:true}
+      throw Error('Unexpected native action')
+    }}})
+    const run=()=>withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>failure==='tier'?engine.interact('Safari',{kind:'click',x:1,y:1}):engine.read('TextEdit'))
+    await assert.rejects(run(),/never allowed|view only|locked|permission is missing/)
+    assert.deepEqual(controls,[],failure)
+  }
+})
+test('click-tier preflight refuses menu descendants by ref and pixel before ownership',async()=>{
+  for(const action of [{kind:'click',ref:'ref_1'},{kind:'click',x:1,y:1}] as const){
+    const controls:unknown[]=[]
+    const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:['com.apple.Terminal'],alwaysDeny:[]}),onControl:control=>controls.push(control),helper:{request:async q=>q.operation==='resolve'?{app:{...app,bundleId:'com.apple.Terminal'}}:q.operation==='preflight'?{roles:['AXStaticText','AXMenuBarItem']}:{accessibility:true,screenRecording:true}}})
+    await assert.rejects(withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>engine.interact('Terminal',action)),/menu/i)
+    assert.deepEqual(controls,[])
+  }
+})
+test('an incomplete menu ancestry check fails closed before ownership',async()=>{
+  const controls:unknown[]=[]
+  const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:['com.apple.Terminal'],alwaysDeny:[]}),onControl:control=>controls.push(control),helper:{request:async q=>q.operation==='resolve'?{app:{...app,bundleId:'com.apple.Terminal'}}:q.operation==='preflight'?{roles:['AXStaticText','AXGroup']}:{accessibility:true,screenRecording:true}}})
+  await assert.rejects(withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>engine.interact('Terminal',{kind:'click',x:1,y:1})),/complete.*ancestry/)
+  assert.deepEqual(controls,[])
+})
+test('a native refusal after a new acquisition releases that reservation',async()=>{
+  const controls:unknown[]=[]
+  const engine=new ComputerEngine({getSettings:()=>({enabled:true,alwaysAllow:[app.bundleId],alwaysDeny:[]}),onControl:control=>controls.push(control),helper:{request:async q=>{
+    if(q.operation==='resolve')return {app}
+    if(q.operation==='permissions')return {accessibility:true,screenRecording:true}
+    throw Error('The screen is locked.')
+  }}})
+  await assert.rejects(withComputerInvocation({conversationId:'a',agentName:'Assistant'},()=>engine.read('TextEdit')),/locked/)
+  assert.deepEqual(controls,[{conversationId:'a',agentName:'Assistant'},null])
+})
+test('host and native consume the exact same canonical app policy resource',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const source=new URL('../../native/mac-control/Sources/MacControlCore/Resources/app-policy.json',import.meta.url)
+  const bundled=new URL('../src/computer-policy.json',import.meta.url)
+  assert.deepEqual(JSON.parse(readFileSync(bundled,'utf8')),JSON.parse(readFileSync(source,'utf8')))
 })

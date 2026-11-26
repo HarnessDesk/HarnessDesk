@@ -8869,12 +8869,12 @@ export class Host {
     }
   }
 
-  async approveComputer(input: { conversationId: string; app: ComputerApp; tier: ComputerTier; signal?: AbortSignal }): Promise<boolean> {
+  async approveComputer(input: { conversationId: string; app: ComputerApp; tier: ComputerTier; signal?: AbortSignal }): Promise<'allowed' | 'denied' | 'unanswered'> {
     const [runtime, sessionId] = JSON.parse(input.conversationId) as [string, string]
     const scope = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
-    if (!this.computerInvocation(scope)) return false
+    if (!this.computerInvocation(scope)) return 'unanswered'
     const tier = input.tier === 'view' ? 'View only' : input.tier === 'click' ? 'Click only' : 'Full'
-    const limits = input.tier === 'view' ? 'Use the browser tools for web pages. This grant allows viewing only.' : input.tier === 'click' ? 'Clicks and scrolling only. Typing, keys and keyboard modifiers are refused.' : 'This agent can see and operate this app on your Mac.'
+    const limits = input.tier === 'view' ? 'Use the browser tools for web pages. This grant allows viewing only.' : input.tier === 'click' ? 'Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.' : 'This agent can see and operate this app on your Mac.'
     const answer = await this.#askHeld(runtime, sessionId, {
       gateway: true,
       summary: `Allow computer use of ${input.app.name}?`,
@@ -8882,7 +8882,8 @@ export class Host {
       facts: [{ label: 'App', value: input.app.bundleId }, { label: 'Access', value: tier }],
       options: [{ id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
     }, undefined, input.signal)
-    return answer === 'allowed' && this.computerInvocation(scope) !== undefined
+    if (!this.computerInvocation(scope)) return 'unanswered'
+    return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
   }
 
   async stopComputerUse(conversationId?: string): Promise<void> {
@@ -11757,6 +11758,8 @@ export class Host {
       if (event.type === 'turn/started') {
         if (priorComputerTurn && priorComputerTurn.turnId !== event.turn.id)
           this.options.computer?.engine.release(JSON.stringify([String(runtime), String(event.sessionId)]))
+        if (priorComputerTurn?.turnId !== event.turn.id)
+          this.options.computer?.engine.startTurn(JSON.stringify([String(runtime), String(event.sessionId)]))
         this.#computerTurns.set(computerKey, { turnId: event.turn.id })
       }
       else if (event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'session/status' && event.status.type === 'idle' ||

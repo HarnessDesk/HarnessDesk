@@ -41,6 +41,7 @@ func cgPoint(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
     return cgPoint(try captures.geometry(app).point(x: x, y: y))
 }
 @MainActor func perform(_ request: Request) async throws -> [String: Any] {
+    if request.operation == "releaseInput" { try input.recoverLeftMouseUp(); return ["released": true] }
     if request.operation == "permissions" { return permissions() }
     if request.operation == "requestPermissions" {
         try checkDesktopAvailable()
@@ -59,8 +60,20 @@ func cgPoint(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
     if request.operation == "resolve", let app { return ["app": app.json] }
     if request.operation == "screenshot" { return try await captures.capture(app) }
     guard var record = app else { throw ControlFailure("app", "An app name or bundle ID is required.") }
+    if request.operation == "preflight" {
+        try requireAccessibility()
+        guard policy.tier(record.bundleId) == "click", let action = request.args["action"] as? [String: Any] else { throw ControlFailure("tier", "Click target preflight is only available for click-only apps.") }
+        try policy.authorizeClick(record.bundleId, button: action["button"] as? String ?? "left", modifiers: action["modifiers"] as? [String] ?? [])
+        let live = try running(record)
+        let element: AXUIElement
+        if let ref = action["ref"] as? String { element = try outlines.element(ref, app: record.bundleId) }
+        else { element = try elementAtPoint(pixelPoint(action, app: record), app: live, systemWide: false) }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid == live.processIdentifier else { throw ControlFailure("ref", "This accessibility ref is stale; read the app again.") }
+        return ["roles": try ancestryRoles(element)]
+    }
     if ["open", "click", "type", "key", "scroll", "drag"].contains(request.operation) { try requireScreenRecording() }
-    if policy.tier(record.bundleId) == "click", request.operation == "click", !(request.args["modifiers"] as? [String] ?? []).isEmpty { throw ControlFailure("tier", "This app is click only. Modifier clicks are not allowed.") }
+    if request.operation == "click" { try policy.authorizeClick(record.bundleId, button: request.args["button"] as? String ?? "left", modifiers: request.args["modifiers"] as? [String] ?? []) }
     if request.operation == "open" {
         if let live = record.running { try activate(live) }
         else {
@@ -81,18 +94,25 @@ func cgPoint(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
     case "click":
         let button = request.args["button"] as? String ?? "left", count = request.args["count"] as? Int ?? 1
         let flags = modifiers(request.args)
+        let authorizeTarget: ((AXUIElement) throws -> Void)? = policy.tier(record.bundleId) == "click" || request.args["x"] != nil ? { element in
+            if policy.tier(record.bundleId) == "click" {
+                try policy.authorizeClick(record.bundleId, button: button, modifiers: request.args["modifiers"] as? [String] ?? [], roles: ancestryRoles(element))
+            }
+            if request.args["x"] != nil { _ = try captures.geometry(record) }
+        } : nil
         if let ref = request.args["ref"] as? String {
             let element = try outlines.element(ref, app: record.bundleId)
             var pid: pid_t = 0
             guard AXUIElementGetPid(element, &pid) == .success, pid == live.processIdentifier else { throw ControlFailure("ref", "This accessibility ref is stale; read the app again.") }
             try input.verifyTarget(live)
+            try authorizeTarget?(element)
             let pressed = button == "left" && count == 1 && flags.isEmpty && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
-            if !pressed { try input.click(axPoint(element), app: live, button: button == "right" ? .right : button == "middle" ? .center : .left, count: count, flags: flags) }
-        } else { try input.click(pixelPoint(request.args, app: record), app: live, button: button == "right" ? .right : button == "middle" ? .center : .left, count: count, flags: flags) }
+            if !pressed { try input.click(axPoint(element), app: live, button: button == "right" ? .right : button == "middle" ? .center : .left, count: count, flags: flags, authorizeTarget: authorizeTarget) }
+        } else { try input.click(pixelPoint(request.args, app: record), app: live, button: button == "right" ? .right : button == "middle" ? .center : .left, count: count, flags: flags, authorizeTarget: authorizeTarget) }
     case "type":
         if let ref = request.args["ref"] as? String {
             let element = try outlines.element(ref, app: record.bundleId)
-            guard !isSecure(element) else { throw ControlFailure("secure", "Computer use cannot type in a password or protected field.") }
+            guard try isSecure(element) == false else { throw ControlFailure("secure", "Computer use cannot type in a password or protected field.") }
             guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { throw ControlFailure("focus", "This field could not be focused. Click it first.") }
         }
         try input.type(request.args["text"] as! String, app: live)

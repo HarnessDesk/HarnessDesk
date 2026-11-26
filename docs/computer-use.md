@@ -18,7 +18,7 @@ an agent vendor's desktop application to reach the Mac.
 | --- | --- | --- |
 | `computer_apps {}` | Lists running and launchable apps | Name, bundle id, pid and frontmost state |
 | `computer_open {app}` | Opens or activates an approved app | Fresh app screenshot |
-| `computer_screenshot {app?}` | Captures the approved app's windows | PNG, pixel size and scale |
+| `computer_screenshot {app}` | Captures the approved app's windows | PNG, pixel size and scale |
 | `computer_read {app, query?}` | Reads a bounded accessibility outline | Roles, names, values, state and `ref_N` handles |
 | `computer_click {app, ref\|x,y, button?, count?, modifiers?}` | Presses an accessible control or clicks screenshot pixels | Fresh app screenshot |
 | `computer_type {app, text, ref?}` | Enters text into a full-access app | Fresh app screenshot |
@@ -34,13 +34,21 @@ Clicking a reference uses its accessibility press action when suitable.
 
 Every action includes a fresh screenshot after settling. Text and key operations
 have bounded lengths and counts; requests, replies, outline depth and node count
-are bounded too. A stale reference or point outside the selected app is refused rather than
-redirected to the desktop. Pixel input uses recent captured geometry; recapture
-after moving windows.
+are bounded too. Text is limited to 16,384 UTF-8 bytes, app names to 512 UTF-8
+bytes and queries to 1,024 UTF-8 bytes. An outline walk has an eight-second time budget and asks the
+agent to narrow its query when that budget is reached. Open, read and screenshot
+requests have a thirty-second helper deadline; a timeout kills the helper and
+returns a readable error. A stale reference or point outside the selected app is
+refused rather than redirected to the desktop. Pixel input uses recent captured
+geometry and the scale of the display holding the app's main window. Moving or
+resizing that window invalidates its geometry; capture again before clicking
+pixels.
 
 Although the native helper implements main-display capture, the tool requires
 `app`. Capturing the entire display could include apps the conversation was never
 allowed to see. An omitted app returns an error explaining that boundary.
+Whole-display capture remains an open owner question because one app approval
+cannot cover it.
 
 ## Access and tiers
 
@@ -53,19 +61,23 @@ authoritative grants. A person can refresh after changing them.
 The first touch of an app asks through the existing approval card:
 **Allow for this conversation** or **Deny**. The card names the app and its tier.
 An approval is held for that conversation, including across turns. Closing the
-conversation clears it. The always-allow and always-deny lists use exact bundle
-ids; a deny wins, and editing settings releases current control.
+conversation clears it. An unanswered approval expires without recording a denial,
+so the next call asks again. Only an explicit Deny is remembered. The always-allow
+and always-deny lists use exact bundle ids; a deny wins, and editing settings
+releases current control.
 
 | Tier | Apps | Allowed |
 | --- | --- | --- |
-| View only | Known web browsers | Screenshots and accessibility reads; use browser tools for web pages |
-| Click only | Known terminals and code editors | Click, scroll and drag; no typing, keys or modifier clicks |
+| View only | Known web browsers, including preview channels and browsers with built-in agents | Open or activate, screenshots and accessibility reads; use browser tools for web pages |
+| Click only | Known terminals, code editors, IDEs, coding-agent desktops and command-running utilities | Open or activate, left clicks and scrolling; no menu references, other buttons, modifiers, dragging, typing or keys |
 | Full | Other apps | The tool operations above, subject to access and secure-field checks |
 
 One [policy table](../packages/cordis-host/native/mac-control/Sources/MacControlCore/Resources/app-policy.json)
-is consumed by the helper and service. Each entry records its reason. HarnessDesk,
-Keychain Access, the system password app and known password managers are never
-allowed. System Settings is blocked as a whole so navigation cannot enter its
+is consumed by the helper and service. Each entry records its kind or restriction.
+The command-running utilities include script editors, workflow automation,
+shortcuts, process monitoring and log consoles because they can run commands.
+HarnessDesk, Keychain Access, the system password app and known password
+managers are never allowed. System Settings is blocked as a whole so navigation cannot enter its
 security panes. Saved allow rules cannot override the policy or tier.
 
 Feature off, missing permissions, a denied app, a tier restriction, a locked
@@ -74,7 +86,9 @@ agent. A busy error reveals no other conversation's name or contents.
 
 ## One conversation, visible and stoppable
 
-One conversation owns the computer at a time. While it holds control, the
+One conversation owns the computer at a time. Listing apps and refused access
+checks do not acquire control. A fresh turn clears a prior Stop; pressing Stop
+on an idle conversation cannot block its next turn. While it holds control, the
 desktop shell shows **“<agent display name> is using your computer · Esc to stop”**
 on every connected display, including the active one. Display changes rebuild
 the indicators. The name comes from the runtime's presentation. The
@@ -84,8 +98,10 @@ it refuses desktop control.
 
 Esc stops the helper's current request, withdraws the indicator and interrupts
 the owning turn. The tool answers **“Stopped by the person.”** Stop, cancellation,
-turn end, conversation close and host disposal also release control. A tool
-finishing does not release the lease between successive steps in one turn.
+turn end, conversation close and host disposal also release control. If a helper
+dies during a drag, its replacement first releases the left mouse button at the
+current pointer position. A tool finishing does not release the lease between
+successive steps in one turn.
 
 A headless host uses the same helper, policy and approvals without a shell
 indicator or global shortcut. Its connected client's Stop remains available.
@@ -123,7 +139,8 @@ fake helpers and isolated settings. They cover
 request bounds, secure-field redaction, tiers and deny decisions, scaling,
 helper framing and cancellation, conversation ownership, approvals, release on
 turn end/Stop/close, tool schemas, settings and preview fixtures. The safe native
-smoke exchanges protocol/permission-status requests only when built on macOS.
+smoke checks the version, a malformed request and idle termination only when
+built on macOS.
 No default test drives the real desktop or prompts for macOS permissions.
 
 **Awaiting a live sitting:** actual TCC prompts and attribution inside a signed

@@ -1,10 +1,90 @@
 # Computer use checks — 2026-11-26
 
-Implementation evidence on the local feature branch. The final source integration
-is `99dc20ac8`; the subsequent documentation commit adds the access guide.
-No live native-app sitting or live agent-provider call was performed.
+Implementation evidence on the local feature branch. The original checks below
+cover source integration `99dc20ac8` and its access guide. The review-fix checks
+are recorded separately here so earlier results are not mistaken for evidence
+for the current source. No live native-app sitting or live agent-provider call was performed.
 
-## Gates
+## Review-fix checks
+
+This fix round addresses the fourteen review items. Host regressions cover idle
+Stop, the first tool after a Stop, a new turn, refusal before ownership,
+retryable unanswered approvals, view-tier activation and click-tier restrictions.
+The shared policy is checked against its generated host copy. Native tests cover
+all requested app families and channels, UTF-8 bounds, cache expiry, the outline
+time budget, hash collisions, failed secure-field classification, main-window
+selection logic, display scale and stale geometry. Repeated clicks recheck the
+target and geometry before each mouse-down. Fake stdio tests cover method deadlines,
+readable timeout errors and drag recovery, including an old helper retiring late
+and a locked-screen recovery retry.
+
+Git accepted `51d44a328` (comment placement) and `2ff1f333f` (app-scoped screenshot
+schema and click-tier presentation). Staging the remaining fixes was then refused
+while creating the linked checkout's `index.lock`. Those fixes, their tests and
+this record remain uncommitted in the working tree.
+
+All commands below ran without a pipe. No real native app was inspected or
+operated, no permission prompt was requested, and no real agent was used.
+
+| Command | Result |
+| --- | --- |
+| `pnpm check:push --fast` | Passed in 180.2 seconds. Selected gates, script tests, Node build and UI typecheck passed. Script tests: 972 passed, one skipped. This mode skips Node-package tests and browser/native integration. The final native pixel-click follow-up was compiled and tested separately below. |
+| `pnpm layering` | Passed. |
+| `node script/design-audit.mjs --strict` | Passed; enforced categories remain zero, with 2,020 existing advisory findings. |
+| `pnpm exec tsc -b` | Passed, and the fast gate rebuilt all Node packages. |
+| `node script/design-doc.mjs` | Regenerated the design-system reference without a diff; the interface guide was updated. |
+| `node --test packages/protocol/dist/test/*.test.js` | 629 passed. |
+| `pnpm --filter @harnessdesk/ui exec vitest run src/components/ComputerSettings.test.tsx src/preview/frames-computer-use.test.tsx` | 11 passed. Both-theme fixtures use the existing approval component. |
+| Focused Node command below | 127 passed against the final Node source, including the bridge and tool-schema byte limits. |
+| Swift command below | 16 passed and the complete native executable compiled against the final native source. |
+
+The focused Node command was:
+
+```sh
+node --test \
+  packages/cordis-host/dist/test/computer.test.js \
+  packages/cordis-host/dist/test/computer-helper.test.js \
+  packages/extension-host/dist/test/computer.test.js \
+  packages/plugins/dist/test/computer.test.js \
+  packages/server/dist/test/computer-lifecycle.test.js \
+  packages/server/dist/test/computer-settings.test.js \
+  packages/server/dist/test/computer-methods.test.js \
+  packages/server/dist/test/methods.test.js \
+  packages/server/dist/test/ceiling-tools.test.js
+```
+
+The full Xcode toolchain and writable temporary module caches were required:
+
+```sh
+env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  CLANG_MODULE_CACHE_PATH=/tmp/hd-mac-clang-cache \
+  SWIFTPM_MODULECACHE_OVERRIDE=/tmp/hd-mac-swift-cache \
+  swift test --disable-sandbox --package-path packages/cordis-host/native/mac-control
+```
+
+The default command-line toolchain remains unavailable for optional native
+packaging in this sandbox. The fast build removed unavailable staged native
+output. Its green Node build does not prove a packaged native binary.
+
+Broader final Node-package runs remain red because the sandbox refuses fixture
+loopback listeners, each reporting `listen EPERM` at `127.0.0.1`:
+
+| Command | Result |
+| --- | --- |
+| `node --test packages/cordis-host/dist/test/*.test.js` | 276 passed, two failed, one skipped. Both failures are permission-suite HTTP fixtures. |
+| `node --test packages/plugins/dist/test/*.test.js` | 298 passed, one failed: the example HTTP fixture. |
+| `node --test packages/extension-host/dist/test/*.test.js` | 91 passed, eight failed: confinement fixtures. |
+
+These failures were not suppressed or relabelled as passing. The server evidence
+is the focused lifecycle, settings, methods and ceiling selection above; its
+entire suite was not run in this fix round. No live desktop, TCC, overlay, real
+input or opt-in TextEdit check was performed. Those checks still await a live
+sitting. Whole-display capture remains an owner question; `computer_screenshot`
+requires an app so one approval covers what is captured.
+
+## Original implementation checks
+
+### Gates
 
 | Command | Result |
 | --- | --- |
@@ -33,7 +113,7 @@ passed with the same environment, `swift build --disable-sandbox`, release mode
 and local debug-symbol generation disabled. The production build retains its
 normal release settings.
 
-## Automated feature and adjacent checks
+### Automated feature and adjacent checks
 
 | Area | Result and boundary |
 | --- | --- |
@@ -58,7 +138,7 @@ These broad runs preceded the last focused repairs; they are not a substitute
 for final focused evidence, and their environment failures are not green runs.
 No gate or fixture permission was weakened.
 
-## Still awaiting a live sitting
+### Still awaiting a live sitting
 
 - Permission prompt attribution and grants in a signed application.
 - Actual AX contents, secure-field behaviour, Unicode input and app activation.

@@ -49,3 +49,12 @@ test('computer IPC validates operations and argument count before entering the c
   await assert.rejects(answerComputerCall(engine,{method:'read',args:['com.apple.TextEdit','query','extra']} as never),/count/)
   await assert.rejects(answerComputerCall(engine,{method:'interact',args:['com.apple.TextEdit',{kind:'click',x:-1,y:0}]} as never),/invalid|bounds/)
 })
+
+test('installed capability arguments use the native UTF8 app and query limits',async()=>{
+  const calls:unknown[]=[]
+  const engine={read:async(app:string,query?:string)=>{calls.push({app,query});return {outline:'window ref_1'}}} as ComputerCapability
+  await answerComputerCall(engine,{method:'read',args:['com.example.App','q'.repeat(1024)]})
+  await assert.rejects(answerComputerCall(engine,{method:'read',args:['é'.repeat(257)]}),/512.*bytes/)
+  await assert.rejects(answerComputerCall(engine,{method:'read',args:['com.example.App','é'.repeat(513)]}),/1024.*bytes/)
+  assert.equal(calls.length,1)
+})

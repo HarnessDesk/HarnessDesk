@@ -18,8 +18,9 @@ public struct Request {
             return number
         }
         guard number(args["protocolVersion"])?.doubleValue == 1 else { throw ControlFailure("version", "The computer helper protocol version is incompatible.") }
-        guard let operation = args["operation"] as? String, ["apps", "resolve", "open", "screenshot", "read", "click", "type", "key", "scroll", "drag", "permissions", "requestPermissions"].contains(operation) else { throw ControlFailure("operation", "Choose a supported computer operation.") }
-        if !["apps", "permissions", "requestPermissions", "screenshot"].contains(operation) {
+        guard let operation = args["operation"] as? String, ["apps", "resolve", "open", "screenshot", "read", "click", "type", "key", "scroll", "drag", "permissions", "requestPermissions", "preflight", "releaseInput"].contains(operation) else { throw ControlFailure("operation", "Choose a supported computer operation.") }
+        if operation == "releaseInput", Set(args.keys) != Set(["id", "protocolVersion", "operation"]) { throw ControlFailure("request", "Input recovery takes no app, coordinates or input payload.") }
+        if !["apps", "permissions", "requestPermissions", "screenshot", "releaseInput"].contains(operation) {
             guard let app = args["app"] as? String, !app.isEmpty, app.utf8.count <= 512 else { throw ControlFailure("app", "An app name or bundle ID is required.") }
         }
         if let app = args["app"], !(app is String) || (app as? String)?.utf8.count ?? 0 > 512 { throw ControlFailure("app", "Choose a bounded app name or bundle ID.") }
@@ -37,6 +38,11 @@ public struct Request {
         }
         if let ref = args["ref"] { guard let string = ref as? String, string.range(of: #"^ref_[0-9]+$"#, options: .regularExpression) != nil, string.count < 64 else { throw ControlFailure("ref", "Use a ref from the latest accessibility outline.") } }
         switch operation {
+        case "preflight":
+            guard let action = args["action"] as? [String: Any], action["kind"] as? String == "click", Set(action.keys).isSubset(of: Set(["kind", "ref", "x", "y", "button", "count", "modifiers"])) else { throw ControlFailure("request", "A click preflight needs a bounded click action.") }
+            var click = action; click.removeValue(forKey: "kind")
+            click["operation"] = "click"; click["id"] = id; click["protocolVersion"] = 1; click["app"] = args["app"]
+            _ = try Request.parse(String(decoding: JSONSerialization.data(withJSONObject: click), as: UTF8.self))
         case "click":
             let hasRef = args["ref"] != nil, hasPoint = args["x"] != nil || args["y"] != nil
             guard hasRef != hasPoint else { throw ControlFailure("point", "Choose either a ref or screenshot pixel coordinates.") }
@@ -46,7 +52,7 @@ public struct Request {
         case "type":
             guard let text = args["text"] as? String, !text.isEmpty, text.utf8.count <= 16384 else { throw ControlFailure("text", "Text must contain between 1 and 16384 bytes.") }
         case "key":
-            guard let key = args["key"] as? String, !key.isEmpty, key.count <= 32 else { throw ControlFailure("key", "A supported key is required.") }
+            guard let key = args["key"] as? String, !key.isEmpty, key.utf8.count <= 32 else { throw ControlFailure("key", "A supported key of at most 32 UTF-8 bytes is required.") }
             _ = try integer("count", 1...100, default: 1)
         case "read":
             _ = try integer("maxDepth", 1...30, default: 12)
@@ -98,7 +104,10 @@ public final class BoundedLines {
         }
     }
 }
-public struct Point { public let x: Double; public let y: Double }
+public struct Point: Equatable {
+    public let x: Double; public let y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
+}
 public struct CaptureGeometry {
     public let x: Double; public let y: Double; public let width: Double; public let height: Double; public let scale: Double
     public init(x: Double, y: Double, width: Double, height: Double, scale: Double) { self.x = x; self.y = y; self.width = width; self.height = height; self.scale = scale }
@@ -144,7 +153,13 @@ public struct AppPolicy {
     public func authorize(_ bundleId: String, operation: String) throws {
         guard let entry = entry(bundleId) else { return }
         if entry.tier == "deny" { throw ControlFailure("denied", "Computer use denied: \(entry.reason)") }
-        if entry.tier == "view", !["read", "screenshot", "resolve"].contains(operation) { throw ControlFailure("tier", "This app is view only. \(entry.reason)") }
-        if entry.tier == "click", ["type", "key"].contains(operation) { throw ControlFailure("tier", "This app is click only. \(entry.reason)") }
+        if entry.tier == "view", !["open", "read", "screenshot", "resolve"].contains(operation) { throw ControlFailure("tier", "This app is view only. Use the browser tools to operate web pages.") }
+        if entry.tier == "click", ["type", "key", "drag"].contains(operation) { throw ControlFailure("tier", "This app is click only. \(entry.reason)") }
+    }
+    public func authorizeClick(_ bundleId: String, button: String = "left", modifiers: [String] = [], roles: [String] = []) throws {
+        try authorize(bundleId, operation: "click")
+        if tier(bundleId) == "click", button != "left" || !modifiers.isEmpty || roles.contains(where: { ["AXMenu", "AXMenuBar", "AXMenuItem", "AXMenuBarItem"].contains($0) }) {
+            throw ControlFailure("tier", "This app is click only. Only plain left clicks outside menus and scrolling are allowed.")
+        }
     }
 }

@@ -7,7 +7,8 @@ export interface ComputerHelperTransport {
   request(request: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
   dispose?(): void
 }
-interface Pending { resolve(value: Record<string, unknown>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
+export const computerHelperTimeoutMs=(operation:string):number=>['open','read','screenshot'].includes(operation)?30_000:15_000
+interface Pending { operation:string; resolve(value: Record<string, unknown>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 /** Bounded NDJSON v1; only this child receives cancellation. Diagnostics and input are never logged. */
 export class ComputerHelper implements ComputerHelperTransport {
   #child: ChildProcessWithoutNullStreams | null = null
@@ -16,9 +17,16 @@ export class ComputerHelper implements ComputerHelperTransport {
   #generation = 0
   #queue: Promise<unknown> = Promise.resolve()
   #disposed = false
+  #needsReleaseInput = false
+  #retiring:Promise<void> = Promise.resolve()
   constructor(private readonly options: { executable?: string; args?: readonly string[]; timeoutMs?: number; spawn?: typeof spawn } = {}) {}
   #stop(child: ChildProcessWithoutNullStreams, error: Error): void {
     if (this.#child !== child) return
+    if([...this.#pending.values()].some(pending=>pending.operation==='drag'))this.#needsReleaseInput=true
+    this.#retiring=child.exitCode!==null || child.signalCode!==null ? Promise.resolve() : new Promise(resolve=>{
+      const retired=()=>{child.removeListener('exit',retired);child.removeListener('close',retired);resolve()}
+      child.once('exit',retired);child.once('close',retired)
+    })
     this.#child = null; this.#generation++
     for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
     this.#pending.clear()
@@ -67,17 +75,51 @@ export class ComputerHelper implements ComputerHelperTransport {
   async #requestNow(request: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     if (this.#disposed) throw new Error('The computer helper was disposed.')
     if (signal?.aborted) throw new Error('Stopped by the person.')
-    const id = String(++this.#nextId)
-    const line = JSON.stringify({ ...request, protocolVersion: 1, id }) + '\n'
-    if (Buffer.byteLength(line) > 128 * 1024) throw new Error('The computer helper request exceeds its limit.')
-    const child = this.#ensure()
-    const cancel = () => this.#stop(child, new Error('Stopped by the person.'))
-    signal?.addEventListener('abort', cancel, { once: true })
-    try { return await new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => this.#stop(child, new Error('The computer helper timed out; the action was stopped.')), this.options.timeoutMs ?? 15_000)
-      this.#pending.set(id, { resolve, reject, timer })
-      child.stdin.write(line, error => { if (error) this.#stop(child, new Error('The computer helper connection closed.')) })
-    }) } finally { signal?.removeEventListener('abort', cancel) }
+    const generation=this.#generation
+    const id=String(++this.#nextId)
+    // Validate the exact outgoing UTF-8 line before starting a process. The
+    // native framing limit excludes its newline, and JSON escapes count too.
+    this.#line(request,id)
+    await this.#waitForRetirement(signal)
+    if(this.#disposed)throw new Error('The computer helper was disposed.')
+    if(generation!==this.#generation)throw new Error('The computer helper stopped; queued actions were cancelled.')
+    const child=this.#ensure()
+    if(this.#needsReleaseInput){
+      const recovered=await this.#dispatchNow(child,{operation:'releaseInput'},`${id}-recovery`,signal)
+      if(recovered.released!==true){this.#stop(child,new Error('The computer helper could not safely release interrupted input.'));throw new Error('The computer helper could not safely release interrupted input.')}
+      this.#needsReleaseInput=false
+    }
+    return this.#dispatchNow(child,request,id,signal)
+  }
+  async #waitForRetirement(signal?:AbortSignal):Promise<void>{
+    if(signal?.aborted)throw new Error('Stopped by the person.')
+    let timer:ReturnType<typeof setTimeout>|undefined
+    let cancel=()=>{}
+    try{
+      await Promise.race([
+        this.#retiring,
+        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('The previous computer helper has not stopped; retry after it exits.')),250)}),
+        new Promise<never>((_,reject)=>{cancel=()=>reject(new Error('Stopped by the person.'));signal?.addEventListener('abort',cancel,{once:true})}),
+      ])
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}
+  }
+  #line(request:Record<string,unknown>,id:string):string{
+    const payload=JSON.stringify({...request,protocolVersion:1,id})
+    if(Buffer.byteLength(payload,'utf8')>100_000)throw new Error('The computer helper request line exceeds 100000 UTF-8 bytes.')
+    return payload+'\n'
+  }
+  async #dispatchNow(child:ChildProcessWithoutNullStreams,request:Record<string,unknown>,id:string,signal?:AbortSignal):Promise<Record<string,unknown>>{
+    if(signal?.aborted)throw new Error('Stopped by the person.')
+    if(this.#child!==child)throw new Error('The computer helper stopped; queued actions were cancelled.')
+    const line=this.#line(request,id)
+    const cancel=()=>this.#stop(child,new Error('Stopped by the person.'))
+    signal?.addEventListener('abort',cancel,{once:true})
+    try{return await new Promise<Record<string,unknown>>((resolve,reject)=>{
+      const operation=String(request.operation)
+      const timer=setTimeout(()=>this.#stop(child,new Error('The computer helper timed out; it was killed and the action was stopped.')),this.options.timeoutMs??computerHelperTimeoutMs(operation))
+      this.#pending.set(id,{operation,resolve,reject,timer})
+      child.stdin.write(line,error=>{if(error)this.#stop(child,new Error('The computer helper connection closed.'))})
+    })}finally{signal?.removeEventListener('abort',cancel)}
   }
   dispose(): void { this.#disposed = true; if (this.#child) this.#stop(this.#child, new Error('The computer helper was disposed.')) }
 }

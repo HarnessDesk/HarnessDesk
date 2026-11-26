@@ -41,3 +41,15 @@ test('screenshot schema requires an app and describes its capture boundary', () 
   assert.deepEqual(tool.inputSchema.required, ['app'])
   assert.match(tool.description, /whole-display capture is refused/)
 })
+test('UTF-8 byte bounds are described alongside coarse string schema limits', () => {
+  const tools = fixture().tools
+  const query = tools.get('computer_read')!.inputSchema.properties.query as { maxLength: number; description?: string }
+  assert.equal(query.maxLength, 1024)
+  assert.match(query.description ?? '', /1024 UTF-8 bytes/)
+  const app = tools.get('computer_read')!.inputSchema.properties.app as { description?: string }
+  assert.match(app.description ?? '', /512 UTF-8 bytes/)
+  const text = tools.get('computer_type')!.inputSchema.properties.text as { description?: string }
+  assert.match(text.description ?? '', /16384 UTF-8 bytes/)
+  const key = tools.get('computer_key')!.inputSchema.properties.key as { description?: string }
+  assert.match(key.description ?? '', /32 UTF-8 bytes/)
+})
