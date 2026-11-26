@@ -80,6 +80,22 @@ build exists, what a model costs, which agents the registry lists. None of
 them carries your work; each one is listed
 [below](#what-the-app-itself-asks-the-network-for).
 
+### Optional native computer use
+
+Computer use is off until explicitly enabled. Its bundled helper communicates
+only over local standard input/output, under the host's per-app conversation
+approvals and tier policy. Settings and exact bundle-id rules live in
+`computer-use.json` in the chosen desk home and are not restored from preference
+backups. Permission-status reads do not prompt; requesting macOS permissions is
+an explicit desktop settings operation. No remote endpoint is added.
+
+Approved app screenshots and accessibility outlines are tool results. They are
+stored and sent through the same transcript and configured agent/provider path
+as browser tool results; ordinary app content can therefore reach that provider.
+Secure/protected fields lose their values and derived names before becoming
+outlines, and secure typing is refused. Main-display screenshots are not exposed
+to tools because they could include unapproved apps. See [computer use](computer-use.md).
+
 ### Git publication and its local record
 
 The host gateway uses the person's forge credentials to push an exact commit
