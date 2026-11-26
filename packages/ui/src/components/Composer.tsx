@@ -389,8 +389,14 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      click started is not the person's to lose. */
   // Held by conversation: one composer serves every conversation its pane
   // opens, and another conversation's Stop is not this one's.
-  const [stoppingKey, setStoppingKey] = useState<typeof key>(null)
-  const stopping = key !== null && stoppingKey === key
+  const [stoppingKeys, setStoppingKeys] = useState<ReadonlySet<NonNullable<typeof key>>>(() => new Set())
+  const stopping = key !== null && stoppingKeys.has(key)
+  const settled = useCallback((done: NonNullable<typeof key>) => setStoppingKeys((current) => {
+    if (!current.has(done)) return current
+    const next = new Set(current)
+    next.delete(done)
+    return next
+  }), [])
   // Only a Stop that appears under the pointer is settled; one already
   // standing when the conversation opened — or was switched to — is
   // pressable at once.
@@ -399,14 +405,14 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   useEffect(() => {
     const was = wasStoppable.current
     if (stoppable && !was.stoppable && was.key === key) stopShownAt.current = Date.now()
-    if (!stoppable && key !== null) setStoppingKey((current) => (current === key ? null : current))
+    if (!stoppable && key !== null) settled(key)
     wasStoppable.current = { key, stoppable }
-  }, [key, stoppable])
+  }, [key, stoppable, settled])
   const stop = useCallback(() => {
     if (!key || stopping) return
-    setStoppingKey(key)
-    void store.interrupt(key).finally(() => setStoppingKey((current) => (current === key ? null : current)))
-  }, [key, stopping, store])
+    setStoppingKeys((current) => new Set(current).add(key))
+    void store.interrupt(key).finally(() => settled(key))
+  }, [key, settled, stopping, store])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */

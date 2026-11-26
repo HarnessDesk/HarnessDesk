@@ -652,7 +652,7 @@ describe('stopping a running turn', () => {
   })
 
   it('keeps one conversation’s Stopping out of the next, whose Stop is pressable at once', () => {
-    calls.interrupt.mockImplementationOnce(() => new Promise<void>(() => {}))
+    calls.interrupt.mockImplementation(() => new Promise<void>(() => {}))
     mount({ busy: true })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
     expect(container.querySelector('[aria-label="Stopping"]')).not.toBeNull()
@@ -666,6 +666,13 @@ describe('stopping a running turn', () => {
     expect(stop?.disabled).toBe(false)
     act(() => stop!.click())
     expect(calls.interrupt).toHaveBeenLastCalledWith(other)
+    // Back on the first, still waiting on its host: still Stopping.
+    act(() => {
+      mountedSnapshot = { ...mountedSnapshot, activeSessionKey: KEY }
+      mountedListeners.forEach((listener) => listener())
+    })
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Stopping"]')?.disabled).toBe(true)
+    expect(calls.interrupt).toHaveBeenCalledTimes(2)
   })
 
   it('says it is stopping and takes no second press until the host answers', async () => {
