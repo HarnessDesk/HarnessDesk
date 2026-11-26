@@ -339,14 +339,27 @@ for (const path of ['/desk/challenge', '/desk/session', '/desks/revoke']) for (c
     assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), []); r.service.close()
   })
 }
-test('offline sign-out exposes a structured fallback and local-only sign-out removes the key', async () => {
+for (const path of ['/desk/challenge', '/desk/session', '/desks/revoke']) for (const fault of ['offline', 500, 503] as const) {
+  test(`sign-out still signs out here when ${path} is ${fault === 'offline' ? 'unreachable' : `answered with ${fault}`}`, async () => {
+    const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    // An expired session makes sign-out ask for a new one, so the challenge and session paths are reached too.
+    r.setNow(99_950_000); r.fault(path, fault)
+    assert.equal((await r.service.signOut()).status, 'signedOut')
+    assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), []); r.service.close()
+  })
+}
+test('local-only sign-out removes the key without asking the account service', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  r.fault('/desks/revoke', 'offline')
-  await assert.rejects(r.service.signOut(), error => error instanceof Error && (error as { wireCode?: string }).wireCode === 'accountCloudUnreachable')
   const priorCalls = r.calls.length
   assert.equal((await r.service.signOut(true)).status, 'signedOut')
   assert.equal(r.calls.length, priorCalls)
   assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), []); r.service.close()
+})
+test('sign-out keeps the desk signed in when the account service refuses for another reason', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  r.fault('/desks/revoke', 403)
+  await assert.rejects(r.service.signOut())
+  assert.equal((await r.service.status()).status, 'signedIn'); r.service.close()
 })
 test('final expiry poll accepts an approval made before expiry', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); r.setNow(100_000_000)

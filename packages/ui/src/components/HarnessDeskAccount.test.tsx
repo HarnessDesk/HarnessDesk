@@ -105,7 +105,6 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(failure.message)
   expect(store.getSnapshot().harnessDeskAccount?.status).toBe('signedIn')
   expect(container.textContent).toContain('jane@example.com')
-  expect(button('Sign out on this desk only')).toBeUndefined()
   expect(signOutOfHarnessDesk).not.toHaveBeenCalled()
   expect(button('Delete account').disabled).toBe(false)
 })
@@ -140,26 +139,22 @@ it('leaves the pending sign-in banner to the visible sidebar', () => {
   expect(container.textContent).not.toContain('Finish in your browser')
 })
 
-it('offers desk-only sign-out after the cloud is unreachable and explains the remaining account link', async () => {
-  const { signOutOfHarnessDesk } = mount()
-  signOutOfHarnessDesk.mockRejectedValueOnce(Object.assign(new Error('The account service could not be reached.'), { code: 'accountCloudUnreachable' }))
+it('says before sign-out that an unreachable account keeps listing this desk, and signs out in one step', async () => {
+  const { signOutOfHarnessDesk } = mount({ ...account, error: 'Your account is unavailable. Retrying when connected.' })
   act(() => button('Sign out…').click())
-  expect(button('Sign out on this desk only')).toBeUndefined()
-  await act(async () => button('Sign out').click())
   const dialog = document.querySelector('[role="alertdialog"]')!
-  expect(dialog.textContent).toContain('This desk stays linked to your account until you unlink it from another device.')
-  await act(async () => button('Sign out on this desk only').click())
-  expect(signOutOfHarnessDesk).toHaveBeenLastCalledWith(true)
+  expect(dialog.textContent).toContain('stays listed on your account until you remove it from another device')
+  await act(async () => button('Sign out').click())
+  expect(signOutOfHarnessDesk).toHaveBeenLastCalledWith()
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()
 })
 
-it('keeps other sign-out failures retryable without offering desk-only sign-out', async () => {
+it('keeps other sign-out failures retryable', async () => {
   const { signOutOfHarnessDesk } = mount()
   signOutOfHarnessDesk.mockRejectedValueOnce(new Error('Secure storage is unavailable.'))
   act(() => button('Sign out…').click())
   await act(async () => button('Sign out').click())
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Secure storage is unavailable.')
-  expect(button('Sign out on this desk only')).toBeUndefined()
   await act(async () => button('Sign out').click())
   expect(signOutOfHarnessDesk).toHaveBeenLastCalledWith()
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()

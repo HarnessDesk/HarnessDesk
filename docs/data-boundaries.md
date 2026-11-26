@@ -630,9 +630,9 @@ Cancel or startup using the desk key, best effort.
 revocation records; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
-identity and stops account polling. If the cloud cannot be reached, the
-confirmation offers **Sign out on this desk only**: it clears the local
-identity while the desk stays linked until unlinked from another device.
+identity and stops account polling. If the cloud cannot be reached or fails,
+sign-out still clears the local identity, and the desk stays listed on the
+account until it is removed from another device.
 An already-revoked cloud identity does not prevent local sign-out. A local
 preference prevents a legacy copy from restoring a signed-out identity.
 Settings › Account also offers **Delete account…**. Its confirmation removes
