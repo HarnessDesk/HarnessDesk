@@ -7,12 +7,13 @@ import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { sessionBrowserProfile, splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
+import { splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
 import { afterPaint } from '../lib/after-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
+import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
@@ -355,21 +356,8 @@ export const App = () => {
     return () => window.removeEventListener('harnessdesk:browse-folders', open)
   }, [])
 
-  // An agent handing the browser to the person brings its page to the front,
-  // where the bar that hands it back is. Once per hand-off: the person may
-  // look elsewhere while they wait for a code, and that is theirs to do.
-  const handoffs = useMemo(() => snapshot.approvals
-    .filter(({ approval }) => approval.type === 'permission' && approval.browser?.kind === 'handoff')
-    .map(({ key, approval }) => ({ key, id: approval.id })), [snapshot.approvals])
-  const fronted = useRef(new Set<string>())
-  useEffect(() => {
-    for (const { key, id } of handoffs) {
-      if (fronted.current.has(id)) continue
-      fronted.current.add(id)
-      const { runtime, id: session } = splitSessionKey(key)
-      store.focusDrivenBrowserTab(sessionBrowserProfile(runtime, session))
-    }
-  }, [handoffs, store])
+  // A hand-off brings its page to the front, in the in-app pane only.
+  useFrontBrowserHandoffs(snapshot.approvals, snapshot.browserPrefs.placement, store)
 
   // The desktop shell asks for the browser pane when an agent's browser tool
   // needs a page and none is open, for it to go when the tool closes it, and

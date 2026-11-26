@@ -49,6 +49,7 @@ import {
   pdfName,
   browserAccess,
   browserCdpAccess,
+  browserHistoryAddress,
   browserPageAddress,
   browserSiteEvents,
   type BrowserAccessRequest,
@@ -1440,7 +1441,9 @@ export class PluginHostProcess {
           const sender = await engine.ensure(identity)
           const reaches = browserCdpAccess(method, params as Record<string, unknown> | undefined)
           await this.#admitBrowser(String(invocation), identity, async () => {
-            const url = reaches.url ?? (reaches.kinds.every((kind) => kind === 'browser') ? '' : await browserPageAddress(sender))
+            const url = reaches.url ??
+              (reaches.historyEntry !== undefined ? await browserHistoryAddress(sender, reaches.historyEntry)
+                : reaches.kinds.every((kind) => kind === 'browser') ? '' : await browserPageAddress(sender))
             return reaches.kinds.map((kind) => ({ kind, url }))
           })
           reply({ response: request.request, result: (await sender.send(method, params as Record<string, unknown> | undefined)) ?? null })

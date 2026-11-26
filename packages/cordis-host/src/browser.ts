@@ -373,12 +373,25 @@ const committedPage = async (cdp: CdpSender): Promise<BrowserPage> => {
 export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (await committedPage(cdp)).url
 
 /**
+ * Where a history entry goes, read from the browser's own history: going back
+ * or forward opens that page, so it is asked about by the site it loads, not
+ * the one it leaves. An entry the history does not hold goes nowhere.
+ */
+export const browserHistoryAddress = async (cdp: CdpSender, entryId: number): Promise<string> => {
+  const history = (await cdp.send('Page.getNavigationHistory')) as { entries?: readonly { id?: unknown; url?: unknown }[] } | undefined
+  const entry = history?.entries?.find((candidate) => candidate.id === entryId)
+  if (typeof entry?.url !== 'string') throw new Error("That page is not in this tab's history.")
+  return entry.url
+}
+
+/**
  * What one raw protocol call reaches, for a plugin process whose calls the
  * parent cannot see the meaning of: the person's say is asked by what the
  * method can do, not by which tool sent it. It is an allowlist, so a method
  * nobody has read is never waved through as using a page.
  *
- * - `Page.navigate` is using the site it goes to.
+ * - `Page.navigate` is using the site it goes to, and so is going back or
+ *   forward to a history entry.
  * - Reading and operating the page — input, screenshots, the accessibility
  *   tree, reading the DOM, the page's own history — is using its site.
  * - `DOM.setFileInputFiles`, and a drag that carries files, is an upload to
@@ -395,8 +408,11 @@ export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (aw
 export const browserCdpAccess = (
   method: string,
   params: Readonly<Record<string, unknown>> | undefined,
-): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string } => {
+): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string; readonly historyEntry?: number } => {
   if (method === 'Page.navigate') return { kinds: ['site'], url: typeof params?.['url'] === 'string' ? params['url'] : '' }
+  // Going back or forward opens the page the entry holds: its own site is asked
+  // about, read from the history by `browserHistoryAddress` before it loads.
+  if (method === 'Page.navigateToHistoryEntry') return { kinds: ['site'], historyEntry: typeof params?.['entryId'] === 'number' ? params['entryId'] : -1 }
   if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'] }
   if (method === 'Input.dispatchDragEvent') {
     const files = (params?.['data'] as { readonly files?: unknown } | undefined)?.files
@@ -483,8 +499,10 @@ const PAGE_USE_METHODS: ReadonlySet<string> = new Set([
 /**
  * The events an agent's call may collect from a page on the strength of
  * using its site: what the page logged, and its requests without their
- * headers — what the console and network reads show. Headers carry cookies
- * and tokens, and the rest of the stream is the whole browser's.
+ * headers — what the console and network reads show — and the bare fact that
+ * the page in front committed a new document, which is where those reads
+ * start. Headers carry cookies and tokens, and the rest of the stream is the
+ * whole browser's.
  */
 export const browserSiteEvents = (events: readonly CdpEvent[]): readonly CdpEvent[] =>
   events.flatMap((event): CdpEvent[] => {
@@ -502,7 +520,14 @@ export const browserSiteEvents = (events: readonly CdpEvent[]): readonly CdpEven
       case 'Log.entryAdded':
         return [event]
       case 'Network.requestWillBeSent':
-        return [{ method: event.method, params: { ...pick(params, ['requestId', 'type', 'timestamp']), request: pick(params['request'], ['method', 'url']) } }]
+        return [{ method: event.method, params: { ...pick(params, ['requestId', 'loaderId', 'type', 'timestamp']), request: pick(params['request'], ['method', 'url']) } }]
+      case 'Page.frameNavigated': {
+        // Only that the page in front became a new document, and its loader:
+        // never where it went, nor anything about a frame inside it.
+        const frame = params['frame'] as { parentId?: unknown; loaderId?: unknown } | undefined
+        if (!frame || frame.parentId !== undefined) return []
+        return [{ method: event.method, params: { frame: typeof frame.loaderId === 'string' ? { loaderId: frame.loaderId } : {} } }]
+      }
       case 'Network.responseReceived':
         return [{ method: event.method, params: { ...pick(params, ['requestId', 'type', 'timestamp']), response: pick(params['response'], ['url', 'status', 'statusText', 'mimeType']) } }]
       case 'Network.loadingFinished':
@@ -1125,12 +1150,15 @@ export class BrowserService extends Service {
     } else {
       const history = (await cdp.send('Page.getNavigationHistory')) as {
         currentIndex?: number
-        entries?: { id: number }[]
+        entries?: { id: number; url?: string }[]
       }
       const entries = history.entries ?? []
       const index = (history.currentIndex ?? 0) + (direction === 'back' ? -1 : 1)
       const entry = entries[index]
       if (!entry) throw new Error(`There is no page to go ${direction} to.`)
+      // The page it goes to is a site of its own, asked about before it loads
+      // and runs; the one it leaves was asked about above.
+      await this.admit('site', typeof entry.url === 'string' ? entry.url : '')
       await cdp.send('Page.navigateToHistoryEntry', { entryId: entry.id })
     }
     await settle(1_200)
@@ -1373,7 +1401,36 @@ async function pump(cdp: CdpSender, state = scopes.current()): Promise<void> {
   }
   if (!fresh.length) return
   state.events.push(...fresh)
+  if (fresh.some((event) => event.method === 'Page.frameNavigated')) state.events = [...currentDocumentEvents(state.events)]
   if (state.events.length > EVENT_CAP) state.events.splice(0, state.events.length - EVENT_CAP)
+}
+
+/**
+ * The events of the document in front. What a page logged and fetched belongs
+ * to the document that did it: a fresh document is a fresh console and a fresh
+ * set of requests, whoever navigated, so a site the conversation may no longer
+ * use is never read back through the next one's console. The cut is the main
+ * frame's last commit; the new document's own requests, which start before it
+ * commits, are kept by their loader, and the old document's are not.
+ */
+export const currentDocumentEvents = (events: readonly CdpEvent[]): readonly CdpEvent[] => {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.method !== 'Page.frameNavigated') continue
+    const frame = (event.params?.['frame'] ?? {}) as { parentId?: unknown; loaderId?: unknown }
+    if (frame.parentId !== undefined) continue
+    const loader = typeof frame.loaderId === 'string' ? frame.loaderId : null
+    const requests = new Set<unknown>()
+    const started = loader === null ? [] : events.slice(0, index).filter((earlier) => {
+      if (earlier.method === 'Network.requestWillBeSent' && earlier.params?.['loaderId'] === loader) {
+        requests.add(earlier.params['requestId'])
+        return true
+      }
+      return earlier.method.startsWith('Network.') && requests.has(earlier.params?.['requestId'])
+    })
+    return [...started, ...events.slice(index)]
+  }
+  return events
 }
 
 /** One `Runtime.consoleAPICalled` argument, as the text a person would read. */

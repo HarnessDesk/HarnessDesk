@@ -26,28 +26,40 @@ import {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60))
 
-/** An engine on one page that answers where it is from its history, as Chrome does. */
+/** An engine on one tab that answers where it is from its history, as Chrome does. */
 const pageEngine = (start: string) => {
-  let here = start
+  let entries = [{ id: 1, url: start }]
+  let index = 0
   const calls: { method: string; params?: Record<string, unknown> }[] = []
+  /** What the page logs and fetches, handed over on the next drain. */
+  const pending: { method: string; params: Record<string, unknown> }[] = []
   const engine: BrowserEngine = {
     async ensure() {
       return {
         async send(method, params) {
           calls.push({ method, ...(params ? { params } : {}) })
-          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: here, title: 'Page' }] }
-          if (method === 'Page.navigate') here = String(params?.['url'])
+          if (method === 'Page.getNavigationHistory') return { currentIndex: index, entries: entries.map((entry) => ({ ...entry, title: 'Page' })) }
+          if (method === 'Page.navigate') {
+            entries = [...entries.slice(0, index + 1), { id: entries.length + 1, url: String(params?.['url']) }]
+            index = entries.length - 1
+          }
+          if (method === 'Page.navigateToHistoryEntry') index = entries.findIndex((entry) => entry.id === params?.['entryId'])
           if (method === 'Runtime.evaluate') return { result: { value: 1 } }
           return {}
         },
         async drain() {
-          return []
+          return pending.splice(0)
         },
       }
     },
     async close() {},
   }
-  return { engine, calls, go: (address: string) => { here = address } }
+  return {
+    engine,
+    calls,
+    go: (address: string) => { entries[index] = { ...entries[index]!, url: address } },
+    emit: (...events: { method: string; params: Record<string, unknown> }[]) => { pending.push(...events) },
+  }
 }
 
 /** A gate that records what it was asked and refuses what `refuse` says. */
@@ -85,6 +97,9 @@ const tools: HarnessPlugin = {
       tool('raw', (args) => ctx.browser.cdp(args.method, args.params ?? {}))
       tool('stream', () => ctx.browser.events())
       tool('attach', (args) => ctx.browser.upload('ref_1', [args.file]))
+      tool('back', () => ctx.browser.history('back'))
+      tool('logs', () => ctx.browser.console())
+      tool('requests', () => ctx.browser.network())
       ctx.commands.register({ name: 'go', description: 'Opens an address', run: (url: string) => ctx.browser.open(url) })
     },
   },
@@ -157,6 +172,45 @@ test('a refused call reaches nothing: the page is not read by code, nor acted in
   assert.deepEqual([...new Set(calls.map((entry) => entry.method))], ['Page.getNavigationHistory'])
 })
 
+/** A tool's answer, read back from the JSON the test tools return. */
+const valueOf = (result: Awaited<ReturnType<Awaited<ReturnType<typeof desk>>['call']>>): unknown => {
+  assert.equal(result.ok, true, result.ok ? '' : result.error)
+  const part = result.ok ? result.content[0] : undefined
+  return JSON.parse(part?.type === 'text' ? part.text : 'null')
+}
+
+test('going back or forward is asked about for the page it loads, before it loads', async (t) => {
+  const refuse = (request: BrowserAccessRequest) => request.url.startsWith('https://example.com') ? 'The person did not allow example.com.' : null
+  const { call, asked, calls } = await desk(t, 'https://example.com/a', refuse)
+  assert.equal((await call('go', { url: 'https://acme.dev/b' })).ok, true)
+  asked.length = 0
+  calls.length = 0
+  assert.match(errorOf(await call('back')), /did not allow example\.com/)
+  // The page it leaves, then the page it would load; the tab never went there.
+  assert.deepEqual(asked.map((entry) => entry.url), ['https://acme.dev/b', 'https://example.com/a'])
+  assert.equal(calls.some((entry) => entry.method === 'Page.navigateToHistoryEntry'), false)
+})
+
+test('what a page logged and fetched is its own document\'s: a new document starts both afresh', async (t) => {
+  const { call, emit } = await desk(t, 'https://acme.dev/')
+  const log = (text: string) => ({ method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: text }] } })
+  const request = (requestId: string, loaderId: string, url: string) => ({ method: 'Network.requestWillBeSent', params: { requestId, loaderId, type: 'Fetch', request: { method: 'GET', url } } })
+  emit(
+    log('from example.com'),
+    request('old', 'loader-a', 'https://example.com/api'),
+    // The next document's own request starts before it commits; the old page still logs as it goes.
+    request('doc', 'loader-b', 'https://acme.dev/'),
+    log('example.com unloading'),
+    { method: 'Page.frameNavigated', params: { frame: { id: 'main', loaderId: 'loader-b', url: 'https://acme.dev/' } } },
+    log('from acme.dev'),
+    // A frame inside the page navigating is not a new page.
+    { method: 'Page.frameNavigated', params: { frame: { id: 'inner', parentId: 'main', loaderId: 'loader-c', url: 'https://acme.dev/frame' } } },
+    log('still acme.dev'),
+  )
+  assert.deepEqual((valueOf(await call('logs')) as { text: string }[]).map((entry) => entry.text), ['from acme.dev', 'still acme.dev'])
+  assert.deepEqual((valueOf(await call('requests')) as { requestId: string }[]).map((entry) => entry.requestId), ['doc'])
+})
+
 test('only pages are opened; the browser\'s own pages and code addresses are refused, whoever asks', async (t) => {
   const { call, asked, calls, kernel } = await desk(t, 'about:blank')
   for (const [address, words] of [
@@ -214,7 +268,7 @@ test('a raw protocol call is classified by what the method can reach', () => {
     ['Network.getResponseBody', {}, { kinds: ['site'] }],
     ['Network.loadNetworkResource', {}, { kinds: ['browser'] }],
     ['Page.addScriptToEvaluateOnNewDocument', { source: '1' }, { kinds: ['browser'] }],
-    ['Page.navigateToHistoryEntry', { entryId: 1 }, { kinds: ['site'] }],
+    ['Page.navigateToHistoryEntry', { entryId: 1 }, { kinds: ['site'], historyEntry: 1 }],
     ['Runtime.addBinding', { name: 'x' }, { kinds: ['browser'] }],
     ['Made.up', undefined, { kinds: ['browser'] }],
     // Code in the page, by any route, is developer access on its site.
@@ -237,11 +291,14 @@ test('a site-level drain keeps the console and the requests, and drops headers, 
       method: 'Network.requestWillBeSent',
       params: {
         requestId: '1',
+        loaderId: 'loader-1',
         type: 'Fetch',
         timestamp: 1,
         request: { method: 'GET', url: 'https://acme.dev/api?token=abc&page=2', headers: { Cookie: 'sid=secret' } },
       },
     },
+    { method: 'Page.frameNavigated', params: { frame: { id: 'main', loaderId: 'loader-1', url: 'https://acme.dev/inbox?secret=1', securityOrigin: 'https://acme.dev' } } },
+    { method: 'Page.frameNavigated', params: { frame: { id: 'ad', parentId: 'main', loaderId: 'loader-2', url: 'https://example.com/frame' } } },
     { method: 'Network.requestWillBeSentExtraInfo', params: { requestId: '1', headers: { Cookie: 'sid=secret' } } },
     {
       method: 'Network.responseReceived',
@@ -253,11 +310,14 @@ test('a site-level drain keeps the console and the requests, and drops headers, 
   ])
   assert.deepEqual(
     kept.map((event) => event.method),
-    ['Runtime.consoleAPICalled', 'Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFinished'],
+    ['Runtime.consoleAPICalled', 'Network.requestWillBeSent', 'Page.frameNavigated', 'Network.responseReceived', 'Network.loadingFinished'],
   )
+  // The main frame's commit says only that a document began, and with which loader; a frame inside it says nothing.
+  assert.deepEqual(kept[2]?.params, { frame: { loaderId: 'loader-1' } })
+  assert.equal(kept[1]?.params['loaderId'], 'loader-1')
   const text = JSON.stringify(kept)
   assert.doesNotMatch(text, /secret/)
   assert.doesNotMatch(text, /headers/i)
   assert.deepEqual(kept[1]?.params['request'], { method: 'GET', url: 'https://acme.dev/api?token=%28hidden%29&page=2' })
-  assert.deepEqual(kept[2]?.params['response'], { url: 'https://acme.dev/api', status: 200, statusText: 'OK', mimeType: 'application/json' })
+  assert.deepEqual(kept[3]?.params['response'], { url: 'https://acme.dev/api', status: 200, statusText: 'OK', mimeType: 'application/json' })
 })

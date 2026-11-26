@@ -133,6 +133,7 @@ interface Conversation {
 type AccessQuestion = BrowserSiteQuestion | { readonly kind: 'browser' }
 
 const SITE_ASK_WAIT_MS = 10 * 60_000
+const HANDED_OVER = 'The person has the browser right now. Wait for browser_handoff to return before using the browser again.'
 const HANDOFF_WAIT_MS = 30 * 60_000
 const RULES_CAP = 500
 
@@ -281,11 +282,7 @@ export class BrowserAccessGate {
    */
   async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal): Promise<void> {
     const conversation = this.#conversation(caller)
-    if (conversation.handoff) {
-      throw new BrowserRefusal(
-        'The person has the browser right now. Wait for browser_handoff to return before using the browser again.',
-      )
-    }
+    if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
     let question: AccessQuestion
     if (kind === 'browser') {
       question = { kind }
@@ -301,18 +298,22 @@ export class BrowserAccessGate {
       question = { kind, site }
     }
     const pending = await this.#ask(caller, conversation, question)
-    if (!pending) return
-    const answer = await this.#within(caller, pending, signal)
-    if (answer === undefined) {
-      throw new BrowserRefusal(
-        `Still waiting for the person to say whether you may use ${accessWords(question)}. Call the tool again to keep waiting.`,
-      )
+    if (pending) {
+      const answer = await this.#within(caller, pending, signal)
+      if (answer === undefined) {
+        throw new BrowserRefusal(
+          `Still waiting for the person to say whether you may use ${accessWords(question)}. Call the tool again to keep waiting.`,
+        )
+      }
+      // A question withdrawn from the person settles nothing, whatever arrived.
+      if (pending.controller.signal.aborted) throw unanswered(pending.controller.signal.reason, question)
+      if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`The person did not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
+      if (answer === null || !allows(answer)) throw new BrowserRefusal(`Nobody answered whether you may use ${accessWords(question)}, so it was not used.`)
     }
-    // A question withdrawn from the person settles nothing, whatever arrived.
-    if (pending.controller.signal.aborted) throw unanswered(pending.controller.signal.reason, question)
-    if (answer !== null && allows(answer)) return
-    if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`The person did not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
-    throw new BrowserRefusal(`Nobody answered whether you may use ${accessWords(question)}, so it was not used.`)
+    // The person may have taken the browser while this call waited, for the
+    // rules or for an answer: a parallel call can hand it over meanwhile. An
+    // answer still stands for later, but nothing acts while they have it.
+    if (this.#conversations.get(conversationKey(caller))?.handoff) throw new BrowserRefusal(HANDED_OVER)
   }
 
   /**

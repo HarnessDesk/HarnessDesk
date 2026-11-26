@@ -72,6 +72,29 @@ const other: BrowserCaller = { runtime: 'fake', sessionId: 'jane-2' }
 
 const refusal = (pattern: RegExp) => (error: unknown) => error instanceof BrowserRefusal && pattern.test(error.message)
 
+test('a call that waited while the person took the browser does nothing, whatever the answer', async () => {
+  const { gate, asked, next } = rig()
+  // Waiting on a question: a parallel call hands the browser over, then the question is answered.
+  const waiting = gate.admit(jane, 'site', 'https://example.com/')
+  const question = await next()
+  const handoff = gate.handoff(jane, 'Sign in')
+  const held = await next(2)
+  question.answer(BROWSER_ALLOW_TURN)
+  await assert.rejects(waiting, refusal(/^The person has the browser right now/))
+  // The answer still stands once the browser is back: example.com is not asked about again this turn.
+  held.answer(BROWSER_RETURNED)
+  await handoff
+  await gate.admit(jane, 'site', 'https://example.com/again')
+  assert.equal(asked.length, 2)
+  // Waiting on the rules: a site allowed for good, and the hand-off starts while they are read.
+  await gate.change({ add: { site: 'acme.dev', kind: 'site', decision: 'allow' } })
+  const reading = gate.admit(jane, 'site', 'https://acme.dev/')
+  const again = gate.handoff(jane, 'Sign in again')
+  await assert.rejects(reading, refusal(/^The person has the browser right now/))
+  gate.endTurn(jane)
+  await assert.rejects(again)
+})
+
 test('a turn that ends or is stopped while the rules are read asks nothing, so no answer can reach the next turn', async () => {
   for (const [end, words] of [['endTurn', 'ended before'], ['stopTurn', 'was stopped before']] as const) {
     const { gate, asked, next } = rig()
