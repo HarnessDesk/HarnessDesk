@@ -559,6 +559,11 @@ export interface HostContext {
      */
     sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
       admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null): Promise<TurnId>
+    /**
+     * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
+     * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
+     */
+    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
   }
 
   readonly accounts: {

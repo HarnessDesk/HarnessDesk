@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { ConfigOption, SelectOption } from '@harnessdesk/protocol'
 
-import { describesEveryChoice, levelWorthNaming, riskTone, summarise, withoutSharedProvider } from './options'
+import { levelWorthNaming, riskTone, summarise, withoutSharedProvider } from './options'
 
 const select = (id: string, current: string, risk?: 'elevated' | 'high'): ConfigOption => ({
   type: 'select',
@@ -39,50 +39,6 @@ describe('summarise', () => {
       { type: 'boolean', id: 'y', label: 'Whisper', currentValue: false },
     ]
     expect(summarise(options)).toBe('Safe · Shout')
-  })
-})
-
-describe('describesEveryChoice', () => {
-  const list = (...descriptions: (string | undefined)[]): SelectOption => ({
-    type: 'select',
-    id: 'model',
-    label: 'Model',
-    currentValue: '0',
-    choices: descriptions.map((description, index) => ({
-      value: String(index),
-      label: `Choice ${index}`,
-      ...(description === undefined ? {} : { description }),
-    })),
-  })
-
-  test('a described column stays on screen', () => {
-    expect(describesEveryChoice(list('Latest frontier model.', 'Balanced.', 'Fast.'))).toBe(true)
-  })
-
-  test('a ragged edge does not', () => {
-    expect(describesEveryChoice(list("Claude Code's own setting.", undefined, undefined))).toBe(false)
-  })
-
-  test('blank is the same as absent', () => {
-    expect(describesEveryChoice(list('Described.', '   '))).toBe(false)
-  })
-
-  test('a sentence that appears twice cannot tell the two rows apart', () => {
-    const claude = list(
-      'Opus 5 with 1M context · Best for everyday, complex tasks',
-      'Opus 5 with 1M context · Best for everyday, complex tasks',
-      'Sonnet 5 · Efficient for routine tasks',
-    )
-    expect(describesEveryChoice(claude)).toBe(false)
-  })
-
-  test('descriptions that merely share a phrase are still distinct', () => {
-    const opus = list('Opus 5 with 1M context · Best for everyday', 'Opus 5 · Best for everyday')
-    expect(describesEveryChoice(opus)).toBe(true)
-  })
-
-  test('an empty list has no rows to rag, either way', () => {
-    expect(describesEveryChoice(list())).toBe(true)
   })
 })
 

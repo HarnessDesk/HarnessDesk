@@ -7305,6 +7305,7 @@ export class Host {
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
         sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
+        sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
       },
       accounts: {
         add: (runtime, gateway, name) => this.#addAccount(runtime, gateway, name),
@@ -10352,6 +10353,62 @@ export class Host {
     return turn
   }
 
+  /**
+   * A waiting message the person asked to send now, on a runtime that cannot
+   * take it into the running turn: the turn is being stopped for it. The stop
+   * ends the turn as interrupted, which would hold the queue; this id says the
+   * stop was the person making room, so that message goes instead.
+   */
+  readonly #sendAfterStop = new Map<string, string>()
+
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void> {
+    const waiting = record.queue.messages.find((message) => message.id === id)
+    // Gone or already going: either way it is on its way or out of reach.
+    if (!waiting || waiting.state === 'sending') return
+    this.registry.moveQueued(record, id, 0)
+    if (!this.#queueBusy(record)) {
+      // Nothing to wait for: this is a flush with this message at the head.
+      this.registry.resumeQueue(record)
+      this.#pushQueue(record)
+      await this.#drain(record)
+      return
+    }
+    // A message admitted for a held conversation waits for its admission at
+    // delivery; it is never pushed past it into a running turn.
+    if (how.steer && !this.registry.queuedAdmission(record, id)) {
+      // Marked as going before the await, so a drain the turn's end starts
+      // meanwhile finds the head taken and sends nothing twice.
+      const sending = this.registry.markSending(record)
+      if (!sending || sending.id !== id) return
+      this.#pushQueue(record)
+      try {
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input))
+      } catch (error) {
+        record.queue = {
+          ...record.queue,
+          messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
+        }
+        this.#pushQueue(record)
+        if (!this.#queueBusy(record)) void this.#drain(record)
+        throw error
+      }
+      this.registry.cancelQueued(record, id)
+      this.#pushQueue(record)
+      if (!this.#queueBusy(record)) void this.#drain(record)
+      return
+    }
+    const key = recordKey(record)
+    this.#sendAfterStop.set(key, id)
+    this.registry.resumeQueue(record)
+    this.#pushQueue(record)
+    try {
+      await how.stop()
+    } catch (error) {
+      if (this.#sendAfterStop.get(key) === id) this.#sendAfterStop.delete(key)
+      throw error
+    }
+  }
+
   async #drain(record: SessionRecord): Promise<void> {
     const key = recordKey(record)
     let cancelled = false
@@ -12239,8 +12296,18 @@ export class Host {
     // sends the next message; anything else holds the queue and says why,
     // because delivering into a rate limit, a crash, or a turn the user just
     // stopped spends a turn on a guess about what they meant.
+    // A stop the person made to send a waiting message is not a reason to hold
+    // the queue: that message goes, at the head, as they asked.
+    const madeRoomFor = event.type === 'turn/completed' && record ? this.#sendAfterStop.get(recordKey(record)) : undefined
+    if (madeRoomFor !== undefined && record) this.#sendAfterStop.delete(recordKey(record))
     if (event.type === 'turn/completed' && record && record.queue.messages.length > 0) {
-      if (event.turn.status === 'completed') {
+      const room = madeRoomFor !== undefined && record.queue.messages.some((message) => message.id === madeRoomFor && message.state === 'queued')
+      if (event.turn.status === 'completed' || room) {
+        if (room) {
+          this.registry.moveQueued(record, madeRoomFor, 0)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+        }
         void this.#drain(record)
       } else {
         this.registry.pauseQueue(record, pauseReason(event.turn))

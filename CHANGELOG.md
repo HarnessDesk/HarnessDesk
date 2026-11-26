@@ -5,6 +5,11 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **Every waiting message has a Send now button.** It works mid-turn on every agent: one that can take a message into its running turn gets it there, and one that cannot is stopped and starts the next turn with that message. Its hover says which will happen. The rest of the queue keeps waiting as before.
+- **The composer's menus are lists of names.** Model, effort, mode, permissions, More, the agent menu and the worktree row no longer print a grey explanation under each row; every description is on hover. "Manage models…" sits at the foot of the model menu beside "Refresh models", whose hover now names the agent's build.
+
 ## 0.7.2 — 2026-11-24
 
 A new desk opens on a welcome that gets each runtime ready, a Team seat that runs out of usage asks on Work, and a worktree merges back from its own conversation. Changes can stage, unstage and discard a file, a diff line quotes into the message box, and usage limits say when they reset. Underneath, reopened conversations keep their names, models and replies, and quitting saves what was recovered.
