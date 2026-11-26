@@ -6816,3 +6816,14 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
 
+## A conflicted file is settled block by block in Changes — 2026-11-25
+
+*Issues #2340 and #2446.* After a merge stopped, a conflicted file opened in Changes as raw markers whose incoming side was a forty-character commit id (the host pins a merge to the commit it was asked for), the files git had merged by itself vanished into the index so the pane read "Working tree · 1" in the middle of a six-file merge, the commit that concluded it started empty, and the conflict's warning toast stayed over the diff and the editor after the merge was over.
+
+- **The conflict view lives in Changes, where the conflicted file already opens.** The reading is a pure module, `lib/conflict-markers.ts`: exactly seven-character markers at the start of a line, diff3 bases, CRLF kept, and anything malformed or unclosed left as text, so a document that merely quotes a marker is never rewritten. The editor keeps showing the file as it is; a second, interactive editor mode for one kind of file was more surface than the case asks for.
+- **Writes go through `file/save`, against the hash the view read.** It is the editor's own write, with its stale-write refusal, so a file an agent or another editor changed is shown again rather than overwritten. No new wire method writes files.
+- **Sides are named by branch.** `HEAD` is the branch checked out; a commit id is named from `.git/MERGE_MSG` ("Merge branch 'x'"), which the host reads through a new `git/concludingMessage`, and falls back to the short id.
+- **Marking a file resolved is staging it.** That is what git counts, and it is the existing `git/stage`; the button appears only once no markers are left.
+- **The merge's staged files are named for what status can tell.** "Staged for the merge", not "Merged cleanly": a conflict settled and staged by hand looks the same to `git status` as a file git merged by itself. They appear only while a merge is underway and Staged is off, and a file changed again since is listed once, in the working tree.
+- **The concluding commit starts from git's message** for a merge, cherry-pick or revert, with comment lines (in `core.commentChar`) removed, and never replaces what was already typed.
+- **No toast for a conflict.** A warning toast persists until dismissed, so it outlived the merge. The Git pane's conflict bar already carries the state in git's words and withdraws itself on the next read with nothing conflicted; the Merge dialog, which has no bar, says its outcome once as a passing line and opens Changes. Rejected: withdrawing the toast by id when the merge ends — a second place that has to notice the end of a merge, for a message the bar and Changes already carry.

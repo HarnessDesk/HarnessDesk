@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A conflicted file can be settled block by block in Changes.** Each conflict shows its two sides named by branch, with a diff3 base when there is one, and **Keep current**, **Keep incoming** or **Keep both** writes the choice; previous and next step through them with a count, and once no markers are left **Mark resolved** stages the file (#2340).
+- **A merge's other files stay in Changes while it is stopped on a conflict.** The files the merge staged are listed under Staged for the merge beside the conflicts, instead of the pane reading as if one file had changed (#2340).
+- **The commit that concludes a merge starts from git's own message.** Committing after a merge, cherry-pick or revert opens with the message git prepared for it, unless you already typed one (#2340).
+- **The merge-conflict notice no longer stays after the merge.** A merge or pull that stops on a conflict no longer leaves a warning over the diff and the editor; the conflict bar and Changes show it until the merge is concluded or aborted (#2446).
 - **Sign out works while your account is unreachable.** If the account service is down or offline, Sign out still signs this desk out instead of failing; the desk stays listed on your account until you remove it from another device, and the confirmation says so before you click.
 
 ## 0.7.2 — 2026-11-24
