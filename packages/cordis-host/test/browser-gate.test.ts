@@ -8,6 +8,7 @@ import {
   BROWSER_UNOWNED,
   ExtensionKernel,
   browserCdpAccess,
+  browserFramedRequests,
   browserSiteEvents,
   setBrowserAccess,
   setBrowserEngine,
@@ -256,11 +257,11 @@ test('an agent call with no conversation behind it is refused with a reason, nev
 test('a raw protocol call is classified by what the method can reach', () => {
   const cases: readonly (readonly [string, Record<string, unknown> | undefined, ReturnType<typeof browserCdpAccess>])[] = [
     ['Page.navigate', { url: 'https://acme.dev/' }, { kinds: ['site'], url: 'https://acme.dev/' }],
-    ['DOM.setFileInputFiles', { files: ['/tmp/a'] }, { kinds: ['site', 'upload'] }],
-    ['Runtime.evaluate', { expression: '1' }, { kinds: ['devtools'] }],
-    ['Runtime.callFunctionOn', {}, { kinds: ['devtools'] }],
-    ['Runtime.compileScript', {}, { kinds: ['devtools'] }],
-    ['Runtime.runScript', {}, { kinds: ['devtools'] }],
+    ['DOM.setFileInputFiles', { files: ['/tmp/a'] }, { kinds: ['site', 'upload'], frames: true }],
+    ['Runtime.evaluate', { expression: '1' }, { kinds: ['devtools'], frames: true }],
+    ['Runtime.callFunctionOn', {}, { kinds: ['devtools'], frames: true }],
+    ['Runtime.compileScript', {}, { kinds: ['devtools'], frames: true }],
+    ['Runtime.runScript', {}, { kinds: ['devtools'], frames: true }],
     ['Target.createTarget', { url: 'https://example.com/' }, { kinds: ['browser'] }],
     ['Browser.getVersion', undefined, { kinds: ['browser'] }],
     ['Storage.getCookies', undefined, { kinds: ['browser'] }],
@@ -276,8 +277,10 @@ test('a raw protocol call is classified by what the method can reach', () => {
     ['Page.setDownloadBehavior', {}, { kinds: ['browser'] }],
     ['Input.dispatchMouseEvent', {}, { kinds: ['site'] }],
     ['Page.captureScreenshot', undefined, { kinds: ['site'] }],
-    ['Accessibility.getFullAXTree', undefined, { kinds: ['site'] }],
-    ['DOM.getOuterHTML', { nodeId: 1 }, { kinds: ['site'] }],
+    ['Accessibility.getFullAXTree', undefined, { kinds: ['site'], frames: true }],
+    ['DOM.getOuterHTML', { nodeId: 1 }, { kinds: ['site'], frames: true }],
+    // Where the page's frames are is a document read; the page as it shows is not.
+    ['Page.getFrameTree', undefined, { kinds: ['site'], frames: true }],
     ['Page.reload', {}, { kinds: ['site'] }],
     // A method nobody has read is never using a page.
     ['Network.enable', undefined, { kinds: ['browser'] }],
@@ -289,16 +292,49 @@ test('a raw protocol call is classified by what the method can reach', () => {
     ['Runtime.addBinding', { name: 'x' }, { kinds: ['browser'] }],
     ['Made.up', undefined, { kinds: ['browser'] }],
     // Code in the page, by any route, is developer access on its site.
-    ['Page.reload', { scriptToEvaluateOnLoad: '1' }, { kinds: ['devtools'] }],
-    ['DOM.setOuterHTML', { nodeId: 1, outerHTML: '<img onerror=1>' }, { kinds: ['devtools'] }],
-    ['DOM.setAttributeValue', { nodeId: 1, name: 'onclick', value: '1' }, { kinds: ['devtools'] }],
-    ['Runtime.getProperties', {}, { kinds: ['devtools'] }],
-    ['Page.createIsolatedWorld', {}, { kinds: ['devtools'] }],
+    ['Page.reload', { scriptToEvaluateOnLoad: '1' }, { kinds: ['devtools'], frames: true }],
+    ['DOM.setOuterHTML', { nodeId: 1, outerHTML: '<img onerror=1>' }, { kinds: ['devtools'], frames: true }],
+    ['DOM.setAttributeValue', { nodeId: 1, name: 'onclick', value: '1' }, { kinds: ['devtools'], frames: true }],
+    ['Runtime.getProperties', {}, { kinds: ['devtools'], frames: true }],
+    ['Page.createIsolatedWorld', {}, { kinds: ['devtools'], frames: true }],
     // A drag that carries files is an upload.
-    ['Input.dispatchDragEvent', { type: 'drop', data: { items: [], files: ['/tmp/a'] } }, { kinds: ['site', 'upload'] }],
+    ['Input.dispatchDragEvent', { type: 'drop', data: { items: [], files: ['/tmp/a'] } }, { kinds: ['site', 'upload'], frames: true }],
     ['Input.dispatchDragEvent', { type: 'drop', data: { items: [] } }, { kinds: ['site'] }],
   ]
   for (const [method, params, expected] of cases) assert.deepEqual(browserCdpAccess(method, params), expected, method)
+})
+
+test("a call that reaches the page's documents asks about each other site framed in it, once", async () => {
+  const frame = (url: string, childFrames: readonly unknown[] = []) => ({ frame: { url }, childFrames })
+  const tree = (childFrames: readonly unknown[]) => ({
+    async send(method: string) {
+      assert.equal(method, 'Page.getFrameTree')
+      return { frameTree: { frame: { url: 'https://acme.dev/' }, childFrames } }
+    },
+  })
+  const framed = [
+    frame('https://acme.dev/same'),
+    frame('https://example.com/widget', [frame('about:blank'), frame('https://pay.example.org/card')]),
+    frame('https://example.com/other'),
+    // The page's own, or nobody's.
+    frame('data:text/html,hi'),
+    frame('about:srcdoc'),
+    frame(''),
+    frame('blob:https://acme.dev/1'),
+  ]
+  assert.deepEqual(await browserFramedRequests(tree(framed), ['devtools'], 'https://acme.dev/'), [
+    { kind: 'devtools', url: 'https://example.com/widget' },
+    { kind: 'devtools', url: 'https://pay.example.org/card' },
+  ])
+  // Every kind the call needs, for each framed site; a port is a site of its own.
+  assert.deepEqual(await browserFramedRequests(tree([frame('http://localhost:4000/')]), ['site', 'upload'], 'http://localhost:3000/'), [
+    { kind: 'site', url: 'http://localhost:4000/' },
+    { kind: 'upload', url: 'http://localhost:4000/' },
+  ])
+  // One of the browser's own pages framed, or a tree that cannot be read, is the whole browser.
+  assert.deepEqual(await browserFramedRequests(tree([frame('chrome-extension://abc/x.html')]), ['site'], 'https://acme.dev/'), [{ kind: 'browser', url: '' }])
+  const unreadable = { async send(): Promise<unknown> { throw new Error('gone') } }
+  assert.deepEqual(await browserFramedRequests(unreadable, ['site'], 'https://acme.dev/'), [{ kind: 'browser', url: '' }])
 })
 
 test('a site-level drain keeps the console and the requests, and drops headers, cookies and every other event', () => {

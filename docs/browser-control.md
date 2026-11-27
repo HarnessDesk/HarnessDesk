@@ -543,6 +543,18 @@ through as using a page.
 | collecting the events the page sent | the page's site; only its console and its requests come back, each request as its method, address (secrets hidden), status and type, never headers or cookies (`browserSiteEvents`) |
 | starting or closing the browser | nothing, but refused while the person has the browser |
 
+A call sent to the page is not held to its top document. An isolated world can
+be made in any frame the page holds, and a node or an object taken from a
+frame's document belongs to that frame. So a call that reaches the page's
+documents — running code, rewriting the DOM, putting files in it, or reading
+its DOM, its accessibility tree or where its frames are — is also asked about,
+with the same kinds, for each other site framed in the page
+(`browserFramedRequests`). A frame on about:, data: or a blob: no site made is
+the page's own or nobody's. A frame on one of the browser's own pages, or a
+frame tree that cannot be read, takes full developer access to the browser.
+Input, screenshots and the rest of using the page are asked about by the page's
+own site, because they are the page as the person sees it, frames and all.
+
 While the person has the browser, every call is refused. A host with no gate to
 ask refuses a call that belongs to a conversation rather than letting it
 through unasked (`browserCdpAccess` is the classification). One consequence is

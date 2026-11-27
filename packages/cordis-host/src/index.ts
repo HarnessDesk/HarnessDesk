@@ -71,6 +71,7 @@ export {
   setBrowserAccess,
   browserAccess,
   browserCdpAccess,
+  browserFramedRequests,
   browserHistoryAddress,
   browserPageAddress,
   browserSiteEvents,

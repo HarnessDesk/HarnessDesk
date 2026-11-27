@@ -1,4 +1,4 @@
-import { browserAddressRefusal, browserProfileStorageName, type BrowserCallKind } from '@harnessdesk/protocol'
+import { browserAddressRefusal, browserProfileStorageName, browserSiteOf, type BrowserCallKind } from '@harnessdesk/protocol'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -416,26 +416,85 @@ export const browserHistoryAddress = async (cdp: CdpSender, entryId: number): Pr
  *   the page, the debugger, streams and where downloads go — is full
  *   developer access to the browser.
  *
+ * `frames` marks a call that reaches the page's documents rather than the
+ * page as it shows: code, files, and reading the DOM, the accessibility tree
+ * or the frame tree. Sent to the page, such a call is not held to its top
+ * document — an isolated world can be made in any frame, and a node or an
+ * object from a frame's document is that frame's — so each site framed in
+ * the page is asked about too (`browserFramedRequests`). Input and
+ * screenshots are the page as the person sees it, frames and all.
+ *
  * `url` is the address the call names; without one it is the current page's.
  */
 export const browserCdpAccess = (
   method: string,
   params: Readonly<Record<string, unknown>> | undefined,
-): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string; readonly historyEntry?: number } => {
+): { readonly kinds: readonly BrowserCallKind[]; readonly url?: string; readonly historyEntry?: number; readonly frames?: true } => {
   if (method === 'Page.navigate') return { kinds: ['site'], url: typeof params?.['url'] === 'string' ? params['url'] : '' }
   // Going back or forward opens the page the entry holds: its own site is asked
   // about, read from the history by `browserHistoryAddress` before it loads.
   if (method === 'Page.navigateToHistoryEntry') return { kinds: ['site'], historyEntry: typeof params?.['entryId'] === 'number' ? params['entryId'] : -1 }
-  if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'] }
+  if (method === 'DOM.setFileInputFiles') return { kinds: ['site', 'upload'], frames: true }
   if (method === 'Input.dispatchDragEvent') {
+    // Files dropped land in whichever frame is under the pointer.
     const files = (params?.['data'] as { readonly files?: unknown } | undefined)?.files
-    return { kinds: Array.isArray(files) && files.length > 0 ? ['site', 'upload'] : ['site'] }
+    return Array.isArray(files) && files.length > 0 ? { kinds: ['site', 'upload'], frames: true } : { kinds: ['site'] }
   }
-  // A reload is using the page, unless it brings a script to run in it.
-  if (method === 'Page.reload') return { kinds: params?.['scriptToEvaluateOnLoad'] === undefined ? ['site'] : ['devtools'] }
-  if (PAGE_USE_METHODS.has(method)) return { kinds: ['site'] }
-  if (PAGE_CODE_METHODS.has(method)) return { kinds: ['devtools'] }
+  // A reload is using the page, unless it brings a script, which runs in every frame.
+  if (method === 'Page.reload') return params?.['scriptToEvaluateOnLoad'] === undefined ? { kinds: ['site'] } : { kinds: ['devtools'], frames: true }
+  if (PAGE_USE_METHODS.has(method)) return READS_DOCUMENTS(method) ? { kinds: ['site'], frames: true } : { kinds: ['site'] }
+  if (PAGE_CODE_METHODS.has(method)) return { kinds: ['devtools'], frames: true }
   return { kinds: ['browser'] }
+}
+
+/** Reads that can return a framed document's nodes, or where its frames are. */
+const READS_DOCUMENTS = (method: string): boolean =>
+  method.startsWith('DOM.') || method.startsWith('Accessibility.') || method === 'Page.getFrameTree'
+
+interface FrameTreeNode {
+  readonly frame?: { readonly url?: unknown }
+  readonly childFrames?: readonly FrameTreeNode[]
+}
+
+/**
+ * The sites framed in the page, as the questions a call that reaches its
+ * documents (`browserCdpAccess` `frames`) adds to the page's own: the same
+ * kinds, once for each site other than the page's. A frame with no document
+ * yet, or on about:, data: or a blob: no site made, is the page's own or
+ * nobody's. A frame on any other address — one of the browser's own pages —
+ * takes the whole browser, and so does a frame tree that cannot be read.
+ */
+export const browserFramedRequests = async (
+  cdp: CdpSender,
+  kinds: readonly BrowserCallKind[],
+  page: string,
+): Promise<readonly BrowserAccessRequest[]> => {
+  let tree: FrameTreeNode | undefined
+  try {
+    tree = ((await cdp.send('Page.getFrameTree')) as { frameTree?: FrameTreeNode } | undefined)?.frameTree
+  } catch {
+    return [{ kind: 'browser', url: '' }]
+  }
+  const seen = new Set<string>([browserSiteOf(page)?.key ?? ''])
+  const requests: BrowserAccessRequest[] = []
+  let whole = false
+  const walk = (node: FrameTreeNode | undefined): void => {
+    for (const child of node?.childFrames ?? []) {
+      const url = typeof child.frame?.url === 'string' ? child.frame.url : ''
+      const site = browserSiteOf(url)
+      if (site) {
+        if (!seen.has(site.key)) {
+          seen.add(site.key)
+          requests.push(...kinds.map((kind) => ({ kind, url })))
+        }
+      } else if (url && !/^(?:about|data|blob):/i.test(url)) {
+        whole = true
+      }
+      walk(child)
+    }
+  }
+  walk(tree)
+  return whole ? [...requests, { kind: 'browser', url: '' }] : requests
 }
 
 /** Methods that read or operate the page in front, and reach nothing past it. */

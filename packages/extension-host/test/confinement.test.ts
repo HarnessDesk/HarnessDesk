@@ -136,6 +136,8 @@ interface HarnessOptions {
   readonly scope?: ScopeQuery
   /** What the browser reports, delivered at the first read of its events. */
   readonly events?: readonly { readonly method: string; readonly params: Record<string, unknown> }[]
+  /** The addresses of the frames the page embeds. */
+  readonly frames?: readonly string[]
 }
 
 const harness = async (
@@ -176,6 +178,10 @@ const harness = async (
         async send(method: string, params?: Record<string, unknown>) {
           // Where the page is, asked before an agent's call acts in it.
           if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: page, title: 'Page' }] }
+          // And which frames it holds, asked before a call that reaches them.
+          if (method === 'Page.getFrameTree') {
+            return { frameTree: { frame: { id: 'main', url: page }, childFrames: (options.frames ?? []).map((url, index) => ({ frame: { id: `f${index}`, parentId: 'main', url } })) } }
+          }
           sent.push(method)
           if (method === 'Page.navigate') page = String(params?.['url'])
           if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
@@ -384,6 +390,22 @@ test('a confined process that sends straight to the page, without asking first, 
   asked.length = 0
   await invoke('send', { method: 'DOM.setFileInputFiles', params: { files: ['/tmp/a'], objectId: 'input-1' } })
   assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+})
+
+test("a confined call that reaches the page's documents is asked about for every site framed in it", async (t) => {
+  const asked = recordingGate(t, (request) =>
+    request.kind === 'devtools' && request.url.startsWith('http://localhost:4000/') ? 'The person did not allow developer access on localhost:4000.' : null)
+  const { invoke, sent } = await harness(t, true, undefined, 20_000, { page: 'http://localhost:3000/', scope: conversation, frames: ['http://localhost:4000/embed', 'about:blank'] })
+  // An isolated world in the embedded frame would run code on the frame's site.
+  const world = await invoke('send', { method: 'Page.createIsolatedWorld', params: { frameId: 'f0' } })
+  assert.match(JSON.stringify(world), /did not allow developer access on localhost:4000/)
+  assert.equal(sent.includes('Page.createIsolatedWorld'), false, 'nothing was made in the frame')
+  assert.deepEqual(asked.map((entry) => [entry.kind, entry.url]), [['devtools', 'http://localhost:3000/'], ['devtools', 'http://localhost:4000/embed']])
+  // A click is the page as the person sees it, frames and all.
+  asked.length = 0
+  await invoke('send', { method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 1, y: 1 } })
+  assert.deepEqual(asked.map((entry) => [entry.kind, entry.url]), [['site', 'http://localhost:3000/']])
+  assert.equal(sent.includes('Input.dispatchMouseEvent'), true)
 })
 
 test("a confined process's own polite asks cross the process boundary for a site that is not local", async (t) => {

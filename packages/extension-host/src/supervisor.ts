@@ -52,6 +52,7 @@ import {
   pdfName,
   browserAccess,
   browserCdpAccess,
+  browserFramedRequests,
   browserHistoryAddress,
   browserPageAddress,
   browserSiteEvents,
@@ -1475,7 +1476,10 @@ export class PluginHostProcess {
             const url = reaches.url ??
               (reaches.historyEntry !== undefined ? await browserHistoryAddress(sender, reaches.historyEntry)
                 : reaches.kinds.every((kind) => kind === 'browser') ? '' : await browserPageAddress(sender))
-            return reaches.kinds.map((kind) => ({ kind, url }))
+            const own = reaches.kinds.map((kind) => ({ kind, url }))
+            // Code, files and document reads reach every frame the page
+            // holds, so each site framed in it is asked about as well.
+            return reaches.frames ? [...own, ...(await browserFramedRequests(sender, reaches.kinds, url))] : own
           })
           reply({ response: request.request, result: (await sender.send(method, params as Record<string, unknown> | undefined)) ?? null })
           return
