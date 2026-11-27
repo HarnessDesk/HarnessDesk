@@ -127,6 +127,23 @@ test("a phone's Stop withdraws a waiting browser question, as the window's does"
   await until(() => pending(harness, params).length === 0, 5_000, 'the question to be withdrawn')
 })
 
+test('the computer-use overlay\'s Escape withdraws a waiting browser question before it stops the turn', async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  const waiting = access.admit({ kind: 'site', url: 'https://example.com/' }, identity).then(() => 'allowed', (error: Error) => error.message)
+  await browserAsk(harness, params, 'site')
+  const live = harness.runtime.sessions.get(String(params.sessionId))!
+  const interrupt = live.interrupt.bind(live)
+  let pendingAtInterrupt = -1
+  live.interrupt = async () => {
+    pendingAtInterrupt = pending(harness, params).length
+    return interrupt()
+  }
+  await harness.host.stopComputerUse(JSON.stringify([String(params.runtime), String(params.sessionId)]))
+  assert.equal(pendingAtInterrupt, 0, 'the question was withdrawn before the interrupt was sent')
+  assert.equal(await waiting, 'The turn was stopped before the person answered about example.com.')
+})
+
 test('a Stop the agent does not honour keeps what the turn was allowed', async (t) => {
   const { harness, params, identity } = await desk(t)
   const access = harness.host.browserAccess

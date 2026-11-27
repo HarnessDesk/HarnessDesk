@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { open, readFile, rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, open, readFile, rename, rm } from 'node:fs/promises'
 import { basename } from 'node:path'
 
 import {
@@ -236,6 +237,8 @@ export class BrowserAccessGate {
   readonly #options: BrowserAccessOptions
   readonly #conversations = new Map<string, Conversation>()
   #stored: StoredRules | null = null
+  /** The copy already kept of a damaged file whose reset has not been written yet. */
+  #aside: { readonly text: string; readonly at: number; readonly file: string } | null = null
   /** Every read and change of the stored rules goes through one chain. */
   #chain: Promise<unknown> = Promise.resolve()
 
@@ -603,12 +606,23 @@ export class BrowserAccessGate {
     // person dismisses it. It holds no standing allow until then, the local
     // default included: the damaged file may have been the one that turned it
     // off, so the person turns it back on.
-    const at = this.#now()
-    const aside = `${this.#options.path}.corrupt-${at}`
-    await rename(this.#options.path, aside)
-    this.#options.log?.('browser sites file could not be read; it was set aside and the standing answers were reset', { file: aside })
-    const reset: StoredRules = { version: 1, allowLocal: false, rules: [], reset: { at, file: basename(aside) } }
+    //
+    // The damaged file stays where it is until the reset replaces it in one
+    // rename: were it moved first and the reset then not written (a full
+    // disk), the next read would find no file and take a first run's
+    // defaults, local sites allowed. Copied aside once, however many reads
+    // retry the reset.
+    if (this.#aside?.text !== text) {
+      const at = this.#now()
+      const aside = `${this.#options.path}.corrupt-${at}`
+      await copyFile(this.#options.path, aside, constants.COPYFILE_EXCL)
+      this.#aside = { text, at, file: basename(aside) }
+      this.#options.log?.('browser sites file could not be read; it was set aside and the standing answers were reset', { file: aside })
+    }
+    const { at, file } = this.#aside
+    const reset: StoredRules = { version: 1, allowLocal: false, rules: [], reset: { at, file } }
     await this.#write(reset)
+    this.#aside = null
     return reset
   }
 

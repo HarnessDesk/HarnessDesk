@@ -8946,7 +8946,11 @@ export class Host {
     if (!conversationId) return
     const [runtime, sessionId] = JSON.parse(conversationId) as [string, string]
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
-    await record?.live?.interrupt().catch(() => {})
+    if (!record?.live) return
+    // As every other stop: a browser question or hand-off the turn is waiting
+    // on is withdrawn first, so it does not hold the interrupt up.
+    this.#browserTurnStopped(runtime, sessionId)
+    await record.live.interrupt().catch(() => {})
   }
 
   async #askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'> {

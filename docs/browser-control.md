@@ -504,8 +504,11 @@ site always allowed and every site blocked, each with a *Remove* button, a box
 to add one by hand, and the local-sites switch. The host keeps the list in
 `browser-sites.json` in its state folder, so every window and every
 conversation reads the same one. A file that cannot be read, or that does not
-have the list's shape, is never read as the defaults in silence: it is moved
-aside to `browser-sites.json.corrupt-<time>`, the host logs it, and the Sites
+have the list's shape, is never read as the defaults in silence: it is copied
+aside to `browser-sites.json.corrupt-<time>`, the reset replaces it in one
+rename (so a reset the disk refuses leaves the damaged file where it was, and
+it is never read as a first run with local sites allowed), the host logs it,
+and the Sites
 page shows a banner — *The standing answers were reset* — naming the kept file
 until the person dismisses it. Every site is asked about again, local ones
 included: the local-sites switch starts off, because the damaged file may have
@@ -660,7 +663,7 @@ When a turn ends, finished or stopped:
 Stopping a turn does the first two at once, so nothing the person was asked
 holds the interrupt up, and the agent reads "The turn was stopped before the
 person …". That holds for every stop: the window's Stop, a phone's, the Lead's,
-and a Team that stops or lets go of a Seat. The
+a Team that stops or lets go of a Seat, and Escape on the computer-use overlay. The
 turn's answers lapse when the turn has actually ended, so a stop the agent
 refuses leaves them as they were.
 

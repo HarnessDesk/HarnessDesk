@@ -37,9 +37,9 @@ interface Asked {
   answer(option: string | null): void
 }
 
-const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean } = {}) => {
+const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean; readonly file?: string } = {}) => {
   const dir = tempDir('hd-browser-access-')
-  const path = join(dir, 'browser-sites.json')
+  const path = join(dir, options.file ?? 'browser-sites.json')
   const asked: Asked[] = []
   const logged: string[] = []
   const waiting: Array<() => void> = []
@@ -569,6 +569,25 @@ test('an unreadable rules file is set aside, said, and never read as the default
     assert.deepEqual(dismissed.rules.map((rule) => rule.site), ['acme.dev'])
     assert.equal(JSON.parse(await readFile(path, 'utf8')).reset, undefined)
   }
+})
+
+test('a reset that cannot be written leaves the damaged file where it was, so nothing is read as a first run', async () => {
+  // A name its copy aside fits and the reset's temporary file does not: the
+  // reset fails to write, as on a full disk, after the damaged file was kept.
+  const file = `${'b'.repeat(219)}.json`
+  const { gate, dir, path, logged } = rig({ now: () => 1_764_190_000_000, file })
+  const damaged = JSON.stringify({ version: 1, allowLocal: false, rules: 'cut short' })
+  await writeFile(path, damaged)
+  await assert.rejects(gate.view())
+  // Asked again, it is the damaged file again, never a missing one: local
+  // sites are not let through as on a first run.
+  await assert.rejects(gate.view())
+  await assert.rejects(gate.admit(jane, 'site', 'http://localhost:5173/'))
+  assert.equal(await readFile(path, 'utf8'), damaged)
+  // Kept aside once, however often the reset is tried.
+  assert.deepEqual((await readdir(dir)).sort(), [file, `${file}.corrupt-1764190000000`])
+  assert.equal(await readFile(join(dir, `${file}.corrupt-1764190000000`), 'utf8'), damaged)
+  assert.equal(logged.length, 1)
 })
 
 test('the question reads as the person will see it', () => {
