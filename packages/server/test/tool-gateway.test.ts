@@ -94,7 +94,7 @@ test('a malformed caller is refused before reaching the tokenless path', async (
   for (const malformed of [42, null]) {
     const { caller, reply } = await invokeOver({ namespace: 'test', name: 'ping', args: {}, caller: malformed })
     assert.equal(caller, 'never-called')
-    assert.match((reply as { error?: string }).error ?? '', /caller token/i)
+    assert.match((reply as { error?: { message?: string } }).error?.message ?? '', /caller token/i)
   }
 })
 

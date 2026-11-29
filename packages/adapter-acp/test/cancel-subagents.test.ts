@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { AgentEvent, AgentItem, AgentSession } from '@harnessdesk/protocol'
+import { AcpConnection } from '@harnessdesk/transport-acp'
 
 import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
 
@@ -94,6 +95,20 @@ test('an open that fails its required settings never claims its bridge', async t
   const before = claims.length
   await assert.rejects(r.runtime.createSession({ cwd: r.dir, options: { 'fixture-unknown-setting': true } }))
   assert.equal(claims.length, before)
+})
+
+test('stopping the runtime retires a bridge before a host attaches its handle', async t => {
+  const retired: AgentSession[] = []
+  const r = await rig(t, {
+    flag: false, resumeOnly: false,
+    config: { toolServer: {
+      name: 'harnessdesk', command: process.execPath, args: ['--version'],
+      onRetire: handle => { retired.push(handle) },
+    } },
+  })
+  const handle = await r.runtime.createSession({ cwd: r.dir })
+  await r.runtime.dispose()
+  assert.deepEqual(retired, [handle])
 })
 
 const saidSubagent = (event: AgentEvent): boolean =>
@@ -242,6 +257,44 @@ test('a stop on a session with its own process stops that process and reopens on
   while (alive(pid) && Date.now() < deadline) await pause(20)
   assert.equal(alive(pid), false, 'stopping the process ended the subagent')
   await stoppedOnce(r, session)
+})
+
+test('a stop that times out before its worker starts leaves the newer connection alone', async t => {
+  let holdNextOpen = false
+  let entered!: () => void
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { entered = resolve })
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  t.after(release)
+  const r = await rig(t, {
+    flag: true, resumeOnly: true, env: OWN_PROCESS,
+    config: {
+      stopReopenTimings: { reopenMs: 600 },
+      gitEnvironment: async () => {
+        if (holdNextOpen) {
+          holdNextOpen = false
+          entered()
+          await blocked
+        }
+        return undefined
+      },
+    },
+  })
+  const { session } = await startSubagent(r)
+  holdNextOpen = true
+  const stopping = session.interrupt()
+  await waiting
+  await stopping
+  const replacement = await r.runtime.resumeSession(session.id, { knownCwd: session.settings().cwd })
+  assert.notEqual(replacement, session)
+  const currentConnection = r.runtime.connectionFor(session.id)
+  const starts = t.mock.method(AcpConnection.prototype, 'start')
+  release()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(starts.mock.callCount(), 0, 'the timed-out open must not start a worker after the replacement')
+  assert.equal(r.runtime.connectionFor(session.id), currentConnection)
+  await replacement.send([{ type: 'text', text: 'still connected' }])
+  await completedTimes(r, 2)
 })
 
 for (const [label, env] of [['a shared process', NEVER_SETTLES], ['its own process', { ...NEVER_SETTLES, ...OWN_PROCESS }]] as const) {

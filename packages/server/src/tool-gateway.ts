@@ -298,7 +298,7 @@ export class ToolGateway {
     }
     const caller = request.params?.['caller']
     if (caller !== undefined && typeof caller !== 'string') {
-      reply({ error: 'Invalid caller token.' })
+      reply({ error: { message: 'Invalid caller token.' } })
       return
     }
     if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method) &&
