@@ -248,12 +248,24 @@ export class SessionWorktrees {
     })
   }
 
-  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<{ cwd?: string; warning?: string }> {
+  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, requestedCwd?: string): Promise<{ cwd?: string; warning?: string }> {
     return this.#serial(async () => {
       check()
       const record = this.index.worktree(runtime, id)
-      if (!record || record.state !== 'removed') return {}
-      return this.#putBack(runtime, id, record, check)
+      if (!record) return {}
+      if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
+      if (record.state !== 'present' || requestedCwd === undefined) return {}
+      // Recreate already put the worktree back. Confirm the reopen against
+      // the host's managed checkout because the agent's history may still
+      // point to an old subfolder that the restored branch does not contain.
+      const saved = this.index.get(runtime, id)?.cwd
+      if (!saved || !pathWithin(record.path, saved)) return {}
+      const usable = await this.#usableCwd(record.path, saved)
+      const cwd = usable ? saved : record.path
+      if (!samePath(requestedCwd, cwd) || (!usable && !await this.#usableCwd(record.path, cwd))) return {}
+      check()
+      if (cwd !== saved) this.index.setCwd(runtime, id, cwd)
+      return { cwd }
     })
   }
 

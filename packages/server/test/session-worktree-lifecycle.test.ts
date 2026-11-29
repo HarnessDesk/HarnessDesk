@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile, access } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import type { SessionSummary } from '@harnessdesk/protocol'
+import { fileURLToPath } from 'node:url'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import type { AgentRuntime, SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { Logger } from '../src/log.js'
@@ -22,8 +24,9 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, 
     GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' },
 }).trim()
 const exists = async (path: string) => access(path).then(() => true, () => false)
+const ACP_PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
-async function fixture(t: { after(fn: () => Promise<void>): void }) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, makeRuntime: (home: string) => AgentRuntime = () => new FakeRuntime()) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-session-lifecycle-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
@@ -32,7 +35,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const state = new StateStore(join(home, 'state.json'))
   const host = new Host({ state, builtinAgents: join(home, 'agents'),
     libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
-  const runtime = new FakeRuntime()
+  const runtime = makeRuntime(home)
   host.register(runtime)
   t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
   await host.start()
@@ -101,8 +104,11 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.equal(await exists(tree.path), false)
   })
 
-  test('Recreate returns a usable cwd when the branch does not contain the old subfolder', async t => {
-    const { host, repo, runtime, tree } = await fixture(t)
+  test('Recreate reopens ACP in the worktree root when the old subfolder is gone', async t => {
+    const { home, host, repo, runtime, tree } = await fixture(t, home => new AcpRuntime({
+      id: 'fixture-acp', name: 'Fixture ACP', command: process.execPath, args: [ACP_PEER],
+      env: { FAKE_ACP_STORE: join(home, 'acp.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: join(home, 'acp-opens.jsonl') },
+    }))
     const empty = join(tree.path, 'empty-working-folder')
     await mkdir(empty)
     const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: empty } })
@@ -113,8 +119,11 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     const restored = await host.call('session/restoreWorktree', pointer)
     assert.equal(restored.cwd, tree.path)
     assert.equal(await exists(restored.cwd), true)
-    await host.call('session/resume', { ...pointer, options: { cwd: restored.cwd } })
-    assert.equal(runtime.lastResumeOptions?.cwd, tree.path)
+    await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: repo } }), /folder no longer exists/)
+    const resumed = await host.call('session/resume', { ...pointer, options: { cwd: restored.cwd } })
+    assert.equal(resumed.settings?.cwd, tree.path)
+    const opens = (await readFile(join(home, 'acp-opens.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(opens.filter(open => open.method === 'session/load' && open.sessionId === session.id).map(open => open.cwd), [tree.path])
     assert.equal((await rowOf(host, pointer, row => row.cwd === tree.path && row.folderGone !== true)).cwd, tree.path)
   })
 
