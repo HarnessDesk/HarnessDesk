@@ -9839,7 +9839,7 @@ export class Host {
     // skill and server its approval was there to keep out.
     const reopened = await this.#reopenAttachments(runtime, id)
     check()
-    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check, options.knownCwd ? undefined : options)
+    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check, options)
     check()
     try {
       const environment = await this.#context.laneEnvironment.forSession(String(runtime.info.id), String(id))

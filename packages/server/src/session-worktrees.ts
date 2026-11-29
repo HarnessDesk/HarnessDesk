@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { access, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
+import { SessionFolderGoneError } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
 import { SessionIndex, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
 import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
@@ -258,14 +259,22 @@ export class SessionWorktrees {
       // A reopened agent can still list an old subfolder even after Recreate.
       // Only the host's recorded directory on the same managed checkout may
       // override that listing, including on subsequent ordinary reopens.
+      const verified = await this.#hasManagedCheckout(record).catch(() => false)
+      check()
+      if (!verified) {
+        const exists = await access(record.path).then(() => true, () => false)
+        check()
+        if (!exists) throw new SessionFolderGoneError('The worktree folder no longer exists. Recreate it before reopening.', record.path)
+        throw new Error('The managed worktree could not be verified. Review it before reopening.')
+      }
       const saved = this.index.get(runtime, id)?.cwd
       if (!saved || !pathWithin(record.path, saved)) return {}
       const usable = await this.#usableCwd(record.path, saved)
       const cwd = usable ? saved : record.path
       if (reopen.cwd !== undefined && !samePath(reopen.cwd, cwd)) return {}
-      if (!await this.#hasManagedCheckout(record).catch(() => false)) return {}
-      if (!await this.#usableCwd(record.path, cwd)) return {}
+      const safe = await this.#usableCwd(record.path, cwd)
       check()
+      if (!safe) throw new Error('The managed worktree directory changed. Review it before reopening.')
       if (cwd !== saved) this.index.setCwd(runtime, id, cwd)
       return { cwd }
     })

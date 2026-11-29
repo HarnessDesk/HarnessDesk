@@ -142,8 +142,10 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     const { host, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
     // Remove the files while leaving Git's worktree registration behind.
     await rm(tree.path, { recursive: true })
-    await mkdir(tree.path)
-    await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: tree.path } }), /folder no longer exists|managed worktree path is occupied/)
+    // The stale directory in the agent's listing also exists in the replacement.
+    await mkdir(join(tree.path, 'empty-working-folder'), { recursive: true })
+    await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: tree.path } }), /managed worktree could not be verified/)
+    await assert.rejects(host.call('session/resume', pointer), /managed worktree could not be verified/)
     assert.deepEqual(await loadedFolders(), [])
   })
 
