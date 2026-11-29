@@ -103,6 +103,17 @@ test('a TOML removal includes its subtables and preserves other servers between 
   assert.equal(decodeMcpEntry(next, 'toml', 'mcp_servers', 'second', 'codex')?.command, 'b')
 })
 
+test('editing a TOML declaration treats nested multiline arrays as values', () => {
+  const block = '[mcp_servers.first]\ncommand = "a"\nextra = [\n  [1], # nested value\n  ["["]\n]\n'
+  const neighbor = '[mcp_servers.second]\ncommand = "b"\nextra = [\n  [2]\n]\n'
+  const text = `${block}\n${neighbor}`
+  assert.equal(readRawMcpEntry(text, 'toml', 'mcp_servers', 'first'), block.trimEnd())
+  assert.equal(applyMcpEdit(text, 'toml', 'mcp_servers', 'first', null, 'codex'), `\n${neighbor}`)
+  assert.equal(applyMcpEdit(text, 'toml', 'mcp_servers', 'first', {
+    name: 'first', transport: 'stdio', command: 'replacement',
+  }, 'codex'), `[mcp_servers.first]\ncommand = "replacement"\n\n${neighbor}`)
+})
+
 test('the same server spelled in two dialects has one canonical form', () => {
   const claude = decodeRawMcpEntry(
     JSON.stringify({ command: 'npx', args: ['-y', 'srv'], env: { A: '1', B: '2' } }),

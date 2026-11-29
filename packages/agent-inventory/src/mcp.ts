@@ -397,9 +397,11 @@ const scanToml = (lines: readonly string[]) => {
   const assignments: { section: readonly string[]; path: readonly string[] }[] = []
   let section: readonly string[] = []
   let multiline = ''
+  let arrayDepth = 0
   for (const [index, line] of lines.entries()) {
     const code = line.trimStart()
-    if (!multiline && code.startsWith('[')) {
+    const betweenValues = !multiline && arrayDepth === 0
+    if (betweenValues && code.startsWith('[')) {
       const array = code.startsWith('[[')
       const entry = dottedTomlKey(code.slice(array ? 2 : 1))
       const close = array ? ']]' : ']'
@@ -409,16 +411,18 @@ const scanToml = (lines: readonly string[]) => {
         continue
       }
     }
-    if (!multiline) {
+    if (betweenValues) {
       const entry = dottedTomlKey(code)
       if (entry?.tail.startsWith('=')) assignments.push({ section, path: [...section, ...entry.path] })
     }
-    // A line that reads like a header inside a multiline string is data.
+    // Multiline strings and arrays can contain lines that look like headers.
     let quote = multiline
     for (let at = 0; at < line.length; at++) {
       const char = line[at]
       if (!quote) {
         if (char === '#') break
+        if (char === '[') arrayDepth++
+        if (char === ']' && arrayDepth > 0) arrayDepth--
         if (char !== '"' && char !== "'") continue
         const triple = char.repeat(3)
         quote = line.startsWith(triple, at) ? triple : char
