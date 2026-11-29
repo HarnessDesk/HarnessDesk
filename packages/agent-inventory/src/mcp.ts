@@ -216,10 +216,21 @@ const tomlStringArray = (text: string): string[] | null => {
 
 /** One `[mcp_servers.<name>]` table body → canonical. */
 const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
-  const string = (key: string): string | undefined =>
-    new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, 'm').exec(body)?.[1]
+  const { tables, assignments } = scanToml(body.split('\n'))
+  if (tables.length > 1 || tables.some(table => table.array || table.path.length !== 2 || table.path[1] !== name)) return null
+  if (assignments.some(({ section, path }) => path.length !== section.length + 1)) return null
+  const fields = new Set(assignments.map(({ path }) => path.at(-1)!))
+  if (fields.size !== assignments.length) return null
+
+  const string = (key: string): string | undefined => {
+    const start = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*`, 'm').exec(body)
+    const value = start && /^("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/.exec(body.slice(start.index + start[0].length))?.[1]
+    return value ? tomlStringArray(`[${value}]`)?.[0] : undefined
+  }
   const command = string('command')
-  if (command !== undefined) {
+  if (command !== undefined && fields.has('command')) {
+    const supported = new Set(['command', 'args', 'env', 'env_vars'])
+    if ([...fields].some(field => !supported.has(field))) return null
     // Refuse rather than decode a partial server: a field this reader cannot
     // parse faithfully (a multi-line array, a sub-table `env`, an unusual key)
     // must not be silently dropped and then written as a different server.
@@ -236,21 +247,23 @@ const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
       const cleaned = stringArray(parsed)
       if (cleaned === LOSSY) return null
       args = cleaned
-    } else if (/^\s*args\s*=/m.test(body)) {
+    } else if (fields.has('args')) {
       // An args line we could not even bracket-match (a multi-line array).
       return null
     }
 
-    const env: Record<string, string> = {}
+    const env = new Map<string, string>()
     const envRaw = inlineTableBody(body, 'env')
     if (envRaw === null) return null
     if (envRaw !== undefined) {
       for (const pair of envRaw.split(',').map((one) => one.trim()).filter(Boolean)) {
-        const match = /^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"$/.exec(pair)
+        const match = /^([A-Za-z0-9_]+)\s*=\s*("[^"]*")$/.exec(pair)
         if (!match || match[1] === undefined || match[2] === undefined) return null
-        env[match[1]] = match[2]
+        const value = tomlStringArray(`[${match[2]}]`)?.[0]
+        if (value === undefined || env.has(match[1])) return null
+        env.set(match[1], value)
       }
-    } else if (/^\s*env\s*=/m.test(body)) {
+    } else if (fields.has('env')) {
       // An env line in a shape this reader does not carry (a sub-table, or a
       // key spelling like `API-KEY` the encoder would mangle).
       return null
@@ -262,21 +275,21 @@ const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
       const parsed = tomlStringArray(body.slice(envVarsStart.index + envVarsStart[0].length))
       if (parsed === null) return null
       envVars = parsed
-    }
+    } else if (fields.has('env_vars')) return null
 
     return {
       name,
       transport: 'stdio',
       command,
       ...(args ? { args } : {}),
-      ...(Object.keys(env).length > 0 ? { env } : {}),
+      ...(env.size > 0 ? { env: Object.fromEntries(env) } : {}),
       ...(envVars ? { envVars } : {}),
     }
   }
   const url = string('url')
   // A url-only table is how Codex spells streamable HTTP — there is no SSE
   // spelling in this format at all, which is exactly why canHost refuses it.
-  if (url !== undefined) return { name, transport: 'http', url }
+  if (url !== undefined && fields.size === 1 && fields.has('url')) return { name, transport: 'http', url }
   return null
 }
 
@@ -481,6 +494,12 @@ const tomlBlockRanges = (
   return ranges
 }
 
+const readTomlEntry = (text: string, key: string, name: string, forWrite = false): string | null => {
+  const lines = text.split('\n')
+  const ranges = tomlBlockRanges(lines, key, name, forWrite)
+  return ranges.length === 0 ? null : ranges.map(({ start, end }) => lines.slice(start, end).join('\n').trimEnd()).join('\n')
+}
+
 /**
  * One server's declaration as it currently sits in the file — the guard
  * digest's input, and the "before" half of every preview. Null when absent
@@ -509,9 +528,7 @@ export const readRawMcpEntry = (
       return null
     }
   }
-  const lines = text.split('\n')
-  const ranges = tomlBlockRanges(lines, key, name)
-  return ranges.length === 0 ? null : ranges.map(({ start, end }) => lines.slice(start, end).join('\n').trimEnd()).join('\n')
+  return readTomlEntry(text, key, name)
 }
 
 /**
@@ -554,8 +571,12 @@ export const decodeMcpEntry = (
       return null
     }
   }
-  const raw = readRawMcpEntry(text, 'toml', key, name)
-  return raw === null ? null : decodeTomlEntry(name, raw)
+  try {
+    const raw = readTomlEntry(text, key, name, true)
+    return raw === null ? null : decodeTomlEntry(name, raw)
+  } catch {
+    return null
+  }
 }
 
 /**

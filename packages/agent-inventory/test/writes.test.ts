@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { runtimeId, type LibraryPlannedOp } from '@harnessdesk/protocol'
 
 import { digestOf } from '../src/digest.js'
+import { readRawMcpEntry } from '../src/mcp.js'
 import {
   applyLibrary,
   bundleDigest,
@@ -704,6 +705,37 @@ test('restore: a removed MCP declaration returns to its file', async () => {
     const after = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as Record<string, unknown>
     assert.deepEqual(after['mcpServers'], { fetcher: { command: 'npx', args: ['-y', 'fetch'] } })
     assert.equal(after['keep'], 1)
+  })
+})
+
+test('MCP copy and removal preserve a TOML declaration the restore codec cannot carry', async () => {
+  await withHome(async (home, libraryDir) => {
+    const targetPath = join(home, '.codex/config.toml')
+    const body = '[mcp_servers.first]\ncommand = "demo"\n[mcp_servers.first.env]\nEXAMPLE = "one"\n'
+    await mkdir(join(home, '.codex'))
+    await writeFile(targetPath, body)
+    const plan = await planLibrary([agent('codex'), agent('claudecode')], [
+      { kind: 'installMcp', name: 'first', sourcePath: targetPath, targetRuntime: runtimeId('claudecode') },
+      { kind: 'removeMcp', name: 'first', path: targetPath },
+    ], { libraryDir, home })
+    assert.deepEqual(plan.ops.map(op => op.action), ['refuse', 'refuse'])
+    const guardDigest = digestOf(readRawMcpEntry(body, 'toml', 'mcp_servers', 'first')!)
+    const results = await applyLibrary([{
+      id: 'stale-removal', kind: 'mcp', name: 'first', action: 'remove', targetPath, guardDigest, backup: true,
+    }], { libraryDir, home })
+    assert.equal(results[0]?.outcome, 'failed')
+    assert.equal(await readFile(targetPath, 'utf8'), body)
+    assert.equal(existsSync(join(libraryDir, 'backups')), false)
+
+    const backupPath = join(libraryDir, 'backups/older.txt')
+    await mkdir(join(libraryDir, 'backups'), { recursive: true })
+    await writeFile(backupPath, `${targetPath}\n\n[mcp_servers.first]\ncommand = "older"\n`)
+    const restore = await planLibrary([agent('codex')], [
+      { kind: 'restoreCopy', name: 'first', backupPath, targetPath },
+    ], { libraryDir, home })
+    assert.equal(restore.ops[0]?.kind, 'mcp')
+    assert.equal(restore.ops[0]?.action, 'refuse')
+    assert.equal(await readFile(targetPath, 'utf8'), body)
   })
 })
 

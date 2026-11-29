@@ -114,6 +114,31 @@ test('editing a TOML declaration treats nested multiline arrays as values', () =
   }, 'codex'), `[mcp_servers.first]\ncommand = "replacement"\n\n${neighbor}`)
 })
 
+for (const body of [
+  '[mcp_servers.first]\ncommand = "a"\n[mcp_servers.first.env]\nEXAMPLE = "one"\n',
+  '[mcp_servers.first]\nurl = "https://example.com/mcp"\n[mcp_servers.first.http_headers]\nEXAMPLE = "one"\n',
+  '[mcp_servers.first]\ncommand = "a"\nenv.EXAMPLE = "one"\n',
+  '[mcp_servers.first]\ncommand = "a"\nstartup_timeout_sec = 10\n',
+  '[mcp_servers.first]\ncommand = "a"\n[mcp_servers.first]\ncommand = "b"\n',
+  '[[mcp_servers.first]]\ncommand = "a"\n',
+  '[mcp_servers.first.env]\ncommand = "not-the-command"\n',
+]) test(`the canonical TOML codec refuses a declaration it cannot carry: ${body.replaceAll('\n', ' ').trim()}`, () => {
+  assert.equal(decodeMcpEntry(body, 'toml', 'mcp_servers', 'first', 'codex'), null)
+  assert.equal(decodeRawMcpEntry(body, 'toml', 'first', 'codex'), null)
+})
+
+test('reading a TOML server refuses a direct table combined with a dotted parent assignment', () => {
+  const text = '[mcp_servers]\nfirst.env.EXAMPLE = "one"\n[mcp_servers.first]\ncommand = "a"\n'
+  assert.equal(decodeMcpEntry(text, 'toml', 'mcp_servers', 'first', 'codex'), null)
+})
+
+test('the canonical TOML codec preserves scalar escapes and own environment keys', () => {
+  const text = '[mcp_servers.first]\ncommand = "command\\"with-quote"\nenv = { __proto__ = "same\\tvalue" }\n'
+  assert.deepEqual(decodeMcpEntry(text, 'toml', 'mcp_servers', 'first', 'codex'), {
+    name: 'first', transport: 'stdio', command: 'command"with-quote', env: { ['__proto__']: 'same\tvalue' },
+  })
+})
+
 test('the same server spelled in two dialects has one canonical form', () => {
   const claude = decodeRawMcpEntry(
     JSON.stringify({ command: 'npx', args: ['-y', 'srv'], env: { A: '1', B: '2' } }),

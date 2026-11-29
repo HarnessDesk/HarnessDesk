@@ -770,6 +770,10 @@ const planRestoreCopy = (
       })
       return
     }
+    if (!canRestoreMcp(currentRaw, file.format, name)) {
+      refuse(state, 'mcp', name, targetPath, UNRESTORABLE_TOML)
+      return
+    }
     applyMcpEdit(currentText, file.format, file.key, name, spec, file.dialect)
     push(state, {
       kind: 'mcp',
@@ -1011,6 +1015,10 @@ const planInstallMcp = (
     }
   }
 
+  if (!canRestoreMcp(currentRaw, target.format, name)) {
+    refuse(state, 'mcp', name, target.resolved, UNRESTORABLE_TOML, targetRuntime)
+    return
+  }
   applyMcpEdit(currentText, target.format, target.key, name, spec, dialect)
   const nextRaw =
     target.format === 'json'
@@ -1032,6 +1040,10 @@ const planInstallMcp = (
   })
 }
 
+const UNRESTORABLE_TOML = 'This TOML declaration cannot be restored faithfully. Edit it in the agent’s configuration.'
+const canRestoreMcp = (raw: string | null, format: 'json' | 'toml', name: string): boolean =>
+  raw === null || format !== 'toml' || decodeRawMcpEntry(raw, 'toml', name, 'codex') !== null
+
 const planRemoveMcp = (state: PlanState, intent: { name: string; path: string }): void => {
   const { name, path } = intent
   const file = mcpFileFor(state, path)
@@ -1042,6 +1054,10 @@ const planRemoveMcp = (state: PlanState, intent: { name: string; path: string })
   const text = readFileOrNull(path)
   applyMcpEdit(text, file.format, file.key, name, null, file.dialect ?? 'claude')
   const raw = readRawMcpEntry(text, file.format, file.key, name)
+  if (!canRestoreMcp(raw, file.format, name)) {
+    refuse(state, 'mcp', name, path, UNRESTORABLE_TOML)
+    return
+  }
   if (raw === null) {
     push(state, {
       kind: 'mcp',
@@ -1411,6 +1427,7 @@ const applyOne = async (
     if (currentDigest !== op.guardDigest) {
       throw new Error('The declaration changed since the preview — plan again to see what is there now.')
     }
+    if (!canRestoreMcp(raw, table.format, op.name)) throw new Error(UNRESTORABLE_TOML)
     const currentManifest = await LibraryManifest.load(context.libraryDir)
     if (raw !== null) {
       const who = ownership(currentManifest, 'mcp', op.targetPath, op.name, digestOf(raw))
