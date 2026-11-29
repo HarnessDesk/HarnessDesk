@@ -1399,7 +1399,7 @@ class PreviewStore {
     const before = this.#snapshot.workbench
     if (tool === 'terminal' && !dockViews(before.bottom).some(one => before.toolOwners[one.id] === subject && one.view.kind === 'terminal')) { void this.openTerminal(); return }
     const intent = chooseTool(before.frameTools[subject], tool, mode, toggle)
-    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity')
+    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool }); return
     }
@@ -1451,7 +1451,7 @@ class PreviewStore {
     else if (kind === 'browser') this.openBrowser()
     else if (kind === 'terminal') void this.openTerminal()
     else if (kind === 'git') this.openGitHistory()
-    else if (kind === 'run-steps') this.showViewIn('right', { kind })
+    else if (kind === 'run-steps' || kind === 'simulator') this.showViewIn('right', { kind })
     else if (kind === 'board') this.openTeamBoard()
   }
   openBrowser(url?: string, options: { readonly split?: 'row' | 'column' | null; profile?: string | null } = {}): void {

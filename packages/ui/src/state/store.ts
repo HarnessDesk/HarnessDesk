@@ -6556,7 +6556,7 @@ export class AppStore {
       }
       return
     }
-    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity')
+    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool })
       return
@@ -6723,8 +6723,9 @@ export class AppStore {
    */
   showView(kind: PaneView['kind']): void {
     switch (kind) {
+      case 'simulator':
       case 'run-steps':
-        this.showViewIn('right', { kind: 'run-steps' })
+        this.showViewIn('right', { kind })
         return
       case 'git':
         this.openGitHistory()

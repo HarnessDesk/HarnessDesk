@@ -33,6 +33,26 @@ final class InputTests: XCTestCase {
 
 }
 extension InputTests {
+    func testTapSequenceLiftsEachContactBeforeStartingTheNext() throws {
+        let a = Point(x: 1, y: 2), b = Point(x: 3, y: 4)
+        let samples = try Gesture.tapSequence([a, b], intervalMs: 160)
+        XCTAssertEqual(samples.map(\.phase), [.start, .end, .start, .end])
+        XCTAssertEqual(samples.map(\.tMs), [0, 80, 240, 320])
+        XCTAssertEqual(samples.map(\.points), [[a], [a], [b], [b]])
+    }
+
+    func testTapSequenceStopsBeforeTouchingTheRotatedDisplay() throws {
+        let samples = try Gesture.tapSequence([Point(x: 1, y: 2), Point(x: 3, y: 4)], intervalMs: 160)
+        var starts = 0
+        var events: [Phase] = []
+        XCTAssertThrowsError(try Gesture.deliver(samples, beforeStart: {
+            starts += 1
+            if starts == 2 { throw InputFailure("geometryChanged", "The display rotated.") }
+        }, sink: { events.append($0.phase) }, sleep: { _ in }))
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(events, [.start, .end])
+    }
+
     func testTimedDragRejectsNonIncreasingSamples() throws {
         XCTAssertThrowsError(try Gesture.drag([Sample(phase:.position,points:[Point(x:0,y:0)],tMs:0),Sample(phase:.position,points:[Point(x:1,y:1)],tMs:0)]))
     }

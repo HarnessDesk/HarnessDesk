@@ -2,7 +2,7 @@ import type { CapabilityContribution } from '@harnessdesk/protocol'
 import { fixedSubject, dock, dockViews, replaceView, activate, activeView, focusView, type Workbench } from './workbench'
 import { findPane, sameView, type PaneView } from './layout'
 
-export type WorkTool = 'conversation' | 'details' | 'changes' | 'activity' | 'browser' | 'terminal' | 'files'
+export type WorkTool = 'conversation' | 'details' | 'changes' | 'activity' | 'browser' | 'simulator' | 'terminal' | 'files'
 export interface ToolIntent {
   readonly tool: WorkTool
   readonly mode: string
@@ -19,7 +19,7 @@ export interface ToolIntent {
 export interface FixedToolContext { readonly editor: boolean; readonly view: PaneView }
 export const conversationToolContext = (before: Workbench, editor: boolean): FixedToolContext => ({ editor, view: findPane(before.main, before.main.focused)!.view })
 export const toolOf = (kind: string): WorkTool | null => {
-  if (kind === 'terminal' || kind === 'files') return kind
+  if (kind === 'terminal' || kind === 'files' || kind === 'simulator') return kind
   if (kind === 'conversation') return 'conversation'
   if (['run-details', 'agents', 'plugin', 'details'].includes(kind)) return 'details'
   if (kind === 'changes' || kind === 'git') return 'changes'

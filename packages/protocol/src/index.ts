@@ -84,6 +84,7 @@ export * from './digest.js'
 export * from './lead-stage.js'
 
 export type * from './ios.js'
+export { IOS_TAP_SEQUENCE } from './ios.js'
 
 export * from './canonical-transcript.js'
 

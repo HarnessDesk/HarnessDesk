@@ -1,4 +1,5 @@
 import type { IosAction, IosFrame } from './ios-types.js'
+import { IOS_TAP_SEQUENCE } from '@harnessdesk/protocol'
 import { IOS_ENGINE_BOUNDS_MS } from './ios-timeouts.js'
 const record = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('A simulator input action must be an object.')
@@ -15,12 +16,21 @@ export function validateIosAction(value: unknown, frame: Pick<IosFrame, 'width' 
   const duration = () => { if (!integer(a['durationMs'],1,10000)) throw new Error('Input duration must be between 1 and 10000 milliseconds.') }
   const positive = (key: string): number => { const n=a[key]; if (!finite(n) || n<=0) throw new Error(`${key} must be positive screenshot pixels.`); return n }
   const fields: Record<string, readonly string[]> = {
-    tap:['x','y','frameId'],longPress:['x','y','durationMs','frameId'],swipe:['from','to','durationMs','frameId'],drag:['path','frameId'],pinch:['center','startDistance','endDistance','durationMs','frameId'],rotateGesture:['center','radius','angleDegrees','durationMs','frameId'],text:['text'],key:['key','count'],button:['button','durationMs'],rotateDevice:['orientation'],keyboard:['visible'],
+    tap:['x','y','frameId'],tapSequence:['points','intervalMs','frameId'],longPress:['x','y','durationMs','frameId'],swipe:['from','to','durationMs','frameId'],drag:['path','frameId'],pinch:['center','startDistance','endDistance','durationMs','frameId'],rotateGesture:['center','radius','angleDegrees','durationMs','frameId'],text:['text'],key:['key','count'],button:['button','durationMs'],rotateDevice:['orientation'],keyboard:['visible'],
   }
   if (typeof a['kind'] !== 'string' || !fields[a['kind']] || Object.keys(a).some(k=>k!=='kind' && !fields[a['kind'] as string]!.includes(k))) throw new Error('Choose a supported typed simulator action.')
   if (a['frameId'] !== undefined && (typeof a['frameId'] !== 'string' || !a['frameId'])) throw new Error('A frame ID must be a nonempty string.')
   switch(a['kind']) {
     case 'tap': point(a); break
+    case 'tapSequence': {
+      const { minPoints, maxPoints, minIntervalMs, maxIntervalMs } = IOS_TAP_SEQUENCE
+      const points = a['points']
+      if (!a['frameId']) throw new Error('A tap sequence needs a simulator frame ID.')
+      if (!Array.isArray(points) || points.length < minPoints || points.length > maxPoints) throw new Error(`A tap sequence needs ${minPoints} to ${maxPoints} points.`)
+      if (!integer(a['intervalMs'], minIntervalMs, maxIntervalMs)) throw new Error(`A tap sequence needs ${minIntervalMs} to ${maxIntervalMs} milliseconds between taps.`)
+      for (const location of points) point(location)
+      break
+    }
     case 'longPress': point(a); duration(); break
     case 'swipe': point(a['from']); point(a['to']); duration(); break
     case 'drag': {
@@ -55,6 +65,7 @@ export function iosActionWorkMs(action: IosAction): number {
   if (action.kind === 'text') return action.text.length * 50
   if (action.kind === 'key') return action.count * 100
   if (action.kind === 'drag') return action.path.at(-1)?.tMs ?? 0
+  if (action.kind === 'tapSequence') return action.points.length * IOS_TAP_SEQUENCE.holdMs + (action.points.length - 1) * action.intervalMs
   return 'durationMs' in action ? action.durationMs : 0
 }
 /** Installed calls also allow captures around input; only validated actions extend IPC deadlines. */

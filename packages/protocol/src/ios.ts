@@ -5,8 +5,10 @@ export type PixelPoint = { x: number; y: number }
 export type TimedPoint = PixelPoint & { tMs: number }
 export type IosKey = 'return' | 'delete' | 'left' | 'right' | 'up' | 'down' | 'selectAll' | 'undo'
 export type IosOrientation = 'portrait' | 'portraitUpsideDown' | 'landscapeLeft' | 'landscapeRight'
+export const IOS_TAP_SEQUENCE = { minPoints: 2, maxPoints: 12, minIntervalMs: 100, maxIntervalMs: 500, defaultIntervalMs: 160, holdMs: 80 } as const
 export type IosAction =
   | { kind: 'tap'; x: number; y: number; frameId?: string }
+  | { kind: 'tapSequence'; points: readonly PixelPoint[]; intervalMs: number; frameId: string }
   | { kind: 'longPress'; x: number; y: number; durationMs: number; frameId?: string }
   | { kind: 'swipe'; from: PixelPoint; to: PixelPoint; durationMs: number; frameId?: string }
   | { kind: 'drag'; path: readonly TimedPoint[]; frameId?: string }

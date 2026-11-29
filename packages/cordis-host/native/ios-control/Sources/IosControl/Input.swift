@@ -70,6 +70,18 @@ struct InputTransport {
     }
 }
 enum Gesture {
+    static func tapSequence(_ points: [Point], intervalMs: Int) throws -> [Sample] {
+        guard (2...12).contains(points.count), (100...500).contains(intervalMs) else {
+            throw InputFailure("tapSequence", "A tap sequence needs 2 to 12 points and 100 to 500 milliseconds between taps.")
+        }
+        let holdMs = 80
+        return points.enumerated().flatMap { index, point in
+            let start = index * (holdMs + intervalMs)
+            return [Sample(phase: .start, points: [point], tMs: start),
+                    Sample(phase: .end, points: [point], tMs: start + holdMs)]
+        }
+    }
+
     static func samples(from: [Point], to: [Point], durationMs: Int) throws -> [Sample] {
         guard from.count == to.count, (1...2).contains(from.count), (1...10000).contains(durationMs) else { throw InputFailure("gesture", "A gesture needs one or two contacts and a bounded duration.") }
         if from == to { return [Sample(phase: .start, points: from, tMs: 0), Sample(phase: .end, points: to, tMs: durationMs)] }
@@ -83,11 +95,12 @@ enum Gesture {
         result.append(Sample(phase: .end, points: to, tMs: durationMs))
         return result
     }
-    static func deliver(_ samples: [Sample], sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
+    static func deliver(_ samples: [Sample], beforeStart: () throws -> Void = {}, sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
         var held: Sample?, elapsed = 0
         do {
             for sample in samples {
                 if sample.tMs > elapsed { try sleep(sample.tMs-elapsed) }
+                if sample.phase == .start { try beforeStart() }
                 // A send may reach the guest before its acknowledgement fails.
                 if sample.phase != .end { held = sample }
                 try sink(sample)

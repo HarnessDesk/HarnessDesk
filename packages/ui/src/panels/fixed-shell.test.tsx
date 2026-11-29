@@ -1,4 +1,4 @@
-import { sessionBrowserProfile, splitSessionKey, type Approval, type CapabilityContribution } from '@harnessdesk/protocol'
+import { itemId, sessionBrowserProfile, splitSessionKey, turnId, type Approval, type CapabilityContribution, type ToolCallItem } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { ToolBody, ToolSection, DestinationBody } from '../design'
 import { DestinationBar, DestinationPageScope } from './destination-page'
@@ -109,6 +109,39 @@ it('a draft has four tool doors and no second body header', () => {
   expect(button('Changes')?.disabled).toBe(true)
   expect(container.querySelectorAll('[data-slot="top-bar"]')).toHaveLength(1)
   expect(container.querySelector('[data-slot="workbench-main"] header')).toBeNull()
+})
+
+it('a conversation opens and closes its Simulator panel from the toolbar', () => {
+  const store = mountWork(true)
+  act(() => store.showView('simulator'))
+  const opener = button('Simulator')
+  expect(opener).not.toBeNull()
+  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]).toMatchObject({ tool: 'simulator', open: true })
+  expect(container.querySelector('[aria-label="Simulator preview"]')?.textContent).toContain('Waiting for the first capture')
+  const source = { kind: 'dynamic', namespace: 'hd_simulator' } as const
+  const udid = '11111111-1111-1111-1111-111111111111'
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  const frame: ToolCallItem = {
+    type: 'toolCall', id: itemId('capture'), tool: 'ios_screenshot', source, args: { udid }, status: 'completed',
+    result: [{ type: 'text', text: `${udid} · 1320 × 2868 pixels · frame` }, { type: 'image', url: png }],
+  }
+  const items: ToolCallItem[] = [{ ...frame, id: itemId('devices'), tool: 'ios_devices', result: [{ type: 'text', text: `● iPhone 18 Pro Max · iOS-27-0 · ${udid}` }] }, frame]
+  const original = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  const publish = (next: ToolCallItem[]) => act(() => store.patch({ sessions: new Map(store.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, {
+    ...original, turns: [{ id: turnId('simulator-turn'), status: 'inProgress', items: next }],
+  }) }))
+  publish(items)
+  const panel = () => container.querySelector('[aria-label="Simulator preview"]')!
+  expect(panel().textContent).toContain('iPhone 18 Pro Max')
+  expect(panel().querySelector('img')?.getAttribute('src')).toBe(png)
+  expect(panel().querySelector('a[download]')?.getAttribute('href')).toBe(png)
+  publish([...items, { ...frame, id: itemId('next'), status: 'inProgress' }])
+  expect(panel().textContent).toContain('Simulator working')
+  expect(panel().querySelector('img')?.getAttribute('src')).toBe(png)
+  publish([...items, { ...frame, id: itemId('remote'), result: [frame.result![0]!, { type: 'image', url: 'https://example.com/remote.png' }] }])
+  expect(panel().querySelector('img')?.getAttribute('src')).toBe(png)
+  act(() => opener!.click())
+  expect(opener!.getAttribute('aria-pressed')).toBe('false')
 })
 it('draft Details opens without a legacy payload and the panel toggle closes it', () => {
   const store = mountDraft()

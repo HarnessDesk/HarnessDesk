@@ -104,6 +104,16 @@ test('text length boundary stays bounded', async () => {
   assert.throws(()=>validateIosAction({kind:'text',text:'A'.repeat(16385)},{width:1,height:1}),/16384/)
 })
 
+test('tap sequences require a frame and validate the entire path before delivery', () => {
+  const bounds = { width: 5, height: 5 }
+  const points = [{ x: 0, y: 0 }, { x: 4, y: 4 }]
+  const action = { kind: 'tapSequence', points, intervalMs: 160, frameId: 'frame' }
+  assert.doesNotThrow(() => validateIosAction(action, bounds))
+  assert.throws(() => validateIosAction({ ...action, frameId: undefined }, bounds), /frame ID/i)
+  assert.throws(() => validateIosAction({ ...action, points: points.concat({ x: 5, y: 0 }) }, bounds), /outside|inside/)
+  assert.throws(() => validateIosAction({ ...action, points: Array.from({ length: 13 }, () => points[0]) }, bounds), /2.*12/)
+})
+
 test('only a tap falls back to the measured Simulator window when no native helper was built', async () => {
   const calls: [string, readonly string[]][]=[]
   const engine=new IosEngine({helperPath:'/missing/native/helper', exists:(path: string)=>path==='/opt/homebrew/bin/cliclick',run:async(bin,args)=>{
