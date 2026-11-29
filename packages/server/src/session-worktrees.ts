@@ -3,7 +3,7 @@ import { access, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
 import { SessionIndex, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { changes, list, remove, restore, repositoryRoot, samePath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { diskBytes } from './storage-walk.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
 
@@ -248,25 +248,37 @@ export class SessionWorktrees {
     })
   }
 
-  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, requestedCwd?: string): Promise<{ cwd?: string; warning?: string }> {
+  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, reopen?: { cwd?: string }): Promise<{ cwd?: string; warning?: string }> {
     return this.#serial(async () => {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
       if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
-      if (record.state !== 'present' || requestedCwd === undefined) return {}
-      // Recreate already put the worktree back. Confirm the reopen against
-      // the host's managed checkout because the agent's history may still
-      // point to an old subfolder that the restored branch does not contain.
+      if (record.state !== 'present' || !reopen) return {}
+      // A reopened agent can still list an old subfolder even after Recreate.
+      // Only the host's recorded directory on the same managed checkout may
+      // override that listing, including on subsequent ordinary reopens.
       const saved = this.index.get(runtime, id)?.cwd
       if (!saved || !pathWithin(record.path, saved)) return {}
       const usable = await this.#usableCwd(record.path, saved)
       const cwd = usable ? saved : record.path
-      if (!samePath(requestedCwd, cwd) || (!usable && !await this.#usableCwd(record.path, cwd))) return {}
+      if (reopen.cwd !== undefined && !samePath(reopen.cwd, cwd)) return {}
+      if (!await this.#hasManagedCheckout(record).catch(() => false)) return {}
+      if (!await this.#usableCwd(record.path, cwd)) return {}
       check()
       if (cwd !== saved) this.index.setCwd(runtime, id, cwd)
       return { cwd }
     })
+  }
+
+  async #hasManagedCheckout(record: SessionWorktreeRecord): Promise<boolean> {
+    const registered = (await list(record.root, this.stateDir)).some(tree =>
+      tree.managed && !tree.isMain && samePath(tree.path, record.path) && tree.branch === record.branch)
+    if (!registered) return false
+    // Git can retain a registration even after the checkout's files are gone.
+    const [checkout, project] = await Promise.all([shellCheckoutIdentity(record.path), shellCheckoutIdentity(record.root)])
+    return !!checkout && !!project && samePath(checkout.checkoutRoot, record.path) &&
+      samePath(checkout.gitCommonDir, project.gitCommonDir) && !samePath(checkout.gitDir, checkout.gitCommonDir)
   }
 
   /**
@@ -302,9 +314,9 @@ export class SessionWorktrees {
     const exists = await access(record.path).then(() => true, () => false)
     check()
     if (exists) {
-      const entry = (await list(record.root, this.stateDir)).find(tree => tree.managed && samePath(tree.path, record.path) && tree.branch === record.branch)
+      const matches = await this.#hasManagedCheckout(record)
       check()
-      if (!entry) throw new Error('The managed worktree path is occupied. Review it before reopening.')
+      if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
       this.index.setCwd(runtime, id, record.root)

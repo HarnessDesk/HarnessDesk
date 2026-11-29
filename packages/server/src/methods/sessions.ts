@@ -297,7 +297,7 @@ export const sessionMethods = {
         const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
         if (frozen?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozen.runtimeServers }
         if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
-        const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, coordinatedId, check, options.cwd)
+        const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, coordinatedId, check, options)
         check()
         return restored.cwd ? { ...options, cwd: restored.cwd, knownCwd: restored.cwd } : options
       }, async (live, authority) => {
@@ -334,7 +334,7 @@ export const sessionMethods = {
     const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
     if (frozenSeat?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozenSeat.runtimeServers }
     if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
-    const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId, undefined, options.cwd)
+    const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId, undefined, options)
     if (restored.cwd) options = { ...options, cwd: restored.cwd, knownCwd: restored.cwd }
     const record = ctx.registry.forReopen(runtime.info.id, sessionId)
     const scoped = !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
