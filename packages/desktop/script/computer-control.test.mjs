@@ -40,9 +40,9 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
     on: (event, handler) => listeners.set(event, handler),
     removeListener: event => listeners.delete(event),
   }
-  let stopped = 0
-  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: () => stopped++, ...(readyMs ? { readyMs } : {}) })
-  return { control, windows, shortcuts, calls, listeners, stopped: () => stopped }
+  const stoppedConversations = []
+  const control = createComputerControl({ BrowserWindow: Window, globalShortcut, screen, stop: id => stoppedConversations.push(id), ...(readyMs ? { readyMs } : {}) })
+  return { control, windows, shortcuts, calls, listeners, stoppedConversations, stopped: () => stoppedConversations.length }
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve))
@@ -63,8 +63,22 @@ test('control is visible, mouse transparent, on the active display and Esc exist
   assert.match(decodeURIComponent(r.windows[0].url), /Example Agent is using your computer/)
   r.shortcuts.get('Escape')()
   assert.equal(r.stopped(), 1)
+  assert.deepEqual(r.stoppedConversations, [agent.conversationId])
   assert.equal(r.shortcuts.size, 0)
   assert.equal(r.windows[0].destroyed, true)
+})
+
+test('an older Escape callback leaves the new indicator and its lease alone', async () => {
+  const r = rig()
+  await r.control.show(agent)
+  const oldEscape = r.shortcuts.get('Escape')
+  const next = { conversationId: 'next', agentName: 'Example Agent' }
+  await r.control.show(next)
+  oldEscape()
+  assert.equal(r.stopped(), 0)
+  assert.equal(r.windows.at(-1).isDestroyed(), false)
+  r.shortcuts.get('Escape')()
+  assert.deepEqual(r.stoppedConversations, [next.conversationId])
 })
 
 test('agent names are text, a release before the page loads refuses control, and repeated release is safe', async () => {

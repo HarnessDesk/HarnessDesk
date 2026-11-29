@@ -233,7 +233,6 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
     await sendMcp({ id: 1, method: 'initialize', params: {} })
 
     const listed = await sendMcp({ id: 2, method: 'tools/list' })
-    assert.deepEqual(gatewayCalls.find((one) => one.method === 'tools/list')?.params, { caller: 'example-seat-token' })
     assert.deepEqual(
       (listed.result as { tools: unknown[] }).tools,
       [{ name: 'flag_issue', description: 'Flag a line for review.', inputSchema: { type: 'object' } }],
@@ -246,6 +245,9 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
     assert.deepEqual(invokeCalls, [], 'an external server’s tool must never be dispatched through the plugin verb')
     const mcpCall = gatewayCalls.find((one) => one.method === 'mcp/call')
     assert.deepEqual(mcpCall?.params, { server: 'reviewer-tools', tool: 'flag_issue', args: { line: 3 }, caller: 'example-seat-token' })
+    assert.deepEqual(gatewayCalls.filter((one) => one.method === 'tools/list').map((one) => one.params), [
+      { caller: 'example-seat-token' }, { caller: 'example-seat-token' },
+    ])
 
     // A refusal at the real gateway (ceiling, expired caller, hidden name) is
     // reported to the agent as an ordinary tool error, not a protocol fault.

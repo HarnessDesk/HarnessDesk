@@ -504,6 +504,42 @@ test('all forge writes journal intent and outcome and fake gh enforces a head-bo
   assert.equal(saved.issues[0].comments.length, 1)
 })
 
+test('the shared gateway reads a complete CI suite before submitting a HarnessDesk release merge', async () => {
+  const f = await fixture()
+  const repository = 'harnessdesk/harnessdesk'
+  const names = ['Build, typecheck, test', 'UI system browser integration', 'UI system native integration', 'UI integration inputs', 'CI tier: full']
+  const checks = names.map((name, id) => ({ id, name, status: 'completed', conclusion: 'success', head_sha: f.request.sha,
+    app: { slug: 'github-actions' }, check_suite: { id: 42 } }))
+  let targetReads = 0, proofReads = 0, submissions = 0
+  const gateway = new f.module.GitGateway({ ...f.options, gh: async (_cwd: string, args: string[]) => {
+    let stdout: string
+    if (args[0] === 'pr' && args[1] === 'view') {
+      targetReads++
+      stdout = JSON.stringify({ number: 7, state: 'OPEN', isDraft: false, isCrossRepository: false, url: 'https://github.com/HarnessDesk/HarnessDesk/pull/7',
+        headRefOid: f.request.sha, headRefName: 'development', baseRefName: 'main', baseRefOid: 'a'.repeat(40) })
+    } else if (args[1]?.endsWith('/branches/main')) {
+      stdout = JSON.stringify({ name: 'main', commit: { sha: 'a'.repeat(40) } })
+    } else if (args[1]?.includes('/check-runs')) {
+      proofReads++
+      stdout = checks.map(check => JSON.stringify(check)).join('\n')
+    } else if (args[0] === 'pr' && args[1] === 'merge') {
+      assert.equal(proofReads, 1)
+      assert.equal(targetReads, 2)
+      assert.ok(args.includes('--merge'))
+      assert.ok(args.includes(f.request.sha))
+      submissions++
+      stdout = ''
+    } else if (args[0] === 'api' && args[1] === 'graphql') {
+      stdout = JSON.stringify({ data: { repository: { pullRequest: { state: 'MERGED', merged: true, mergeQueueEntry: null, autoMergeRequest: null } } } })
+    } else {
+      assert.fail(`Unexpected fake forge call: ${args.join(' ')}`)
+    }
+    return { stdout, stderr: '', exitCode: 0 }
+  } })
+  await gateway.mergePullRequest({ repository, number: 7, requester: f.request.requester, head: f.request.sha, method: 'merge' })
+  assert.equal(submissions, 1)
+})
+
 test('record pagination skips a complete operation and direct concurrent observations deduplicate', async () => {
   const f = await fixture()
   await f.gateway.push(f.request)

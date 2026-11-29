@@ -40,6 +40,27 @@ test('a fresh approval of a stopped repeat turns it back on, keeping its history
   assert.deepEqual(saved[0]!.runs!.map(run => run.logicalGoalId), ['goal-first', 'goal-second', 'goal-third'])
 })
 
+test('settling a goal that has no repeat does not create a schedule', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'lead-repeat-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const planner = new LeadPlanner(home)
+  assert.deepEqual((await planner.settleRun('ordinary-goal', 'accepted', undefined, 1)).tasks, [])
+  await assert.rejects(readFile(join(home, 'lead', 'schedule.json')), { code: 'ENOENT' })
+})
+
+test('an unreadable schedule is reported and preserved by automatic settlement', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'lead-repeat-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const directory = join(home, 'lead'), file = join(directory, 'schedule.json')
+  await mkdir(directory)
+  const damaged = '{"version":1,"tasks":'
+  await writeFile(file, damaged)
+  const planner = new LeadPlanner(home)
+  await assert.rejects(planner.readSchedule(), /schedule could not be read/i)
+  await assert.rejects(planner.settleRun('ordinary-goal', 'accepted', undefined, 1), /schedule could not be read/i)
+  assert.equal(await readFile(file, 'utf8'), damaged)
+})
+
 test('a desk asleep over several slots coalesces to one newest slot, including a wake on another day', () => {
   const schedule: LeadSchedule = { version: 1, tasks: [task], quiet: null }, wake = new Date(2026, 9, 27, 8)
   const due = leadDueTask(schedule, wake)!

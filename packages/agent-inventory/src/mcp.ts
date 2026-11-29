@@ -216,10 +216,21 @@ const tomlStringArray = (text: string): string[] | null => {
 
 /** One `[mcp_servers.<name>]` table body → canonical. */
 const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
-  const string = (key: string): string | undefined =>
-    new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, 'm').exec(body)?.[1]
+  const { tables, assignments } = scanToml(body.split('\n'))
+  if (tables.length > 1 || tables.some(table => table.array || table.path.length !== 2 || table.path[1] !== name)) return null
+  if (assignments.some(({ section, path }) => path.length !== section.length + 1)) return null
+  const fields = new Set(assignments.map(({ path }) => path.at(-1)!))
+  if (fields.size !== assignments.length) return null
+
+  const string = (key: string): string | undefined => {
+    const start = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*`, 'm').exec(body)
+    const value = start && /^("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/.exec(body.slice(start.index + start[0].length))?.[1]
+    return value ? tomlStringArray(`[${value}]`)?.[0] : undefined
+  }
   const command = string('command')
-  if (command !== undefined) {
+  if (command !== undefined && fields.has('command')) {
+    const supported = new Set(['command', 'args', 'env', 'env_vars'])
+    if ([...fields].some(field => !supported.has(field))) return null
     // Refuse rather than decode a partial server: a field this reader cannot
     // parse faithfully (a multi-line array, a sub-table `env`, an unusual key)
     // must not be silently dropped and then written as a different server.
@@ -236,21 +247,23 @@ const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
       const cleaned = stringArray(parsed)
       if (cleaned === LOSSY) return null
       args = cleaned
-    } else if (/^\s*args\s*=/m.test(body)) {
+    } else if (fields.has('args')) {
       // An args line we could not even bracket-match (a multi-line array).
       return null
     }
 
-    const env: Record<string, string> = {}
+    const env = new Map<string, string>()
     const envRaw = inlineTableBody(body, 'env')
     if (envRaw === null) return null
     if (envRaw !== undefined) {
       for (const pair of envRaw.split(',').map((one) => one.trim()).filter(Boolean)) {
-        const match = /^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"$/.exec(pair)
+        const match = /^([A-Za-z0-9_]+)\s*=\s*("[^"]*")$/.exec(pair)
         if (!match || match[1] === undefined || match[2] === undefined) return null
-        env[match[1]] = match[2]
+        const value = tomlStringArray(`[${match[2]}]`)?.[0]
+        if (value === undefined || env.has(match[1])) return null
+        env.set(match[1], value)
       }
-    } else if (/^\s*env\s*=/m.test(body)) {
+    } else if (fields.has('env')) {
       // An env line in a shape this reader does not carry (a sub-table, or a
       // key spelling like `API-KEY` the encoder would mangle).
       return null
@@ -262,21 +275,21 @@ const decodeTomlEntry = (name: string, body: string): McpServerSpec | null => {
       const parsed = tomlStringArray(body.slice(envVarsStart.index + envVarsStart[0].length))
       if (parsed === null) return null
       envVars = parsed
-    }
+    } else if (fields.has('env_vars')) return null
 
     return {
       name,
       transport: 'stdio',
       command,
       ...(args ? { args } : {}),
-      ...(Object.keys(env).length > 0 ? { env } : {}),
+      ...(env.size > 0 ? { env: Object.fromEntries(env) } : {}),
       ...(envVars ? { envVars } : {}),
     }
   }
   const url = string('url')
   // A url-only table is how Codex spells streamable HTTP — there is no SSE
   // spelling in this format at all, which is exactly why canHost refuses it.
-  if (url !== undefined) return { name, transport: 'http', url }
+  if (url !== undefined && fields.size === 1 && fields.has('url')) return { name, transport: 'http', url }
   return null
 }
 
@@ -370,44 +383,121 @@ export const encodeTomlBlock = (spec: McpServerSpec, key: string): string => {
 const escapeTomlKey = (name: string): string =>
   /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name)
 
-/** A TOML line with any trailing `# comment` removed, trimmed. */
-const tomlCode = (line: string): string => line.replace(/\s+#.*$/, '').trim()
+const dottedTomlKey = (text: string): { path: string[]; tail: string } | null => {
+  const path: string[] = []
+  let tail = text.trimStart()
+  for (;;) {
+    const part = /^([A-Za-z0-9_-]+)|^("(?:\\.|[^"\\])*"|'[^']*')/.exec(tail)
+    if (!part) return null
+    const name = part[1] ?? tomlStringArray('[' + part[2] + ']')?.[0]
+    if (name === undefined) return null
+    path.push(name)
+    tail = tail.slice(part[0].length).trimStart()
+    if (!tail.startsWith('.')) return { path, tail }
+    tail = tail.slice(1).trimStart()
+  }
+}
 
-/** Where one server's table sits in a TOML file, as [start, end) line indices. */
-const tomlBlockRange = (
+interface TomlTable {
+  readonly index: number
+  readonly path: readonly string[]
+  readonly array: boolean
+}
+
+/** Read table paths rather than matching their textual spellings. */
+const scanToml = (lines: readonly string[]) => {
+  const tables: TomlTable[] = []
+  const assignments: { section: readonly string[]; path: readonly string[] }[] = []
+  let section: readonly string[] = []
+  let multiline = ''
+  let arrayDepth = 0
+  for (const [index, line] of lines.entries()) {
+    const code = line.trimStart()
+    const betweenValues = !multiline && arrayDepth === 0
+    if (betweenValues && code.startsWith('[')) {
+      const array = code.startsWith('[[')
+      const entry = dottedTomlKey(code.slice(array ? 2 : 1))
+      const close = array ? ']]' : ']'
+      if (entry?.tail.startsWith(close) && /^(?:#|$)/.test(entry.tail.slice(close.length).trimStart())) {
+        section = entry.path
+        tables.push({ index, path: section, array })
+        continue
+      }
+    }
+    if (betweenValues) {
+      const entry = dottedTomlKey(code)
+      if (entry?.tail.startsWith('=')) assignments.push({ section, path: [...section, ...entry.path] })
+    }
+    // Multiline strings and arrays can contain lines that look like headers.
+    let quote = multiline
+    for (let at = 0; at < line.length; at++) {
+      const char = line[at]
+      if (!quote) {
+        if (char === '#') break
+        if (char === '[') arrayDepth++
+        if (char === ']' && arrayDepth > 0) arrayDepth--
+        if (char !== '"' && char !== "'") continue
+        const triple = char.repeat(3)
+        quote = line.startsWith(triple, at) ? triple : char
+        at += quote.length - 1
+      } else if (quote.startsWith('"') && char === '\\') {
+        at++
+      } else if (line.startsWith(quote, at)) {
+        at += quote.length - 1
+        if (quote.length === 3) {
+          while (line[at + 1] === char) at++
+        }
+        quote = ''
+      }
+    }
+    multiline = quote.length === 3 ? quote : ''
+  }
+  return { tables, assignments }
+}
+
+export const tomlTables = (lines: readonly string[]): readonly TomlTable[] => scanToml(lines).tables
+
+/** The server's table and subtables, even when another server sits between them. */
+const tomlBlockRanges = (
   lines: readonly string[],
   key: string,
   name: string,
-): { readonly start: number; readonly end: number } | null => {
-  const spellings = [name, JSON.stringify(name), `'${name}'`]
-  const heads = spellings.map((one) => `[${key}.${one}]`)
-  // Sub-tables of the same server ([key.name.tools.x]) belong to its block.
-  const subHeads = spellings.map((one) => `[${key}.${one}.`)
-  let start = -1
-  for (let index = 0; index < lines.length; index += 1) {
-    // The header may carry a trailing comment (`[mcp_servers.x]  # work`), a
-    // valid TOML form; matching the raw trimmed line missed it, and the write
-    // path then appended a *second* table of the same name — which no TOML
-    // parser accepts, breaking the whole config.
-    const code = tomlCode(lines[index] ?? '')
-    if (start === -1) {
-      if (heads.includes(code)) start = index
-      continue
-    }
-    if (code.startsWith('[') && !subHeads.some((one) => code.startsWith(one))) {
-      // The blank lines and comments that sit just before the next table
-      // belong to *that* server, not this one; leave them out of the range so
-      // removing this block does not delete the next block's annotation.
-      let end = index
-      while (end > start + 1) {
-        const prior = (lines[end - 1] ?? '').trim()
-        if (prior === '' || prior.startsWith('#')) end -= 1
-        else break
-      }
-      return { start, end }
-    }
+  forWrite = false,
+): readonly { readonly start: number; readonly end: number }[] => {
+  const { tables, assignments } = scanToml(lines)
+  const own = (path: readonly string[]) => path[0] === key && path[1] === name
+  const owned = tables.filter(table => own(table.path))
+  const direct = owned.filter(table => table.path.length === 2 && !table.array)
+  if (forWrite && (
+    direct.length > 1 ||
+    owned.some(table => table.array && table.path.length === 2) ||
+    tables.some(table => table.array && table.path.length === 1 && table.path[0] === key) ||
+    assignments.some(({ section, path }) => section.length < 2 && (
+      (path.length === 1 && path[0] === key) || own(path)
+    ))
+  )) {
+    throw new Error('This MCP declaration is not a single editable TOML table. Edit it in the agent’s configuration.')
   }
-  return start === -1 ? null : { start, end: lines.length }
+  const ranges: { start: number; end: number }[] = []
+  for (let at = 0; at < tables.length; at++) {
+    const table = tables[at]!
+    if (!own(table.path)) continue
+    while (tables[at + 1] && own(tables[at + 1]!.path)) at++
+    const following = tables[at + 1]
+    let end = following?.index ?? lines.length
+    // Leave the following table's blank lines and comments in place.
+    if (following) {
+      while (end > table.index + 1 && /^(?:#|$)/.test((lines[end - 1] ?? '').trim())) end--
+    }
+    ranges.push({ start: table.index, end })
+  }
+  return ranges
+}
+
+const readTomlEntry = (text: string, key: string, name: string, forWrite = false): string | null => {
+  const lines = text.split('\n')
+  const ranges = tomlBlockRanges(lines, key, name, forWrite)
+  return ranges.length === 0 ? null : ranges.map(({ start, end }) => lines.slice(start, end).join('\n').trimEnd()).join('\n')
 }
 
 /**
@@ -438,9 +528,7 @@ export const readRawMcpEntry = (
       return null
     }
   }
-  const lines = text.split('\n')
-  const range = tomlBlockRange(lines, key, name)
-  return range === null ? null : lines.slice(range.start, range.end).join('\n').trimEnd()
+  return readTomlEntry(text, key, name)
 }
 
 /**
@@ -483,8 +571,12 @@ export const decodeMcpEntry = (
       return null
     }
   }
-  const raw = readRawMcpEntry(text, 'toml', key, name)
-  return raw === null ? null : decodeTomlEntry(name, raw)
+  try {
+    const raw = readTomlEntry(text, key, name, true)
+    return raw === null ? null : decodeTomlEntry(name, raw)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -531,16 +623,18 @@ export const applyMcpEdit = (
   }
 
   const lines = text === null ? [] : text.split('\n')
-  const range = tomlBlockRange(lines, key, name)
+  const ranges = tomlBlockRanges(lines, key, name, true)
   const block = spec === null ? [] : encodeTomlBlock(spec, key).split('\n')
-  if (range !== null) {
-    // Keep one blank line where the removed block met what follows.
-    const before = lines.slice(0, range.start)
-    const after = lines.slice(range.end)
-    const joined = [...before, ...block, ...after]
-    return joined.join('\n')
+  if (ranges.length === 0 && spec === null) return text ?? ''
+  for (let index = ranges.length - 1; index >= 0; index--) {
+    const { start, end } = ranges[index]!
+    lines.splice(start, end - start, ...(index === 0 ? block : []))
   }
-  if (spec === null) return lines.join('\n')
-  const body = lines.join('\n').replace(/\n+$/, '')
-  return body === '' ? `${block.join('\n')}\n` : `${body}\n\n${block.join('\n')}\n`
+  const next = ranges.length > 0 ? lines.join('\n')
+    : [(text ?? '').replace(/\n+$/, ''), block.join('\n')].filter(Boolean).join('\n\n') + '\n'
+  const edited = readRawMcpEntry(next, 'toml', key, name)
+  if (edited !== (spec === null ? null : block.join('\n'))) {
+    throw new Error('The TOML edit could not be verified before writing.')
+  }
+  return next
 }

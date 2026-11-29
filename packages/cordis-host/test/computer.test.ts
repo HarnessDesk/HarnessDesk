@@ -67,6 +67,22 @@ test('always-deny wins, denial stays denied for the conversation, and feature ch
   await assert.rejects(blocked.run(() => blocked.engine.read('TextEdit')), /denied/)
   assert.equal(blocked.approvals.length, 0)
 })
+test('a saved allow applies while present and explicit card grants last across rule edits', async () => {
+  const settings = { enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [] as string[] }
+  const f = fixture(settings)
+  await f.run(() => f.engine.read('TextEdit'))
+  assert.equal(f.approvals.length, 0)
+  f.engine.stop()
+  settings.alwaysAllow = []
+  f.engine.startTurn('conversation-a')
+  await f.run(() => f.engine.read('TextEdit'))
+  assert.equal(f.approvals.length, 1)
+  f.engine.stop()
+  settings.alwaysAllow = ['com.example.notes']
+  f.engine.startTurn('conversation-a')
+  await f.run(() => f.engine.read('TextEdit'))
+  assert.equal(f.approvals.length, 1)
+})
 test('browser tier refuses input and directs to browser tools; editor tier refuses keys, text and modifier clicks', async () => {
   const f = fixture(); f.target({ ...app, name: 'Safari', bundleId: 'com.apple.Safari' })
   await f.run(() => f.engine.read('Safari'))

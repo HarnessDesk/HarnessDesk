@@ -30,13 +30,13 @@ export const createSteps = ({ out = process.stdout, err = process.stderr, exit =
       const detail = error.stdout?.toString() || error.stderr?.toString() || error.message
       err.write(`${detail}\n`)
     }
-    for (const { name, needs } of skipped) {
-      err.write(`--- ${name} ---\nnot run: ${needs} failed, and this reads what it builds.\n`)
+    for (const { name, needs, reason } of skipped) {
+      err.write(`--- ${name} ---\n${reason ?? `not run: ${needs} failed, and this reads what it builds.`}\n`)
     }
   }
 
   /** One step: true when it ran and passed. `stop` ends the run here; `needs` names a step this one reads. */
-  const step = (name, fn, { stop = false, needs = null } = {}) => {
+  const step = (name, fn, { stop = false, needs = null, skipReported = false } = {}) => {
     /* A `needs` naming no step is a typo, and the run would swallow it: the
        dependent step is skipped and the report reads `not run: biuld failed`,
        naming a step that does not exist. That is an error in the roster rather
@@ -54,7 +54,13 @@ export const createSteps = ({ out = process.stdout, err = process.stderr, exit =
     }
     out.write(`• ${name} ... `)
     try {
-      fn()
+      const result = fn()
+      const reason = skipReported ? /^Skipping [^\r\n]+/m.exec(String(result))?.[0] : undefined
+      if (reason) {
+        skipped.push({ name, reason })
+        out.write(`${reason}\n`)
+        return false
+      }
       out.write('ok\n')
       passed.add(name)
       return true

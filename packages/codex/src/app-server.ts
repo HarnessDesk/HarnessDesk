@@ -253,27 +253,36 @@ export class CodexAppServer {
         throw new CodexError('spawnFailed', `Failed to spawn ${installation.path}: ${String(error)}`)
       }),
     ])
-    await spawned
-
-    const info = await this.#call<'initialize'>(
-      'initialize',
-      {
-        clientInfo: this.options.clientInfo,
-        capabilities: {
-          experimentalApi: this.options.experimentalApi ?? true,
-          requestAttestation: false,
-          optOutNotificationMethods: [...(this.options.optOutNotifications ?? [])],
+    try {
+      await spawned
+      const info = await this.#call<'initialize'>(
+        'initialize',
+        {
+          clientInfo: this.options.clientInfo,
+          capabilities: {
+            experimentalApi: this.options.experimentalApi ?? true,
+            requestAttestation: false,
+            optOutNotificationMethods: [...(this.options.optOutNotifications ?? [])],
+          },
         },
-      },
-      { timeoutMs: 30_000 },
-    )
+        { timeoutMs: 30_000 },
+      )
 
-    this.#write({ method: 'initialized', params: undefined })
-    this.#setState({ type: 'ready', installation, info })
-    this.options.logger?.info?.('codex app-server ready', {
-      version: installation.version,
-      codexHome: info.codexHome,
-    })
+      this.#write({ method: 'initialized', params: undefined })
+      this.#setState({ type: 'ready', installation, info })
+      this.options.logger?.info?.('codex app-server ready', {
+        version: installation.version,
+        codexHome: info.codexHome,
+      })
+    } catch (error) {
+      // Only retire this attempt's process. An exit or a deliberate stop
+      // may already have detached it and started its own recovery.
+      if (this.#child === child) {
+        this.#child = null
+        await this.#endChild(child)
+      }
+      throw error
+    }
   }
 
   async stop(): Promise<void> {
@@ -283,8 +292,11 @@ export class CodexAppServer {
     this.#child = null
     this.#rejectAllPending(new CodexError('notRunning', 'app-server is shutting down'))
     this.#setState({ type: 'stopped' })
-    if (!child || child.exitCode !== null) return
+    if (child) await this.#endChild(child)
+  }
 
+  async #endChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
     child.stdin.end()
     const exited = once(child, 'exit')
     // Give it a moment to drain, then escalate rather than leaking the process.

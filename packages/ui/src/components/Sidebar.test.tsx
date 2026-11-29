@@ -329,6 +329,27 @@ it('keeps the workbench-owned header, one content scroller, and footer as plain 
   expect(footer.childElementCount).toBeGreaterThan(0)
 })
 
+it('keeps one keyboard-accessible Back button as Settings navigation loads', async () => {
+  const onBack = vi.fn()
+  mount({}, null, {}, { section: 'general', onSection: () => {}, onBack })
+  const backButtons = () => container.querySelectorAll<HTMLButtonElement>('[data-left-settings] button[aria-label="Back"]')
+  expect(backButtons()).toHaveLength(1)
+  const back = backButtons()[0]!
+  expect(container.querySelector('[data-left-settings] button[aria-label="General"]')).toBeNull()
+  const navigationStatus = () => container.querySelector('[data-left-settings] [role="status"]')
+  expect(navigationStatus()?.textContent).toBe('Loading settings sections…')
+  back.focus()
+  act(() => back.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(onBack).toHaveBeenCalledOnce()
+
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(container.querySelector('[data-left-settings] button[aria-label="General"]')).not.toBeNull()
+  expect(navigationStatus()).toBeNull()
+  expect(backButtons()).toHaveLength(1)
+  expect(backButtons()[0]).toBe(back)
+  expect(document.activeElement).toBe(back)
+})
+
 it('keeps the brand row between the top row and navigation in both column modes', () => {
   mount()
   const header = container.querySelector('[data-region="sidebar-header"]')!
@@ -348,8 +369,9 @@ it('keeps the brand row between the top row and navigation in both column modes'
   expect(settingsBrand.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
-it('leaves sidebar notice cards out of Settings navigation so the last group stays reachable', () => {
+it('leaves sidebar notice cards out of Settings navigation so the last group stays reachable', async () => {
   mount({ goalMigrationPending: true }, null, {}, { section: 'general', onSection: () => {}, onBack: () => {} })
+  await act(async () => { await vi.dynamicImportSettled() })
   expect(container.querySelector('[data-slot="notice-card"]')).toBeNull()
   expect(container.querySelector('[data-left-settings] button[aria-label="Browser"]')).not.toBeNull()
 })

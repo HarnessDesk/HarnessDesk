@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile, access } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import type { SessionSummary } from '@harnessdesk/protocol'
+import { fileURLToPath } from 'node:url'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import type { AgentRuntime, SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { Logger } from '../src/log.js'
@@ -22,8 +24,9 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, 
     GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' },
 }).trim()
 const exists = async (path: string) => access(path).then(() => true, () => false)
+const ACP_PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
-async function fixture(t: { after(fn: () => Promise<void>): void }) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, makeRuntime: (home: string) => AgentRuntime = () => new FakeRuntime()) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-session-lifecycle-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
@@ -32,7 +35,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const state = new StateStore(join(home, 'state.json'))
   const host = new Host({ state, builtinAgents: join(home, 'agents'),
     libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
-  const runtime = new FakeRuntime()
+  const runtime = makeRuntime(home)
   host.register(runtime)
   t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
   await host.start()
@@ -58,6 +61,28 @@ async function rowOf(host: Host, pointer: { runtime: string; sessionId: string }
     await new Promise(resolve => setTimeout(resolve, 20))
   }
   throw new Error('Timed out waiting for the conversation row')
+}
+
+async function recreateAcpWorktree(t: { after(fn: () => Promise<void>): void }) {
+  const { home, host, repo, runtime, tree } = await fixture(t, home => new AcpRuntime({
+    id: 'fixture-acp', name: 'Fixture ACP', command: process.execPath, args: [ACP_PEER],
+    env: { FAKE_ACP_STORE: join(home, 'acp.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: join(home, 'acp-opens.jsonl') },
+  }))
+  const empty = join(tree.path, 'empty-working-folder')
+  await mkdir(empty)
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: empty } })
+  const pointer = { runtime: runtime.info.id, sessionId: session.id }
+  await rowOf(host, pointer, row => row.worktree?.state === 'present')
+  git(repo, 'worktree', 'remove', tree.path)
+  await rowOf(host, pointer, row => row.folderGone === true)
+  const restored = await host.call('session/restoreWorktree', pointer)
+  assert.equal(restored.cwd, tree.path)
+  assert.equal(await exists(restored.cwd), true)
+  const loadedFolders = async () => (await readFile(join(home, 'acp-opens.jsonl'), 'utf8')).trim().split('\n')
+    .map(line => JSON.parse(line))
+    .filter(open => open.method === 'session/load' && open.sessionId === session.id)
+    .map(open => open.cwd)
+  return { host, repo, tree, pointer, loadedFolders }
 }
 
 describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () => {
@@ -99,6 +124,33 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     git(repo, 'branch', '-D', tree.branch!)
     await assert.rejects(host.call('session/restoreWorktree', pointer), new RegExp(`branch ${tree.branch} is gone`))
     assert.equal(await exists(tree.path), false)
+  })
+
+  test('Recreate reopens ACP in the worktree root when the old subfolder is gone', async t => {
+    const { host, repo, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
+    await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: repo } }), /folder no longer exists/)
+    const resumed = await host.call('session/resume', { ...pointer, options: { cwd: tree.path } })
+    assert.equal(resumed.settings?.cwd, tree.path)
+    assert.equal((await rowOf(host, pointer, row => row.cwd === tree.path && row.folderGone !== true)).cwd, tree.path)
+    await host.call('session/close', pointer)
+    const reopened = await host.call('session/resume', pointer)
+    assert.equal(reopened.settings?.cwd, tree.path)
+    await host.call('session/close', pointer)
+    git(tree.path, 'switch', '-c', 'synthetic-follow-up')
+    const switched = await host.call('session/resume', pointer)
+    assert.equal(switched.settings?.cwd, tree.path)
+    assert.deepEqual(await loadedFolders(), [tree.path, tree.path, tree.path])
+  })
+
+  test('Recreate does not authorize ACP to open a replacement directory at the old worktree path', async t => {
+    const { host, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
+    // Remove the files while leaving Git's worktree registration behind.
+    await rm(tree.path, { recursive: true })
+    // The stale directory in the agent's listing also exists in the replacement.
+    await mkdir(join(tree.path, 'empty-working-folder'), { recursive: true })
+    await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: tree.path } }), /managed worktree could not be verified/)
+    await assert.rejects(host.call('session/resume', pointer), /managed worktree could not be verified/)
+    assert.deepEqual(await loadedFolders(), [])
   })
 
   test('Archive after a hand removal lands where Archive alone would: removed, and Unarchive puts it back', async t => {

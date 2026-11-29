@@ -157,6 +157,11 @@ so those four need `edit`. The implementer may hand over its own branch, so it
 has `publish`. The reviewed change merger needs `merge` to land the revision
 that was reviewed, once the required checks pass.
 
+On a review card, the five reviewer roles use the rules shown by
+`list_findings`. The card that raised a mistaken finding can withdraw it with
+a reason. Other decisions need a later review card from the same Agent, except
+for older findings the tool marks for a person.
+
 Each names runtimes, not models — `prefer: [claude-code, codex, cursor]` —
 because a model name in a file that travels breaks the Agent on every machine
 that does not have that model; each machine says which model in its own seats

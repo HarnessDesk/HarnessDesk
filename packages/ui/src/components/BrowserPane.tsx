@@ -508,7 +508,10 @@ const BrowserTabPage = ({
     element.addEventListener('did-fail-load', failed)
     element.addEventListener('did-navigate', leftTheSite)
     // A hash change is the same page; its mark stays.
-    element.addEventListener('did-navigate-in-page', navigated)
+    const mainFrameNavigated = (event: Event) => {
+      if ((event as Event & { isMainFrame: boolean }).isMainFrame) navigated(event)
+    }
+    element.addEventListener('did-navigate-in-page', mainFrameNavigated)
     element.addEventListener('page-title-updated', titled)
     return () => {
       element.removeEventListener('dom-ready', onDomReady)
@@ -516,7 +519,7 @@ const BrowserTabPage = ({
       element.removeEventListener('did-stop-loading', onStop)
       element.removeEventListener('did-fail-load', failed)
       element.removeEventListener('did-navigate', leftTheSite)
-      element.removeEventListener('did-navigate-in-page', navigated)
+      element.removeEventListener('did-navigate-in-page', mainFrameNavigated)
       element.removeEventListener('page-title-updated', titled)
       element.removeEventListener('page-favicon-updated', iconed)
       element.removeEventListener('found-in-page', found)
@@ -1131,28 +1134,39 @@ const BrowserPaneContent = () => {
    * the notice said it had been sent. With a room in the middle there is no
    * conversation to hand it to, and saying so beats a notice that lies.
    */
-  const compose = useCallback(
-    async (request: ComposeRequest): Promise<boolean> => {
-      const conversation = conversationPane(store.getSnapshot().layout)
-      if (!conversation) {
-        store.notice('warning', 'Open a conversation first — this goes into its message box.')
-        return false
+  const captureComposer = useCallback(() => {
+    const before = store.getSnapshot()
+    const conversation = conversationPane(before.layout)
+    if (!conversation || conversation.view.kind !== 'conversation' || before.workbench.navigation.current.kind !== 'work') {
+      store.notice('warning', 'Open a conversation first — this goes into its message box.')
+      return null
+    }
+    const paneId = conversation.id
+    const sessionKey = conversation.view.session ?? null
+    const live = () => {
+      const current = store.getSnapshot()
+      const pane = conversationPane(current.layout)
+      return current.workbench.navigation.current.kind === 'work' && pane?.id === paneId &&
+        pane.view.kind === 'conversation' && (pane.view.session ?? null) === sessionKey
+    }
+    return async (request: ComposeRequest): Promise<boolean> => {
+      if (live()) {
+        store.focusPane(paneId)
+        if (await handOverToComposer({ ...request, paneId, sessionKey }, { live })) return true
       }
-      store.focusPane(conversation.id)
-      // Asked for a receipt rather than dispatched on a guessed frame: the
-      // composer registers its listener in an effect, and one frame was not
-      // always enough (`lib/compose`).
-      const taken = await handOverToComposer(request)
-      if (!taken) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
-      return taken
-    },
-    [store],
-  )
+      store.notice('warning', live()
+        ? 'The message box did not take it — click into the conversation and try again.'
+        : 'The conversation changed before the page could be added. Try again from its browser.')
+      return false
+    }
+  }, [store])
 
   const sendPageToChat = useCallback(async () => {
     if (!view) return
     const entry = elements.current.get(view.active)
     if (!entry?.ready()) return
+    const compose = captureComposer()
+    if (!compose) return
     const element = entry.element
     const title = element.getTitle() || element.getURL()
     const acceptsImages = activeRuntime?.capabilities.imageInput ?? false
@@ -1172,7 +1186,7 @@ const BrowserPaneContent = () => {
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     }
-  }, [activeRuntime, compose, store, view])
+  }, [activeRuntime, captureComposer, store, view])
 
   /*
     Annotating the page: a comment on an element, on a dragged region, or a
@@ -1266,6 +1280,8 @@ const BrowserPaneContent = () => {
   const addAnnotations = useCallback(async () => {
     const element = guest()
     if (!element) return
+    const compose = captureComposer()
+    if (!compose) return
     // Whichever agent this would go to: the conversation's own, or the one
     // the composer is set to when no conversation is open yet. Only an agent
     // that has actually said it takes no images gets the sentence saying so —
@@ -1311,7 +1327,7 @@ const BrowserPaneContent = () => {
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     }
-  }, [activeRuntime, compose, guest, snapshot.activeRuntime, snapshot.runtimes, store])
+  }, [activeRuntime, captureComposer, guest, snapshot.activeRuntime, snapshot.runtimes, store])
 
   /*
     A browser's keys, while this pane is the one you are working in: ⌘T, ⌘W,
@@ -1475,7 +1491,7 @@ const BrowserPaneContent = () => {
                       // A tab is a span, so that the close button can sit
                       // inside it; the keyboard has to be given what a
                       // button would have brought.
-                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
                       event.preventDefault()
                       store.selectBrowserTab(paneId, entry.id)
                     }}

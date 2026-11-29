@@ -6,6 +6,7 @@ import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/c
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
 import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
 import type { RelayAttachment } from './relay.js'
@@ -255,7 +256,10 @@ export class PhoneLinkService {
     const failures = this.#failures.get(remote)
     if (failures && failures.resetAt > this.#now() && failures.count >= FAILURES_PER_MINUTE) return void socket.close(CloseCode.RATE_LIMITED, 'too many attempts')
     const endpoint = this.#endpoint(remote, {
-      send: bytes => { if (socket.readyState === socket.OPEN) socket.send(bytes) },
+      send: bytes => {
+        if (socket.readyState !== socket.OPEN || socket.bufferedAmount + bytes.byteLength > PHONE_SEND_BYTES) return false
+        socket.send(bytes)
+      },
       close: (code, reason) => { try { socket.close(code, reason) } catch { socket.terminate() } },
     }, 'nearby')
     this.#sockets.set(endpoint, socket)

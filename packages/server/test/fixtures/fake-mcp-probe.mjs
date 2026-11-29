@@ -35,7 +35,14 @@ if (mode === 'crash') {
 let ready = Promise.resolve()
 if (mode === 'grandchild') {
   const pidFile = process.env['PROBE_PID_FILE'] ?? ''
-  const code = `process.on('SIGTERM',()=>{});require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000)`
+  const code = `
+    const fs = require('fs')
+    const pidFile = ${JSON.stringify(pidFile)}
+    process.on('SIGTERM', () => {})
+    fs.writeFileSync(pidFile + '.tmp', String(process.pid))
+    fs.renameSync(pidFile + '.tmp', pidFile)
+    setInterval(() => {}, 1000)
+  `
   spawn(process.execPath, ['-e', code], { stdio: 'ignore' })
   ready = new Promise((resolve) => {
     const poll = setInterval(() => {

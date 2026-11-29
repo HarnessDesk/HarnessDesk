@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import { browserPlan, ciTier, planChange, planCIChange, themeDiff, themeInputs } from './ci-changes.mjs'
 import { specFiles } from './ci-browser-shards.mjs'
-import { mergeRecords, readMap } from './ui-impact.mjs'
+import { environmentAt, filesAtBase, mergeRecords, readMap } from './ui-impact.mjs'
 
 const script = fileURLToPath(new URL('./ci-changes.mjs', import.meta.url))
 const cliPlan = (paths, event = 'pull_request', env = {}) => {
@@ -638,12 +638,19 @@ test('a development push runs reached UI specs against the before revision', () 
   const directory = mkdtempSync(join(tmpdir(), 'ci-development-map-'))
   try {
     const map = join(directory, 'map.json')
-    writeFileSync(map, JSON.stringify(impactMap()))
+    const recorded = impactMap()
+    // The map was recorded at the before revision. Keep the synthetic hits,
+    // and source the recorded files and versions from that same revision.
+    recorded.environment = environmentAt(real, 'HEAD')
+    recorded.files = Object.fromEntries(Object.entries(filesAtBase(real, 'HEAD')).map(([path, blob]) => [path, {
+      loaded: recorded.files[path]?.loaded ?? [], ran: recorded.files[path]?.ran ?? [], blob,
+    }]))
+    writeFileSync(map, JSON.stringify(recorded))
     const run = cliPlan(['packages/ui/src/components/BringHome.tsx'], 'push', {
       CI_REF_NAME: 'development', CI_BEFORE: 'HEAD', UI_IMPACT_MAP: map,
     })
     assert.deepEqual([run.tier, run.browser, run.native, run.matrix, run.record], ['bounded', 'all', 'false', 'pr', 'false'])
-    assert.deepEqual(JSON.parse(run.browser_specs), ['e2e/ui-system/row-box.spec.ts'])
+    assert.deepEqual(JSON.parse(run.browser_specs), ['e2e/ui-system/row-box.spec.ts'], run.summary)
     assert.match(run.summary, /Development push/)
     assert.match(run.summary, /Selected by the specs that ran the changed UI source/)
     assert.match(run.summary, /Native smoke.*full tier/)

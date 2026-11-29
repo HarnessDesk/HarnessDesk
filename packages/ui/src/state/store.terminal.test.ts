@@ -56,6 +56,38 @@ it('opens a conversation terminal in that conversation’s worktree', async () =
   expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
 })
 
+it('closes a terminal created by a restart after the original tab closes', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openTerminal()
+  let finish!: (value: unknown) => void
+  const request = vi.mocked(store.transport.request)
+  request.mockImplementation((async (method: HostMethodName) => method === 'terminal/open'
+    ? new Promise(resolve => { finish = resolve }) : null) as never)
+  const restart = store.restartTerminal('fixture-pty')
+  store.closeTerminal('fixture-pty')
+  finish({ terminalId: 'orphan-pty', runtime: RUNTIME })
+  await restart
+  expect(request).toHaveBeenCalledWith('terminal/close', { terminalId: 'orphan-pty' })
+  expect(terminalsIn(store.getSnapshot().workbench)).toHaveLength(0)
+})
+
+it('starts only one replacement while a terminal restart is pending', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openTerminal()
+  const pending: ((value: unknown) => void)[] = []
+  const request = vi.mocked(store.transport.request)
+  request.mockImplementation((async (method: HostMethodName) => method === 'terminal/open'
+    ? new Promise(resolve => pending.push(resolve)) : null) as never)
+  const first = store.restartTerminal('fixture-pty')
+  const second = store.restartTerminal('fixture-pty')
+  pending.forEach((finish, index) => finish({ terminalId: `replacement-${index}`, runtime: RUNTIME }))
+  await Promise.all([first, second])
+  expect(pending).toHaveLength(1)
+  expect(terminalsIn(store.getSnapshot().workbench)).toMatchObject([{ terminalId: 'replacement-0' }])
+})
+
 it('new default terminals use the chosen project without the retained conversation context on pages', async () => {
   await store.selectRuntime(RUNTIME)
   await store.openWorkspace(PROJECT)

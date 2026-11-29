@@ -15,23 +15,22 @@ test('every Node test group verify runs is run in CI through the manifest’s jo
   const verify = gateCommands(readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8'))
   const workflow = ciCommands(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'))
   const groups = verify.filter(entry => entry.command === 'node' && entry.args[0] === 'script/node-tests.mjs')
-  assert.deepEqual(groups.map(entry => entry.args.join(' ')), ['unit', 'end-to-end', 'retention', 'lead', 'lead-e2e']
-    .map(group => `script/node-tests.mjs --group ${group}`), 'verify runs each group once, by name')
+  assert.deepEqual(groups.map(entry => entry.args), [['script/node-tests.mjs']], 'verify runs the full manifest once')
   assert.deepEqual(missingFromCI(groups, workflow), [], 'CI runs them as the dealt jobs')
   assert.ok(manifest.scripts.test.includes('node script/node-tests.mjs &&'), 'pnpm test runs every group')
   assert.equal(verify.some(entry => entry.args.some(arg => /dist\/test/.test(arg))), false, 'no test file is named outside the manifest')
 })
 
-test('only the exact job command stands for a Node test group', () => {
-  const group = { command: 'node', args: ['script/node-tests.mjs', '--group', 'unit'] }
-  const line = 'node script/node-tests.mjs --group unit'
+test('only the exact job command stands for all local Node tests', () => {
+  const group = { command: 'node', args: ['script/node-tests.mjs'] }
+  const line = 'node script/node-tests.mjs'
   assert.deepEqual(missingFromCI([group], ciCommands('steps:\n  - run: node script/node-tests.mjs --job $NODE_JOB\n')), [])
   for (const run of ['node script/node-tests.mjs --job node22-1', 'node script/node-tests.mjs --job $OTHER', 'node script/node-tests.mjs --job $NODE_JOB --bail', 'node other.mjs --job $NODE_JOB']) {
     assert.deepEqual(missingFromCI([group], ciCommands(`steps:\n  - run: ${run}\n`)), [line], run)
   }
   assert.deepEqual(missingFromCI([group], ciCommands('steps:\n  - run: |\n      node script/node-tests.mjs --job $NODE_JOB\n      echo done\n')), [line], 'a block cannot supply it')
-  const other = { command: 'node', args: ['script/node-tests.mjs'] }
-  assert.deepEqual(missingFromCI([other], ciCommands('steps:\n  - run: node script/node-tests.mjs --job $NODE_JOB\n')), ['node script/node-tests.mjs'], 'only a named group is dealt')
+  const other = { command: 'node', args: ['script/node-tests.mjs', '--group', 'unit'] }
+  assert.deepEqual(missingFromCI([other], ciCommands('steps:\n  - run: node script/node-tests.mjs --job $NODE_JOB\n')), ['node script/node-tests.mjs --group unit'], 'a single local group does not cover the whole manifest')
 })
 
 // Dealt filenames stand for the whole suite only in the unconditional,

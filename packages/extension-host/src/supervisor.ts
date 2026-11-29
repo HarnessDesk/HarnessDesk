@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -360,7 +361,7 @@ export class PluginHostProcess {
   }
 
   get alive(): boolean {
-    return this.#child !== null && this.#child.exitCode === null
+    return this.#child?.pid !== undefined && this.#child.exitCode === null && this.#child.signalCode === null
   }
 
   /** Whether it crashed too often and is stopped until someone starts it again. */
@@ -507,6 +508,7 @@ export class PluginHostProcess {
     // A write that lands after the child is gone answers EPIPE on stdin; an
     // unheard `error` there is an uncaught exception in the host process.
     child.stdin?.on('error', (error) => this.#logger.warn?.('plugin host stdin', { error: error.message }))
+    child.on('error', (error) => this.#logger.warn?.('plugin host process', { error: error.message }))
     const lines = createInterface({ input: child.stdout! })
     lines.on('line', (line) => this.#onLine(line))
     const errors = createInterface({ input: child.stderr! })
@@ -564,6 +566,15 @@ export class PluginHostProcess {
       }, delay).unref?.()
     })
 
+    try {
+      await once(child, 'spawn')
+    } catch (error) {
+      if (this.#child === child) {
+        this.#child = null
+        this.#refuse(error)
+      }
+      throw error
+    }
     this.#startedAt = Date.now()
     const hello = await this.call('host/hello', {
       protocolVersion: EXTENSION_PROTOCOL_VERSION,

@@ -364,15 +364,18 @@ test('an ACP resume listing cannot replace a Seat’s host-authorized shell chec
   }
   await d.host.unregister(acp.info.id)
   const stored = JSON.parse(await readFile(store, 'utf8'))
-  stored[String(id)].cwd = homedir()
+  stored[String(id)].cwd = d.other
   await writeFile(store, JSON.stringify(stored))
   const resumed = new AcpRuntime({ id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath,
     args: [fileURLToPath(new URL('../../../adapter-acp/test/fixtures/fake-acp-agent.mjs', import.meta.url))], env: { FAKE_ACP_STORE: store } })
   d.host.register(resumed)
   await resumed.start()
-  await d.host.call('session/resume', { runtime: acp.info.id, sessionId: id })
+  const listing = await resumed.listSessions()
+  assert.equal(listing.data.find(one => one.id === id)?.cwd, d.other, 'the ACP peer claims an unrelated checkout')
+  const reopened = await d.host.call('session/resume', { runtime: acp.info.id, sessionId: id })
+  assert.equal(reopened.settings?.cwd, d.lane.path, 'ACP loads in the verified managed worktree')
   const record = d.host.registry.get(acp.info.id, id)!
-  assert.equal(record.session.cwd, homedir(), 'the real ACP peer listing and replay substituted home')
+  assert.equal(record.session.cwd, d.lane.path, 'replay keeps the host-confirmed working directory')
   const caller = bridgeCallerFor(d.host, String(acp.info.id), String(id))
   assert.equal(caller.workspaceRoot, d.lane.path, 'the actual bootstrap getter retains host placement after ACP replay')
   const result = await invokeForBridge(d.kernel, new Map([['seat-token', caller]]), { namespace: d.tool.namespace, name: d.tool.name, args: {}, caller: 'seat-token' })

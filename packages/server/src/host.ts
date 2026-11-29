@@ -234,7 +234,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
-import { canonicalPath, withCanonicalPaths } from './path-identity.js'
+import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -1408,12 +1408,12 @@ export class Host {
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
     this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
-      this.registry.snapshot().some(session => (samePath(session.cwd, path) || session.cwd.startsWith(path + '/')) &&
-        (isBusy(session) || (this.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0)),
+      this.registry.all().some(({ session, running }) => (isBusy(session) || running.size > 0) &&
+        pathWithin(path, canonicalPath(session.cwd))),
       (runtime, id) => { const entry = this.registry.get(runtime, id); return !!entry && (entry.live !== null || entry.running.size > 0 || isBusy(entry.session)) },
       undefined,
-      path => this.registry.snapshot().some(session => (samePath(session.cwd, path) || session.cwd.startsWith(path + '/')) &&
-        !!this.registry.get(session.runtime, session.id)?.live))
+      path => this.registry.all().some(({ session, live }) => live !== null &&
+        pathWithin(path, canonicalPath(session.cwd))))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex)
     this.#archive = new SessionArchive(join(this.#state.directory, 'archive.json'))
@@ -8888,9 +8888,8 @@ export class Host {
     return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
   }
 
-  async stopComputerUse(conversationId?: string): Promise<void> {
-    this.options.computer?.engine.stop()
-    if (!conversationId) return
+  async stopComputerUse(conversationId: string): Promise<void> {
+    if (!this.options.computer?.engine.stopOwner(conversationId)) return
     const [runtime, sessionId] = JSON.parse(conversationId) as [string, string]
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     await record?.live?.interrupt().catch(() => {})
@@ -9842,7 +9841,7 @@ export class Host {
     // skill and server its approval was there to keep out.
     const reopened = await this.#reopenAttachments(runtime, id)
     check()
-    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
+    const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check, options)
     check()
     try {
       const environment = await this.#context.laneEnvironment.forSession(String(runtime.info.id), String(id))

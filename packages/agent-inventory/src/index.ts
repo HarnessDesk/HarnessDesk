@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 
 import { classifySkillFiles } from './skill-risk.js'
 import { digestOf } from './digest.js'
-import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, type McpServerSpec } from './mcp.js'
+import { canHostMcp, canonicalMcp, decodeMcpEntry, dialectFor, tomlTables, type McpServerSpec } from './mcp.js'
 import {
   expand,
   extraSkillRoots,
@@ -271,25 +271,21 @@ const readMcpFile = (path: string, spec: McpFileSpec): readonly FoundCopy[] => {
     // `[mcp_servers.browser.tools.click]` is a real shape in the wild — would
     // otherwise arrive as one library row per tool, which reads as six servers
     // where the user configured one.
-    const head = new RegExp(`^\\s*\\[${spec.key}\\.([^\\]]+)\\]`)
+    const lines = text.split('\n')
+    const tables = new Map(tomlTables(lines).map(table => [table.index, table.path]))
     let current: string | null = null
-    const body: Record<string, string[]> = {}
-    for (const line of text.split('\n')) {
-      const match = head.exec(line)
-      if (match?.[1]) {
-        const first = /^\s*(?:"([^"]+)"|'([^']+)'|([^.\s]+))/.exec(match[1])
-        current = first?.[1] ?? first?.[2] ?? first?.[3] ?? null
-        if (current !== null) body[current] ??= []
+    const body = new Map<string, string[]>()
+    for (const [index, line] of lines.entries()) {
+      const table = tables.get(index)
+      if (table) {
+        current = table[0] === spec.key ? table[1] ?? null : null
+        if (current !== null && !body.has(current)) body.set(current, [])
         continue
       }
-      if (/^\s*\[/.test(line)) {
-        current = null
-        continue
-      }
-      if (current) body[current]?.push(line)
+      if (current !== null) body.get(current)?.push(line)
     }
     servers = Object.fromEntries(
-      Object.entries(body).map(([name, lines]) => [name, lines.join('\n')]),
+      [...body].map(([name, lines]) => [name, lines.join('\n')]),
     )
   }
 

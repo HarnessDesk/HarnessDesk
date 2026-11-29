@@ -297,7 +297,7 @@ export const sessionMethods = {
         const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
         if (frozen?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozen.runtimeServers }
         if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
-        const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, coordinatedId, check)
+        const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, coordinatedId, check, options)
         check()
         return restored.cwd ? { ...options, cwd: restored.cwd, knownCwd: restored.cwd } : options
       }, async (live, authority) => {
@@ -334,7 +334,7 @@ export const sessionMethods = {
     const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
     if (frozenSeat?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozenSeat.runtimeServers }
     if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
-    const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId)
+    const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId, undefined, options)
     if (restored.cwd) options = { ...options, cwd: restored.cwd, knownCwd: restored.cwd }
     const record = ctx.registry.forReopen(runtime.info.id, sessionId)
     const scoped = !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
@@ -429,7 +429,7 @@ export const sessionMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
     const record = ctx.registry.get(runtime.info.id, id)
-    if (record?.live && isBusy(record.session)) throw new Error('This conversation is still working. Recreate its worktree once the turn ends.')
+    if (record?.live && (isBusy(record.session) || record.running.size > 0)) throw new Error('This conversation is still working. Recreate its worktree once the turn ends.')
     // A handle opened before the folder went still points at the old one; the
     // reopen after this starts the conversation in the folder put back.
     if (record?.live) await closeSession(ctx, { runtime: runtime.info.id, sessionId: id })

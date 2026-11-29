@@ -24,7 +24,7 @@ export interface ComposeRequest {
   /** An explicit sender's conversation pane; another focused pane cannot take it. */
   readonly paneId?: string
   /** Fence a delayed handoff when the main pane has navigated elsewhere. */
-  readonly sessionKey?: string
+  readonly sessionKey?: string | null
   readonly replace?: boolean
   /**
    * Only a new chat's draft takes it — never the conversation the pane is

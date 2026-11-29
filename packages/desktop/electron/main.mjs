@@ -113,9 +113,8 @@ let tray = null
 let running = null
 let clientDoor = null
 let host = null
-let computerConversation
 const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut, screen,
-  stop: () => { void host?.stopComputerUse(computerConversation) },
+  stop: conversationId => { void host?.stopComputerUse(conversationId) },
 })
 app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
@@ -751,12 +750,8 @@ const start = async () => {
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
     ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),
-    onComputerControl: control => {
-      // Keep the key through a stop callback; it is never rendered in the indicator.
-      if (control) computerConversation = control.conversationId
-      // Control is granted once this settles: every display shows the indicator.
-      return computerIndicator.show(control)
-    },
+    // Control is granted once every display shows the indicator.
+    onComputerControl: control => computerIndicator.show(control),
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
@@ -1008,7 +1003,7 @@ if (primaryInstance) app.whenReady().then(start).catch((error) => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && running) void showMainWindow()
+  if ((!mainWindow || mainWindow.isDestroyed()) && running) void showMainWindow()
 })
 
 // macOS convention: the app stays running with no windows. Quitting is explicit.

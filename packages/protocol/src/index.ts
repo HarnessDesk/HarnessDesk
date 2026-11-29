@@ -109,3 +109,5 @@ export type { DeskFeature, DeskFeatureProblem, DeskFeatureState } from './featur
 
 export * from './account-identity.js'
 export type * from './computer.js'
+
+export { assessCheckRuns as assessLandingChecks, hasLandingCITier, isHarnessDeskRepository, isReleaseLanding, requiresFullLandingCI, type LandingCheckRun } from './landing-ci.js'

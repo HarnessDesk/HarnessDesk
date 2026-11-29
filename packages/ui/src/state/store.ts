@@ -4468,6 +4468,8 @@ export class AppStore {
       readonly preview?: boolean
       /** A layout restore rather than a person's click. */
       readonly restoring?: boolean
+      /** Cwd returned by the host when this conversation's worktree was recreated. */
+      readonly restoredCwd?: string
       /**
        * Whether opening it should also *go* to it. True unless said
        * otherwise, because opening a conversation is nearly always going to
@@ -4543,7 +4545,8 @@ export class AppStore {
       if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
       await followFolder(session)
       if (!stillHeld()) return false
-      const live = await this.transport.request('session/resume', { runtime, sessionId: id })
+      const live = await this.transport.request('session/resume', { runtime, sessionId: id,
+        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
       if (!stillHeld()) return false
       this.#setSession(live)
       // Recreating a removed worktree may instead reopen its main checkout.
@@ -5196,7 +5199,7 @@ export class AppStore {
     if (before && left.delete(before)) changed = true
     if (changed) this.#patch({ foldersGone: left })
     this.#lastResumeRefusal.delete(key)
-    await this.openSession(id, { runtime })
+    await this.openSession(id, { runtime, restoredCwd: cwd })
     return null
   }
 
@@ -6140,6 +6143,7 @@ export class AppStore {
    */
   #dockEpoch = 0
   #terminalDoorsOpening = new Map<string, symbol>()
+  #terminalRestarts = new Set<string>()
   #terminalOpeningOrigins = new Set<{ subject: string | null; pane: ReturnType<typeof findPane>; door: symbol | undefined; cancelled: boolean }>()
 
   #cancelTerminalOpenings(subject?: string): void {
@@ -6235,8 +6239,10 @@ export class AppStore {
 
   /** Replaces a tab's exited process with a fresh one of the same shape. */
   async restartTerminal(terminalId = activeTerminal(this.#snapshot.workbench)?.terminalId): Promise<void> {
+    if (!terminalId || this.#terminalRestarts.has(terminalId)) return
     const view = terminalsIn(this.#snapshot.workbench).find((entry) => entry.terminalId === terminalId)
     if (!view) return
+    this.#terminalRestarts.add(terminalId)
     try {
       const { terminalId, runtime: provider } = await this.transport.request('terminal/open', {
         runtime: view.runtime,
@@ -6245,22 +6251,24 @@ export class AppStore {
         ...(view.session ? { sessionId: splitSessionKey(view.session).id } : {}),
         ...(view.command ? { command: view.command } : {}),
       })
-      void this.transport.request('terminal/close', { terminalId: view.terminalId }).catch(() => {})
       const mount = mountOfTerminal(this.#snapshot.workbench, view.terminalId)
+      if (!mount) {
+        void this.transport.request('terminal/close', { terminalId }).catch(() => {})
+        return
+      }
+      void this.transport.request('terminal/close', { terminalId: view.terminalId }).catch(() => {})
       // The tab keeps its place in the strip: the process is new, the tab is
       // not, and re-docking would send it to the end and take the screen from
       // whatever the person had moved to.
-      if (mount) {
-        this.#setWorkbench(
-          replaceViewIn(this.#snapshot.workbench, mount, {
-            ...view,
-            terminalId,
-            runtime: provider ?? view.runtime,
-          }),
-        )
-      }
+      this.#setWorkbench(replaceViewIn(this.#snapshot.workbench, mount, {
+        ...view,
+        terminalId,
+        runtime: provider ?? view.runtime,
+      }))
     } catch (error) {
       this.resultNotice('error', describe(error))
+    } finally {
+      this.#terminalRestarts.delete(terminalId)
     }
   }
 

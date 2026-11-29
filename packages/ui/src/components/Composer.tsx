@@ -196,7 +196,7 @@ const notePreview = (note: { readonly name: string; readonly text?: string }): s
 interface ComposeDetail {
   readonly text: string
   readonly paneId?: string
-  readonly sessionKey?: string
+  readonly sessionKey?: string | null
   readonly replace?: boolean
   /** Only a new chat's draft takes it, and it replaces the whole draft — see `lib/compose`. */
   readonly newDraft?: boolean

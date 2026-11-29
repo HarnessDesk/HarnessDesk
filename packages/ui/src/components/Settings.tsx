@@ -27,7 +27,6 @@ import { useRuntime, useSnapshot, useStore } from '../state/context'
 
 
 import {
-  ArrowLeftIcon,
   BranchIcon,
   FolderIcon,
   HookIcon,
@@ -62,9 +61,7 @@ import { ClientAnswersSection } from './SettingsClientAnswers'
 import { RemoveWorktree } from './RemoveWorktree'
 import {
   Dot,
-  LeftColumnSettings,
   LeftColumnGroup,
-  LeftColumnHead,
   LeftColumnRow,
   type LeftColumnTrail,
   Button,
@@ -82,7 +79,6 @@ import {
   RowChoice,
   RowValue,
   Rows,
-  Search,
   Section,
   SectionHead,
   NativeSelect,
@@ -98,8 +94,8 @@ import { shortPath } from '../lib/paths'
 import { NewSessionDefaults } from './SettingsAgents'
 import { ProjectPage } from './ProjectPage'
 import { LaneSettings } from './LaneSettings'
-import { moveSettingsNavigationFocus } from './settings-navigation-focus'
 import { filterSettingsGroups, settingsGroups } from './settings-navigation'
+import type { Section as SettingsDoor } from '../app/settings-destination'
 
 /**
  * Settings.
@@ -110,60 +106,8 @@ import { filterSettingsGroups, settingsGroups } from './settings-navigation'
  * section is fully interactive.
  */
 
-export type Section =
-  | 'profile'
-  | 'general'
-  | 'appearance'
-  | 'notifications'
-  | 'shortcuts'
-  | 'workspaces'
-  | 'archive'
-  | 'history'
-  | 'storage'
-  | 'runtimes'
-  | 'models'
-  | 'skills'
-  | 'hooks'
-  | 'extensions'
-  | 'library'
-  | 'plugins'
-  | 'permissions'
-  | 'browser'
-  | 'computer'
-  | 'simulator'
-  | 'lead'
-  | 'phone'
-
-/**
- * The pages that used to exist, mapped to where their rows went.
- *
- * A route is a string other code holds — the composer's model menu, a saved
- * banner, a ⌘K entry written months ago — and a page that moves must keep
- * answering to its old name, or the link lands on an empty window.
- */
-const MOVED: Readonly<Record<string, Section>> = {
-  account: 'general',
-  nickname: 'profile',
-  'display-name': 'profile',
-  'account-name': 'profile',
-  'desk-name': 'general',
-  'app-icon': 'appearance',
-  'dock-icon': 'appearance',
-  preferences: 'general',
-  presets: 'models',
-  // Permanent: `agents` named the installed CLIs, and that page is
-  // `runtimes` now. The roster of Agents lives in its own left-menu window,
-  // never in Settings, so this id is never handed back to a page here.
-  agents: 'runtimes',
-}
-const SECTIONS: readonly Section[] = [
-  'profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'archive', 'history', 'storage',
-  'runtimes', 'models', 'skills', 'hooks', 'extensions', 'library', 'plugins', 'permissions', 'browser', 'computer', 'simulator', 'lead', 'phone',
-]
-export const resolveSection = (name: string | null | undefined, fallback: Section = 'runtimes', _leadAvailable = false): Section =>
-  name && (SECTIONS as readonly string[]).includes(name)
-    ? (name as Section)
-    : (name && MOVED[name]) || fallback
+export { resolveSection } from '../app/settings-destination'
+export type Section = SettingsDoor
 
 /**
  * A custom endpoint: this agent's conversations run against another
@@ -1616,16 +1560,12 @@ export const Settings = ({ route, onRoute, onSignIn }: {
   </Page>
 }
 
-export const SettingsNavigation = ({ section, onSection, onBack }: {
-  section: Section; onSection: (section: Section) => void; onBack: () => void
+export const SettingsNavigationRows = ({ section, onSection, query }: {
+  section: Section; onSection: (section: Section) => void; query: string
 }) => {
   const snapshot = useSnapshot(), runtime = useRuntime(), store = useStore()
-  const [query, setQuery] = useState('')
   const groups = filterSettingsGroups(settingsGroups(snapshot, runtime, store.hostTime?.() ?? null), query)
-  return <LeftColumnSettings onKeyDown={moveSettingsNavigationFocus} header={<>
-    <LeftColumnRow label="Back" icon={<ArrowLeftIcon size={16} />} onClick={onBack} />
-    <LeftColumnHead search={<Search value={query} onChange={setQuery}
-      label="Search settings" placeholder="Search settings…" />} /></>}>
+  return <>
     {groups.map(group => <LeftColumnGroup key={group.label} label={group.label}>
       {group.entries.map(entry => {
         const trailing: LeftColumnTrail | undefined = entry.state
@@ -1636,5 +1576,5 @@ export const SettingsNavigation = ({ section, onSection, onBack }: {
       })}
     </LeftColumnGroup>)}
     {groups.length === 0 && <Text as="p" role="meta">Nothing in settings matches “{query.trim()}”.</Text>}
-  </LeftColumnSettings>
+  </>
 }

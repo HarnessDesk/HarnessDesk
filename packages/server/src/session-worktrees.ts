@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access } from 'node:fs/promises'
+import { access, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
+import { SessionFolderGoneError } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
-import { SessionIndex, type SessionWorktreeRecord } from './session-index.js'
-import { changes, list, remove, restore, repositoryRoot, samePath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { SessionIndex, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
+import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { diskBytes } from './storage-walk.js'
+import { pathWithin, worktreePathKey } from './path-identity.js'
 
 /** Conversation-owned inventory survives removal of the conversation's body or row. */
 export class SessionWorktrees {
@@ -170,19 +172,24 @@ export class SessionWorktrees {
     })
   }
 
-  #inactive(params: HostParams<'storage/cleanupPreview'>): SessionWorktreeRecord[] {
+  #eligible(params: HostParams<'storage/cleanupPreview'>) {
     const before = Date.now() - params.olderThanDays * 86_400_000
     const excluded = new Set(params.exclude.map(row => JSON.stringify([row.runtime, row.sessionId])))
-    const eligible = (row: { runtime: RuntimeId; id: SessionId; updatedAt: number | null }) =>
-      row.updatedAt !== null && row.updatedAt < before && !this.live(row.runtime, row.id) && !excluded.has(JSON.stringify([row.runtime, row.id]))
-    const rows = this.index.storageWorktrees(), seen = new Set<string>(), result: SessionWorktreeRecord[] = []
-    for (const row of rows) {
-      if (row.state !== 'present' || !eligible(row) || seen.has(row.path) || this.working(row.path) || this.liveAtPath(row.path)) continue
-      if (rows.some(other => samePath(other.path, row.path) && (other.state !== 'present' || !eligible(other)))) continue
-      if (this.index.storageOwners(row.path).some(other => !eligible(other))) continue
-      seen.add(row.path); result.push(row)
+    return (row: { runtime: RuntimeId; id: SessionId; updatedAt: number | null; pinned: number }) =>
+      row.updatedAt !== null && row.updatedAt < before && !row.pinned && !this.live(row.runtime, row.id) &&
+      !excluded.has(JSON.stringify([row.runtime, row.id]))
+  }
+
+  #inactive(params: HostParams<'storage/cleanupPreview'>, path?: string): IndexedWorktree[] {
+    const eligible = this.#eligible(params)
+    const byPath = new Map<string, IndexedWorktree | null>()
+    for (const row of this.index.storageWorktrees(path)) {
+      const key = worktreePathKey(row.path)
+      if (row.state !== 'present' || !eligible(row)) byPath.set(key, null)
+      else if (!byPath.has(key)) byPath.set(key, row)
     }
-    return result
+    return [...byPath.values()].filter((row): row is IndexedWorktree => row !== null &&
+      !this.working(row.path) && !this.liveAtPath(row.path) && this.index.storageOwners(row.path).every(eligible))
   }
 
   cleanupPreview(params: HostParams<'storage/cleanupPreview'>): Promise<HostResult<'storage/cleanupPreview'>> {
@@ -195,7 +202,7 @@ export class SessionWorktrees {
         if (key !== await worktreeInventoryKey(row.path)) throw new Error('A worktree changed while reading it. Review again.')
         const clean = pending.modified === 0 && pending.untracked === 0 && pending.ignoredCount === 0
         inventories.set(row.path, { key, clean })
-        candidates.push({ runtime: row.runtime, sessionId: row.id, title: this.index.storageWorktrees().find(owner => owner.runtime === row.runtime && owner.id === row.id)?.title ?? null,
+        candidates.push({ runtime: row.runtime, sessionId: row.id, title: row.title,
           path: row.path, bytes, changes: pending, clean })
       }
       candidates.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
@@ -230,8 +237,8 @@ export class SessionWorktrees {
           const bytes = await diskBytes(row.path)
           const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
             ...(dirty ? { force: true, expectedInventory: approved.key } : {}),
-            assertUnused: () => {
-              if (!this.#inactive(params).some(candidate => samePath(candidate.path, row.path))) throw new Error('A conversation now uses this worktree.')
+            assertUnused: target => {
+              if (!samePath(target, row.path) || !this.#inactive(params, row.path).length) throw new Error('A conversation now uses this worktree.')
             } })
           this.index.worktreeState(row.path, 'removed', result.branch)
           removed++; freedBytes += bytes
@@ -242,14 +249,46 @@ export class SessionWorktrees {
     })
   }
 
-  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}): Promise<{ cwd?: string; warning?: string }> {
+  prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, reopen?: { cwd?: string }): Promise<{ cwd?: string; warning?: string }> {
     return this.#serial(async () => {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
-      if (record.state !== 'removed') return {}
-      return this.#putBack(runtime, id, record, check)
+      if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
+      if (record.state !== 'present' || !reopen) return {}
+      // A reopened agent can still list an old subfolder even after Recreate.
+      // Only the host's recorded directory on the same managed checkout may
+      // override that listing, including on subsequent ordinary reopens.
+      const verified = await this.#hasManagedCheckout(record).catch(() => false)
+      check()
+      if (!verified) {
+        const exists = await access(record.path).then(() => true, () => false)
+        check()
+        if (!exists) throw new SessionFolderGoneError('The worktree folder no longer exists. Recreate it before reopening.', record.path)
+        throw new Error('The managed worktree could not be verified. Review it before reopening.')
+      }
+      const saved = this.index.get(runtime, id)?.cwd
+      if (!saved || !pathWithin(record.path, saved)) return {}
+      const usable = await this.#usableCwd(record.path, saved)
+      const cwd = usable ? saved : record.path
+      if (reopen.cwd !== undefined && !samePath(reopen.cwd, cwd)) return {}
+      const safe = await this.#usableCwd(record.path, cwd)
+      check()
+      if (!safe) throw new Error('The managed worktree directory changed. Review it before reopening.')
+      if (cwd !== saved) this.index.setCwd(runtime, id, cwd)
+      return { cwd }
     })
+  }
+
+  async #hasManagedCheckout(record: SessionWorktreeRecord, expectedBranch?: string | null): Promise<boolean> {
+    const registered = (await list(record.root, this.stateDir)).some(tree =>
+      tree.managed && !tree.isMain && samePath(tree.path, record.path) &&
+      (expectedBranch === undefined || tree.branch === expectedBranch))
+    if (!registered) return false
+    // Git can retain a registration even after the checkout's files are gone.
+    const [checkout, project] = await Promise.all([shellCheckoutIdentity(record.path), shellCheckoutIdentity(record.root)])
+    return !!checkout && !!project && samePath(checkout.checkoutRoot, record.path) &&
+      samePath(checkout.gitCommonDir, project.gitCommonDir) && !samePath(checkout.gitDir, checkout.gitCommonDir)
   }
 
   /**
@@ -285,9 +324,9 @@ export class SessionWorktrees {
     const exists = await access(record.path).then(() => true, () => false)
     check()
     if (exists) {
-      const entry = (await list(record.root, this.stateDir)).find(tree => tree.managed && samePath(tree.path, record.path) && tree.branch === record.branch)
+      const matches = await this.#hasManagedCheckout(record, record.branch)
       check()
-      if (!entry) throw new Error('The managed worktree path is occupied. Review it before reopening.')
+      if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
       this.index.setCwd(runtime, id, record.root)
@@ -297,12 +336,19 @@ export class SessionWorktrees {
       await restore(record.root, record.path, record.branch, this.stateDir)
       check()
     }
+    const old = this.index.get(runtime, id)?.cwd ?? record.path
+    // Git restores the branch, which may have never held the old subfolder.
+    const cwd = await this.#usableCwd(record.path, old) ? old : record.path
     check()
     this.index.worktreeState(record.path, 'present')
-    const old = this.index.get(runtime, id)?.cwd ?? record.path
-    const cwd = samePath(old, record.path) || old.startsWith(record.path + sep) ? old : record.path
     this.index.setCwd(runtime, id, cwd)
     return { cwd }
+  }
+
+  async #usableCwd(path: string, cwd: string): Promise<boolean> {
+    if (!pathWithin(path, cwd)) return false
+    const saved = await realpath(cwd).catch(() => null)
+    return saved !== null && pathWithin(path, saved) && await stat(saved).then(info => info.isDirectory(), () => false)
   }
 
   preview(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/worktreePreview'>> {

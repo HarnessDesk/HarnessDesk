@@ -303,6 +303,15 @@ const captureChildren = (t: import('node:test').TestContext, server: CodexAppSer
   return children
 }
 
+test('a child that refuses initialization exits before start settles', { timeout: 15_000 }, async (t) => {
+  const server = make('refuse-init', { maxRestarts: 0 })
+  const children = captureChildren(t, server)
+  await assert.rejects(server.start(), /initialize refused by fixture/)
+  assert.equal(server.state.type, 'failed')
+  assert.equal(server.processId, null)
+  assert.equal(children[0]?.exited, true)
+})
+
 test('a draining child cannot disturb its replacement', { skip: process.platform === 'win32', timeout: 15_000 }, async (t) => {
   const server = make('overlap-stop', { maxRestarts: 0 })
   const children = captureChildren(t, server)

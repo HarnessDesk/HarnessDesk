@@ -3,6 +3,16 @@ import { test } from 'node:test'
 
 import { createSteps } from './lib/steps.mjs'
 
+test('an optional tool that reports a skip is not counted as passed', () => {
+  const lines = []
+  const { step, skipped, passed, failures } = createSteps({ out: { write: line => lines.push(line) } })
+  step('native tests', () => Buffer.from('Skipping Swift tests: macOS is required.\n'), { skipReported: true })
+  assert.deepEqual(skipped, [{ name: 'native tests', reason: 'Skipping Swift tests: macOS is required.' }])
+  assert.equal(passed.has('native tests'), false)
+  assert.deepEqual(failures, [])
+  assert.match(lines.join(''), /Skipping Swift tests/)
+})
+
 /**
  * `verify` prints a line per step and keeps going, so that one run shows every
  * independent failure. The two exceptions are what this holds: a step that

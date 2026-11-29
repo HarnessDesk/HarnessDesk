@@ -30,6 +30,7 @@ beforeEach(async () => {
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { sessionId: string; path: string }) => {
     if (method === 'session/read') return read(params.sessionId)
     if (method === 'session/resume') return resume(params.sessionId)
+    if (method === 'session/restoreWorktree') return { cwd: TREE.path }
     if (method === 'workspace/open') return open(params.path)
     if (method === 'workspace/pick') return pick()
     if (method === 'workspace/recent') return [OLD, TREE]
@@ -107,6 +108,15 @@ it('follows a worktree recreated at the same path during resume', async () => {
   expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
   expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'restored-tree'))
   expect(store.getSnapshot().notices).toEqual([])
+})
+
+it('reopens an explicitly recreated worktree using the folder returned by the host', async () => {
+  read = id => conversation(id, `${TREE.path}/missing`)
+  await expect(store.recreateWorktree(sessionKey(AGENT, 'recreated'))).resolves.toBeNull()
+  expect(calls('session/resume').map(([, params]) => params)).toEqual([
+    { runtime: AGENT, sessionId: 'recreated', options: { cwd: TREE.path } },
+  ])
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
 })
 
 it('leaves a deleted conversation folder to the inline resume refusal', async () => {

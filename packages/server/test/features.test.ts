@@ -334,6 +334,7 @@ test('feature choices stay off the phone and agent tool surfaces', async () => {
 test('disable drains an admitted tick and prevents its continuation from reaching a reopened lifetime', async t => {
   const { LeadRepeats } = await import('../src/lead/repeats.js')
   const { LeadPresenceStore } = await import('../src/lead/presence.js')
+  const { LeadLifetime } = await import('../src/lead/lifetime.js')
   const desk = await start({ catalogRefreshMs: 0 }, tempDir('hd-feature-tick-drain-'))
   t.after(() => halt(desk))
   await desk.host.call('workspace/open', { path: desk.stateDir })
@@ -345,13 +346,22 @@ test('disable drains an admitted tick and prevents its continuation from reachin
   let briefs = 0
   t.mock.method(LeadPresenceStore.prototype, 'tick', async () => { briefs++; return false })
   const ticking = desk.host.leadTick(); await inside
+  let sealed!: () => void
+  const atSeal = new Promise<void>(resolve => { sealed = resolve })
+  const seal = LeadLifetime.prototype.seal
+  t.mock.method(LeadLifetime.prototype, 'seal', function(this: typeof LeadLifetime.prototype) { seal.call(this); sealed() })
   let disabled = false
   const disabling = desk.host.call(set, { feature: 'lead', enabled: false }).then(() => { disabled = true })
-  await new Promise(resolve => setTimeout(resolve, 80))
-  const stoppedBeforeRelease = disabled
-  release(); await ticking; await disabling
+  try {
+    await Promise.race([atSeal, disabling])
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(disabled, false, 'disable waits for admitted work to leave the old lifetime')
+  } finally {
+    release()
+    await Promise.allSettled([ticking, disabling])
+  }
+  await ticking; await disabling
   await desk.host.call(set, { feature: 'lead', enabled: true })
-  assert.equal(stoppedBeforeRelease, false, 'disable waits for admitted work to leave the old lifetime')
   assert.equal(briefs, 0, 'the held tick cannot continue to the old or new presence owner')
 })
 
@@ -484,6 +494,7 @@ for (const owner of ['presence', 'autonomy'] as const) test(`Lead Off drains the
 test('Mobile Off drains actual revoke persistence before reopening a registry', async t => {
   const home = tempDir('hd-feature-mobile-write-')
   const { PhoneSim } = await import('@harnessdesk/phone-link/sim')
+  const { PhoneLinkService } = await import('@harnessdesk/phone-link')
   const desk = await start({ catalogRefreshMs: 0, mobileEnabled: true, phoneLink: { host: '127.0.0.1' } }, home)
   t.after(() => halt(desk))
   const code = await desk.host.call('phone/pairing', {})
@@ -498,12 +509,25 @@ test('Mobile Off drains actual revoke persistence before reopening a registry', 
   const hold = holdRename(t, join(home, 'phone-link/phone-devices.json'))
   const removing = desk.host.call('phone/revoke', { device: phone.id })
   await hold.inside
+  let sealed!: () => void
+  const atSeal = new Promise<void>(resolve => { sealed = resolve })
+  const seal = PhoneLinkService.prototype.seal
+  t.mock.method(PhoneLinkService.prototype, 'seal', function(this: typeof PhoneLinkService.prototype) {
+    seal.call(this)
+    sealed()
+  })
   let disabled = false
   const disabling = desk.host.call(set, { feature: 'mobile', enabled: false }).then(() => { disabled = true })
-  await new Promise(resolve => setTimeout(resolve, 80))
-  const early = disabled
-  await assert.rejects(desk.host.call('phone/pairing', {}), /phone-link-unavailable/)
-  hold.release(); await removing; await disabling
+  try {
+    await Promise.race([atSeal, disabling])
+    await assert.rejects(desk.host.call('phone/pairing', {}), /phone-link-unavailable/)
+    await new Promise(resolve => setTimeout(resolve, 80))
+    assert.equal(disabled, false, 'Off must wait for registry persistence')
+  } finally {
+    hold.release()
+    await Promise.allSettled([removing, disabling])
+  }
+  await removing; await disabling
   await desk.host.call(set, { feature: 'mobile', enabled: true })
   const reopened = await desk.host.call('phone/state', {})
   assert.deepEqual(reopened.devices, [])
@@ -512,7 +536,6 @@ test('Mobile Off drains actual revoke persistence before reopening a registry', 
   await returning.open(reopened.port!, phone.offer!.deskPub)
   await returning.auth()
   assert.equal((await returning.closedWith()).code, 4423, 'retained revoked authority is refused by the real endpoint')
-  assert.equal(early, false, 'Off must wait for registry persistence')
 })
 
 for (const damaged of ['desk-key.json', 'phone-devices.json', 'listener', 'lead-project'] as const)

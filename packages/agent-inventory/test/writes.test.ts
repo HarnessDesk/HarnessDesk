@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { runtimeId, type LibraryPlannedOp } from '@harnessdesk/protocol'
 
 import { digestOf } from '../src/digest.js'
+import { readRawMcpEntry } from '../src/mcp.js'
 import {
   applyLibrary,
   bundleDigest,
@@ -707,6 +708,37 @@ test('restore: a removed MCP declaration returns to its file', async () => {
   })
 })
 
+test('MCP copy and removal preserve a TOML declaration the restore codec cannot carry', async () => {
+  await withHome(async (home, libraryDir) => {
+    const targetPath = join(home, '.codex/config.toml')
+    const body = '[mcp_servers.first]\ncommand = "demo"\n[mcp_servers.first.env]\nEXAMPLE = "one"\n'
+    await mkdir(join(home, '.codex'))
+    await writeFile(targetPath, body)
+    const plan = await planLibrary([agent('codex'), agent('claudecode')], [
+      { kind: 'installMcp', name: 'first', sourcePath: targetPath, targetRuntime: runtimeId('claudecode') },
+      { kind: 'removeMcp', name: 'first', path: targetPath },
+    ], { libraryDir, home })
+    assert.deepEqual(plan.ops.map(op => op.action), ['refuse', 'refuse'])
+    const guardDigest = digestOf(readRawMcpEntry(body, 'toml', 'mcp_servers', 'first')!)
+    const results = await applyLibrary([{
+      id: 'stale-removal', kind: 'mcp', name: 'first', action: 'remove', targetPath, guardDigest, backup: true,
+    }], { libraryDir, home })
+    assert.equal(results[0]?.outcome, 'failed')
+    assert.equal(await readFile(targetPath, 'utf8'), body)
+    assert.equal(existsSync(join(libraryDir, 'backups')), false)
+
+    const backupPath = join(libraryDir, 'backups/older.txt')
+    await mkdir(join(libraryDir, 'backups'), { recursive: true })
+    await writeFile(backupPath, `${targetPath}\n\n[mcp_servers.first]\ncommand = "older"\n`)
+    const restore = await planLibrary([agent('codex')], [
+      { kind: 'restoreCopy', name: 'first', backupPath, targetPath },
+    ], { libraryDir, home })
+    assert.equal(restore.ops[0]?.kind, 'mcp')
+    assert.equal(restore.ops[0]?.action, 'refuse')
+    assert.equal(await readFile(targetPath, 'utf8'), body)
+  })
+})
+
 test('restore refuses to read from anywhere but the library’s own backups', async () => {
   await withHome(async (home, libraryDir) => {
     await skill(join(home, '.codex/skills'), 'commit', BODY)
@@ -743,6 +775,20 @@ test('an op whose source escapes every known directory fails at apply', async ()
     assert.equal(results[0]?.outcome, 'failed')
     assert.match(results[0]?.detail ?? '', /source is not in any directory/i)
     assert.equal(existsSync(join(home, '.claude/skills/exfil')), false)
+  })
+})
+
+test('an MCP edit and its backup keep private files private', { skip: process.platform === 'win32' }, async () => {
+  await withHome(async (home, libraryDir) => {
+    const target = join(home, '.claude.json')
+    const context = { home, libraryDir }
+    await writeFile(target, JSON.stringify({ mcpServers: { demo: { command: 'demo' } } }), { mode: 0o600 })
+    const plan = await planLibrary([agent('claudecode')], [{ kind: 'removeMcp', name: 'demo', path: target }], context)
+    const [applied] = await applyLibrary(plan.ops, context)
+    assert.equal(applied?.outcome, 'done', applied?.detail ?? 'the MCP edit succeeds')
+    assert.ok(applied.backupPath)
+    assert.equal((await lstat(target)).mode & 0o777, 0o600)
+    assert.equal((await lstat(applied.backupPath)).mode & 0o077, 0)
   })
 })
 

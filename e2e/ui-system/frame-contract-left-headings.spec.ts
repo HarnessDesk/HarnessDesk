@@ -98,9 +98,9 @@ for (const theme of WALL_THEMES) {
     const column = page.locator('[data-left-column]:visible').first()
     await expect(column.locator('[data-slot="notice-card"]')).toHaveCount(0)
     const body = column.locator('[data-left-settings-list]')
-    await body.evaluate(node => { node.scrollTop = node.scrollHeight })
     const browser = column.locator('[data-left-settings]').getByRole('button', { name: 'Browser', exact: true })
     await expect(browser).toBeVisible()
+    await body.evaluate(node => { node.scrollTop = node.scrollHeight })
     const rowBox = (await browser.boundingBox())!
     const footerBox = (await column.locator('[data-region="sidebar-footer"]').boundingBox())!
     expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(footerBox.y + 1)

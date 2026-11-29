@@ -1,4 +1,4 @@
-import { act, isValidElement, type ReactElement } from 'react'
+import { act, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
@@ -10,6 +10,10 @@ import { SettingsNavigation } from './SettingsNavigation'
 let container: HTMLDivElement, root: Root
 beforeEach(() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(() => { act(() => root.unmount()); container.remove() })
+const renderNavigation = async (node: ReactNode) => {
+  act(() => root.render(node))
+  await act(async () => { await vi.dynamicImportSettled() })
+}
 const row = (name: string) => container.querySelector<HTMLButtonElement>(`[data-left-row] button[aria-label="${name}"]`)
 const filter = (value: string) => {
   const input = container.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!
@@ -19,11 +23,11 @@ const filter = (value: string) => {
   })
 }
 
-test('Back and search use the preference groups; selection stays controlled', () => {
+test('Back and search use the preference groups; selection stays controlled', async () => {
   const select = vi.fn(), back = vi.fn()
-  act(() => root.render(<StoreProvider store={previewStore()}>
+  await renderNavigation(<StoreProvider store={previewStore()}>
     <SettingsNavigation section="general" onSection={select} onBack={back} />
-  </StoreProvider>))
+  </StoreProvider>)
   expect(row('General')?.getAttribute('aria-current')).toBe('page')
   expect(row('Library')).toBeNull()
   expect(row('Plugins')).toBeNull()
@@ -77,11 +81,11 @@ test('only the Runtimes group names its own destination and each destination has
   expect(new Set(iconTypes).size).toBe(entries.length)
 })
 
-test('the reused window rail keyboard handler leaves search editing alone', () => {
+test('the reused window rail keyboard handler leaves search editing alone', async () => {
   const select = vi.fn(), back = vi.fn()
-  act(() => root.render(<StoreProvider store={previewStore()}>
+  await renderNavigation(<StoreProvider store={previewStore()}>
     <SettingsNavigation section="general" onSection={select} onBack={back} />
-  </StoreProvider>))
+  </StoreProvider>)
   const key = (target: HTMLElement, value: string) => act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })))
   row('Back')!.focus()
   key(row('Back')!, 'ArrowDown')
@@ -101,7 +105,7 @@ test('the reused window rail keyboard handler leaves search editing alone', () =
 })
 
 
-test('navigation keeps its groups and labels before and after the runtime read', () => {
+test('navigation keeps its groups and labels before and after the runtime read', async () => {
   const store = previewStore()
   const loaded = store.getSnapshot()
   let snapshot: AppSnapshot = { ...loaded, runtimes: [], activeRuntime: null }
@@ -109,9 +113,9 @@ test('navigation keeps its groups and labels before and after the runtime read',
   Object.assign(store, { getSnapshot: () => snapshot, subscribe: (listener: () => void) => {
     listeners.add(listener); return () => listeners.delete(listener)
   } })
-  act(() => root.render(<StoreProvider store={store}>
+  await renderNavigation(<StoreProvider store={store}>
     <SettingsNavigation section="general" onSection={() => {}} onBack={() => {}} />
-  </StoreProvider>))
+  </StoreProvider>)
   const labels = () => [...container.querySelectorAll('[data-left-row] button')].map(one => one.textContent)
   const before = labels()
   expect(row('Skills')).toBeNull()
@@ -128,27 +132,27 @@ test('navigation keeps its groups and labels before and after the runtime read',
 })
 
 
-test('legacy command details keep the parent Runtimes navigation selected', () => {
-  act(() => root.render(<StoreProvider store={previewStore()}><SettingsNavigation section="skills" onSection={() => {}} onBack={() => {}} /></StoreProvider>))
+test('legacy command details keep the parent Runtimes navigation selected', async () => {
+  await renderNavigation(<StoreProvider store={previewStore()}><SettingsNavigation section="skills" onSection={() => {}} onBack={() => {}} /></StoreProvider>)
   expect(row('Runtimes')?.getAttribute('aria-current')).toBe('page')
   expect(row('Skills')).toBeNull()
 })
 
 
-test('search finds the Lead page by the rows it holds', () => {
-  act(() => root.render(<StoreProvider store={previewStore({ leadAvailable: true })}>
+test('search finds the Lead page by the rows it holds', async () => {
+  await renderNavigation(<StoreProvider store={previewStore({ leadAvailable: true })}>
     <SettingsNavigation section="general" onSection={vi.fn()} onBack={vi.fn()} />
-  </StoreProvider>))
+  </StoreProvider>)
   for (const word of ['mention', 'autonomy', 'memory', 'reminder', 'morning brief', 'quiet hours', 'scheduled', 'triggers', 'rules', 'stuck', 'deadline', 'spending limit', 'summarise']) {
     filter(word)
     expect(row('Lead'), word).not.toBeNull()
   }
 })
 
- test('disabled features stay discoverable and Back/search sit outside the scrolling list', () => {
-  act(() => root.render(<StoreProvider store={previewStore({ leadAvailable: false, phoneLink: false })}>
+test('disabled features stay discoverable and Back/search sit outside the scrolling list', async () => {
+  await renderNavigation(<StoreProvider store={previewStore({ leadAvailable: false, phoneLink: false })}>
     <SettingsNavigation section="phone" onSection={vi.fn()} onBack={vi.fn()} />
-  </StoreProvider>))
+  </StoreProvider>)
   expect(row('Lead')).not.toBeNull()
   expect(row('Mobile')).not.toBeNull()
   const list = container.querySelector('[data-left-settings-list]')!
@@ -158,20 +162,20 @@ test('search finds the Lead page by the rows it holds', () => {
 })
 
 
-test('every Settings destination uses the shared animated glyph facade', () => {
-  act(() => root.render(<StoreProvider store={previewStore()}>
+test('every Settings destination uses the shared animated glyph facade', async () => {
+  await renderNavigation(<StoreProvider store={previewStore()}>
     <SettingsNavigation section="general" onSection={vi.fn()} onBack={vi.fn()} />
-  </StoreProvider>))
+  </StoreProvider>)
   const snapshot = previewStore().getSnapshot()
   for (const entry of settingsGroups(snapshot, snapshot.runtimes[0]!).flatMap(group => group.entries)) {
     expect(row(entry.label)?.querySelector('svg')?.getAttribute('data-glyph'), entry.label).toBe('animated')
   }
 })
 
-test('feature search finds disabled services by enablement and nearby-phone language', () => {
-  act(() => root.render(<StoreProvider store={previewStore({ leadAvailable: false, phoneLink: false })}>
+test('feature search finds disabled services by enablement and nearby-phone language', async () => {
+  await renderNavigation(<StoreProvider store={previewStore({ leadAvailable: false, phoneLink: false })}>
     <SettingsNavigation section="general" onSection={vi.fn()} onBack={vi.fn()} />
-  </StoreProvider>))
+  </StoreProvider>)
   const matches = () => [...container.querySelectorAll<HTMLButtonElement>('[data-left-settings-list] [data-left-row] button')].map(button => button.getAttribute('aria-label'))
   for (const query of ['enable', 'disable', 'feature', 'features']) {
     filter(query)
@@ -188,7 +192,7 @@ test('feature search finds disabled services by enablement and nearby-phone lang
 })
 
 
-test('does not mark a dated blocked runtime as current without Host time', () => {
+test('does not mark a dated blocked runtime as current without Host time', async () => {
   const original = previewStore().getSnapshot()
   const runtime = original.runtimes[0]!
   const now = Date.now()
@@ -197,7 +201,7 @@ test('does not mark a dated blocked runtime as current without Host time', () =>
   expect(entry.state).not.toBe('limit')
   const store = previewStore(snapshot)
   vi.spyOn(store, 'hostTime').mockReturnValue(null)
-  act(() => root.render(<StoreProvider store={store}><SettingsNavigation section="general" onSection={() => {}} onBack={() => {}} /></StoreProvider>))
+  await renderNavigation(<StoreProvider store={store}><SettingsNavigation section="general" onSection={() => {}} onBack={() => {}} /></StoreProvider>)
   expect(row('Runtimes')?.querySelector('[data-state="limit"]')).toBeNull()
   vi.restoreAllMocks()
 })

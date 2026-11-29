@@ -71,3 +71,12 @@ test('an ambiguous exact route is hidden without freeing its reserved alias', ()
   assert.equal(buildToolIndex([original, other], aliases).get('search'), original)
 })
 
+test('a tool recovers its alias after being withdrawn and restored', () => {
+  const aliases = new Map<string, string>()
+  const local = { namespace: 'local', name: 'lookup', description: '', inputSchema: {} }
+  const remote = { namespace: 'remote', name: 'lookup', description: '', inputSchema: {}, mcp: { server: 'remote' } }
+  assert.equal(buildToolIndex([remote], aliases).get('lookup'), remote)
+  assert.deepEqual([...buildToolIndex([local, remote], aliases)], [['local_lookup', local], ['lookup', remote]])
+  assert.deepEqual([...buildToolIndex([local], aliases)], [['local_lookup', local]])
+  assert.equal(buildToolIndex([remote], aliases).get('lookup'), remote)
+})

@@ -884,8 +884,18 @@ async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
 }
 
 async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
-  const client = await open(args, io)
+  const signal = io.signal
+  if (signal?.aborted) return 130
+  let pendingTransport: ClientTransport | undefined
+  let client: Client | undefined
+  const cancel = () => { client?.close(); pendingTransport?.close() }
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
+    client = await open(args, io, undefined, undefined, transport => {
+      pendingTransport = transport
+      if (signal?.aborted) transport.close()
+    })
+    if (signal?.aborted) return 130
     const { preview, ...request } = await flowRequest(args, client)
     // --yes acknowledges this preview; a pipe never implies approval to
     // spend. JSON keeps stdout to the start result, even during confirmation.
@@ -895,10 +905,17 @@ async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
       if (!io.interactive) usage('Without terminal input, flow start requires --yes')
       if (!/^y(?:es)?$/i.test((await readConfirmation('Start this Flow? [y/N] ')).trim())) return 4
     }
+    if (signal?.aborted) return 130
     const run = await client.call('flow/start-goal', { ...request, token: preview.token, sentence: args.title ?? preview.compiled.document.flow.name })
     output(io, args, { run: run.id, team: run.goal }, () => line(io, [run.id, run.goal]))
     return 0
-  } finally { client.close() }
+  } catch (error) {
+    if (signal?.aborted) return 130
+    throw error
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    cancel()
+  }
 }
 
 const LOADOUT_PARTS = ['skills', 'mcp', 'memory', 'agents'] as const

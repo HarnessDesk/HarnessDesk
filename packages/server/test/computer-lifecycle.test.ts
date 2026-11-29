@@ -112,6 +112,18 @@ test('Stop, global Esc and closing a conversation cancel in-flight work with the
   }
 })
 
+test('global Esc stops the indicator owner while another conversation can finish asking for access', async t => {
+  const r = await rig(t), first = await r.create(), second = await r.create()
+  const waiting = r.call(second)
+  await until(() => !!r.host.registry.get(FAKE_RUNTIME_ID, second.id)?.approvals.size)
+  const firstWork = r.call(first)
+  await r.approve(first)
+  assert.equal((await firstWork).ok, true)
+  await r.host.stopComputerUse(JSON.stringify([String(FAKE_RUNTIME_ID), String(first.id)]))
+  await r.approve(second)
+  assert.equal((await waiting).ok, true)
+})
+
 test('Stop revokes new computer calls while the runtime is still acknowledging the interrupt', async t => {
   const r = await rig(t), session = await r.create()
   const initial = r.call(session); await r.approve(session); assert.equal((await initial).ok, true)
