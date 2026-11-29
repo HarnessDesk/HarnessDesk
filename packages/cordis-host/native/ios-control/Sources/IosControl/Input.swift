@@ -70,6 +70,18 @@ struct InputTransport {
     }
 }
 enum Gesture {
+    static func tapSequence(_ points: [Point], intervalMs: Int) throws -> [Sample] {
+        guard (2...12).contains(points.count), (100...500).contains(intervalMs) else {
+            throw InputFailure("tapSequence", "A tap sequence needs 2 to 12 points and 100 to 500 milliseconds between taps.")
+        }
+        let holdMs = 80
+        return points.enumerated().flatMap { index, point in
+            let start = index * (holdMs + intervalMs)
+            return [Sample(phase: .start, points: [point], tMs: start),
+                    Sample(phase: .end, points: [point], tMs: start + holdMs)]
+        }
+    }
+
     static func samples(from: [Point], to: [Point], durationMs: Int) throws -> [Sample] {
         guard from.count == to.count, (1...2).contains(from.count), (1...10000).contains(durationMs) else { throw InputFailure("gesture", "A gesture needs one or two contacts and a bounded duration.") }
         if from == to { return [Sample(phase: .start, points: from, tMs: 0), Sample(phase: .end, points: to, tMs: durationMs)] }
@@ -83,11 +95,20 @@ enum Gesture {
         result.append(Sample(phase: .end, points: to, tMs: durationMs))
         return result
     }
-    static func deliver(_ samples: [Sample], sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
+    static func deliver(_ samples: [Sample], beforeStart: (() throws -> Void)? = nil,
+                        uptimeMs: () -> Int = { Int(ProcessInfo.processInfo.systemUptime * 1000) },
+                        sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
         var held: Sample?, elapsed = 0
         do {
             for sample in samples {
-                if sample.tMs > elapsed { try sleep(sample.tMs-elapsed) }
+                var delay = sample.tMs - elapsed
+                if sample.phase == .start, let beforeStart {
+                    // Observe during the gap and keep the full contact hold once it starts.
+                    let began = uptimeMs()
+                    try beforeStart()
+                    delay -= uptimeMs() - began
+                }
+                if delay > 0 { try sleep(delay) }
                 // A send may reach the guest before its acknowledgement fails.
                 if sample.phase != .end { held = sample }
                 try sink(sample)
@@ -129,13 +150,21 @@ func asciiUsages(_ text: String) throws -> [[UInt64]] {
 }
 extension Gesture {
     static func drag(_ path: [Sample]) throws -> [Sample] {
-        guard (2...600).contains(path.count), path.first?.tMs == 0 else { throw InputFailure("path", "A drag needs 2 to 600 points and must start at zero milliseconds.") }
-        var previous = -1
-        for sample in path {
-            guard sample.points.count == 1, sample.tMs > previous, sample.tMs <= 10000 else { throw InputFailure("path", "Drag sample times must strictly increase through 10000 milliseconds.") }
-            previous = sample.tMs
+        guard (2...600).contains(path.count), let first = path.first, first.tMs == 0 else { throw InputFailure("path", "A drag needs 2 to 600 points and must start at zero milliseconds.") }
+        guard first.points.count == 1 else { throw InputFailure("path", "Drag samples need one contact.") }
+        var result = [Sample(phase: .start, points: first.points, tMs: 0)]
+        var previous = first
+        for waypoint in path.dropFirst() {
+            guard waypoint.points.count == 1, waypoint.tMs > previous.tMs, waypoint.tMs <= 10000 else { throw InputFailure("path", "Drag sample times must strictly increase through 10000 milliseconds.") }
+            let segment = try samples(from: previous.points, to: waypoint.points, durationMs: waypoint.tMs - previous.tMs)
+            for sample in segment.dropFirst() {
+                result.append(Sample(phase: .position, points: sample.points, tMs: previous.tMs + sample.tMs))
+            }
+            previous = waypoint
         }
-        return path.enumerated().map { i,s in Sample(phase:i == 0 ? .start : i == path.count-1 ? .end : .position,points:s.points,tMs:s.tMs) }
+        // The release does not move the contact. Deliver the final position while it is down.
+        result.append(Sample(phase: .end, points: previous.points, tMs: previous.tMs))
+        return result
     }
     static func rotation(center: Point, radius: Double, degrees: Double, durationMs: Int) throws -> [Sample] {
         guard radius.isFinite, radius > 0, degrees.isFinite, abs(degrees) <= 360, (1...10000).contains(durationMs) else { throw InputFailure("rotation", "A rotation needs a positive radius, a bounded angle and duration.") }

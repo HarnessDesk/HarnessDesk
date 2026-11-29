@@ -116,3 +116,11 @@ test('text and key descriptions have no coordinate or distance instructions', ()
   const {tools}=fixture()
   for(const name of ['ios_text','ios_key'])assert.doesNotMatch(tools.get(name)!.description,/coordinates|distances/i)
 })
+
+test('a tap sequence delivers one bounded interaction and returns one PNG', async () => {
+  const { calls, run } = fixture()
+  const points = [{ x: 0, y: 0 }, { x: 0.5, y: 0.5 }]
+  const result = await run('ios_tap_sequence', { points, udid: 'B', frameId: 'frame-B' })
+  assert.deepEqual(calls, [['interact', { kind: 'tapSequence', points, intervalMs: 160, frameId: 'frame-B' }, 'B']])
+  assert.equal((result as { type: string }[]).filter(part => part.type === 'image').length, 1)
+})
