@@ -207,11 +207,14 @@ test("through the host: a sub-agent reaching the desk through its parent's bridg
   await agent('reviewer', 'ceiling: read')
   const seat = (await host.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   const callers = new Map([['token-of-the-seat', { runtime: String(seat.runtime), sessionId: String(seat.id) }]])
-  const child = await invokeForBridge(gated, callers, { namespace: 'git', name: 'pr_create', args: {}, caller: 'token-of-the-seat' })
+  const tool = gated.list('tool').find((entry) => entry.name === 'pr_create')
+  assert.ok(tool)
+  const call = { namespace: tool.namespace, name: tool.name, args: {} }
+  const child = await invokeForBridge(gated, callers, { ...call, caller: 'token-of-the-seat' })
   assert.equal(child.ok, false)
   assert.deepEqual(ran, [], 'the desk refused before the tool ran')
   assert.equal(said(seat).at(-1), 'Publish refused: this seat may read, not publish — opening a pull request needs a seat that may publish.')
-  assert.equal((await invokeForBridge(gated, callers, { namespace: 'git', name: 'pr_create', args: {}, caller: 'forgotten' })).ok, true)
+  assert.equal((await invokeForBridge(gated, callers, { ...call, caller: 'forgotten' })).ok, true)
   assert.deepEqual(ran, ['pr_create'])
 })
 

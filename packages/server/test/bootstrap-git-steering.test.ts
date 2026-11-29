@@ -13,7 +13,7 @@ import { join } from 'node:path'
 const { createDefaultHost, toolSocketPath } = await import(process.env.HD_BOOTSTRAP)
 const root = process.env.HD_STATE, cwd = join(root, 'widgets'), dump = join(root, 'servers.json')
 mkdirSync(cwd, { recursive: true })
-writeFileSync(join(root, 'agents.json'), JSON.stringify({ agents: [{ id: 'fixture', name: 'Fixture', command: process.execPath, args: [process.env.HD_ACP], env: { FAKE_ACP_DUMP_SERVERS: dump } }] }))
+writeFileSync(join(root, 'agents.json'), JSON.stringify({ agents: [{ id: 'fixture', name: 'Fixture', command: process.execPath, args: [process.env.HD_ACP], env: { FAKE_ACP_DUMP_SERVERS: dump, FAKE_ACP_STORE: join(root, 'sessions.json'), FAKE_ACP_STORE_DRAFTS: '1' } }] }))
 const { host, extensions, pathReady } = createDefaultHost({ stateDir: root, codexHome: join(root, 'codex'), codexBinaryPath: process.env.HD_FAKE, console: false, logLevel: 'error' })
 const tokens = new Map(), original = host.gitSteering.environment.bind(host.gitSteering)
 host.gitSteering.environment = async (cwd, caller, path) => { tokens.set(caller, cwd); return original(cwd, caller, path) }
@@ -23,7 +23,14 @@ const call = (method, params) => new Promise((resolve, reject) => {
   const socket = connect(toolSocketPath(root)); let buffer = ''
   socket.setTimeout(5000, () => { socket.destroy(); reject(new Error('socket timeout')) })
   socket.on('error', reject); socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method, params }) + '\\n'))
-  socket.on('data', chunk => { buffer += chunk; if (buffer.includes('\\n')) { socket.destroy(); resolve(JSON.parse(buffer.split('\\n')[0])) } })
+  socket.on('data', chunk => {
+    buffer += chunk
+    for (let newline = buffer.indexOf('\\n'); newline >= 0; newline = buffer.indexOf('\\n')) {
+      const reply = JSON.parse(buffer.slice(0, newline))
+      buffer = buffer.slice(newline + 1)
+      if (reply.id === 1) { socket.destroy(); resolve(reply); return }
+    }
+  })
 })
 try {
   await pathReady; await host.start(); await host.call('workspace/open', { path: cwd })
@@ -37,14 +44,48 @@ try {
   const denied = await call('tools/invoke', { caller: codexToken, namespace: 'fixture', name: 'probe', args: {} })
   assert.equal(denied.result.ok, false); assert.match(denied.result.error, /steering-only/)
   const mcp = await call('mcp/list', { caller: codexToken }); assert.deepEqual(mcp.result, { tools: [] }, 'steering token has no MCP scope')
-  await host.call('session/create', { runtime: 'fixture', options: { cwd } })
+  const seat = await host.call('session/create', { runtime: 'fixture', options: { cwd } })
   const servers = JSON.parse(readFileSync(dump, 'utf8')), bridge = servers.find(server => server.name === 'harnessdesk')
   assert.ok(bridge); const caller = bridge.env.find(entry => entry.name === 'HD_TOOLS_CALLER').value
   const unscoped = await call('git/steer', { caller, modeOnly: true })
   assert.equal(unscoped.result.ok, false); assert.match(unscoped.result.output, /no conversation caller/)
+
+  const probe = 'private_catalog_probe'
+  let invocations = 0
+  await extensions.loadBuiltin({
+    manifest: { id: 'catalog-fixture', name: 'Catalog fixture', toolsDescription: 'Read fixture notes in this conversation.' },
+    plugin: {
+      name: 'catalog-fixture', inject: ['tools'],
+      apply(ctx) { ctx.tools.register({ name: probe, description: 'Scoped fixture.', inputSchema: { type: 'object' },
+        scope: { kind: 'session', sessionId: seat.id }, execute: () => { invocations++; return 'scoped' } }) },
+    },
+  })
+  const listed = (await call('tools/list', { caller })).result.tools
+  const tool = listed.find(entry => entry.name === probe)
+  assert.ok(tool?.owner)
+  assert.ok(!listed.some(entry => entry.name === 'ask_agent'), 'a plain conversation does not see a Flow-only tool')
+  assert.match((await call('server/info', { caller })).result.instructions, /Read fixture notes in this conversation/)
+  assert.doesNotMatch((await call('server/info', {})).result.instructions, /Read fixture notes in this conversation/)
+  assert.ok(!(await call('tools/list', { caller: 'other-token' })).result.tools.some(entry => entry.name === probe))
+  const route = { namespace: tool.namespace, name: tool.name, owner: tool.owner, args: {} }
+  assert.equal((await call('tools/invoke', { ...route, caller: 'other-token' })).result.ok, false)
+  assert.equal((await call('tools/invoke', { ...route, caller, owner: 'other-owner' })).result.ok, false)
+  assert.equal((await call('tools/invoke', { ...route, caller })).result.ok, true)
+  await host.call('session/close', { runtime: 'fixture', sessionId: seat.id })
+  assert.deepEqual((await call('tools/list', { caller })).result, { tools: [] })
+  assert.equal((await call('tools/invoke', { ...route, caller })).result.ok, false)
+  await host.call('session/resume', { runtime: 'fixture', sessionId: seat.id })
+  const resumed = JSON.parse(readFileSync(dump, 'utf8')).find(server => server.name === 'harnessdesk')
+  const newCaller = resumed.env.find(entry => entry.name === 'HD_TOOLS_CALLER').value
+  assert.notEqual(newCaller, caller)
+  assert.deepEqual((await call('tools/list', { caller })).result, { tools: [] })
+  assert.equal((await call('tools/invoke', { ...route, caller })).result.ok, false)
+  const reopenedCall = await call('tools/invoke', { ...route, caller: newCaller })
+  assert.equal(reopenedCall.result?.ok, true, JSON.stringify(reopenedCall))
+  assert.equal(invocations, 2)
 } finally { await host.dispose(); await extensions.dispose() }
 `
-test('default host keeps steering and general tool caller tokens separate on the real socket', { timeout: 60_000 }, async () => {
+test('the real tool socket separates steering authority and scopes the conversation catalog', { timeout: 60_000 }, async () => {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: tempDir('hd-steer-bootstrap-home-'), HARNESSDESK_NO_UPDATE_CHECK: '1',
     HD_STATE: tempDir('hd-steer-bootstrap-'), HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
