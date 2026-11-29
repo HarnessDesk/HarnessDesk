@@ -11,10 +11,13 @@ import { connect } from 'node:net'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 const { createDefaultHost, toolSocketPath } = await import(process.env.HD_BOOTSTRAP)
-const root = process.env.HD_STATE, cwd = join(root, 'widgets'), dump = join(root, 'servers.json')
+const root = process.env.HD_STATE, cwd = join(root, 'widgets'), opens = join(root, 'opens.ndjson'), store = join(root, 'sessions.json')
 mkdirSync(cwd, { recursive: true })
-writeFileSync(join(root, 'agents.json'), JSON.stringify({ agents: [{ id: 'fixture', name: 'Fixture', command: process.execPath, args: [process.env.HD_ACP], env: { FAKE_ACP_DUMP_SERVERS: dump, FAKE_ACP_STORE: join(root, 'sessions.json'), FAKE_ACP_STORE_DRAFTS: '1' } }] }))
+writeFileSync(join(root, 'agents.json'), JSON.stringify({ agents: [{ id: 'fixture', name: 'Fixture', command: process.execPath, args: [process.env.HD_ACP], env: { FAKE_ACP_OPENS: opens, FAKE_ACP_OPENS_CAPTURE_MCP: '1', FAKE_ACP_STORE: store } }] }))
 const { host, extensions, pathReady } = createDefaultHost({ stateDir: root, codexHome: join(root, 'codex'), codexBinaryPath: process.env.HD_FAKE, console: false, logLevel: 'error' })
+// A simultaneous options probe may open another session. Read the bridge that actually belongs to this session.
+const bridgeOf = (id) => readFileSync(opens, 'utf8').trim().split(String.fromCharCode(10)).map(line => JSON.parse(line))
+  .findLast(open => open.sessionId === id)?.mcpServers.find(server => server.name === 'harnessdesk')
 const tokens = new Map(), original = host.gitSteering.environment.bind(host.gitSteering)
 host.gitSteering.environment = async (cwd, caller, path) => { tokens.set(caller, cwd); return original(cwd, caller, path) }
 const notices = []
@@ -45,7 +48,8 @@ try {
   assert.equal(denied.result.ok, false); assert.match(denied.result.error, /steering-only/)
   const mcp = await call('mcp/list', { caller: codexToken }); assert.deepEqual(mcp.result, { tools: [] }, 'steering token has no MCP scope')
   const seat = await host.call('session/create', { runtime: 'fixture', options: { cwd } })
-  const servers = JSON.parse(readFileSync(dump, 'utf8')), bridge = servers.find(server => server.name === 'harnessdesk')
+  writeFileSync(store, JSON.stringify({ [seat.id]: { sessionId: seat.id, cwd, title: 'Fixture', updatedAt: new Date().toISOString(), turns: [] } }))
+  const bridge = bridgeOf(seat.id)
   assert.ok(bridge); const caller = bridge.env.find(entry => entry.name === 'HD_TOOLS_CALLER').value
   const unscoped = await call('git/steer', { caller, modeOnly: true })
   assert.equal(unscoped.result.ok, false); assert.match(unscoped.result.output, /no conversation caller/)
@@ -95,7 +99,7 @@ try {
     record.live = null
   }
   await host.call('session/resume', { runtime: 'fixture', sessionId: seat.id })
-  const resumed = JSON.parse(readFileSync(dump, 'utf8')).find(server => server.name === 'harnessdesk')
+  const resumed = bridgeOf(seat.id)
   const newCaller = resumed.env.find(entry => entry.name === 'HD_TOOLS_CALLER').value
   assert.notEqual(newCaller, caller)
   assert.deepEqual((await call('tools/list', { caller })).result, { tools: [] })
