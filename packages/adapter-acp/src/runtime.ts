@@ -410,7 +410,9 @@ export interface AcpAgentConfig {
      * builds the runtime keeps the token → session map; this is how a tool
      * called over MCP finally knows which conversation called it.
      */
-    readonly onSession?: (token: string, sessionId: string) => void
+    readonly onSession?: (token: string, sessionId: string, reusesHandle: boolean) => void
+    /** The stopped peer closed its bridge before reopening the same handle. */
+    readonly onRetire?: (sessionId: string) => void
     /**
      * Told the token before the open is sent, when the session has no id
      * yet. The agent spawns the bridge while the open is in flight and the
@@ -464,7 +466,17 @@ const CANCEL_SETTLE_MS = 5_000
 const REOPEN_DEADLINE_MS = 15_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
-interface ReopenTrack { connection?: AcpConnection; abandoned?: boolean; effectStarted?: boolean; owner?: object; id?: SessionId; replay?: AcpSession; published?: boolean }
+interface ReopenTrack {
+  connection?: AcpConnection
+  abandoned?: boolean
+  effectStarted?: boolean
+  owner?: object
+  id?: SessionId
+  replay?: AcpSession
+  published?: boolean
+  reusesHandle?: boolean
+  claimBridge?: () => void
+}
 type ResumeOwner = { readonly token: object; readonly death: Promise<void>; readonly died: () => void; track?: ReopenTrack }
 
 /**
@@ -2903,7 +2915,7 @@ export class AcpRuntime implements AgentRuntime {
     if (verb === null) return false
     const connection = this.connectionFor(id)
     const shared = this.#sharesConnection(id, connection)
-    const opening: ReopenTrack = {}
+    const opening: ReopenTrack = { reusesHandle: true }
     const work = (async () => {
       if (shared) {
         await connection.request('session/close', { sessionId: id }, 3_000)
@@ -2912,6 +2924,9 @@ export class AcpRuntime implements AgentRuntime {
         await this.#stopWorker(connection)
       }
       session.closeFinished()
+      if (this.#sessions.get(id) === session && !this.#closing.has(id)) {
+        this.#config.toolServer?.onRetire?.(String(id))
+      }
       const environment = this.#environments.get(id)
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
       return await this.#openWithTools<AcpNewSessionResult>(verb, {
@@ -2935,6 +2950,7 @@ export class AcpRuntime implements AgentRuntime {
         return false
       }
       session.reopened(opened)
+      opening.claimBridge?.()
       return true
     } catch (error) {
       // Given up on: a process it was starting is ended now, and an open
@@ -3717,8 +3733,14 @@ export class AcpRuntime implements AgentRuntime {
       if (steering && typeof sessionId === 'string') this.#config.onGitSession?.(steeringCaller, sessionId)
       if (typeof sessionId === 'string') this.#sessionConnections.set(makeSessionId(sessionId), connection)
       opened = true
-      if ((steering || acceptedTools && servers.length > 0) && typeof sessionId === 'string') {
-        this.#config.toolServer?.onSession?.(caller, sessionId)
+      if (acceptedTools && servers.length > 0 && typeof sessionId === 'string') {
+        if (track?.reusesHandle) {
+          // The older open may finish after a timeout and a replacement.
+          // Only the stop owner can publish this in-place bridge.
+          track.claimBridge = () => this.#config.toolServer?.onSession?.(caller, sessionId, true)
+        } else {
+          this.#config.toolServer?.onSession?.(caller, sessionId, false)
+        }
       }
       return result
     }

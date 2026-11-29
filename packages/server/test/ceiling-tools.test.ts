@@ -214,8 +214,8 @@ test("through the host: a sub-agent reaching the desk through its parent's bridg
   assert.equal(child.ok, false)
   assert.deepEqual(ran, [], 'the desk refused before the tool ran')
   assert.equal(said(seat).at(-1), 'Publish refused: this seat may read, not publish — opening a pull request needs a seat that may publish.')
-  assert.equal((await invokeForBridge(gated, callers, { ...call, caller: 'forgotten' })).ok, true)
-  assert.deepEqual(ran, ['pr_create'])
+  assert.equal((await invokeForBridge(gated, callers, { ...call, caller: 'forgotten' })).ok, false)
+  assert.deepEqual(ran, [])
 })
 
 test('through the host: a sub-agent the runtime reports with a conversation of its own is held to the seat that spawned it', async (t) => {

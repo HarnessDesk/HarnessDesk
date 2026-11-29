@@ -278,11 +278,15 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
+  #liveChanged: ((record: SessionRecord, change: 'attached' | 'detached' | 'removed') => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
+  onLiveChanged(listener: (record: SessionRecord, change: 'attached' | 'detached' | 'removed') => void): void {
+    this.#liveChanged = listener
+  }
   readonly #records = new Map<SessionKey, SessionRecord>()
   readonly #removed = new Map<SessionKey, { record: SessionRecord; undoUntil: number }>()
   /**
@@ -421,7 +425,16 @@ export class SessionRegistry {
       set cacheClosed(next: boolean) { if (heldCacheClosed !== next) { heldCacheClosed = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       runtime: session.runtime,
       get live() { return heldLive },
-      set live(next: AgentSession | null) { if (heldLive !== next || (next && heldCacheClosed)) { if (next && heldLive !== next) liveAttaches++; heldLive = next; if (next) heldCacheClosed = false; bodyRevision++; registry.#bodyChanged?.(record) } },
+      set live(next: AgentSession | null) {
+        const changed = heldLive !== next
+        if (!changed && !(next && heldCacheClosed)) return
+        if (next && changed) liveAttaches++
+        heldLive = next
+        if (next) heldCacheClosed = false
+        bodyRevision++
+        if (changed) registry.#liveChanged?.(record, next ? 'attached' : 'detached')
+        registry.#bodyChanged?.(record)
+      },
       get liveAttaches() { return liveAttaches },
       get detached() { return heldDetached },
       set detached(next: boolean) { if (heldDetached !== next) { heldDetached = next; bodyRevision++; registry.#bodyChanged?.(record) } },
@@ -439,6 +452,7 @@ export class SessionRegistry {
     }
     record.session = seatedSession(this.#settle(record, inherited), record.seatedAs)
     this.#records.set(sessionKey(session.runtime, session.id), record)
+    if (live) this.#liveChanged?.(record, 'attached')
     return record
   }
 
@@ -501,6 +515,7 @@ export class SessionRegistry {
     if (record) this.#deleted?.(record)
     this.#records.delete(sessionKey(runtime, id))
     this.#removed.delete(sessionKey(runtime, id))
+    if (record) this.#liveChanged?.(record, 'removed')
   }
 
   /** Keep Undo's queue and picks outside every active lookup and sync projection. */
@@ -511,6 +526,7 @@ export class SessionRegistry {
     record.invalidateBodyAuthority()
     this.#removed.set(key, { record, undoUntil })
     this.#records.delete(key)
+    this.#liveChanged?.(record, 'removed')
   }
 
   restoreRemoved(runtime: RuntimeId, id: SessionId): SessionRecord | undefined {

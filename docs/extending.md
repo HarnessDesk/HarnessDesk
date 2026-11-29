@@ -253,8 +253,10 @@ Codex, the socket for everyone else — is drawn in
 The gateway's auth is filesystem permissions: a 0600 socket in a 0700
 directory the user owns. That is what lets an out-of-process projection serve
 tools without the wire token or the window's transport. The MCP bridge uses
-its live conversation for both the list and each call. Reopening a
-conversation gives its new bridge the tool scope.
+its live conversation for both the list and each call. A present caller token
+gets tools only after its conversation attaches. Closing the conversation or
+replacing its bridge revokes that token. Legacy tokenless bridges keep the
+global catalog.
 
 Within one bridge, an advertised tool name stays bound to its provider.
 If that tool is withdrawn, a call to the old name fails. A different provider

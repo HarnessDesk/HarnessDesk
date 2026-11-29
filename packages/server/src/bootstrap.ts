@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
@@ -513,11 +513,11 @@ export const createDefaultHost = (
   // into each bridge's environment: token → the session whose `session/new`
   // spawned that bridge. It is what lets a tool called over MCP say which
   // conversation called it — the same scope Codex's dynamic-tool path has
-  // always carried. Only the current bridge of an attached conversation has
-  // its tool scope. The maps are bounded: a forgotten token has only the
-  // legacy unscoped catalog.
+  // always carried. Only the bridge of the current attachment has its scope.
+  // Limits apply to opens that never finish; they cannot evict live callers.
   const callers = new Map<string, BridgeCaller>()
-  const currentCallers = new Map<string, string>()
+  const currentCallers = new Map<SessionKey, { token: string; attaches: number }>()
+  const pendingCallers = new Set<SessionKey>()
   const steeringCallers = new Map<string, BridgeCaller>()
   const claimSteeringCaller = (runtime: string) => (token: string, id: string) => { steeringCallers.set(token, bridgeCallerFor(host, runtime, id)); bounded(steeringCallers) }
   const bounded = <V>(map: Map<string, V>): void => {
@@ -526,17 +526,37 @@ export const createDefaultHost = (
       if (oldest !== undefined) map.delete(oldest)
     }
   }
-  const claimCaller = (runtime: string) => (token: string, id: string) => {
+  const retireCaller = (key: SessionKey): void => {
+    const prior = currentCallers.get(key)
+    if (!prior) return
+    currentCallers.delete(key)
+    pendingCallers.delete(key)
+    callers.delete(prior.token)
+    gateway.toolsChanged(prior.token)
+  }
+  const claimCaller = (runtime: string) => (token: string, id: string, reusesHandle: boolean) => {
     const runtimeKey = runtimeId(runtime)
     const session = sessionId(id)
     const key = sessionKey(runtimeKey, session)
-    currentCallers.delete(key)
-    currentCallers.set(key, token)
-    bounded(currentCallers)
-    callers.set(token, bridgeCallerFor(host, runtime, id, () =>
-      currentCallers.get(key) === token && !!host.registry.get(runtimeKey, session)?.live))
-    bounded(callers)
-    gateway.toolsChanged(token)
+    const before = host.registry.get(runtimeKey, session)
+    const inPlace = reusesHandle && !!before?.live
+    const attaches = (before?.liveAttaches ?? 0) + (inPlace ? 0 : 1)
+    retireCaller(key)
+    callerRuntimes.delete(token)
+    currentCallers.set(key, { token, attaches })
+    callers.set(token, bridgeCallerFor(host, runtime, id, () => {
+      const record = host.registry.get(runtimeKey, session)
+      return !!record?.live && record.liveAttaches === attaches
+    }))
+    if (inPlace) {
+      gateway.toolsChanged(token)
+    } else {
+      pendingCallers.add(key)
+      if (pendingCallers.size > 2000) {
+        const oldest = pendingCallers.values().next().value
+        if (oldest !== undefined) retireCaller(oldest)
+      }
+    }
   }
   // Which runtime a bridge's token belongs to, known from the moment the
   // open is sent — before the session has an id. The agent spawns the bridge
@@ -565,8 +585,8 @@ export const createDefaultHost = (
       return host.gitSteering.handle(scope.runtime, scope.sessionId, params, signal)
     },
     listTools: (caller) => {
-      if (caller && steeringCallers.has(caller)) return []
       const scope = caller === undefined ? undefined : callers.get(caller)
+      if (caller !== undefined && !scope) return []
       return bridgeToolView(gated, scope, host.withheldTools(scope)).tools
     },
     // Read at each bridge's handshake rather than fixed at start: whether
@@ -576,6 +596,7 @@ export const createDefaultHost = (
     // once appended to its system prompt and once as the server's own.
     instructions: (caller) => {
       const runtime = caller !== undefined ? (callers.get(caller)?.runtime ?? callerRuntimes.get(caller)) : undefined
+      if (caller !== undefined && runtime === undefined) return ''
       if (runtime !== undefined && host.runtimeInfo(runtime)?.capabilities.instructions) return ''
       return host.forgePlane.instructions()
     },
@@ -686,7 +707,12 @@ export const createDefaultHost = (
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),
       ...(toolServer
-        ? { toolServer: { ...toolServer, onOpen: claimOpen(agent.id), onSession: claimCaller(agent.id) } }
+        ? { toolServer: {
+            ...toolServer,
+            onOpen: claimOpen(agent.id),
+            onSession: claimCaller(agent.id),
+            onRetire: (id) => retireCaller(sessionKey(runtimeId(agent.id), sessionId(id))),
+          } }
         : {}),
       instructions: () => host.forgePlane.instructions(),
       logger: log,
@@ -766,6 +792,19 @@ export const createDefaultHost = (
   // Closed when the desk quits, like everything else it owns: no bridge
   // reaches a Seat's server through a socket the desk has left behind.
   host.onDispose(() => gateway.stop())
+  host.registry.onLiveChanged((record, change) => {
+    const key = sessionKey(record.runtime, record.session.id)
+    const caller = currentCallers.get(key)
+    if (!caller) return
+    // A pending claim can overtake the release of the preceding attachment.
+    if (change === 'removed' || record.liveAttaches > caller.attaches ||
+        (change === 'detached' && record.liveAttaches === caller.attaches)) {
+      retireCaller(key)
+    } else if (change === 'attached' && record.liveAttaches === caller.attaches) {
+      pendingCallers.delete(key)
+      gateway.toolsChanged(caller.token)
+    }
+  })
   // A plugin enabled, disabled, reloaded or updated while a conversation is
   // open: tell its bridge, which tells the agent (MCP `tools/list_changed`).
   // `extension/log` is chatter, not a change to the tool set. The Seat

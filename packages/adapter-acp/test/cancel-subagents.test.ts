@@ -104,14 +104,27 @@ async function startSubagent(r: Rig) {
 for (const resumeOnly of [true, false]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
   test(`a stop cancels, closes and reopens with ${verb}, and the conversation carries on`, async (t) => {
-    const r = await rig(t, { flag: true, resumeOnly })
+    const claims: (string | null)[] = []
+    const r = await rig(t, {
+      flag: true, resumeOnly,
+      config: {
+        toolServer: {
+          name: 'harnessdesk', command: process.execPath, args: ['--version'],
+          onSession: (token, _id, reusesHandle) => { if (reusesHandle) claims.push(token) },
+          onRetire: () => { claims.push(null) },
+        },
+      },
+    })
     const { session, pid } = await startSubagent(r)
 
     await session.interrupt()
+    assert.equal(claims.length, 2)
+    assert.equal(claims[0], null, 'the previous bridge is retired before replacing it')
+    assert.ok(claims[1], 'the reopened handle receives a fresh bridge')
 
     // Cancel, then close, then the reopen, all on the same conversation.
     const id = String(session.id)
-    assert.deepEqual(await lines(r.files.sequence), [
+    assert.deepEqual((await lines(r.files.sequence)).filter(line => line.endsWith(` ${id}`)), [
       `session/new ${id}`,
       `session/cancel ${id}`,
       `session/close ${id}`,
@@ -249,7 +262,17 @@ test('a late stop-reopen does not close a newer holder', async t => {
   const gate = join(dir, 'resume-gate')
   await writeFile(gate, 'hold')
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
-  const r = await rig(t, { flag: true, resumeOnly: true, env: { FAKE_ACP_FIRST_RESUME_GATE: gate }, config: { stopReopenTimings: { reopenMs: 200 } } })
+  const claimedInPlace: string[] = []
+  const r = await rig(t, {
+    flag: true, resumeOnly: true, env: { FAKE_ACP_FIRST_RESUME_GATE: gate },
+    config: {
+      stopReopenTimings: { reopenMs: 200 },
+      toolServer: {
+        name: 'harnessdesk', command: process.execPath, args: ['--version'],
+        onSession: (token, _id, reusesHandle) => { if (reusesHandle && token) claimedInPlace.push(token) },
+      },
+    },
+  })
   const { session } = await startSubagent(r)
   await session.interrupt()
   assert.ok(existsSync(`${gate}.entered`))
@@ -263,6 +286,7 @@ test('a late stop-reopen does not close a newer holder', async t => {
   await r.runtime.listSessions({})
   const after = (await lines(r.files.sequence)).filter(line => line === `session/close ${session.id}`).length
   assert.equal(after, before, 'late old completion must not close the newer holder')
+  assert.deepEqual(claimedInPlace, [], 'late old completion must not claim a bridge for the newer holder')
   assert.equal(await r.runtime.resumeSession(session.id), newer)
 })
 

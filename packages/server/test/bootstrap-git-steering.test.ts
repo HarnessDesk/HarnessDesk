@@ -50,14 +50,18 @@ try {
   const unscoped = await call('git/steer', { caller, modeOnly: true })
   assert.equal(unscoped.result.ok, false); assert.match(unscoped.result.output, /no conversation caller/)
 
-  const probe = 'private_catalog_probe'
+  const probe = 'private_catalog_probe', publicProbe = 'public_catalog_probe'
   let invocations = 0
   await extensions.loadBuiltin({
     manifest: { id: 'catalog-fixture', name: 'Catalog fixture', toolsDescription: 'Read fixture notes in this conversation.' },
     plugin: {
       name: 'catalog-fixture', inject: ['tools'],
-      apply(ctx) { ctx.tools.register({ name: probe, description: 'Scoped fixture.', inputSchema: { type: 'object' },
-        scope: { kind: 'session', sessionId: seat.id }, execute: () => { invocations++; return 'scoped' } }) },
+      apply(ctx) {
+        ctx.tools.register({ name: probe, description: 'Scoped fixture.', inputSchema: { type: 'object' },
+          scope: { kind: 'session', sessionId: seat.id }, execute: () => { invocations++; return 'scoped' } })
+        ctx.tools.register({ name: publicProbe, description: 'Global fixture.', inputSchema: { type: 'object' },
+          execute: () => 'global' })
+      },
     },
   })
   const listed = (await call('tools/list', { caller })).result.tools
@@ -65,15 +69,31 @@ try {
   assert.ok(tool?.owner)
   assert.ok(!listed.some(entry => entry.name === 'ask_agent'), 'a plain conversation does not see a Flow-only tool')
   assert.match((await call('server/info', { caller })).result.instructions, /Read fixture notes in this conversation/)
-  assert.doesNotMatch((await call('server/info', {})).result.instructions, /Read fixture notes in this conversation/)
-  assert.ok(!(await call('tools/list', { caller: 'other-token' })).result.tools.some(entry => entry.name === probe))
+  const globalTool = (await call('tools/list', {})).result.tools.find(entry => entry.name === publicProbe)
+  assert.ok(globalTool, 'legacy tokenless bridges still see global tools')
+  const globalRoute = { namespace: globalTool.namespace, name: globalTool.name, owner: globalTool.owner, args: {} }
+  assert.equal((await call('tools/invoke', globalRoute)).result.ok, true)
+  for (const unknown of ['other-token', '']) {
+    assert.deepEqual((await call('tools/list', { caller: unknown })).result, { tools: [] })
+    assert.equal((await call('tools/invoke', { ...globalRoute, caller: unknown })).result.ok, false)
+    assert.doesNotMatch((await call('server/info', { caller: unknown })).result.instructions, /Read fixture notes in this conversation/)
+  }
   const route = { namespace: tool.namespace, name: tool.name, owner: tool.owner, args: {} }
   assert.equal((await call('tools/invoke', { ...route, caller: 'other-token' })).result.ok, false)
   assert.equal((await call('tools/invoke', { ...route, caller, owner: 'other-owner' })).result.ok, false)
   assert.equal((await call('tools/invoke', { ...route, caller })).result.ok, true)
+  const record = host.registry.get(seat.runtime, seat.id)
+  const previousLive = record.live
   await host.call('session/close', { runtime: 'fixture', sessionId: seat.id })
   assert.deepEqual((await call('tools/list', { caller })).result, { tools: [] })
   assert.equal((await call('tools/invoke', { ...route, caller })).result.ok, false)
+  // Installing a handle before its new token is claimed must not give the old token life again.
+  record.live = previousLive
+  try {
+    assert.deepEqual((await call('tools/list', { caller })).result, { tools: [] })
+  } finally {
+    record.live = null
+  }
   await host.call('session/resume', { runtime: 'fixture', sessionId: seat.id })
   const resumed = JSON.parse(readFileSync(dump, 'utf8')).find(server => server.name === 'harnessdesk')
   const newCaller = resumed.env.find(entry => entry.name === 'HD_TOOLS_CALLER').value

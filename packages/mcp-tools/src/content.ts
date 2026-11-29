@@ -30,7 +30,8 @@ export type GatewayResult =
  * Builds a uniquely keyed map of MCP tools from gateway tools.
  * Namespaces disambiguate only on clashes. When collisions recur (e.g. three or
  * more tools sharing a name, or distinct namespaces normalizing to the same prefix),
- * suffixes with incrementing counters to ensure no tool is silently dropped (#318).
+ * suffixes with incrementing counters keep distinct routes visible (#318).
+ * An exact duplicate has no unambiguous dispatch target and is withheld.
  * Sorts tools for deterministic new aliases. The bridge retains its bindings
  * across reads so a cached tool name can never move to another route.
  */
@@ -44,8 +45,13 @@ export const buildToolIndex = (
   })
   const reserved = new Set(aliases.values())
   const byName = new Map<string, GatewayTool>()
+  const routes = new Map<string, GatewayTool | null>()
   for (const tool of sorted) {
     const route = toolRouteKey(tool)
+    routes.set(route, routes.has(route) ? null : tool)
+  }
+  for (const [route, tool] of routes) {
+    if (!tool) continue
     let alias = aliases.get(route)
     if (alias === undefined) {
       const base = `${tool.namespace.replace(/#\d+$/, '')}_${tool.name}`

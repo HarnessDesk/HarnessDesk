@@ -414,7 +414,8 @@ test('bridge invocation forwards the host-recorded checkout, never a tool argume
   await invokeForBridge(tools, callers, call)
   cwd = '/synthetic/lane-two'
   await invokeForBridge(tools, callers, call)
-  await invokeForBridge(tools, callers, { ...call, caller: 'unknown' })
+  assert.equal((await invokeForBridge(tools, callers, { ...call, caller: 'unknown' })).ok, false)
+  await invokeForBridge(tools, callers, { namespace: call.namespace, name: call.name, args: call.args })
   assert.deepEqual(seen, [
     { runtime: 'fake', sessionId: 'seat', workspaceRoot: '/synthetic/lane-one' },
     { runtime: 'fake', sessionId: 'seat', workspaceRoot: '/synthetic/lane-two' },
@@ -513,6 +514,9 @@ test('toolsChanged coalesces global and caller-only notifications and never push
     assert.equal(a.lines.length, 1)
     assert.equal(b.lines.length, 1)
     assert.deepEqual(steer.lines, [])
+    a.socket.write(`${JSON.stringify({ id: 2, method: 'tools/list', params: {} })}\n`)
+    await wait(50)
+    assert.equal(a.lines.length, 2)
     a.lines.length = 0
     b.lines.length = 0
 

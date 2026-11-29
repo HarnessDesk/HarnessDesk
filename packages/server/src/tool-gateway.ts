@@ -70,6 +70,7 @@ export interface ToolGatewayBackend {
 }
 
 const MCP_UNAVAILABLE = 'This desk does not offer external MCP servers over this socket.'
+const TOOL_UNAVAILABLE = 'That tool is no longer available. Refresh the tool list.'
 
 /** The conversation a bridge correlation token names. */
 export interface BridgeCaller {
@@ -123,11 +124,12 @@ export const invokeForBridge = async (
   } = {},
 ): Promise<ToolResult> => {
   const caller = call.caller !== undefined ? callers.get(call.caller) : undefined
+  if (call.caller !== undefined && !caller) return { ok: false, error: TOOL_UNAVAILABLE }
   const { scope, tools } = bridgeToolView(registry, caller, options.withheldTools?.(caller))
   const matches = tools.filter((tool) => tool.namespace === call.namespace && tool.name === call.name
     && (call.owner === undefined || tool.owner === call.owner))
   const [tool] = matches
-  if (!tool || matches.length !== 1) return { ok: false, error: 'That tool is no longer available. Refresh the tool list.' }
+  if (!tool || matches.length !== 1) return { ok: false, error: TOOL_UNAVAILABLE }
   if (caller) {
     options.log?.('tool call scoped to its session', {
       tool: `${call.namespace}/${call.name}`,
@@ -210,7 +212,7 @@ export class ToolGateway {
   readonly #sockets = new Set<Socket>()
   /** The connected sockets that have made a bridge call, the only ones `toolsChanged` writes to. */
   readonly #bridges = new WeakMap<Socket, string | undefined>()
-  readonly #changedCallers = new Set<string>()
+  #changedCallers = new Set<string>()
   #allToolsChanged = false
 
   /**
@@ -230,15 +232,17 @@ export class ToolGateway {
     if (this.#pushTimer) return
     this.#pushTimer = setTimeout(() => {
       this.#pushTimer = null
+      const allChanged = this.#allToolsChanged
+      const changedCallers = this.#changedCallers
+      this.#allToolsChanged = false
+      this.#changedCallers = new Set()
       for (const socket of this.#sockets) {
         const token = this.#bridges.get(socket)
         if (!socket.destroyed && this.#bridges.has(socket) &&
-            (this.#allToolsChanged || (token !== undefined && this.#changedCallers.has(token)))) {
+            (allChanged || (token !== undefined && changedCallers.has(token)))) {
           socket.write(`${JSON.stringify({ method: 'tools/changed' })}\n`)
         }
       }
-      this.#allToolsChanged = false
-      this.#changedCallers.clear()
     }, TOOLS_CHANGED_WINDOW_MS)
     this.#pushTimer.unref()
   }
@@ -293,7 +297,8 @@ export class ToolGateway {
       if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ...body })}\n`)
     }
     const caller = typeof request.params?.['caller'] === 'string' ? request.params['caller'] : undefined
-    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method)) this.#bridges.set(socket, caller)
+    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method) &&
+        (caller !== undefined || !this.#bridges.has(socket))) this.#bridges.set(socket, caller)
     try {
       switch (request.method) {
         case 'tools/list': {
