@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionKey } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
@@ -516,8 +516,8 @@ export const createDefaultHost = (
   // always carried. Only the bridge of the current attachment has its scope.
   // Limits apply to opens that never finish; they cannot evict live callers.
   const callers = new Map<string, BridgeCaller>()
-  const currentCallers = new Map<SessionKey, { token: string; attaches: number }>()
-  const pendingCallers = new Set<SessionKey>()
+  const callerByHandle = new Map<AgentSession, string>()
+  const pendingCallers = new Set<AgentSession>()
   const steeringCallers = new Map<string, BridgeCaller>()
   const claimSteeringCaller = (runtime: string) => (token: string, id: string) => { steeringCallers.set(token, bridgeCallerFor(host, runtime, id)); bounded(steeringCallers) }
   const bounded = <V>(map: Map<string, V>): void => {
@@ -526,32 +526,26 @@ export const createDefaultHost = (
       if (oldest !== undefined) map.delete(oldest)
     }
   }
-  const retireCaller = (key: SessionKey): void => {
-    const prior = currentCallers.get(key)
-    if (!prior) return
-    currentCallers.delete(key)
-    pendingCallers.delete(key)
-    callers.delete(prior.token)
-    gateway.toolsChanged(prior.token)
+  const retireCaller = (handle: AgentSession): void => {
+    const token = callerByHandle.get(handle)
+    if (!token) return
+    callerByHandle.delete(handle)
+    pendingCallers.delete(handle)
+    callers.delete(token)
+    gateway.toolsChanged(token)
   }
-  const claimCaller = (runtime: string) => (token: string, id: string, reusesHandle: boolean) => {
+  const claimCaller = (runtime: string) => (token: string, id: string, handle: AgentSession) => {
     const runtimeKey = runtimeId(runtime)
     const session = sessionId(id)
-    const key = sessionKey(runtimeKey, session)
-    const before = host.registry.get(runtimeKey, session)
-    const inPlace = reusesHandle && !!before?.live
-    const attaches = (before?.liveAttaches ?? 0) + (inPlace ? 0 : 1)
-    retireCaller(key)
+    retireCaller(handle)
     callerRuntimes.delete(token)
-    currentCallers.set(key, { token, attaches })
-    callers.set(token, bridgeCallerFor(host, runtime, id, () => {
-      const record = host.registry.get(runtimeKey, session)
-      return !!record?.live && record.liveAttaches === attaches
-    }))
-    if (inPlace) {
+    callerByHandle.set(handle, token)
+    const attached = () => callerByHandle.get(handle) === token && host.registry.get(runtimeKey, session)?.live === handle
+    callers.set(token, bridgeCallerFor(host, runtime, id, attached))
+    if (attached()) {
       gateway.toolsChanged(token)
     } else {
-      pendingCallers.add(key)
+      pendingCallers.add(handle)
       if (pendingCallers.size > 2000) {
         const oldest = pendingCallers.values().next().value
         if (oldest !== undefined) retireCaller(oldest)
@@ -711,7 +705,7 @@ export const createDefaultHost = (
             ...toolServer,
             onOpen: claimOpen(agent.id),
             onSession: claimCaller(agent.id),
-            onRetire: (id) => retireCaller(sessionKey(runtimeId(agent.id), sessionId(id))),
+            onRetire: retireCaller,
           } }
         : {}),
       instructions: () => host.forgePlane.instructions(),
@@ -792,17 +786,11 @@ export const createDefaultHost = (
   // Closed when the desk quits, like everything else it owns: no bridge
   // reaches a Seat's server through a socket the desk has left behind.
   host.onDispose(() => gateway.stop())
-  host.registry.onLiveChanged((record, change) => {
-    const key = sessionKey(record.runtime, record.session.id)
-    const caller = currentCallers.get(key)
-    if (!caller) return
-    // A pending claim can overtake the release of the preceding attachment.
-    if (change === 'removed' || record.liveAttaches > caller.attaches ||
-        (change === 'detached' && record.liveAttaches === caller.attaches)) {
-      retireCaller(key)
-    } else if (change === 'attached' && record.liveAttaches === caller.attaches) {
-      pendingCallers.delete(key)
-      gateway.toolsChanged(caller.token)
+  host.registry.onLiveChanged((previous, next) => {
+    if (previous) retireCaller(previous)
+    if (next && pendingCallers.delete(next)) {
+      const token = callerByHandle.get(next)
+      if (token) gateway.toolsChanged(token)
     }
   })
   // A plugin enabled, disabled, reloaded or updated while a conversation is

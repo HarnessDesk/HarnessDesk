@@ -90,9 +90,12 @@ test('a bridge without a token is simply unscoped — never refused', async () =
   )
 })
 
-test('a non-string caller is treated as absent, not passed through', async () => {
-  const { caller } = await invokeOver({ namespace: 'test', name: 'ping', args: {}, caller: 42 })
-  assert.equal(caller, undefined)
+test('a malformed caller is refused before reaching the tokenless path', async () => {
+  for (const malformed of [42, null]) {
+    const { caller, reply } = await invokeOver({ namespace: 'test', name: 'ping', args: {}, caller: malformed })
+    assert.equal(caller, 'never-called')
+    assert.match((reply as { error?: string }).error ?? '', /caller token/i)
+  }
 })
 
 test('a caller token on tools/list reaches the backend too, so a per-Seat listing can be scoped', async () => {
@@ -504,21 +507,25 @@ test('toolsChanged coalesces global and caller-only notifications and never push
   try {
     const a = await open()
     const b = await open()
+    const legacy = await open()
     const steer = await open()
     // A bridge's first call is `server/info`; the git stand-in sends only `git/steer`.
     a.socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: { caller: 'seat-a' } })}\n`)
     b.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: { caller: 'seat-b' } })}\n`)
+    legacy.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list' })}\n`)
     steer.socket.write(`${JSON.stringify({ id: 1, method: 'git/steer', params: {} })}\n`)
     await wait(50)
     // Control: each bridge has its reply and nothing more until the tool set changes.
     assert.equal(a.lines.length, 1)
     assert.equal(b.lines.length, 1)
+    assert.equal(legacy.lines.length, 1)
     assert.deepEqual(steer.lines, [])
     a.socket.write(`${JSON.stringify({ id: 2, method: 'tools/list', params: {} })}\n`)
     await wait(50)
     assert.equal(a.lines.length, 2)
     a.lines.length = 0
     b.lines.length = 0
+    legacy.lines.length = 0
 
     const pushed = [JSON.stringify({ method: 'tools/changed' })]
     gateway.toolsChanged('seat-a')
@@ -526,13 +533,25 @@ test('toolsChanged coalesces global and caller-only notifications and never push
     await wait(500)
     assert.deepEqual(a.lines, pushed)
     assert.deepEqual(b.lines, [], 'another conversation does not get the caller-specific refresh')
+    assert.deepEqual(legacy.lines, [], 'a tokenless bridge does not get the caller-specific refresh')
     a.lines.length = 0
 
-    // A burst of registry events is one push.
+    gateway.toolsChanged('seat-a')
+    gateway.toolsChanged('seat-b')
+    await wait(500)
+    assert.deepEqual(a.lines, pushed)
+    assert.deepEqual(b.lines, pushed)
+    assert.deepEqual(legacy.lines, [])
+    a.lines.length = 0
+    b.lines.length = 0
+
+    // Registry and caller changes in the same window yield one push each.
+    gateway.toolsChanged('seat-a')
     for (let i = 0; i < 5; i += 1) gateway.toolsChanged()
     await wait(500)
     assert.deepEqual(a.lines, pushed)
     assert.deepEqual(b.lines, pushed)
+    assert.deepEqual(legacy.lines, pushed)
     assert.equal('id' in JSON.parse(a.lines[0]!), false, 'a push carries no id, so it cannot pass for a reply')
     // The steer caller reads its first line as the answer: the only line it gets is that answer.
     assert.deepEqual(steer.lines, [], 'a git/steer caller is never pushed to')

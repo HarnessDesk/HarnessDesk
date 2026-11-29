@@ -296,7 +296,11 @@ export class ToolGateway {
     const reply = (body: object): void => {
       if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ...body })}\n`)
     }
-    const caller = typeof request.params?.['caller'] === 'string' ? request.params['caller'] : undefined
+    const caller = request.params?.['caller']
+    if (caller !== undefined && typeof caller !== 'string') {
+      reply({ error: 'Invalid caller token.' })
+      return
+    }
     if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method) &&
         (caller !== undefined || !this.#bridges.has(socket))) this.#bridges.set(socket, caller)
     try {

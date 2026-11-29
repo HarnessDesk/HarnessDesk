@@ -278,13 +278,13 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
-  #liveChanged: ((record: SessionRecord, change: 'attached' | 'detached' | 'removed') => void) | undefined
+  #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
-  onLiveChanged(listener: (record: SessionRecord, change: 'attached' | 'detached' | 'removed') => void): void {
+  onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
     this.#liveChanged = listener
   }
   readonly #records = new Map<SessionKey, SessionRecord>()
@@ -426,13 +426,14 @@ export class SessionRegistry {
       runtime: session.runtime,
       get live() { return heldLive },
       set live(next: AgentSession | null) {
-        const changed = heldLive !== next
+        const previous = heldLive
+        const changed = previous !== next
         if (!changed && !(next && heldCacheClosed)) return
         if (next && changed) liveAttaches++
         heldLive = next
         if (next) heldCacheClosed = false
         bodyRevision++
-        if (changed) registry.#liveChanged?.(record, next ? 'attached' : 'detached')
+        if (changed && registry.get(record.runtime, record.session.id) === record) registry.#liveChanged?.(previous, next)
         registry.#bodyChanged?.(record)
       },
       get liveAttaches() { return liveAttaches },
@@ -452,7 +453,7 @@ export class SessionRegistry {
     }
     record.session = seatedSession(this.#settle(record, inherited), record.seatedAs)
     this.#records.set(sessionKey(session.runtime, session.id), record)
-    if (live) this.#liveChanged?.(record, 'attached')
+    if (live) this.#liveChanged?.(null, live)
     return record
   }
 
@@ -515,7 +516,7 @@ export class SessionRegistry {
     if (record) this.#deleted?.(record)
     this.#records.delete(sessionKey(runtime, id))
     this.#removed.delete(sessionKey(runtime, id))
-    if (record) this.#liveChanged?.(record, 'removed')
+    if (record?.live) this.#liveChanged?.(record.live, null)
   }
 
   /** Keep Undo's queue and picks outside every active lookup and sync projection. */
@@ -526,7 +527,7 @@ export class SessionRegistry {
     record.invalidateBodyAuthority()
     this.#removed.set(key, { record, undoUntil })
     this.#records.delete(key)
-    this.#liveChanged?.(record, 'removed')
+    if (record.live) this.#liveChanged?.(record.live, null)
   }
 
   restoreRemoved(runtime: RuntimeId, id: SessionId): SessionRecord | undefined {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AgentEvent, AgentItem } from '@harnessdesk/protocol'
+import type { AgentEvent, AgentItem, AgentSession } from '@harnessdesk/protocol'
 
 import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
 
@@ -82,6 +82,20 @@ async function rig(t: TestContext, options: RigOptions) {
 
 type Rig = Awaited<ReturnType<typeof rig>>
 
+test('an open that fails its required settings never claims its bridge', async t => {
+  const claims: string[] = []
+  const r = await rig(t, {
+    flag: false, resumeOnly: false,
+    config: { toolServer: {
+      name: 'harnessdesk', command: process.execPath, args: ['--version'],
+      onSession: (token) => { claims.push(token) },
+    } },
+  })
+  const before = claims.length
+  await assert.rejects(r.runtime.createSession({ cwd: r.dir, options: { 'fixture-unknown-setting': true } }))
+  assert.equal(claims.length, before)
+})
+
 const saidSubagent = (event: AgentEvent): boolean =>
   event.type === 'item/delta' && JSON.stringify(event).includes('subagent still working')
 
@@ -104,23 +118,25 @@ async function startSubagent(r: Rig) {
 for (const resumeOnly of [true, false]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
   test(`a stop cancels, closes and reopens with ${verb}, and the conversation carries on`, async (t) => {
-    const claims: (string | null)[] = []
+    const claims: { handle: AgentSession; token: string | null }[] = []
     const r = await rig(t, {
       flag: true, resumeOnly,
       config: {
         toolServer: {
           name: 'harnessdesk', command: process.execPath, args: ['--version'],
-          onSession: (token, _id, reusesHandle) => { if (reusesHandle) claims.push(token) },
-          onRetire: () => { claims.push(null) },
+          onSession: (token, _id, handle) => { claims.push({ handle, token }) },
+          onRetire: (handle) => { claims.push({ handle, token: null }) },
         },
       },
     })
     const { session, pid } = await startSubagent(r)
 
     await session.interrupt()
-    assert.equal(claims.length, 2)
-    assert.equal(claims[0], null, 'the previous bridge is retired before replacing it')
-    assert.ok(claims[1], 'the reopened handle receives a fresh bridge')
+    const tokens = claims.filter(claim => claim.handle === session).map(claim => claim.token)
+    assert.equal(tokens.length, 3)
+    assert.ok(tokens[0], 'the initial open claims the exact handle')
+    assert.equal(tokens[1], null, 'the previous bridge is retired before replacing it')
+    assert.ok(tokens[2] && tokens[2] !== tokens[0], 'the reopened handle receives a fresh bridge')
 
     // Cancel, then close, then the reopen, all on the same conversation.
     const id = String(session.id)
@@ -262,14 +278,14 @@ test('a late stop-reopen does not close a newer holder', async t => {
   const gate = join(dir, 'resume-gate')
   await writeFile(gate, 'hold')
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
-  const claimedInPlace: string[] = []
+  const claimed: AgentSession[] = []
   const r = await rig(t, {
     flag: true, resumeOnly: true, env: { FAKE_ACP_FIRST_RESUME_GATE: gate },
     config: {
       stopReopenTimings: { reopenMs: 200 },
       toolServer: {
         name: 'harnessdesk', command: process.execPath, args: ['--version'],
-        onSession: (token, _id, reusesHandle) => { if (reusesHandle && token) claimedInPlace.push(token) },
+        onSession: (_token, _id, handle) => { claimed.push(handle) },
       },
     },
   })
@@ -286,7 +302,8 @@ test('a late stop-reopen does not close a newer holder', async t => {
   await r.runtime.listSessions({})
   const after = (await lines(r.files.sequence)).filter(line => line === `session/close ${session.id}`).length
   assert.equal(after, before, 'late old completion must not close the newer holder')
-  assert.deepEqual(claimedInPlace, [], 'late old completion must not claim a bridge for the newer holder')
+  assert.equal(claimed.filter(handle => handle === session).length, 1, 'late old completion must not claim another bridge')
+  assert.equal(claimed.filter(handle => handle === newer).length, 1, 'the new handle keeps its own claim')
   assert.equal(await r.runtime.resumeSession(session.id), newer)
 })
 
