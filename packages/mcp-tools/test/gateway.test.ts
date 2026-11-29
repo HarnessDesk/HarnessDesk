@@ -152,6 +152,9 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
 
   const gatewayCalls: { readonly method: string; readonly params: unknown }[] = []
   let mcpCallCount = 0
+  let externalVisible = true
+  let pluginOwner: string | undefined
+  const pluginTool = { namespace: 'zzz-plugin', name: 'flag_issue', description: 'Local flag.', inputSchema: { type: 'object' } }
   const server = createServer((sock) => {
     let buf = ''
     sock.on('data', (chunk) => {
@@ -166,11 +169,13 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
         gatewayCalls.push({ method: msg.method, params: msg.params })
         const reply = (result: unknown) => sock.write(`${JSON.stringify({ id: msg.id, result })}\n`)
         if (msg.method === 'server/info') reply({ instructions: '' })
-        else if (msg.method === 'tools/list') reply({ tools: [] }) // no plugin tools in this test
+        else if (msg.method === 'tools/list') reply({ tools: pluginOwner ? [{ ...pluginTool, owner: pluginOwner }] : [] })
         else if (msg.method === 'mcp/list') {
           reply({
-            tools: [{ name: 'flag_issue', server: 'reviewer-tools', description: 'Flag a line for review.', inputSchema: { type: 'object' } }],
+            tools: externalVisible ? [{ name: 'flag_issue', server: 'reviewer-tools', description: 'Flag a line for review.', inputSchema: { type: 'object' } }] : [],
           })
+        } else if (msg.method === 'tools/invoke') {
+          reply({ ok: true, content: [{ type: 'text', text: 'local' }] })
         } else if (msg.method === 'mcp/call') {
           mcpCallCount += 1
           const params = msg.params as { server: string; tool: string; args: unknown }
@@ -191,7 +196,7 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
   await new Promise<void>((resolve) => server.listen(sockPath, resolve))
 
   const proc = spawn(process.execPath, [MAIN], {
-    env: { ...process.env, HD_TOOLS_SOCKET: sockPath },
+    env: { ...process.env, HD_TOOLS_SOCKET: sockPath, HD_TOOLS_CALLER: 'example-seat-token' },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const rl = createInterface({ input: proc.stdout })
@@ -228,6 +233,7 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
     await sendMcp({ id: 1, method: 'initialize', params: {} })
 
     const listed = await sendMcp({ id: 2, method: 'tools/list' })
+    assert.deepEqual(gatewayCalls.find((one) => one.method === 'tools/list')?.params, { caller: 'example-seat-token' })
     assert.deepEqual(
       (listed.result as { tools: unknown[] }).tools,
       [{ name: 'flag_issue', description: 'Flag a line for review.', inputSchema: { type: 'object' } }],
@@ -239,13 +245,34 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
     const invokeCalls = gatewayCalls.filter((one) => one.method === 'tools/invoke')
     assert.deepEqual(invokeCalls, [], 'an external server’s tool must never be dispatched through the plugin verb')
     const mcpCall = gatewayCalls.find((one) => one.method === 'mcp/call')
-    assert.deepEqual(mcpCall?.params, { server: 'reviewer-tools', tool: 'flag_issue', args: { line: 3 } })
+    assert.deepEqual(mcpCall?.params, { server: 'reviewer-tools', tool: 'flag_issue', args: { line: 3 }, caller: 'example-seat-token' })
 
     // A refusal at the real gateway (ceiling, expired caller, hidden name) is
     // reported to the agent as an ordinary tool error, not a protocol fault.
     gatewayCalls.length = 0
     const refused = await sendMcp({ id: 4, method: 'tools/call', params: { name: 'flag_issue', arguments: {} } })
     assert.deepEqual(refused.result, { content: [{ type: 'text', text: 'refused' }], isError: true })
+
+    externalVisible = false
+    pluginOwner = 'local-review#1'
+    const stale = await sendMcp({ id: 5, method: 'tools/call', params: { name: 'flag_issue' } })
+    assert.equal(stale.error?.code, -32602, 'withdrawing an attachment cannot retarget its old alias to a plugin')
+    assert.ok(!gatewayCalls.some((one) => one.method === 'tools/invoke'))
+
+    const refreshed = await sendMcp({ id: 6, method: 'tools/list' })
+    assert.deepEqual(refreshed.result, {
+      tools: [{ name: 'zzz-plugin_flag_issue', description: 'Local flag.', inputSchema: { type: 'object' } }],
+    }, 'routing metadata stays on the gateway side')
+    const local = await sendMcp({ id: 7, method: 'tools/call', params: { name: 'zzz-plugin_flag_issue' } })
+    assert.deepEqual(local.result, { content: [{ type: 'text', text: 'local' }] })
+    assert.deepEqual(gatewayCalls.find((one) => one.method === 'tools/invoke')?.params, {
+      namespace: 'zzz-plugin', name: 'flag_issue', owner: 'local-review#1', args: {}, caller: 'example-seat-token',
+    })
+
+    pluginOwner = 'replacement#2'
+    const replaced = await sendMcp({ id: 8, method: 'tools/call', params: { name: 'zzz-plugin_flag_issue' } })
+    assert.equal(replaced.error?.code, -32602, 'reusing a namespace and tool name cannot inherit another owner’s alias')
+    assert.equal(gatewayCalls.filter((one) => one.method === 'tools/invoke').length, 1)
   } finally {
     proc.kill()
     server.close()

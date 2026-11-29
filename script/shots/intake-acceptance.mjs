@@ -329,17 +329,28 @@ try {
   // A real desk comment: the app's own Git plugin posts on issue #44 through its `issue_comment` tool, reached the
   // way an agent's tool bridge reaches it (the desk's tool socket), and so through the desk's own forge plane.
   const gateway = toolSocketPath(home)
-  const invoked = await new Promise((resolveCall, rejectCall) => {
+  const callToolGateway = (method, params = {}) => new Promise((resolveCall, rejectCall) => {
     const socket = connect(gateway)
     let buffer = ''
     socket.on('data', (chunk) => {
       buffer += chunk.toString()
-      const line = buffer.split('\n').find((one) => one.trim() !== '')
-      if (line && buffer.includes('\n')) { socket.end(); resolveCall(JSON.parse(line)) }
+      for (let newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
+        const reply = JSON.parse(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        if (reply.id !== 1) continue
+        socket.end()
+        resolveCall(reply)
+        return
+      }
     })
     socket.on('error', rejectCall)
-    socket.write(`${JSON.stringify({ id: 1, method: 'tools/invoke', params: { namespace: 'git', name: 'issue_comment', args: { number: 44, body: 'I looked: the axle is bent.' } } })}\n`)
+    socket.write(`${JSON.stringify({ id: 1, method, params })}\n`)
   })
+  const catalog = await callToolGateway('tools/list')
+  const comment = catalog.result?.tools.find(tool => tool.namespace === tool.owner && /^git#\d+$/.test(tool.owner) && tool.name === 'issue_comment')
+  if (!comment) throw new Error('the desk did not list its issue_comment tool')
+  const { namespace, name, owner } = comment
+  const invoked = await callToolGateway('tools/invoke', { namespace, name, owner, args: { number: 44, body: 'I looked: the axle is bent.' } })
   if (!invoked.result?.ok) throw new Error(`the desk's issue_comment did not post: ${JSON.stringify(invoked)}`)
   const onForge = JSON.parse(readFileSync(ghState, 'utf8')).issues.find((one) => one.number === 44).comments.at(-1)
   say(`the desk's issue_comment posted: ${JSON.stringify(onForge.body)}`)

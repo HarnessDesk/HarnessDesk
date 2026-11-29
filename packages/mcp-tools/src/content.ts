@@ -8,6 +8,8 @@
 export interface GatewayTool {
   namespace: string
   name: string
+  /** Host-side plugin instance, omitted by older gateways and for attachments. */
+  owner?: string
   description: string
   inputSchema: unknown
   /**
@@ -28,33 +30,44 @@ export type GatewayResult =
  * Builds a uniquely keyed map of MCP tools from gateway tools.
  * Namespaces disambiguate only on clashes. When collisions recur (e.g. three or
  * more tools sharing a name, or distinct namespaces normalizing to the same prefix),
- * suffixes with incrementing counters to ensure no tool is silently dropped (#318).
- * Sorts tools deterministically by namespace and name first so disambiguation
- * does not depend on gateway list ordering (#497).
+ * suffixes with incrementing counters keep distinct routes visible (#318).
+ * An exact duplicate has no unambiguous dispatch target and is withheld.
+ * Sorts tools for deterministic new aliases. The bridge retains its bindings
+ * across reads so a cached tool name can never move to another route.
  */
-export const buildToolIndex = (tools: readonly GatewayTool[]): Map<string, GatewayTool> => {
+export const buildToolIndex = (
+  tools: readonly GatewayTool[],
+  aliases: Map<string, string> = new Map(),
+): Map<string, GatewayTool> => {
   const sorted = [...tools].sort((a, b) => {
-    const nsCmp = a.namespace.localeCompare(b.namespace)
-    if (nsCmp !== 0) return nsCmp
-    return a.name.localeCompare(b.name)
+    return a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name)
+      || toolRouteKey(a).localeCompare(toolRouteKey(b))
   })
+  const reserved = new Set(aliases.values())
   const byName = new Map<string, GatewayTool>()
+  const routes = new Map<string, GatewayTool | null>()
   for (const tool of sorted) {
-    if (!byName.has(tool.name)) {
-      byName.set(tool.name, tool)
-      continue
+    const route = toolRouteKey(tool)
+    routes.set(route, routes.has(route) ? null : tool)
+  }
+  for (const [route, tool] of routes) {
+    if (!tool) continue
+    let alias = aliases.get(route)
+    if (alias === undefined) {
+      const base = `${tool.namespace.replace(/#\d+$/, '')}_${tool.name}`
+      alias = reserved.has(tool.name) ? base : tool.name
+      for (let suffix = 2; reserved.has(alias); suffix++) alias = `${base}_${suffix}`
+      aliases.set(route, alias)
+      reserved.add(alias)
     }
-    const base = `${tool.namespace.replace(/#\d+$/, '')}_${tool.name}`
-    let key = base
-    let count = 2
-    while (byName.has(key)) {
-      key = `${base}_${count}`
-      count += 1
-    }
-    byName.set(key, tool)
+    byName.set(alias, tool)
   }
   return byName
 }
+
+const toolRouteKey = (tool: GatewayTool): string => JSON.stringify(tool.mcp
+  ? ['mcp', tool.mcp.server, tool.name]
+  : ['plugin', tool.owner, tool.namespace, tool.name])
 
 
 /**

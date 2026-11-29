@@ -61,3 +61,13 @@ test('buildToolIndex disambiguation is deterministic regardless of input tool or
   assert.equal(indexForward.get('search')?.description, indexReverse.get('search')?.description)
 })
 
+test('an ambiguous exact route is hidden without freeing its reserved alias', () => {
+  const original = { namespace: 'legacy', name: 'search', description: 'Search.', inputSchema: {} }
+  const duplicate = { ...original, description: 'Another tool on the same legacy route.' }
+  const other = { ...original, namespace: 'other' }
+  const aliases = new Map<string, string>()
+  assert.equal(buildToolIndex([original], aliases).get('search'), original)
+  assert.deepEqual([...buildToolIndex([original, duplicate, other], aliases)], [['other_search', other]])
+  assert.equal(buildToolIndex([original, other], aliases).get('search'), original)
+})
+

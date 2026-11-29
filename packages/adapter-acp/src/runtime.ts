@@ -407,10 +407,12 @@ export interface AcpAgentConfig {
      * spawned by the *agent*, per session, from the config it got in
      * `session/new` — so the only name that crosses all three processes is
      * a token minted here and put in that bridge's environment. Whoever
-     * builds the runtime keeps the token → session map; this is how a tool
-     * called over MCP finally knows which conversation called it.
+     * builds the runtime binds the token to the exact handle; the host
+     * grants it scope only if that handle is installed in its registry.
      */
-    readonly onSession?: (token: string, sessionId: string) => void
+    readonly onSession?: (token: string, sessionId: string, handle: AgentSession) => void
+    /** The peer closed the bridge for this handle. */
+    readonly onRetire?: (handle: AgentSession) => void
     /**
      * Told the token before the open is sent, when the session has no id
      * yet. The agent spawns the bridge while the open is in flight and the
@@ -464,7 +466,16 @@ const CANCEL_SETTLE_MS = 5_000
 const REOPEN_DEADLINE_MS = 15_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
-interface ReopenTrack { connection?: AcpConnection; abandoned?: boolean; effectStarted?: boolean; owner?: object; id?: SessionId; replay?: AcpSession; published?: boolean }
+interface ReopenTrack {
+  connection?: AcpConnection
+  abandoned?: boolean
+  effectStarted?: boolean
+  owner?: object
+  id?: SessionId
+  replay?: AcpSession
+  published?: boolean
+  isCurrent?: () => boolean
+}
 type ResumeOwner = { readonly token: object; readonly death: Promise<void>; readonly died: () => void; track?: ReopenTrack }
 
 /**
@@ -961,6 +972,8 @@ export class AcpRuntime implements AgentRuntime {
 
   readonly #connection: AcpConnection
   readonly #sessions = new Map<SessionId, AcpSession>()
+  readonly #openedBridgeTokens = new WeakMap<object, string>()
+  readonly #bridgeHandles = new WeakSet<AcpSession>()
   readonly #environments = new Map<SessionId, Readonly<Record<string, string>>>()
   readonly #resuming = new Map<SessionId, Promise<AgentSession>>()
   readonly #resumeEventFence = new ResumeEventFence()
@@ -1213,7 +1226,11 @@ export class AcpRuntime implements AgentRuntime {
   #workerExited(connection: AcpConnection, _code: number | null): void {
     for (const [id, owned] of this.#sessionConnections) {
       if (owned !== connection) continue
-      this.#sessions.get(id)?.agentDied()
+      const session = this.#sessions.get(id)
+      if (session) {
+        this.#retireBridge(session)
+        session.agentDied()
+      }
       this.#sessions.delete(id)
       this.#tasks?.forget(id)
       this.#sessionConnections.delete(id)
@@ -1240,6 +1257,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#acpLoginTimers.clear()
     this.#stoppingConnections ??= (async () => {
       this.#controlProcessGeneration++
+      for (const session of this.#sessions.values()) this.#retireBridge(session)
       await Promise.all([this.#connection, ...this.#workers].map(connection => connection.stop()))
       this.#workers.clear()
       this.#sessionConnections.clear()
@@ -2903,7 +2921,8 @@ export class AcpRuntime implements AgentRuntime {
     if (verb === null) return false
     const connection = this.connectionFor(id)
     const shared = this.#sharesConnection(id, connection)
-    const opening: ReopenTrack = {}
+    const isCurrent = () => !this.#disposed && this.#sessions.get(id) === session && !this.#closing.has(id)
+    const opening: ReopenTrack = { isCurrent }
     const work = (async () => {
       if (shared) {
         await connection.request('session/close', { sessionId: id }, 3_000)
@@ -2911,7 +2930,9 @@ export class AcpRuntime implements AgentRuntime {
         this.#sessionConnections.delete(id)
         await this.#stopWorker(connection)
       }
+      if (opening.abandoned || !isCurrent()) throw new Error('The reopen was given up.')
       session.closeFinished()
+      this.#retireBridge(session)
       const environment = this.#environments.get(id)
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
       return await this.#openWithTools<AcpNewSessionResult>(verb, {
@@ -2930,23 +2951,26 @@ export class AcpRuntime implements AgentRuntime {
     try {
       const opened = await Promise.race([work, deadline])
       // Released or shut down while it reopened: what it opened is nobody's.
-      if (this.#disposed || this.#sessions.get(id) !== session || this.#closing.has(id)) {
-        this.#discardReopened(id, this.connectionFor(id), session)
+      if (!isCurrent()) {
+        this.#discardReopened(id, opening.connection ?? connection, session)
         return false
       }
       session.reopened(opened)
+      this.#publishBridge(opened, session)
       return true
     } catch (error) {
       // Given up on: a process it was starting is ended now, and an open
       // that answers later is closed again rather than left behind.
       opening.abandoned = true
       if (opening.connection && opening.connection !== this.#connection && this.#workers.has(opening.connection)) {
+        if (this.#sessionConnections.get(id) === opening.connection) this.#sessionConnections.delete(id)
         void this.#stopWorker(opening.connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
       }
-      void work.then(() => this.#discardReopened(id, this.connectionFor(id), session), () => {})
+      void work.then(() => this.#discardReopened(id, opening.connection ?? connection, session), () => {})
       const message = `${this.#config.name} could not reopen this conversation after it was stopped: ${describeAcp(error)}`
       this.#config.logger?.warn?.('the agent could not reopen a stopped session', { agent: this.#config.id, error: describeAcp(error) })
       if (this.#disposed || this.#sessions.get(id) !== session) return false
+      this.#retireBridge(session)
       session.blockOpening(message)
       session.agentDied()
       this.#sessions.delete(id)
@@ -3007,6 +3031,7 @@ export class AcpRuntime implements AgentRuntime {
     const pending = this.#closing.get(session.id)
     if (pending) return pending
     const closing = Promise.resolve().then(async () => {
+      this.#retireBridge(session)
       this.#cancelReadRest(session.id)
       if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
       this.#dropTitleRetry(session.id)
@@ -3642,7 +3667,7 @@ export class AcpRuntime implements AgentRuntime {
    */
   #sessionOpens = 0
 
-  async #openWithTools<T>(
+  async #openWithTools<T extends object>(
     method: 'session/new' | 'session/load' | 'session/resume' | 'session/fork',
     params: Record<string, unknown>,
     attachments?: SessionAttachments,
@@ -3667,19 +3692,22 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  async #openSessionWithTools<T>(
+  async #openSessionWithTools<T extends object>(
     method: 'session/new' | 'session/load' | 'session/resume' | 'session/fork',
     params: Record<string, unknown>,
     attachments?: SessionAttachments,
     authGeneration = this.#authGeneration,
     track?: ReopenTrack,
   ): Promise<T> {
+    const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true)
+    if (!canOpen()) throw new Error('The reopen was given up.')
     const caller = randomUUID()
     const steeringCaller = randomUUID()
     // A fork refers to live state in its source's process. It inherits that
     // process environment; another worker need not know the source id.
     const forking = method === 'session/fork'
     const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, (this.#launch && !('blocked' in this.#launch) ? this.#launch.env?.['PATH'] : undefined) ?? this.#config.env?.['PATH']) : undefined
+    if (!canOpen()) throw new Error('The reopen was given up.')
     let connection = forking ? this.connectionFor(makeSessionId(params['sessionId'] as string)) : this.#connection
     let ownsWorker = false
     if (!forking && (steering || !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess)) {
@@ -3697,7 +3725,9 @@ export class AcpRuntime implements AgentRuntime {
       this.#workers.add(connection)
       try {
         if (!(await connection.start()) || this.#disposed) throw shutDown(this.#config.name)
+        if (!canOpen()) throw new Error('The reopen was given up.')
         await this.#initializeConnection(connection)
+        if (!canOpen()) throw new Error('The reopen was given up.')
       } catch (error) {
         await this.#stopWorker(connection)
         throw error
@@ -3710,17 +3740,23 @@ export class AcpRuntime implements AgentRuntime {
     const servers = this.#toolServerRefused ? [] : mcpServersOf(this.#config, caller)
     // The token's runtime is known now; its session only once the open answers.
     if (steering || servers.length > 0) this.#config.toolServer?.onOpen?.(caller)
-    // The claim closes the loop: the bridge this open spawns carries the
-    // token, and whoever built the runtime now learns which session it names.
+    // Stage the bridge on this response. A successful caller publishes it
+    // only after validating the open and knowing the exact session handle.
     const claim = (result: T, acceptedTools = true): T => {
+      if (!canOpen()) {
+        if (track?.owner) throw new Error('The reopen was given up.')
+        // A late stop/reopen answer is only for disposing the connection
+        // or closing the session it left behind on a shared connection.
+        return result
+      }
       const sessionId = (result as { sessionId?: unknown }).sessionId ?? params['sessionId']
       if (steering && typeof sessionId === 'string') this.#config.onGitSession?.(steeringCaller, sessionId)
       if (typeof sessionId === 'string') this.#sessionConnections.set(makeSessionId(sessionId), connection)
       opened = true
-      if ((steering || acceptedTools && servers.length > 0) && typeof sessionId === 'string') {
-        this.#config.toolServer?.onSession?.(caller, sessionId)
+      if (acceptedTools && servers.length > 0) {
+        this.#openedBridgeTokens.set(result, caller)
       }
-      return result
+      return this.#opened(result, authGeneration)
     }
     // The prepared attachment input rides beside `#briefed`'s instruction,
     // under the very same `_meta.harnessdesk` key each merges into in turn —
@@ -3733,16 +3769,14 @@ export class AcpRuntime implements AgentRuntime {
     // the source handle until claim registers the new branch (or open fails).
     if (forking) this.#pendingForks.set(connection, (this.#pendingForks.get(connection) ?? 0) + 1)
     try {
-      if (track?.abandoned) throw new Error('The reopen was given up.')
+      if (!canOpen()) throw new Error('The reopen was given up.')
       if (track) track.effectStarted = true
       const result = await connection.request<T>(method, extend({ ...params, mcpServers: servers }))
-      // A cancelled stop/reopen must finish so its existing late-discard path can close it.
-      if (track?.abandoned && track.owner) throw new Error('The reopen was given up.')
-      return this.#opened(claim(result), authGeneration)
+      return claim(result)
     } catch (error) {
       // A retired open no longer owns capability or authentication observations,
       // and must not start the fallback request.
-      if (track?.abandoned) throw new Error('The reopen was given up.')
+      if (!canOpen()) throw new Error('The reopen was given up.')
       const message = describeAcp(error)
       // The tool-server refusal is answered first, by a retry without the
       // server; only a failure that is not that refusal is read for what
@@ -3768,11 +3802,11 @@ export class AcpRuntime implements AgentRuntime {
         for (const listener of this.#infoListeners) listener()
       }
       try {
+        if (!canOpen()) throw new Error('The reopen was given up.')
         const result = await connection.request<T>(method, extend({ ...params, mcpServers: [] }))
-        if (track?.abandoned) throw new Error('The reopen was given up.')
-        return this.#opened(claim(result, false), authGeneration)
+        return claim(result, false)
       } catch (again) {
-        if (track?.abandoned) throw new Error('The reopen was given up.')
+        if (!canOpen()) throw new Error('The reopen was given up.')
         if (isAuthRefusal(again)) this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(again) }, 'refusal')
         throw again
       }
@@ -3786,10 +3820,10 @@ export class AcpRuntime implements AgentRuntime {
         }
       }
       if (!opened && ownsWorker) {
-        await this.#stopWorker(connection)
         if (method !== 'session/fork' && typeof existingId === 'string' && this.#sessionConnections.get(makeSessionId(existingId)) === connection) {
           this.#sessionConnections.delete(makeSessionId(existingId))
         }
+        await this.#stopWorker(connection)
       }
     }
   }
@@ -3969,6 +4003,19 @@ export class AcpRuntime implements AgentRuntime {
     return Promise.resolve(this.#config.pluginToolsProblemAt?.(cwd) ?? null)
   }
 
+  #publishBridge(opened: AcpNewSessionResult, handle: AcpSession): void {
+    const token = this.#openedBridgeTokens.get(opened)
+    this.#openedBridgeTokens.delete(opened)
+    if (token && this.#sessions.get(handle.id) === handle) {
+      this.#bridgeHandles.add(handle)
+      this.#config.toolServer?.onSession?.(token, String(handle.id), handle)
+    }
+  }
+
+  #retireBridge(handle: AcpSession): void {
+    if (this.#bridgeHandles.delete(handle)) this.#config.toolServer?.onRetire?.(handle)
+  }
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.#sessionOpens++
     try { return await this.#createSession(options) } finally {
@@ -4078,6 +4125,7 @@ export class AcpRuntime implements AgentRuntime {
       throw error
     }
     if (isAbsolute(options.cwd)) this.#openedIn.set(session.id, options.cwd)
+    this.#publishBridge(result, session)
     this.emit({ type: 'session/started', session: session.snapshot() })
     return session
   }
@@ -4200,6 +4248,7 @@ export class AcpRuntime implements AgentRuntime {
           this.#environments.set(id, environment)
         }
         session.finishReplay(loaded, verb === 'session/load')
+        this.#publishBridge(loaded, session)
         return session
       } catch (error) {
         if (track?.abandoned) {
@@ -4389,7 +4438,9 @@ export class AcpRuntime implements AgentRuntime {
     }
     this.#learnCatalog(opened)
     this.#invalidateSearchListing()
-    this.emit({ type: 'session/started', session: session.snapshot() })
+    const snapshot = session.snapshot()
+    if (snapshot.status.type !== 'error') this.#publishBridge(opened, session)
+    this.emit({ type: 'session/started', session: snapshot })
     for (const message of warnings) this.emit({ type: 'notice', class: 'conversation', kind: 'conversation:fork', sessionId: session.id, level: 'warning', message })
     return session
   }

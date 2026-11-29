@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { contributionId, GLOBAL_SCOPE, pluginInstanceId, type CapabilityRegistry, type ScopeQuery, type ToolResult } from '@harnessdesk/protocol'
+import { contributionId, GLOBAL_SCOPE, pluginInstanceId, scopeApplies, sessionId, type CapabilityRegistry, type ScopeQuery, type ToolContribution, type ToolResult } from '@harnessdesk/protocol'
 
 import { invokeForBridge, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
 
@@ -90,9 +90,12 @@ test('a bridge without a token is simply unscoped — never refused', async () =
   )
 })
 
-test('a non-string caller is treated as absent, not passed through', async () => {
-  const { caller } = await invokeOver({ namespace: 'test', name: 'ping', args: {}, caller: 42 })
-  assert.equal(caller, undefined)
+test('a malformed caller is refused before reaching the tokenless path', async () => {
+  for (const malformed of [42, null]) {
+    const { caller, reply } = await invokeOver({ namespace: 'test', name: 'ping', args: {}, caller: malformed })
+    assert.equal(caller, 'never-called')
+    assert.match((reply as { error?: { message?: string } }).error?.message ?? '', /caller token/i)
+  }
 })
 
 test('a caller token on tools/list reaches the backend too, so a per-Seat listing can be scoped', async () => {
@@ -414,12 +417,37 @@ test('bridge invocation forwards the host-recorded checkout, never a tool argume
   await invokeForBridge(tools, callers, call)
   cwd = '/synthetic/lane-two'
   await invokeForBridge(tools, callers, call)
-  await invokeForBridge(tools, callers, { ...call, caller: 'unknown' })
+  assert.equal((await invokeForBridge(tools, callers, { ...call, caller: 'unknown' })).ok, false)
+  await invokeForBridge(tools, callers, { namespace: call.namespace, name: call.name, args: call.args })
   assert.deepEqual(seen, [
     { runtime: 'fake', sessionId: 'seat', workspaceRoot: '/synthetic/lane-one' },
     { runtime: 'fake', sessionId: 'seat', workspaceRoot: '/synthetic/lane-two' },
     {},
   ])
+})
+
+test('bridge invocation selects a scoped tool and never falls back to another namespace', async () => {
+  const scoped: ToolContribution = {
+    kind: 'tool', id: contributionId('private-search'), owner: pluginInstanceId('private#1'),
+    scope: { kind: 'session', sessionId: sessionId('seat') }, revision: 1,
+    namespace: 'private', name: 'search', description: 'Search private notes.', inputSchema: {},
+  }
+  const global = { ...scoped, id: contributionId('global-search'), namespace: 'public', scope: GLOBAL_SCOPE }
+  const invoked: string[] = []
+  const tools = {
+    list: (_kind: string, scope: ScopeQuery) => [global, scoped].filter((tool) => scopeApplies(tool.scope, scope)),
+    invokeTool: async (id: string): Promise<ToolResult> => {
+      invoked.push(id)
+      return { ok: true, content: [] }
+    },
+  } as unknown as CapabilityRegistry
+  const callers = new Map([['seat-token', { runtime: 'fake', sessionId: 'seat' }]])
+  const call = { namespace: 'private', name: 'search', args: {}, caller: 'seat-token' }
+  assert.equal((await invokeForBridge(tools, callers, call)).ok, true)
+  assert.deepEqual(invoked, ['private-search'])
+  assert.equal((await invokeForBridge(tools, callers, { ...call, caller: 'other-token' })).ok, false)
+  assert.equal((await invokeForBridge(tools, callers, { ...call, namespace: 'withdrawn' })).ok, false)
+  assert.deepEqual(invoked, ['private-search'])
 })
 
 test('bridge invocation forwards the turn the host has running, read at each call, never a tool argument', async () => {
@@ -446,7 +474,7 @@ test('bridge invocation forwards the turn the host has running, read at each cal
   ])
 })
 
-test('toolsChanged pushes one coalesced id-less tools/changed to every connected bridge, never to a git/steer caller, and nothing after stop', async () => {
+test('toolsChanged coalesces global and caller-only notifications and never pushes to git/steer callers', async () => {
   const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
   const socketPath = join(dir, 'tools.sock')
   let approve: (() => void) | undefined
@@ -479,25 +507,51 @@ test('toolsChanged pushes one coalesced id-less tools/changed to every connected
   try {
     const a = await open()
     const b = await open()
+    const legacy = await open()
     const steer = await open()
     // A bridge's first call is `server/info`; the git stand-in sends only `git/steer`.
-    a.socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: {} })}\n`)
-    b.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: {} })}\n`)
+    a.socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: { caller: 'seat-a' } })}\n`)
+    b.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: { caller: 'seat-b' } })}\n`)
+    legacy.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list' })}\n`)
     steer.socket.write(`${JSON.stringify({ id: 1, method: 'git/steer', params: {} })}\n`)
     await wait(50)
     // Control: each bridge has its reply and nothing more until the tool set changes.
     assert.equal(a.lines.length, 1)
     assert.equal(b.lines.length, 1)
+    assert.equal(legacy.lines.length, 1)
     assert.deepEqual(steer.lines, [])
+    a.socket.write(`${JSON.stringify({ id: 2, method: 'tools/list', params: {} })}\n`)
+    await wait(50)
+    assert.equal(a.lines.length, 2)
+    a.lines.length = 0
+    b.lines.length = 0
+    legacy.lines.length = 0
+
+    const pushed = [JSON.stringify({ method: 'tools/changed' })]
+    gateway.toolsChanged('seat-a')
+    gateway.toolsChanged('seat-a')
+    await wait(500)
+    assert.deepEqual(a.lines, pushed)
+    assert.deepEqual(b.lines, [], 'another conversation does not get the caller-specific refresh')
+    assert.deepEqual(legacy.lines, [], 'a tokenless bridge does not get the caller-specific refresh')
+    a.lines.length = 0
+
+    gateway.toolsChanged('seat-a')
+    gateway.toolsChanged('seat-b')
+    await wait(500)
+    assert.deepEqual(a.lines, pushed)
+    assert.deepEqual(b.lines, pushed)
+    assert.deepEqual(legacy.lines, [])
     a.lines.length = 0
     b.lines.length = 0
 
-    // A burst of registry events is one push.
+    // Registry and caller changes in the same window yield one push each.
+    gateway.toolsChanged('seat-a')
     for (let i = 0; i < 5; i += 1) gateway.toolsChanged()
     await wait(500)
-    const pushed = [JSON.stringify({ method: 'tools/changed' })]
     assert.deepEqual(a.lines, pushed)
     assert.deepEqual(b.lines, pushed)
+    assert.deepEqual(legacy.lines, pushed)
     assert.equal('id' in JSON.parse(a.lines[0]!), false, 'a push carries no id, so it cannot pass for a reply')
     // The steer caller reads its first line as the answer: the only line it gets is that answer.
     assert.deepEqual(steer.lines, [], 'a git/steer caller is never pushed to')
