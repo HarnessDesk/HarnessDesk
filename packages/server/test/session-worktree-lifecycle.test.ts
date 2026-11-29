@@ -135,7 +135,11 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     await host.call('session/close', pointer)
     const reopened = await host.call('session/resume', pointer)
     assert.equal(reopened.settings?.cwd, tree.path)
-    assert.deepEqual(await loadedFolders(), [tree.path, tree.path])
+    await host.call('session/close', pointer)
+    git(tree.path, 'switch', '-c', 'synthetic-follow-up')
+    const switched = await host.call('session/resume', pointer)
+    assert.equal(switched.settings?.cwd, tree.path)
+    assert.deepEqual(await loadedFolders(), [tree.path, tree.path, tree.path])
   })
 
   test('Recreate does not authorize ACP to open a replacement directory at the old worktree path', async t => {

@@ -280,9 +280,10 @@ export class SessionWorktrees {
     })
   }
 
-  async #hasManagedCheckout(record: SessionWorktreeRecord): Promise<boolean> {
+  async #hasManagedCheckout(record: SessionWorktreeRecord, expectedBranch?: string | null): Promise<boolean> {
     const registered = (await list(record.root, this.stateDir)).some(tree =>
-      tree.managed && !tree.isMain && samePath(tree.path, record.path) && tree.branch === record.branch)
+      tree.managed && !tree.isMain && samePath(tree.path, record.path) &&
+      (expectedBranch === undefined || tree.branch === expectedBranch))
     if (!registered) return false
     // Git can retain a registration even after the checkout's files are gone.
     const [checkout, project] = await Promise.all([shellCheckoutIdentity(record.path), shellCheckoutIdentity(record.root)])
@@ -323,7 +324,7 @@ export class SessionWorktrees {
     const exists = await access(record.path).then(() => true, () => false)
     check()
     if (exists) {
-      const matches = await this.#hasManagedCheckout(record)
+      const matches = await this.#hasManagedCheckout(record, record.branch)
       check()
       if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
