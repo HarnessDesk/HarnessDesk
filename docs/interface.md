@@ -2243,6 +2243,10 @@ A toolbar shortcut appears when the conversation uses the Simulator tools.
 It follows the latest built-in iOS Simulator capture from that conversation,
 with a full-size inspection view and a PNG download. The last capture stays
 visible while the agent is sending the next action.
+The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
+runtimes, shows installed devices and their boot state, and can boot a shut
+down device. The default applies when an agent omits the device. With no
+default, an unnamed operation requires exactly one booted simulator.
 
 A wrapped Team opens on **Work** and keeps **Receipt** in More. The header says **Wrapped** once and draws no Wrap control or reason line. Split and seating another Agent are disabled with the wrapped-Team reason.
 It opens there with or without a Run, including in a narrow pane, where the rail

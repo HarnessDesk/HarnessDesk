@@ -16,7 +16,7 @@ import {
 } from 'react'
 
 import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
-import { CrossIcon, ExpandIcon, SwapIcon } from '../components/Icons'
+import { CrossIcon, ExpandIcon, SettingsIcon, SwapIcon } from '../components/Icons'
 import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
@@ -424,6 +424,8 @@ const RightPanel = () => {
     <FixedPanelFrame edge="right" open={drawn} className={styles.right} data-fixed-tool-frame="" style={{ width: '100%', height: '100%' }}
       onKeyDown={event => { if (adjacent && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); store.closeAdjacentSession() } }}
       heading={adjacent ? 'Adjacent conversation' : title} actions={adjacent ? <Button variant="ghost" size="icon-sm" aria-label="Close adjacent conversation" title="Close adjacent conversation" onClick={() => store.closeAdjacentSession()}><CrossIcon size={16} /></Button> : <>
+        {intent?.tool === 'simulator' && <Button variant="ghost" size="icon-sm" aria-label="Simulator settings" title="Simulator settings"
+          onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })}><SettingsIcon size={16} /></Button>}
         <Button variant="ghost" size="icon-sm" aria-label={overlay ? 'Return to main' : 'Swap pane into main'} title={overlay ? 'Return to main' : 'Swap pane into main'}
           onClick={() => overlay ? store.toggleWorkPanel() : store.swapWorkPane()}>{overlay ? <SwapIcon size={16} /> : <ExpandIcon size={16} />}</Button>
         <Button variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane" onClick={() => store.toggleWorkPanel()}><CrossIcon size={16} /></Button>

@@ -1,4 +1,5 @@
 import { LEAD_STAGES } from './lead-stage.js'
+import { SIMULATOR_UDID } from './ios.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
@@ -59,6 +60,13 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  */
 
 /** Exact native application identities; these are never shell text or launch paths. */
+const simulatorUdid: Validator<string> = (value, path = '') => {
+  const id = isString(value, path)
+  if (!SIMULATOR_UDID.test(id)) throw new ValidationError(path, 'expected an exact Simulator device UUID')
+  return id
+}
+const nullableSimulatorUdid: Validator<string | null> = (value, path) => value === null ? null : simulatorUdid(value, path)
+
 const computerBundleId: Validator<string> = (value, path = '') => {
   const id = isString(value, path)
   if (id.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(id)) throw new ValidationError(path, 'expected an app bundle id')
@@ -1875,6 +1883,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'computer/configure': shape({ settings: shape({ enabled: isBoolean, alwaysAllow: computerApps, alwaysDeny: computerApps }) }),
   'computer/requestPermissions': isObject,
   'computer/openPermissionSettings': shape({ permission: literalUnion('accessibility', 'screenRecording') }),
+  'simulator/state': isObject,
+  'simulator/setDefault': shape({ udid: nullableSimulatorUdid }),
+  'simulator/boot': shape({ udid: simulatorUdid }),
   'app/features/repair': isObject,
   'app/features/read': isObject,
   'app/features/set': shape({ feature: literalUnion('lead', 'mobile'), enabled: isBoolean }),

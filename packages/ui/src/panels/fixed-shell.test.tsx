@@ -118,6 +118,10 @@ it('a conversation opens and closes its Simulator panel from the toolbar', () =>
   expect(opener).not.toBeNull()
   expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]).toMatchObject({ tool: 'simulator', open: true })
   expect(container.querySelector('[aria-label="Simulator preview"]')?.textContent).toContain('Waiting for the first capture')
+  const settings = vi.fn()
+  Object.assign(store, { openDestination: settings })
+  act(() => button('Simulator settings')!.click())
+  expect(settings).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })
   const source = { kind: 'dynamic', namespace: 'hd_simulator' } as const
   const udid = '11111111-1111-1111-1111-111111111111'
   const png = 'data:image/png;base64,iVBORw0KGgo='

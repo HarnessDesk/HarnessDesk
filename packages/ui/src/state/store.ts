@@ -2367,6 +2367,18 @@ export class AppStore {
     return this.transport.request('computer/openPermissionSettings', { permission })
   }
 
+  readSimulator(): Promise<import('@harnessdesk/protocol').SimulatorState> {
+    return this.transport.request('simulator/state', {})
+  }
+
+  setDefaultSimulator(udid: string | null): Promise<string | null> {
+    return this.transport.request('simulator/setDefault', { udid })
+  }
+
+  bootSimulator(udid: string): Promise<void> {
+    return this.transport.request('simulator/boot', { udid })
+  }
+
   async loadFeatures(): Promise<void> {
     const revision = ++this.#featureRevision
     const state = await this.transport.request('app/features/read', {})

@@ -300,6 +300,10 @@ or display geometry. Captures by other callers do not invalidate it.
 Durations are 1–10000ms; drag paths contain 2–600 points, start at zero and have
 strictly increasing times. Key counts are 1–100. All input tools require edit.
 
+When a tool omits its device, the host uses the default from Settings ›
+Simulator. It requires that device to be booted. An explicit device takes
+precedence, and without a saved default the host requires one booted simulator.
+
 `ios_tap_sequence` accepts 2–12 points on one stable layout and the frame ID
 they came from. Taps use one native connection and return one PNG after the
 sequence. The interval from release to the next tap is 100–500 ms, with a

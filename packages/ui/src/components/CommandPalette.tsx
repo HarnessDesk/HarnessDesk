@@ -46,6 +46,7 @@ import {
   FilterIcon,
   FolderOpenIcon,
   LibraryIcon,
+  ModelIcon,
   PluginIcon,
   PlusIcon,
   SessionIcon,
@@ -93,6 +94,7 @@ const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: 
   plugins: { label: 'Customize · Plugins', icon: <PluginIcon size={14} />, keywords: 'plugins tools capabilities' },
   permissions: { label: 'Permissions', icon: <SlidersIcon size={14} />, keywords: 'permissions approvals sandbox rules deny allow' },
   computer: { label: 'Computer use', icon: <SlidersIcon size={14} />, keywords: 'computer native mac apps accessibility screen recording allow deny' },
+  simulator: { label: 'Simulator', icon: <ModelIcon size={14} />, keywords: 'simulator ios iphone ipad xcode runtime devices default boot' },
   browser: { label: 'Browser', icon: <SlidersIcon size={14} />, keywords: 'browser pane window profile cookies' },
 }
 const SETTINGS_PAGES = (Object.keys(SETTINGS_PAGE) as Exclude<Section, 'archive'>[]).filter(section => section !== 'skills').map((section) => ({ section, ...SETTINGS_PAGE[section] }))

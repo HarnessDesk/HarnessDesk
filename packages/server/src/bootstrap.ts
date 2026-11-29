@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import { runtimeId, sessionId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { SIMULATOR_UDID, runtimeId, sessionId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
@@ -285,7 +285,15 @@ export const createDefaultHost = (
   // different about them is the process: built-ins run in this one, everything
   // installed runs in the supervised plugin host child — third-party code never
   // shares a process with the window, the wire server, or a credential.
-  const iosEngine = new IosEngine(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {})
+  const state = new StateStore(join(stateDir, 'state.json'))
+  const defaultDevice = () => {
+    const saved = state.state.preferences['iosDefaultDevice']
+    return typeof saved === 'string' && SIMULATOR_UDID.test(saved) ? saved : null
+  }
+  const iosEngine = new IosEngine({
+    ...(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {}),
+    getDefaultDevice: defaultDevice,
+  })
   const computerSettings = new ComputerSettingsStore(join(stateDir, 'computer-use.json'))
   const computerEngine = new ComputerEngine({
     helper: new ComputerHelper(options.macHelperPath ? { executable: options.macHelperPath } : {}),
@@ -704,6 +712,12 @@ export const createDefaultHost = (
 
   const host: Host = new Host({
     computer,
+    simulator: {
+      diagnose: () => iosEngine.diagnose(),
+      devices: () => iosEngine.devices(),
+      boot: udid => iosEngine.boot(udid),
+      defaultDevice,
+    },
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
@@ -713,7 +727,7 @@ export const createDefaultHost = (
     accounts,
     agents,
     installs,
-    state: new StateStore(join(stateDir, 'state.json')),
+    state,
     version: options.version ?? '0.1.0',
     extensions,
     startToolGateway: () => gateway.start(),

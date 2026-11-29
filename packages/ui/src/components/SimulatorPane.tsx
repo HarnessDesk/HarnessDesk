@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { bareToolName, type AgentItem, type ToolCallItem, type Turn } from '@harnessdesk/protocol'
-import { Banner, Button, EmptyState, Lightbox, Text, type LightboxImage } from '../design'
+import { Banner, Button, Lightbox, Row, SectionFooter, Text, ToolPane, ToolPaneEmptyState, ToolPaneGuest, ToolPaneStage, type LightboxImage } from '../design'
 import { isRenderableImageUrl } from '../lib/images'
 import { sanitizeText } from '../lib/sanitize'
 import { useActiveSession, useSessionKey } from '../state/context'
@@ -48,28 +48,23 @@ const SimulatorPreview = ({ turns }: { turns: readonly Turn[] }) => {
   const working = latest?.status === 'inProgress'
   const failed = latest?.status === 'failed'
 
-  return <section aria-label="Simulator preview" className="flex size-full min-h-0 flex-col bg-(--hd-background)">
+  return <ToolPane variant="integrated" aria-label="Simulator preview">
     {failed && <Banner tone="warning">{sanitizeText(latest.error ?? 'The last Simulator action failed. See the conversation for details.')}</Banner>}
     {frame ? <>
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--hd-border) px-3 py-2">
-        <div className="min-w-0">
-          <Text as="div" role="subject" truncate title={frame.device}>{frame.device}</Text>
-          <Text as="div" role="meta">{[frame.runtime, frame.dimensions].filter(Boolean).join(' · ')}</Text>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
+      <Row density="compact" title={frame.device} tooltip={frame.device} desc={[frame.runtime, frame.dimensions].filter(Boolean).join(' · ')}
+        control={<>
           <Button variant="ghost" size="icon-sm" aria-label="Open simulator screenshot" title="Open simulator screenshot" onClick={() => setPreview({ url: frame.url, name: frame.device })}><ZoomInIcon size={15} /></Button>
           <Button variant="ghost" size="icon-sm" aria-label="Save simulator screenshot" title="Save simulator screenshot"
             render={<a href={frame.url} download="simulator.png" />} nativeButton={false}><DownloadIcon size={15} /></Button>
-        </div>
-      </header>
-      <figure className="m-0 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-(--hd-muted) p-3">
-        <img className="min-h-0 max-h-full max-w-full rounded-(--hd-radius) border border-(--hd-border) object-contain" src={frame.url} alt="Latest iOS Simulator screenshot" />
-      </figure>
-      <footer className="shrink-0 border-t border-(--hd-border) px-3 py-2" role="status">
+        </>} />
+      <ToolPaneStage framed inset>
+        <ToolPaneGuest as="img" framed src={frame.url} alt="Latest iOS Simulator screenshot" />
+      </ToolPaneStage>
+      <SectionFooter variant="facts" role="status">
         <Text role="meta">{working ? 'Simulator working…' : 'Latest capture'}</Text>
-      </footer>
-    </> : <EmptyState fill icon={<MobileIcon />} title={working ? 'Simulator working…' : 'Waiting for the first capture'}
+      </SectionFooter>
+    </> : <ToolPaneEmptyState icon={<MobileIcon />} title={working ? 'Simulator working…' : 'Waiting for the first capture'}
       description="Ask the agent to run or screenshot an iOS simulator in this conversation." />}
     {preview && <Lightbox images={[preview]} index={0} onClose={() => setPreview(null)} />}
-  </section>
+  </ToolPane>
 }

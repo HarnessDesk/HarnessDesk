@@ -30,6 +30,7 @@ export interface IosEngineDependencies {
   input?: IosInputTransport
   exists?: typeof existsSync
   helperPath?: string
+  getDefaultDevice?: () => string | null
 }
 export class IosEngine {
   private readonly input: IosInputTransport
@@ -90,9 +91,13 @@ export class IosEngine {
   /** The booted device, or a sentence saying how to get one. */
   async booted(udid?: string): Promise<SimDevice> {
     const booted = (await this.devices()).filter((device) => device.state === 'Booted')
-    if (udid !== undefined) {
-      const device = booted.find((device) => device.udid === udid)
-      if (!device) throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
+    const target = udid ?? this.dependencies.getDefaultDevice?.()
+    if (target != null) {
+      const device = booted.find((device) => device.udid === target)
+      if (!device) {
+        if (udid === undefined) throw new Error(`The default simulator ${target} is not booted. Boot it in Settings › Simulator or pass another booted device's udid.`)
+        throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
+      }
       return device
     }
     if (booted.length > 1) throw new Error(`More than one simulator is booted (${booted.map((device) => device.udid).join(', ')}). Name one with udid.`)

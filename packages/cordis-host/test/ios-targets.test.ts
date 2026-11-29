@@ -3,10 +3,10 @@ import { writeFileSync } from 'node:fs'
 import test from 'node:test'
 import { iosService, PNG } from './fixtures/ios.js'
 
-const fixture = (png = PNG) => {
+const fixture = (png = PNG, getDefaultDevice?: () => string | null) => {
   const calls: string[][] = []
   let appearance = 'light'
-  const service = iosService({ run: async (binary: string, args: readonly string[]) => {
+  const service = iosService({ ...(getDefaultDevice ? { getDefaultDevice } : {}), run: async (binary: string, args: readonly string[]) => {
     calls.push([binary, ...args])
     if (args[1] === 'list') return { stdout: JSON.stringify({ devices: { 'iOS-27': ['A', 'B'].map((udid) => ({ udid, name: `iPhone ${udid}`, state: 'Booted' })) } }), stderr: '' }
     if (args[1] === 'io' && args[3] === 'screenshot') writeFileSync(args[4]!, png)
@@ -20,6 +20,16 @@ test('refuses ambiguous booted devices', async () => {
   const { service } = fixture()
   await assert.rejects(service.booted(), /more than one.*A.*B/i)
   await assert.rejects(service.booted('missing'), /missing.*not booted/i)
+})
+
+test('uses the saved simulator for unnamed actions and never falls back to another device', async () => {
+  let preferred = 'B'
+  const { service, calls } = fixture(PNG, () => preferred)
+  assert.equal((await service.frame()).udid, 'B')
+  assert.equal((await service.frame('A')).udid, 'A')
+  preferred = 'offline'
+  await assert.rejects(service.frame(), /default simulator.*not booted/i)
+  assert.deepEqual(calls.filter(call => call[2] === 'io' && call[4] === 'screenshot').map(call => call[3]), ['B', 'A'])
 })
 
 test('explicit target is used by action and screenshot', async () => {

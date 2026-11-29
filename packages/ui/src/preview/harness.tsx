@@ -1267,6 +1267,23 @@ class PreviewStore {
   async requestComputerPermissions() { return this.computerState }
   async openComputerPermissionSettings(_permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {}
 
+  private simulatorState: import('@harnessdesk/protocol').SimulatorState = {
+    setup: { available: true, code: 'ready', message: 'iOS Simulator is ready.', developerDirectory: '/Applications/Xcode.app/Contents/Developer' },
+    defaultDevice: '11111111-1111-1111-1111-111111111111',
+    devices: [
+      { udid: '11111111-1111-1111-1111-111111111111', name: 'iPhone 18 Pro Max', runtime: 'iOS-27-0', state: 'Booted' },
+      { udid: '22222222-2222-2222-2222-222222222222', name: 'iPhone 17 Pro', runtime: 'iOS-26-5', state: 'Shutdown' },
+    ],
+  }
+  async readSimulator() { return this.simulatorState }
+  async setDefaultSimulator(defaultDevice: string | null) {
+    this.simulatorState = { ...this.simulatorState, defaultDevice }
+    return defaultDevice
+  }
+  async bootSimulator(udid: string): Promise<void> {
+    this.simulatorState = { ...this.simulatorState, devices: this.simulatorState.devices.map(device => device.udid === udid ? { ...device, state: 'Booted' } : device) }
+  }
+
   async loadFeatures(): Promise<void> {}
   async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     const features = this.#snapshot.features ?? { lead: false, mobile: false }

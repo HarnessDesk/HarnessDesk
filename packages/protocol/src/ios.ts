@@ -39,6 +39,13 @@ export interface IosSetup {
   readonly xcodeVersion?: string
 }
 export interface SimDevice { readonly udid: string; readonly name: string; readonly state: string; readonly runtime: string }
+export const SIMULATOR_UDID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+export interface SimulatorState {
+  readonly setup: IosSetup
+  readonly devices: readonly SimDevice[]
+  readonly defaultDevice: string | null
+  readonly inventoryError?: string
+}
 export interface IosCapability {
   devices(): Promise<readonly SimDevice[]>
   diagnose(): Promise<IosSetup>
