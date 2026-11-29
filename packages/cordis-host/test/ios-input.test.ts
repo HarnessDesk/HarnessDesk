@@ -22,6 +22,35 @@ test('two callers cannot interleave input and resulting frames', async () => {
   await Promise.all([engine.interact({kind:'tap',x:0,y:0},target),engine.interact({kind:'tap',x:0,y:0},target)])
   assert.deepEqual(events,['frame','input','frame','frame','input','frame'])
 })
+
+test('a measured match with the last frame captures only after input', async () => {
+  const events: string[] = []
+  const engine = new IosEngine({
+    run: async (_bin, args) => {
+      if (args[1] === 'list') {
+        events.push('inventory')
+        return { stdout: JSON.stringify({ devices: { iOS: [{ udid: target, state: 'Booted' }] } }), stderr: '' }
+      }
+      if (args[3] === 'enumerate') {
+        events.push('display')
+        return { stdout: 'Screen Type: Integrated\nPixel Size: {1, 1}\nUI Orientation: Portrait\n', stderr: '' }
+      }
+      if (args[3] === 'screenshot') {
+        events.push('frame')
+        writeFileSync(args[4]!, PNG)
+      }
+      return { stdout: '', stderr: '' }
+    },
+    input: { request: async () => { events.push('input'); return {} } },
+  })
+  const frame = await engine.frame(target)
+  for (const frameId of [frame.frameId, undefined]) {
+    events.length = 0
+    const after = await engine.interact({ kind: 'tap', x: 0, y: 0, ...(frameId ? { frameId } : {}) }, target)
+    assert.deepEqual(events, ['inventory', 'display', 'input', 'inventory', 'display', 'frame', 'display'])
+    assert.notEqual(after.frameId, frame.frameId)
+  }
+})
 test('invalid actions and stale frame IDs are refused before input', async () => {
   let calls=0
   const engine=new IosEngine({run:async(_bin,args)=> {
@@ -49,11 +78,11 @@ test('an expired invocation cannot deliver queued input', async () => {
   assert.equal(delivered,1)
 })
 
-test('another caller capturing frames preserves a frame until geometry or rotation changes', async () => {
-  let rotation='Portrait', width=1, calls=0
+test('other captures preserve frame IDs until the display geometry or boot changes', async () => {
+  let rotation='Portrait', width=1, calls=0, lastBootedAt='2026-01-01T00:00:00Z'
   const engine=new IosEngine({run:async(_bin,args)=>{
-    if(args[1]==='list')return {stdout:JSON.stringify({devices:{iOS:[{udid:target,state:'Booted'}]}}),stderr:''}
-    if(args[3]==='enumerate')return {stdout:`Screen Type: Integrated\nUI Orientation: ${rotation}\n`,stderr:''}
+    if(args[1]==='list')return {stdout:JSON.stringify({devices:{iOS:[{udid:target,state:'Booted',lastBootedAt}]}}),stderr:''}
+    if(args[3]==='enumerate')return {stdout:`Screen Type: Integrated\nPixel Size: {${width}, 1}\nUI Orientation: ${rotation}\n`,stderr:''}
     if(args[3]==='screenshot') {const png=Buffer.from(PNG);png.writeUInt32BE(width,16);writeFileSync(args[4]!,png)}
     return {stdout:'',stderr:''}
   },input:{request:async()=>{calls++;return {}}}})
@@ -65,6 +94,9 @@ test('another caller capturing frames preserves a frame until geometry or rotati
   await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:callerA.frameId},target),/stale/)
   rotation='Portrait'; width=2
   await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:callerB.frameId},target),/stale/)
+  const beforeReboot=await engine.frame(target)
+  lastBootedAt='2026-01-02T00:00:00Z'
+  await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:beforeReboot.frameId},target),/stale/)
   assert.equal(calls,2)
 })
 test('text length boundary stays bounded', async () => {

@@ -13,6 +13,9 @@ import type { IosAction, IosAppearance, IosFrame, IosSetup, SimDevice } from './
 import { isPng, runDevice } from './device-exec.js'
 
 const SIMCTL_BIN = 'xcrun'
+const screenRotations = new Map<string, NonNullable<IosFrame['rotation']>>([
+  ['portrait', 0], ['portraitupsidedown', 2], ['landscapeleft', 3], ['landscaperight', 1],
+])
 
 
 const assertBundleId = (bundleId: string): void => {
@@ -158,11 +161,11 @@ export class IosEngine {
     const dir = mkdtempSync(join(tmpdir(), 'hd-sim-'))
     const file = join(dir, 'shot.png')
     try {
-      const orientationBefore = await this.readRotation(device.udid)
+      const orientationBefore = (await this.readDisplay(device.udid)).rotation
       const observed = this.geometries.get(device.udid)
       if (observed && observed.rotation !== orientationBefore) this.geometries.delete(device.udid)
       await this.run(SIMCTL_BIN, ['simctl', 'io', device.udid, 'screenshot', file], { what: 'Screenshotting the simulator' })
-      const rotation = await this.readRotation(device.udid)
+      const { rotation } = await this.readDisplay(device.udid)
       if (rotation !== orientationBefore) {
         this.geometries.delete(device.udid)
         throw new Error('The simulator display changed orientation during capture; capture a fresh frame.')
@@ -186,12 +189,28 @@ export class IosEngine {
     }
   }
 
-  private async readRotation(udid: string): Promise<0 | 1 | 2 | 3 | undefined> {
+  private async readDisplay(udid: string) {
     const { stdout } = await this.run(SIMCTL_BIN, ['simctl', 'io', udid, 'enumerate'], { what: 'Reading simulator display orientation' }).catch(() => ({ stdout: '', stderr: '' }))
     // The integrated screen has the geometry the screenshot and digitizer share.
     const integrated = stdout.split(/Screen Type: Integrated/)[1]?.split(/Screen Type:/)[0]
     const value = integrated?.match(/UI Orientation:\s*([^\r\n]+)/)?.[1]?.trim().toLowerCase().replace(/[ _-]/g, '')
-    return ({ portrait: 0, portraitupsidedown: 2, landscapeleft: 3, landscaperight: 1 } as const)[value as 'portrait']
+    const rotation = screenRotations.get(value ?? '')
+    const pixels = integrated?.match(/Pixel Size:[ \t]*\{[ \t]*(\d+),[ \t]*(\d+)[ \t]*\}/)
+    return { rotation, size: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : undefined }
+  }
+
+  private async inputFrame(device: SimDevice): Promise<Pick<IosFrame, 'udid' | 'width' | 'height' | 'rotation'>> {
+    const prior = this.geometries.get(device.udid)
+    if (prior && prior.generation === this.generations.get(device.udid)?.generation && prior.rotation !== undefined) {
+      const { rotation, size } = await this.readDisplay(device.udid)
+      const landscape = rotation === 1 || rotation === 3
+      const sameSize = size && ((size.width === prior.width && size.height === prior.height) ||
+        (landscape && size.width === prior.height && size.height === prior.width))
+      // Only reuse measured geometry. Native input checks it again before sending events.
+      if (rotation === prior.rotation && sameSize) return { udid: device.udid, width: prior.width, height: prior.height, rotation }
+      if (rotation !== undefined && (rotation !== prior.rotation || sameSize === false)) this.geometries.delete(device.udid)
+    }
+    return this.captureFrame(device.udid)
   }
 
   private async appearance(udid: string, value?: 'light' | 'dark'): Promise<IosAppearance> {
@@ -229,18 +248,20 @@ export class IosEngine {
   /** Serialize input and its frame together across all capability callers. */
   async interact(action: IosAction, udid?: string): Promise<IosFrame> {
     const inputGeneration = this.input.generation
-    const device = await this.booted(udid).catch((error: unknown) => {
+    const resolveTarget = (id?: string) => this.booted(id).catch((error: unknown) => {
       if (/unable to find utility ["']?simctl|requires Xcode|invalid active developer path|spawn xcrun ENOENT/i.test(String(error))) throw new Error('iOS Simulator control requires Xcode; install and open Xcode, then select it in Settings › Locations › Command Line Tools.')
       throw error
     })
+    const target = udid ?? (await resolveTarget()).udid
     const signal = currentIosInputSignal()
     const assertCurrent = () => {
       signal?.throwIfAborted()
       if (inputGeneration !== this.input.generation) throw new Error('The simulator input helper stopped; queued input was cancelled.')
     }
-    return this.exclusive(device.udid, () => this.inputTurn(async () => {
+    return this.exclusive(target, () => this.inputTurn(async () => {
       assertCurrent()
-      const before = await this.captureFrame(device.udid)
+      const device = await resolveTarget(target)
+      const before = await this.inputFrame(device)
       assertCurrent()
       validateIosAction(action, before)
       if ('frameId' in action && action.frameId !== undefined) {
@@ -261,7 +282,7 @@ export class IosEngine {
     }))
   }
   /** PR 1 compatibility only: requires exactly one booted device and moves the desktop pointer. */
-  private async legacyTap(x: number, y: number, frame: IosFrame, signal?: AbortSignal): Promise<void> {
+  private async legacyTap(x: number, y: number, frame: Pick<IosFrame, 'udid' | 'width' | 'height'>, signal?: AbortSignal): Promise<void> {
     const booted = (await this.devices()).filter(device => device.state === 'Booted')
     signal?.throwIfAborted()
     if (booted.length > 1) throw new Error(`More than one simulator is booted (${booted.map(device => device.udid).join(', ')}). Tapping uses the Simulator window; shut down the other simulators before tapping.`)
