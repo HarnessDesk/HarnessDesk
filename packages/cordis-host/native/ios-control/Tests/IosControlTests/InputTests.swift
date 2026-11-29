@@ -33,10 +33,62 @@ final class InputTests: XCTestCase {
 
 }
 extension InputTests {
+    func testTapSequenceLiftsEachContactBeforeStartingTheNext() throws {
+        let a = Point(x: 1, y: 2), b = Point(x: 3, y: 4)
+        let samples = try Gesture.tapSequence([a, b], intervalMs: 160)
+        XCTAssertEqual(samples.map(\.phase), [.start, .end, .start, .end])
+        XCTAssertEqual(samples.map(\.tMs), [0, 80, 240, 320])
+        XCTAssertEqual(samples.map(\.points), [[a], [a], [b], [b]])
+    }
+
+    func testTapSequenceStopsBeforeTouchingTheRotatedDisplay() throws {
+        let samples = try Gesture.tapSequence([Point(x: 1, y: 2), Point(x: 3, y: 4)], intervalMs: 160)
+        var starts = 0
+        var events: [Phase] = []
+        XCTAssertThrowsError(try Gesture.deliver(samples, beforeStart: {
+            starts += 1
+            if starts == 2 { throw InputFailure("geometryChanged", "The display rotated.") }
+        }, sink: { events.append($0.phase) }, sleep: { _ in }))
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(events, [.start, .end])
+    }
+
+    func testTapSequenceCountsProbeTimeInTheGapWithoutShorteningHolds() throws {
+        let points = [Point(x: 1, y: 2), Point(x: 3, y: 4), Point(x: 5, y: 6)]
+        let samples = try Gesture.tapSequence(points, intervalMs: 160)
+        var probes = [70, 90, 200]
+        var now = 0
+        var sentAt: [Int] = []
+        try Gesture.deliver(samples, beforeStart: { now += probes.removeFirst() }, uptimeMs: { now },
+                            sink: { _ in sentAt.append(now) }, sleep: { now += $0 })
+        XCTAssertEqual(sentAt, [70, 150, 310, 390, 590, 670])
+    }
+
     func testTimedDragRejectsNonIncreasingSamples() throws {
         XCTAssertThrowsError(try Gesture.drag([Sample(phase:.position,points:[Point(x:0,y:0)],tMs:0),Sample(phase:.position,points:[Point(x:1,y:1)],tMs:0)]))
-        let samples = try Gesture.drag([Sample(phase:.position,points:[Point(x:0,y:0)],tMs:0),Sample(phase:.position,points:[Point(x:1,y:1)],tMs:50)])
-        XCTAssertEqual(samples.map(\.phase),[.start,.end])
+    }
+    func testTwoPointDragMovesBeforeReleasingAtItsDestination() throws {
+        let start = Point(x: 10, y: 20)
+        let end = Point(x: 50, y: 40)
+        let samples = try Gesture.drag([
+            Sample(phase: .position, points: [start], tMs: 0),
+            Sample(phase: .position, points: [end], tMs: 32),
+        ])
+        XCTAssertEqual(samples.map(\.phase), [.start, .position, .position, .end])
+        XCTAssertEqual(samples.map(\.tMs), [0, 16, 32, 32])
+        XCTAssertEqual(samples.map(\.points), [[start], [Point(x: 30, y: 30)], [end], [end]])
+    }
+    func testTimedDragPreservesCornersAndArrivalTimes() throws {
+        let start = Point(x: 10, y: 20)
+        let corner = Point(x: 10, y: 40)
+        let end = Point(x: 50, y: 40)
+        let samples = try Gesture.drag([
+            Sample(phase: .position, points: [start], tMs: 0),
+            Sample(phase: .position, points: [corner], tMs: 16),
+            Sample(phase: .position, points: [end], tMs: 48),
+        ])
+        XCTAssertEqual(samples.map(\.tMs), [0, 16, 32, 48, 48])
+        XCTAssertEqual(samples.map(\.points), [[start], [corner], [Point(x: 30, y: 40)], [end], [end]])
     }
     func testPositiveRotationIsClockwise() throws {
         let samples=try Gesture.rotation(center:Point(x:100,y:100),radius:50,degrees:90,durationMs:32)

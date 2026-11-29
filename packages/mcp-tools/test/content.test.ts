@@ -61,13 +61,22 @@ test('buildToolIndex disambiguation is deterministic regardless of input tool or
   assert.equal(indexForward.get('search')?.description, indexReverse.get('search')?.description)
 })
 
-test('a previously listed tool keeps its name across catalogue changes', () => {
-  const names = new Map<string, string>()
-  const first = { namespace: 'local', name: 'lookup', description: '', inputSchema: {} }
-  const second = { namespace: 'remote', name: 'lookup', description: '', inputSchema: {}, mcp: { server: 'remote' } }
-  assert.equal(buildToolIndex([second], names).get('lookup'), second)
-  assert.equal(buildToolIndex([first, second], names).get('lookup'), second)
-  assert.equal(buildToolIndex([first], names).get('local_lookup'), first)
-  assert.equal(buildToolIndex([second], names).get('lookup'), second)
+test('an ambiguous exact route is hidden without freeing its reserved alias', () => {
+  const original = { namespace: 'legacy', name: 'search', description: 'Search.', inputSchema: {} }
+  const duplicate = { ...original, description: 'Another tool on the same legacy route.' }
+  const other = { ...original, namespace: 'other' }
+  const aliases = new Map<string, string>()
+  assert.equal(buildToolIndex([original], aliases).get('search'), original)
+  assert.deepEqual([...buildToolIndex([original, duplicate, other], aliases)], [['other_search', other]])
+  assert.equal(buildToolIndex([original, other], aliases).get('search'), original)
 })
 
+test('a tool recovers its alias after being withdrawn and restored', () => {
+  const aliases = new Map<string, string>()
+  const local = { namespace: 'local', name: 'lookup', description: '', inputSchema: {} }
+  const remote = { namespace: 'remote', name: 'lookup', description: '', inputSchema: {}, mcp: { server: 'remote' } }
+  assert.equal(buildToolIndex([remote], aliases).get('lookup'), remote)
+  assert.deepEqual([...buildToolIndex([local, remote], aliases)], [['local_lookup', local], ['lookup', remote]])
+  assert.deepEqual([...buildToolIndex([local], aliases)], [['local_lookup', local]])
+  assert.equal(buildToolIndex([remote], aliases).get('lookup'), remote)
+})

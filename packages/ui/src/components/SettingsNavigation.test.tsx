@@ -53,7 +53,7 @@ test('the Settings middle keeps preference order across agent capabilities', () 
   expect(groups.map(group => group.label)).toEqual(['Preferences', 'Agents', 'Conversations', 'Access'])
   expect(groups.flatMap(group => group.entries.map(entry => entry.id))).toEqual([
     'profile', 'general', 'appearance', 'notifications', 'shortcuts',
-    'runtimes', 'models', 'lead', 'hooks', 'extensions', 'workspaces', 'history', 'archive', 'storage', 'phone', 'permissions', 'computer', 'browser',
+    'runtimes', 'models', 'lead', 'hooks', 'extensions', 'workspaces', 'history', 'archive', 'storage', 'phone', 'permissions', 'computer', 'simulator', 'browser',
   ])
   const skills = groups.flatMap(group => group.entries).find(entry => entry.id === 'hooks')!
   expect(skills.label).toBe('Hooks')
@@ -61,6 +61,7 @@ test('the Settings middle keeps preference order across agent capabilities', () 
   expect(settingsGroups(snapshot, { ...runtime, capabilities: { ...runtime.capabilities, mcp: true } })
     .flatMap(group => group.entries.map(entry => entry.id))).toContain('extensions')
   expect(filterSettingsGroups(groups, '  MUTE  ').flatMap(group => group.entries.map(entry => entry.id))).toEqual(['notifications'])
+  expect(filterSettingsGroups(groups, 'xcode').flatMap(group => group.entries.map(entry => entry.id))).toEqual(['simulator'])
   expect(filterSettingsGroups(groups, 'zzzz')).toEqual([])
 })
 

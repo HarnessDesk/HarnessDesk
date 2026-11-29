@@ -7,6 +7,7 @@ import {
   sessionId,
   turnId,
   type AgentEvent,
+  type AgentSession,
   type Session,
   type Turn,
 } from '@harnessdesk/protocol'
@@ -45,6 +46,23 @@ const turn = (id: string, status: Turn['status'], items: number): Turn => ({
     type: 'assistantMessage' as const,
     text: `part ${index}`,
   })),
+})
+
+test('live transitions identify the exact handles and ignore teardown of a removed record', () => {
+  const registry = new SessionRegistry()
+  const previous = { id: ID } as AgentSession
+  const next = { id: ID } as AgentSession
+  const seen: (readonly [AgentSession | null, AgentSession | null])[] = []
+  registry.onLiveChanged((prior, current) => { seen.push([prior, current]) })
+  const oldRecord = registry.upsert(session([]), previous)
+  registry.delete(RUNTIME, ID)
+  const newRecord = registry.upsert(session([]), next)
+  oldRecord.live = null
+  assert.equal(registry.get(RUNTIME, ID)?.live, next)
+  newRecord.live = previous
+  assert.deepEqual(seen, [[null, previous], [previous, null], [null, next], [next, previous]])
+  assert.equal(seen[3]?.[0], next)
+  assert.equal(seen[3]?.[1], previous)
 })
 
 test('removed records retain all host state for Undo and leave every active projection', () => {

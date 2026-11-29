@@ -8,7 +8,6 @@ import { Button } from '../ui/button'
 import {
   Dialog as DialogRoot,
   DialogContent,
-  DialogDescription,
 } from '../ui/dialog'
 
 export interface LightboxImage {
@@ -86,7 +85,7 @@ export const Lightbox = ({
         className="grid h-[min(88vh,900px)] w-[min(88vw,1200px)] grid-rows-[auto_minmax(0,1fr)]"
       >
         <DialogHead title={image.name}>
-          {facts && <DialogDescription className="m-0"><Text role="meta">{facts}</Text></DialogDescription>}
+          {facts && <Text role="meta">{facts}</Text>}
         </DialogHead>
         <DialogBody layout="reading" className="grid min-h-0">
         <figure className="m-0 grid h-full min-h-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">

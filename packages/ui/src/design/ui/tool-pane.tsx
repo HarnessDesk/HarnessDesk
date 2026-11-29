@@ -299,18 +299,20 @@ const ToolPaneEmptyState = ({
 const ToolPaneStage = ({
   className,
   framed = false,
+  inset = false,
   ...props
-}: React.ComponentProps<'div'> & { framed?: boolean }) => (
+}: React.ComponentProps<'div'> & { framed?: boolean; inset?: boolean }) => (
   <div
     data-slot="tool-pane-stage"
     {...(framed ? { 'data-framed': '' } : {})}
-    className={cn('flex min-h-0 flex-1', framed && 'items-center justify-center overflow-hidden bg-(--hd-muted)', className)}
+    className={cn('flex min-h-0 flex-1', framed && 'items-center justify-center overflow-hidden bg-(--hd-muted)', inset && 'p-(--hd-inset-dense)', className)}
     {...props}
   />
 )
 
 /**
- * The guest itself: the `<iframe>` or `<webview>` a stage holds.
+ * The guest itself: a web view or a captured image. A capture retains its
+ * proportions and fits within the stage.
  *
  * Its ground is the one a web page assumes when it paints none of its own —
  * white, whatever the app's theme (`--hd-external-canvas`) — because a page
@@ -325,7 +327,7 @@ const ToolPaneGuest = ({
   className,
   ...props
 }: Omit<React.ComponentProps<'iframe'>, 'ref'> & {
-  as?: 'iframe' | 'webview'
+  as?: 'iframe' | 'webview' | 'img'
   framed?: boolean
   /* Whichever element it is, typed by the caller: a `<webview>` ref is
      Electron's own element type, which no DOM type describes. */
@@ -337,7 +339,7 @@ const ToolPaneGuest = ({
     'data-slot': 'tool-pane-guest',
     ...(framed ? { 'data-framed': '' } : {}),
     className: cn(
-      'size-full flex-1 border-0 bg-(--hd-external-canvas)',
+      as === 'img' ? 'min-h-0 max-h-full max-w-full object-contain' : 'size-full flex-1 border-0 bg-(--hd-external-canvas)',
       framed && 'rounded-(--hd-radius-sm) shadow-(--hd-hairline)',
       className,
     ),

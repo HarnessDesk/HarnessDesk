@@ -130,6 +130,7 @@ export type PaneView =
    * comes back on the same pages.
    */
   | BrowserView
+  | { readonly kind: 'simulator' }
   /**
    * A repository's history — log, graph, refs, commits — keyed by its root,
    * because the repository is the subject: the same pane serves whichever
@@ -279,6 +280,7 @@ export const sameView = (a: PaneView, b: PaneView): boolean => {
       return a.room === (b as typeof a).room
     case 'changes':
     case 'trajectory':
+    case 'simulator':
     case 'agents':
     case 'activity':
     case 'tasks':
@@ -966,6 +968,7 @@ export const readView = (raw: unknown): PaneView => {
     }
     case 'changes':
     case 'trajectory':
+    case 'simulator':
     case 'agents':
     case 'activity':
     case 'tasks':

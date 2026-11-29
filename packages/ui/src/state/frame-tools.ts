@@ -2,7 +2,7 @@ import type { CapabilityContribution } from '@harnessdesk/protocol'
 import { fixedSubject, dock, dockViews, replaceView, activate, activeView, focusView, type Workbench } from './workbench'
 import { findPane, sameView, type PaneView } from './layout'
 
-export type WorkTool = 'conversation' | 'details' | 'changes' | 'activity' | 'browser' | 'terminal' | 'files'
+export type WorkTool = 'conversation' | 'details' | 'changes' | 'activity' | 'browser' | 'simulator' | 'terminal' | 'files'
 export interface ToolIntent {
   readonly tool: WorkTool
   readonly mode: string
@@ -19,7 +19,7 @@ export interface ToolIntent {
 export interface FixedToolContext { readonly editor: boolean; readonly view: PaneView }
 export const conversationToolContext = (before: Workbench, editor: boolean): FixedToolContext => ({ editor, view: findPane(before.main, before.main.focused)!.view })
 export const toolOf = (kind: string): WorkTool | null => {
-  if (kind === 'terminal' || kind === 'files') return kind
+  if (kind === 'terminal' || kind === 'files' || kind === 'simulator') return kind
   if (kind === 'conversation') return 'conversation'
   if (['run-details', 'agents', 'plugin', 'details'].includes(kind)) return 'details'
   if (kind === 'changes' || kind === 'git') return 'changes'
@@ -99,6 +99,7 @@ export const admitFixedTool = (before: Workbench, view: PaneView, toggle = false
   if (view.kind === 'tasks') view = { kind: 'activity' }
   const subject = fixedSubject(before.main), tool = toolOf(view.kind)
   if (!subject || !tool || !supportsFixedTool(view, [], context)) return null
+  if (tool === 'simulator' && subject.startsWith('team:')) return null
   if (view.kind === 'terminal') {
     const routed = dock(before, 'bottom', view, subject)
     const mounted = dockViews(routed.bottom).find(one => sameView(one.view, view))!

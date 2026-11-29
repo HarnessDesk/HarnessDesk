@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import { runtimeId, sessionId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
-import { invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
+import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
@@ -128,8 +128,9 @@ export const writeToolLauncher = (directory: string, execPath: string, entry: st
 }
 
 /** A bridge reads only the checkout the host assigned, never the peer's cwd. */
-export const bridgeCallerFor = (host: Pick<Host, 'registry'>, runtime: string, id: string): BridgeCaller => ({
+export const bridgeCallerFor = (host: Pick<Host, 'registry'>, runtime: string, id: string, isAttached?: () => boolean): BridgeCaller => ({
   runtime, sessionId: id,
+  get attached() { return isAttached?.() ?? true },
   get workspaceRoot() { return host.registry.get(runtimeId(runtime), sessionId(id))?.shellCheckout?.cwd },
   get turnId() {
     const running = host.registry.get(runtimeId(runtime), sessionId(id))?.running
@@ -285,7 +286,15 @@ export const createDefaultHost = (
   // different about them is the process: built-ins run in this one, everything
   // installed runs in the supervised plugin host child — third-party code never
   // shares a process with the window, the wire server, or a credential.
-  const iosEngine = new IosEngine(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {})
+  const state = new StateStore(join(stateDir, 'state.json'))
+  const defaultDevice = () => {
+    const saved = state.state.preferences['iosDefaultDevice']
+    return typeof saved === 'string' && SIMULATOR_UDID.test(saved) ? saved.toUpperCase() : null
+  }
+  const iosEngine = new IosEngine({
+    ...(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {}),
+    getDefaultDevice: defaultDevice,
+  })
   const computerSettings = new ComputerSettingsStore(join(stateDir, 'computer-use.json'))
   const computerEngine = new ComputerEngine({
     helper: new ComputerHelper(options.macHelperPath ? { executable: options.macHelperPath } : {}),
@@ -512,10 +521,11 @@ export const createDefaultHost = (
   // into each bridge's environment: token → the session whose `session/new`
   // spawned that bridge. It is what lets a tool called over MCP say which
   // conversation called it — the same scope Codex's dynamic-tool path has
-  // always carried. Bounded because sessions end and tokens do not: past the
-  // cap the oldest mapping goes, and a call with a forgotten token is simply
-  // unscoped, which is exactly what it was before the token existed.
+  // always carried. Only the bridge of the current attachment has its scope.
+  // Limits apply to opens that never finish; they cannot evict live callers.
   const callers = new Map<string, BridgeCaller>()
+  const callerByHandle = new Map<AgentSession, string>()
+  const pendingCallers = new Set<AgentSession>()
   const steeringCallers = new Map<string, BridgeCaller>()
   const claimSteeringCaller = (runtime: string) => (token: string, id: string) => { steeringCallers.set(token, bridgeCallerFor(host, runtime, id)); bounded(steeringCallers) }
   const bounded = <V>(map: Map<string, V>): void => {
@@ -524,12 +534,31 @@ export const createDefaultHost = (
       if (oldest !== undefined) map.delete(oldest)
     }
   }
-  const claimCaller = (runtime: string) => (token: string, id: string) => {
-    callers.set(token, bridgeCallerFor(host, runtime, id))
-    bounded(callers)
-    // Some peers list tools inside session/new, before the bridge's token
-    // has a session. Refresh that one bridge once the host knows its caller.
+  const retireCaller = (handle: AgentSession): void => {
+    const token = callerByHandle.get(handle)
+    if (!token) return
+    callerByHandle.delete(handle)
+    pendingCallers.delete(handle)
+    callers.delete(token)
     gateway.toolsChanged(token)
+  }
+  const claimCaller = (runtime: string) => (token: string, id: string, handle: AgentSession) => {
+    const runtimeKey = runtimeId(runtime)
+    const session = sessionId(id)
+    retireCaller(handle)
+    callerRuntimes.delete(token)
+    callerByHandle.set(handle, token)
+    const attached = () => callerByHandle.get(handle) === token && host.registry.get(runtimeKey, session)?.live === handle
+    callers.set(token, bridgeCallerFor(host, runtime, id, attached))
+    if (attached()) {
+      gateway.toolsChanged(token)
+    } else {
+      pendingCallers.add(handle)
+      if (pendingCallers.size > 2000) {
+        const oldest = pendingCallers.values().next().value
+        if (oldest !== undefined) retireCaller(oldest)
+      }
+    }
   }
   // Which runtime a bridge's token belongs to, known from the moment the
   // open is sent — before the session has an id. The agent spawns the bridge
@@ -546,7 +575,10 @@ export const createDefaultHost = (
   // desk's own plugin tools — but gated by `host.ceilingGate`, the identical
   // gate every other tool call answers to, and resolved to a Seat through
   // the registry alone, never inferred from anything a call itself says.
-  const mcpBackend = attachmentGateway(() => host, (token) => callers.get(token))
+  const mcpBackend = attachmentGateway(() => host, (token) => {
+    const caller = callers.get(token)
+    return caller?.attached ? caller : undefined
+  })
   const socketPath = toolSocketPath(stateDir)
   const gateway = new ToolGateway(socketPath, {
     steerGit: async (caller, params, signal) => {
@@ -554,11 +586,10 @@ export const createDefaultHost = (
       if (!scope) return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
       return host.gitSteering.handle(scope.runtime, scope.sessionId, params, signal)
     },
-    // Per caller: a tool the host withholds from that conversation
-    // (`ask_agent` off a Flow seat whose role may not ask) is not listed.
     listTools: (caller) => {
-      const withheld = host.withheldTools(caller ? callers.get(caller) : undefined)
-      return extensions.list('tool', {}).filter((tool) => !withheld.includes(tool.name))
+      const scope = caller === undefined ? undefined : callers.get(caller)
+      if (caller !== undefined && !scope) return []
+      return bridgeToolView(gated, scope, host.withheldTools(scope)).tools
     },
     // Read at each bridge's handshake rather than fixed at start: whether
     // the sentence applies depends on which plugins are enabled right now.
@@ -567,6 +598,7 @@ export const createDefaultHost = (
     // once appended to its system prompt and once as the server's own.
     instructions: (caller) => {
       const runtime = caller !== undefined ? (callers.get(caller)?.runtime ?? callerRuntimes.get(caller)) : undefined
+      if (caller !== undefined && runtime === undefined) return ''
       if (runtime !== undefined && host.runtimeInfo(runtime)?.capabilities.instructions) return ''
       return host.forgePlane.instructions()
     },
@@ -579,11 +611,12 @@ export const createDefaultHost = (
       logger.warn('a tool bridge started from an agent configuration, not a conversation', { agent })
       runtime.emit({ type: 'notice', class: 'info', kind: 'runtime:warning', level: 'warning', message: TOKENLESS_BRIDGE_NOTICE })
     },
-    invokeByName: (namespace, name, args, caller) => caller && steeringCallers.has(caller)
+    invokeByName: (namespace, name, args, caller, owner) => caller && steeringCallers.has(caller)
       ? Promise.resolve({ ok: false, error: 'A steering-only caller cannot invoke general tools.' })
-      : invokeForBridge(gated, callers, { namespace, name, args, caller }, (message, details) =>
-        logger.debug(message, details),
-      ),
+      : invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
+        withheldTools: (scope) => host.withheldTools(scope),
+        log: (message, details) => logger.debug(message, details),
+      }),
     ...mcpBackend,
   })
   const bridgeEntry = toolBridgeEntry()
@@ -676,7 +709,12 @@ export const createDefaultHost = (
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),
       ...(toolServer
-        ? { toolServer: { ...toolServer, onOpen: claimOpen(agent.id), onSession: claimCaller(agent.id) } }
+        ? { toolServer: {
+            ...toolServer,
+            onOpen: claimOpen(agent.id),
+            onSession: claimCaller(agent.id),
+            onRetire: retireCaller,
+          } }
         : {}),
       instructions: () => host.forgePlane.instructions(),
       logger: log,
@@ -707,6 +745,12 @@ export const createDefaultHost = (
 
   const host: Host = new Host({
     computer,
+    simulator: {
+      diagnose: () => iosEngine.diagnose(),
+      devices: () => iosEngine.devices(),
+      boot: udid => iosEngine.boot(udid),
+      defaultDevice,
+    },
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
@@ -716,7 +760,7 @@ export const createDefaultHost = (
     accounts,
     agents,
     installs,
-    state: new StateStore(join(stateDir, 'state.json')),
+    state,
     version: options.version ?? '0.1.0',
     extensions,
     startToolGateway: () => gateway.start(),
@@ -756,6 +800,13 @@ export const createDefaultHost = (
   // Closed when the desk quits, like everything else it owns: no bridge
   // reaches a Seat's server through a socket the desk has left behind.
   host.onDispose(() => gateway.stop())
+  host.registry.onLiveChanged((previous, next) => {
+    if (previous) retireCaller(previous)
+    if (next && pendingCallers.delete(next)) {
+      const token = callerByHandle.get(next)
+      if (token) gateway.toolsChanged(token)
+    }
+  })
   // A plugin enabled, disabled, reloaded or updated while a conversation is
   // open: tell its bridge, which tells the agent (MCP `tools/list_changed`).
   // `extension/log` is chatter, not a change to the tool set. The Seat

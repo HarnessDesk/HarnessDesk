@@ -564,6 +564,7 @@ export type QuestionTimers = Pick<QuestionPort, 'setTimer' | 'clearTimer'>
 
 export interface HostOptions {
   readonly computer?: ComputerControl
+  readonly simulator?: HostContext['simulator']
   /** Global logical UTF-8 budget for retained transcript recovery descriptors. */
   readonly transcriptDescriptorBudgetBytes?: number
   /** Inject the same gateway for isolated local-remote rigs. */
@@ -6861,6 +6862,7 @@ export class Host {
       options: this.options,
       computerStop: (runtime, id) => this.options.computer?.engine.stop(JSON.stringify([String(runtime), String(id)])),
       ...(this.options.computer ? { computer: this.options.computer } : {}),
+      ...(this.options.simulator ? { simulator: this.options.simulator } : {}),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
       registry: this.registry,

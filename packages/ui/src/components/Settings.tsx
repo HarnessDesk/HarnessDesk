@@ -1,4 +1,5 @@
 import { ComputerSettingsSection } from './ComputerSettings'
+import { SimulatorSettingsSection } from './SimulatorSettings'
 import { RuntimeSkillPage } from './RuntimeSkills'
 import { openCustomizeSkills } from '../state/library-views'
 import { GitWriteSettings } from './GitRecord'
@@ -1492,7 +1493,7 @@ const WorktreeRows = () => {
 const SETTINGS_LABELS = {
   profile: 'Account', general: 'General', appearance: 'Appearance', notifications: 'Notifications', shortcuts: 'Keyboard shortcuts',
   workspaces: 'Workspaces', archive: 'Archive', history: 'History', storage: 'Storage', runtimes: 'Runtimes', models: 'Models',
-  skills: 'Skills', hooks: 'Hooks', extensions: 'Extensions', permissions: 'Permissions', browser: 'Browser', computer: 'Computer use', lead: 'Lead', phone: 'Mobile',
+  skills: 'Skills', hooks: 'Hooks', extensions: 'Extensions', permissions: 'Permissions', browser: 'Browser', computer: 'Computer use', simulator: 'Simulator', lead: 'Lead', phone: 'Mobile',
 } as const
 export const Settings = ({ route, onRoute, onSignIn }: {
   readonly route: SettingsRoute; readonly onRoute: (route: SettingsRoute) => void; readonly onSignIn: (runtime: RuntimeId) => void
@@ -1553,6 +1554,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'permissions' && <PermissionsSection focus={focus} />}
     {section === 'browser' && <BrowserSection />}
     {section === 'computer' && <ComputerSettingsSection />}
+    {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
     {section === 'phone' && <PhoneSettingsSection />}
   </Page>

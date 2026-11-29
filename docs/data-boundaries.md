@@ -96,6 +96,10 @@ Secure/protected fields lose their values and derived names before becoming
 outlines, and secure typing is refused. Main-display screenshots are not exposed
 to tools because they could include unapproved apps. See [computer use](computer-use.md).
 
+Simulator settings read the local Xcode installation and device inventory
+through the desktop host. The selected simulator UUID is saved in the desk
+preferences. Refresh and boot contact the local Simulator service.
+
 ### Git publication and its local record
 
 The host gateway uses the person's forge credentials to push an exact commit

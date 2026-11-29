@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AgentEvent, AgentItem } from '@harnessdesk/protocol'
+import type { AgentEvent, AgentItem, AgentSession } from '@harnessdesk/protocol'
+import { AcpConnection } from '@harnessdesk/transport-acp'
 
 import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
 
@@ -82,6 +83,34 @@ async function rig(t: TestContext, options: RigOptions) {
 
 type Rig = Awaited<ReturnType<typeof rig>>
 
+test('an open that fails its required settings never claims its bridge', async t => {
+  const claims: string[] = []
+  const r = await rig(t, {
+    flag: false, resumeOnly: false,
+    config: { toolServer: {
+      name: 'harnessdesk', command: process.execPath, args: ['--version'],
+      onSession: (token) => { claims.push(token) },
+    } },
+  })
+  const before = claims.length
+  await assert.rejects(r.runtime.createSession({ cwd: r.dir, options: { 'fixture-unknown-setting': true } }))
+  assert.equal(claims.length, before)
+})
+
+test('stopping the runtime retires a bridge before a host attaches its handle', async t => {
+  const retired: AgentSession[] = []
+  const r = await rig(t, {
+    flag: false, resumeOnly: false,
+    config: { toolServer: {
+      name: 'harnessdesk', command: process.execPath, args: ['--version'],
+      onRetire: handle => { retired.push(handle) },
+    } },
+  })
+  const handle = await r.runtime.createSession({ cwd: r.dir })
+  await r.runtime.dispose()
+  assert.deepEqual(retired, [handle])
+})
+
 const saidSubagent = (event: AgentEvent): boolean =>
   event.type === 'item/delta' && JSON.stringify(event).includes('subagent still working')
 
@@ -104,14 +133,29 @@ async function startSubagent(r: Rig) {
 for (const resumeOnly of [true, false]) {
   const verb = resumeOnly ? 'session/resume' : 'session/load'
   test(`a stop cancels, closes and reopens with ${verb}, and the conversation carries on`, async (t) => {
-    const r = await rig(t, { flag: true, resumeOnly })
+    const claims: { handle: AgentSession; token: string | null }[] = []
+    const r = await rig(t, {
+      flag: true, resumeOnly,
+      config: {
+        toolServer: {
+          name: 'harnessdesk', command: process.execPath, args: ['--version'],
+          onSession: (token, _id, handle) => { claims.push({ handle, token }) },
+          onRetire: (handle) => { claims.push({ handle, token: null }) },
+        },
+      },
+    })
     const { session, pid } = await startSubagent(r)
 
     await session.interrupt()
+    const tokens = claims.filter(claim => claim.handle === session).map(claim => claim.token)
+    assert.equal(tokens.length, 3)
+    assert.ok(tokens[0], 'the initial open claims the exact handle')
+    assert.equal(tokens[1], null, 'the previous bridge is retired before replacing it')
+    assert.ok(tokens[2] && tokens[2] !== tokens[0], 'the reopened handle receives a fresh bridge')
 
     // Cancel, then close, then the reopen, all on the same conversation.
     const id = String(session.id)
-    assert.deepEqual(await lines(r.files.sequence), [
+    assert.deepEqual((await lines(r.files.sequence)).filter(line => line.endsWith(` ${id}`)), [
       `session/new ${id}`,
       `session/cancel ${id}`,
       `session/close ${id}`,
@@ -215,6 +259,44 @@ test('a stop on a session with its own process stops that process and reopens on
   await stoppedOnce(r, session)
 })
 
+test('a stop that times out before its worker starts leaves the newer connection alone', async t => {
+  let holdNextOpen = false
+  let entered!: () => void
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { entered = resolve })
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  t.after(release)
+  const r = await rig(t, {
+    flag: true, resumeOnly: true, env: OWN_PROCESS,
+    config: {
+      stopReopenTimings: { reopenMs: 600 },
+      gitEnvironment: async () => {
+        if (holdNextOpen) {
+          holdNextOpen = false
+          entered()
+          await blocked
+        }
+        return undefined
+      },
+    },
+  })
+  const { session } = await startSubagent(r)
+  holdNextOpen = true
+  const stopping = session.interrupt()
+  await waiting
+  await stopping
+  const replacement = await r.runtime.resumeSession(session.id, { knownCwd: session.settings().cwd })
+  assert.notEqual(replacement, session)
+  const currentConnection = r.runtime.connectionFor(session.id)
+  const starts = t.mock.method(AcpConnection.prototype, 'start')
+  release()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(starts.mock.callCount(), 0, 'the timed-out open must not start a worker after the replacement')
+  assert.equal(r.runtime.connectionFor(session.id), currentConnection)
+  await replacement.send([{ type: 'text', text: 'still connected' }])
+  await completedTimes(r, 2)
+})
+
 for (const [label, env] of [['a shared process', NEVER_SETTLES], ['its own process', { ...NEVER_SETTLES, ...OWN_PROCESS }]] as const) {
   test(`a prompt the cancel never settles is the stopped turn, not a failed one, on ${label}`, async (t) => {
     const r = await rig(t, { flag: true, resumeOnly: true, env, config: QUICK })
@@ -249,7 +331,17 @@ test('a late stop-reopen does not close a newer holder', async t => {
   const gate = join(dir, 'resume-gate')
   await writeFile(gate, 'hold')
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
-  const r = await rig(t, { flag: true, resumeOnly: true, env: { FAKE_ACP_FIRST_RESUME_GATE: gate }, config: { stopReopenTimings: { reopenMs: 200 } } })
+  const claimed: AgentSession[] = []
+  const r = await rig(t, {
+    flag: true, resumeOnly: true, env: { FAKE_ACP_FIRST_RESUME_GATE: gate },
+    config: {
+      stopReopenTimings: { reopenMs: 200 },
+      toolServer: {
+        name: 'harnessdesk', command: process.execPath, args: ['--version'],
+        onSession: (_token, _id, handle) => { claimed.push(handle) },
+      },
+    },
+  })
   const { session } = await startSubagent(r)
   await session.interrupt()
   assert.ok(existsSync(`${gate}.entered`))
@@ -263,6 +355,8 @@ test('a late stop-reopen does not close a newer holder', async t => {
   await r.runtime.listSessions({})
   const after = (await lines(r.files.sequence)).filter(line => line === `session/close ${session.id}`).length
   assert.equal(after, before, 'late old completion must not close the newer holder')
+  assert.equal(claimed.filter(handle => handle === session).length, 1, 'late old completion must not claim another bridge')
+  assert.equal(claimed.filter(handle => handle === newer).length, 1, 'the new handle keeps its own claim')
   assert.equal(await r.runtime.resumeSession(session.id), newer)
 })
 

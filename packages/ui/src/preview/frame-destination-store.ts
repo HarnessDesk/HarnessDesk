@@ -26,6 +26,9 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
   let indexedHistory: AppSnapshot['history'] | null = null
   let terminalSequence = 0
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
+    if (method === 'simulator/state') return fixture.readSimulator()
+    if (method === 'simulator/setDefault') return fixture.setDefaultSimulator((params as HostParams<'simulator/setDefault'>).udid)
+    if (method === 'simulator/boot') return fixture.bootSimulator((params as HostParams<'simulator/boot'>).udid)
     if (setupFixture && method === 'worktree/create') {
       setupCheckout = { path: '/work/setup-preview', branch: 'harnessdesk/setup-preview', isMain: false, head: 'a'.repeat(40), managed: true }
       return setupCheckout

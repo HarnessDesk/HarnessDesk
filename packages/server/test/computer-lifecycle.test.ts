@@ -45,8 +45,9 @@ async function rig(t: TestContext, heldWaitMs?: number) {
     await host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'Use the example app.' }] })
     return session
   }
-  const screenshot = registry.list('tool').find(tool => tool.name === 'computer_screenshot')!
-  const call = (session: Session): Promise<ToolResult> => invokeForBridge(registry, new Map([['demo-caller', { runtime: String(FAKE_RUNTIME_ID), sessionId: String(session.id) }]]), { namespace: screenshot.namespace, name: screenshot.name, args: { app: 'Example Notes' }, caller: 'demo-caller' })
+  const tool = registry.list('tool').find((entry) => entry.name === 'computer_screenshot')
+  assert.ok(tool)
+  const call = (session: Session): Promise<ToolResult> => invokeForBridge(registry, new Map([['demo-caller', { runtime: String(FAKE_RUNTIME_ID), sessionId: String(session.id) }]]), { namespace: tool.namespace, name: tool.name, args: { app: 'Example Notes' }, caller: 'demo-caller' })
   const approve = async (session: Session) => {
     await until(() => !!host.registry.get(FAKE_RUNTIME_ID, session.id)?.approvals.size)
     const approval = [...host.registry.get(FAKE_RUNTIME_ID, session.id)!.approvals.values()][0]!

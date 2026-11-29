@@ -1,4 +1,5 @@
 import { computerMethods } from './computer.js'
+import { simulatorMethods } from './simulator.js'
 import { harnessDeskAccountMethods } from './account.js'
 import { carryOnMethods } from './carry-on.js'
 import { leadMethods } from './lead.js'
@@ -63,6 +64,7 @@ export { TERMINAL_CHIP } from './plugins.js'
  */
 export const hostMethods: HostMethodTable = {
   ...computerMethods,
+  ...simulatorMethods,
   ...clientMethods,
   ...leadMethods,
   ...phoneMethods,
@@ -107,6 +109,7 @@ export const hostMethods: HostMethodTable = {
  */
 export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   computerMethods,
+  simulatorMethods,
   clientMethods,
   leadMethods,
   phoneMethods,

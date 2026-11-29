@@ -5,8 +5,9 @@ import { dirname } from 'node:path'
 import {
   runtimeId,
   sessionId,
-  type CapabilityContribution,
   type CapabilityRegistry,
+  type ScopeQuery,
+  type ToolContribution,
   type ToolResult,
   type TurnId,
 } from '@harnessdesk/protocol'
@@ -29,13 +30,13 @@ export interface ToolGatewayBackend {
    * caller, never for every bridge this socket ever answers.
    */
   steerGit?(caller: string | undefined, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
-  listTools(caller?: string): readonly (CapabilityContribution & { kind: 'tool' })[]
+  listTools(caller?: string): readonly ToolContribution[]
   /**
    * `caller` is the correlation token from the invoking bridge's
    * environment, when it has one — the backend resolves it to the session
    * that spawned the bridge, which is how an MCP tool call gets a scope.
    */
-  invokeByName(namespace: string, name: string, args: unknown, caller?: string): Promise<ToolResult>
+  invokeByName(namespace: string, name: string, args: unknown, caller?: string, owner?: string): Promise<ToolResult>
   /**
    * The standing instruction for the agent behind a bridge, or nothing. MCP
    * lets a server say a sentence about itself at `initialize`, and the
@@ -69,11 +70,14 @@ export interface ToolGatewayBackend {
 }
 
 const MCP_UNAVAILABLE = 'This desk does not offer external MCP servers over this socket.'
+const TOOL_UNAVAILABLE = 'That tool is no longer available. Refresh the tool list.'
 
 /** The conversation a bridge correlation token names. */
 export interface BridgeCaller {
   readonly runtime: string
   readonly sessionId: string
+  /** Host-known caller whose conversation still has an attached runtime handle. */
+  readonly attached?: boolean
   /** Read from the host's session record at invocation, never from bridge arguments. */
   readonly workspaceRoot?: string | undefined
   /**
@@ -84,34 +88,56 @@ export interface BridgeCaller {
   readonly turnId?: string | undefined
 }
 
+/** The same live, caller-scoped catalog serves discovery and invocation. */
+export function bridgeToolView(
+  registry: CapabilityRegistry,
+  caller: BridgeCaller | undefined,
+  withheld: readonly string[] = [],
+): { scope: ScopeQuery; tools: readonly ToolContribution[] } {
+  if (caller?.attached === false) return { scope: {}, tools: [] }
+  const workspaceRoot = caller?.workspaceRoot
+  const turn = caller?.turnId
+  const scope: ScopeQuery = caller ? {
+    runtime: runtimeId(caller.runtime),
+    sessionId: sessionId(caller.sessionId),
+    ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+    ...(turn !== undefined ? { turnId: turn as TurnId } : {}),
+  } : {}
+  const routes = new Map<string, ToolContribution | null>()
+  for (const tool of registry.list('tool', scope)) {
+    if (withheld.includes(tool.name)) continue
+    const route = JSON.stringify([tool.owner, tool.namespace, tool.name])
+    // A duplicate exact route has no stable dispatch target.
+    routes.set(route, routes.has(route) ? null : tool)
+  }
+  return { scope, tools: [...routes.values()].filter((tool): tool is ToolContribution => tool !== null) }
+}
+
 /** Invoke one bridge call as the conversation whose opening minted its token. */
 export const invokeForBridge = async (
-  tools: CapabilityRegistry,
+  registry: CapabilityRegistry,
   callers: ReadonlyMap<string, BridgeCaller>,
-  call: { readonly namespace: string; readonly name: string; readonly args: unknown; readonly caller?: string | undefined },
-  log?: (message: string, details: Readonly<Record<string, unknown>>) => void,
+  call: { readonly namespace: string; readonly name: string; readonly args: unknown; readonly caller?: string | undefined; readonly owner?: string | undefined },
+  options: {
+    withheldTools?(caller: BridgeCaller | undefined): readonly string[]
+    log?(message: string, details: Readonly<Record<string, unknown>>): void
+  } = {},
 ): Promise<ToolResult> => {
-  const listed = tools.list('tool', {})
-  const tool = listed.find((entry) => entry.name === call.name &&
-    (call.namespace === '' || entry.namespace === call.namespace))
-  if (!tool) return { ok: false, error: `No tool named ${call.namespace}/${call.name} is registered.` }
-  const scope = call.caller !== undefined ? callers.get(call.caller) : undefined
-  if (scope) {
-    log?.('tool call scoped to its session', {
+  const caller = call.caller !== undefined ? callers.get(call.caller) : undefined
+  if (call.caller !== undefined && !caller) return { ok: false, error: TOOL_UNAVAILABLE }
+  const { scope, tools } = bridgeToolView(registry, caller, options.withheldTools?.(caller))
+  const matches = tools.filter((tool) => tool.namespace === call.namespace && tool.name === call.name
+    && (call.owner === undefined || tool.owner === call.owner))
+  const [tool] = matches
+  if (!tool || matches.length !== 1) return { ok: false, error: TOOL_UNAVAILABLE }
+  if (caller) {
+    options.log?.('tool call scoped to its session', {
       tool: `${call.namespace}/${call.name}`,
-      runtime: scope.runtime,
-      session: scope.sessionId,
+      runtime: caller.runtime,
+      session: caller.sessionId,
     })
   }
-  return tools.invokeTool(
-    tool.id,
-    call.args,
-    scope ? {
-      runtime: runtimeId(scope.runtime), sessionId: sessionId(scope.sessionId),
-      ...(scope.workspaceRoot !== undefined ? { workspaceRoot: scope.workspaceRoot } : {}),
-      ...(scope.turnId !== undefined ? { turnId: scope.turnId as TurnId } : {}),
-    } : {},
-  )
+  return registry.invokeTool(tool.id, call.args, scope)
 }
 
 /**
@@ -121,7 +147,7 @@ export const invokeForBridge = async (
  * server's instructions, naming the tools it covers: by their shared prefix
  * when they have one, as the bridge lists them, or one by one.
  */
-export const toolPurposes = (tools: readonly (CapabilityContribution & { kind: 'tool' })[]): string => {
+export const toolPurposes = (tools: readonly ToolContribution[]): string => {
   const groups = new Map<string, { purpose?: string; names: string[] }>()
   for (const tool of tools) {
     let group = groups.get(tool.namespace)
@@ -186,12 +212,12 @@ export class ToolGateway {
   readonly #sockets = new Set<Socket>()
   /** The connected sockets that have made a bridge call, the only ones `toolsChanged` writes to. */
   readonly #bridges = new WeakMap<Socket, string | undefined>()
-  readonly #changedCallers = new Set<string>()
+  #changedCallers = new Set<string>()
   #allToolsChanged = false
 
   /**
-   * The tool set changed — a plugin came, went, reloaded or updated. Tells
-   * every connected bridge (never a `git/steer` caller) with one unsolicited line (`tools/changed`, no
+   * A registry change reaches every connected bridge. A caller claim refreshes
+   * only the matching bridge. Each gets one unsolicited line (`tools/changed`, no
    * `id`, so it can never be taken for a reply); the bridge turns it into
    * MCP's `notifications/tools/list_changed`, which is how an agent with a
    * conversation already open learns to ask for the list again. A reload
@@ -206,15 +232,17 @@ export class ToolGateway {
     if (this.#pushTimer) return
     this.#pushTimer = setTimeout(() => {
       this.#pushTimer = null
+      const allChanged = this.#allToolsChanged
+      const changedCallers = this.#changedCallers
+      this.#allToolsChanged = false
+      this.#changedCallers = new Set()
       for (const socket of this.#sockets) {
         const token = this.#bridges.get(socket)
         if (!socket.destroyed && this.#bridges.has(socket) &&
-          (this.#allToolsChanged || (token !== undefined && this.#changedCallers.has(token)))) {
+            (allChanged || (token !== undefined && changedCallers.has(token)))) {
           socket.write(`${JSON.stringify({ method: 'tools/changed' })}\n`)
         }
       }
-      this.#changedCallers.clear()
-      this.#allToolsChanged = false
     }, TOOLS_CHANGED_WINDOW_MS)
     this.#pushTimer.unref()
   }
@@ -222,12 +250,12 @@ export class ToolGateway {
   #pushTimer: NodeJS.Timeout | null = null
 
   async stop(): Promise<void> {
-    this.#changedCallers.clear()
-    this.#allToolsChanged = false
     if (this.#pushTimer) {
       clearTimeout(this.#pushTimer)
       this.#pushTimer = null
     }
+    this.#allToolsChanged = false
+    this.#changedCallers.clear()
     // A host refused by the home writer lock never owned this socket.
     if (!this.#server) return
     await new Promise<void>((resolve) => {
@@ -268,20 +296,20 @@ export class ToolGateway {
     const reply = (body: object): void => {
       if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ...body })}\n`)
     }
-    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method)) {
-      const caller = request.params?.['caller']
-      if (typeof caller === 'string' || !this.#bridges.has(socket)) {
-        this.#bridges.set(socket, typeof caller === 'string' ? caller : undefined)
-      }
+    const caller = request.params?.['caller']
+    if (caller !== undefined && typeof caller !== 'string') {
+      reply({ error: { message: 'Invalid caller token.' } })
+      return
     }
+    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method) &&
+        (caller !== undefined || !this.#bridges.has(socket))) this.#bridges.set(socket, caller)
     try {
       switch (request.method) {
         case 'tools/list': {
-          const listParams = request.params ?? {}
-          const listCaller = typeof listParams['caller'] === 'string' ? listParams['caller'] : undefined
-          const tools = this.backend.listTools(listCaller).map((tool) => ({
+          const tools = this.backend.listTools(caller).map((tool) => ({
             namespace: tool.namespace,
             name: tool.name,
+            owner: tool.owner,
             description: tool.description,
             inputSchema: tool.inputSchema,
           }))
@@ -290,7 +318,6 @@ export class ToolGateway {
         }
         case 'server/info': {
           const params = request.params ?? {}
-          const caller = typeof params['caller'] === 'string' ? params['caller'] : undefined
           if (caller === undefined) this.backend.tokenless?.(typeof params['agent'] === 'string' ? params['agent'] : undefined)
           // The desk's standing instruction (nothing for an agent that hears it
           // elsewhere), then what this caller's tools are for, which no other
@@ -306,7 +333,8 @@ export class ToolGateway {
             String(params['namespace'] ?? ''),
             String(params['name'] ?? ''),
             params['args'],
-            typeof params['caller'] === 'string' ? params['caller'] : undefined,
+            caller,
+            typeof params['owner'] === 'string' ? params['owner'] : undefined,
           )
           reply({ result })
           return
@@ -316,12 +344,10 @@ export class ToolGateway {
           if (!this.backend.steerGit) throw new Error('Git steering is unavailable.')
           const controller = new AbortController(), abort = () => controller.abort()
           socket.once('close', abort)
-          try { reply({ result: await this.backend.steerGit(typeof params['caller'] === 'string' ? params['caller'] : undefined, params, controller.signal) }) } finally { socket.removeListener('close', abort) }
+          try { reply({ result: await this.backend.steerGit(caller, params, controller.signal) }) } finally { socket.removeListener('close', abort) }
           return
         }
         case 'mcp/list': {
-          const params = request.params ?? {}
-          const caller = typeof params['caller'] === 'string' ? params['caller'] : undefined
           reply({ result: { tools: this.backend.mcpList ? await this.backend.mcpList(caller) : [] } })
           return
         }
@@ -331,7 +357,6 @@ export class ToolGateway {
             return
           }
           const params = request.params ?? {}
-          const caller = typeof params['caller'] === 'string' ? params['caller'] : undefined
           const result = await this.backend.mcpCall(
             caller,
             String(params['server'] ?? ''),

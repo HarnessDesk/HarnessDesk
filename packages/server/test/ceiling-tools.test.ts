@@ -50,6 +50,7 @@ test('every tool the desk ships has its line, and a tool it did not place, or di
     ['pr_review', 'pr_comment', 'pr_create', 'pr_update', 'pr_merge'].map((name) => DESK_TOOLS['git']?.[name]),
     ['publish', 'publish', 'publish', 'publish', 'merge'],
   )
+  assert.equal(DESK_TOOLS['simulator']?.['ios_tap_sequence'], 'edit')
   for (const name of ['agent_message', 'notify_person', 'browser_open', 'browser_click', 'browser_pointer', 'browser_key', 'browser_type', 'browser_fill', 'browser_page', 'browser_evaluate', 'browser_cdp', 'browser_close', 'ios_boot', 'ios_install', 'ios_launch', 'ios_tap', 'ios_open_url', 'ios_terminate', 'android_install', 'android_launch', 'android_tap', 'android_key', 'android_text']) {
     const plugin = Object.entries(DESK_TOOLS).find(([, placed]) => Object.hasOwn(placed, name))
     assert.ok(plugin, name)
@@ -207,14 +208,15 @@ test("through the host: a sub-agent reaching the desk through its parent's bridg
   await agent('reviewer', 'ceiling: read')
   const seat = (await host.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   const callers = new Map([['token-of-the-seat', { runtime: String(seat.runtime), sessionId: String(seat.id) }]])
-  const tool = gated.list('tool', {}).find(one => one.name === 'pr_create')
+  const tool = gated.list('tool').find((entry) => entry.name === 'pr_create')
   assert.ok(tool)
-  const child = await invokeForBridge(gated, callers, { namespace: tool.namespace, name: tool.name, args: {}, caller: 'token-of-the-seat' })
+  const call = { namespace: tool.namespace, name: tool.name, args: {} }
+  const child = await invokeForBridge(gated, callers, { ...call, caller: 'token-of-the-seat' })
   assert.equal(child.ok, false)
   assert.deepEqual(ran, [], 'the desk refused before the tool ran')
   assert.equal(said(seat).at(-1), 'Publish refused: this seat may read, not publish — opening a pull request needs a seat that may publish.')
-  assert.equal((await invokeForBridge(gated, callers, { namespace: tool.namespace, name: tool.name, args: {}, caller: 'forgotten' })).ok, true)
-  assert.deepEqual(ran, ['pr_create'])
+  assert.equal((await invokeForBridge(gated, callers, { ...call, caller: 'forgotten' })).ok, false)
+  assert.deepEqual(ran, [])
 })
 
 test('through the host: a sub-agent the runtime reports with a conversation of its own is held to the seat that spawned it', async (t) => {
