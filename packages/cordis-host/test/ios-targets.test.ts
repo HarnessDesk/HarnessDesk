@@ -23,10 +23,10 @@ test('refuses ambiguous booted devices', async () => {
 })
 
 test('uses the saved simulator for unnamed actions and never falls back to another device', async () => {
-  let preferred = 'B'
+  let preferred = 'b'
   const { service, calls } = fixture(PNG, () => preferred)
   assert.equal((await service.frame()).udid, 'B')
-  assert.equal((await service.frame('A')).udid, 'A')
+  assert.equal((await service.frame('a')).udid, 'A')
   preferred = 'offline'
   await assert.rejects(service.frame(), /default simulator.*not booted/i)
   assert.deepEqual(calls.filter(call => call[2] === 'io' && call[4] === 'screenshot').map(call => call[3]), ['B', 'A'])
@@ -53,7 +53,7 @@ test('explicit target is used by action and screenshot', async () => {
 
 test('headless boot does not invoke open', async () => {
   const { service, calls } = fixture()
-  await service.boot('B', { openWindow: false })
+  await service.boot('b', { openWindow: false })
   assert.deepEqual(calls, [['xcrun', 'simctl', 'list', 'devices', '-j'], ['xcrun', 'simctl', 'boot', 'B']])
   await service.boot('B')
   assert.deepEqual(calls.at(-1), ['open', '-a', 'Simulator'])

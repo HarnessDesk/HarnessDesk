@@ -99,6 +99,7 @@ export const admitFixedTool = (before: Workbench, view: PaneView, toggle = false
   if (view.kind === 'tasks') view = { kind: 'activity' }
   const subject = fixedSubject(before.main), tool = toolOf(view.kind)
   if (!subject || !tool || !supportsFixedTool(view, [], context)) return null
+  if (tool === 'simulator' && subject.startsWith('team:')) return null
   if (view.kind === 'terminal') {
     const routed = dock(before, 'bottom', view, subject)
     const mounted = dockViews(routed.bottom).find(one => sameView(one.view, view))!

@@ -306,9 +306,10 @@ precedence, and without a saved default the host requires one booted simulator.
 
 `ios_tap_sequence` accepts 2–12 points on one stable layout and the frame ID
 they came from. Taps use one native connection and return one PNG after the
-sequence. The interval from release to the next tap is 100–500 ms, with a
-160 ms default. The host validates every point up front. Native dispatch
-stops on cancellation or a rotation change. Inspect the resulting screen
+sequence. The requested interval from release to the next tap is 100–500 ms,
+with a 160 ms default. Orientation is checked between taps and can extend that
+interval if Xcode responds slowly. The host validates every point up front.
+Native dispatch stops on cancellation or a rotation change. Inspect the resulting screen
 after a failure before retrying because the earlier taps may have landed.
 
 The repository-built `hd-ios-control` helper uses versioned NDJSON and Xcode 27's

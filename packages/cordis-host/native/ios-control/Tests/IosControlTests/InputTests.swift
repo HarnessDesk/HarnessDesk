@@ -53,6 +53,17 @@ extension InputTests {
         XCTAssertEqual(events, [.start, .end])
     }
 
+    func testTapSequenceCountsProbeTimeInTheGapWithoutShorteningHolds() throws {
+        let points = [Point(x: 1, y: 2), Point(x: 3, y: 4), Point(x: 5, y: 6)]
+        let samples = try Gesture.tapSequence(points, intervalMs: 160)
+        var probes = [70, 90, 200]
+        var now = 0
+        var sentAt: [Int] = []
+        try Gesture.deliver(samples, beforeStart: { now += probes.removeFirst() }, uptimeMs: { now },
+                            sink: { _ in sentAt.append(now) }, sleep: { now += $0 })
+        XCTAssertEqual(sentAt, [70, 150, 310, 390, 590, 670])
+    }
+
     func testTimedDragRejectsNonIncreasingSamples() throws {
         XCTAssertThrowsError(try Gesture.drag([Sample(phase:.position,points:[Point(x:0,y:0)],tMs:0),Sample(phase:.position,points:[Point(x:1,y:1)],tMs:0)]))
     }

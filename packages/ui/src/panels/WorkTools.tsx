@@ -18,8 +18,8 @@ export const WorkTools = ({ draft = false, changesRefusal, menu = false, close }
   const subject = store.workSubject()
   if (!subject) return null
   const current = snapshot.workbench.frameTools[subject]
-  const simulatorVisible = subject.startsWith('session:') && (menu || (current?.tool === 'simulator' && current.open)
-    || session?.turns.some(turn => turn.items.some(isSimulatorCall)))
+  const simulatorVisible = !subject.startsWith('team:') && ((current?.tool === 'simulator' && current.open)
+    || (subject.startsWith('session:') && (menu || session?.turns.some(turn => turn.items.some(isSimulatorCall)))))
   const sessionTools = simulatorVisible ? tools : tools.filter(one => one.value !== 'simulator')
   const available = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor'
     ? [{ value: 'conversation', label: 'Conversation', Icon: SessionIcon } as const, ...sessionTools] : sessionTools

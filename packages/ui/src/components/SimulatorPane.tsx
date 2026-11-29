@@ -9,7 +9,9 @@ import { DownloadIcon, MobileIcon, ZoomInIcon } from './Icons'
 export const isSimulatorCall = (item: AgentItem): item is ToolCallItem => item.type === 'toolCall'
   && bareToolName(item.tool).startsWith('ios_')
   && (item.source.kind === 'dynamic' && item.source.namespace === 'hd_simulator'
-    || item.source.kind === 'mcp' && item.source.server === 'harnessdesk')
+    || item.source.kind === 'mcp' && item.source.server === 'harnessdesk'
+    // ACP transcripts preserve the tool's wire name even when the source is generic.
+    || item.source.kind === 'builtin' && item.tool.startsWith('mcp__harnessdesk__ios_'))
 
 function simulatorPreview(turns: readonly Turn[]) {
   const calls = turns.flatMap(turn => turn.items.filter(isSimulatorCall)).reverse()

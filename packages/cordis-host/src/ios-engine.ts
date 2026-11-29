@@ -73,12 +73,13 @@ export class IosEngine {
     for (const [runtime, list] of Object.entries(parsed.devices)) {
       for (const device of list) {
         if (device.isAvailable === false) continue
-        const previous = this.generations.get(device.udid)
+        const udid = device.udid.toUpperCase()
+        const previous = this.generations.get(udid)
         if (!previous || previous.state !== device.state || previous.lastBootedAt !== device.lastBootedAt) {
-          this.generations.set(device.udid, { state: device.state, generation: randomUUID(), lastBootedAt: device.lastBootedAt })
+          this.generations.set(udid, { state: device.state, generation: randomUUID(), lastBootedAt: device.lastBootedAt })
         }
         out.push({
-          udid: device.udid,
+          udid,
           name: device.name,
           state: device.state,
           runtime: runtime.split('.').pop() ?? runtime,
@@ -93,7 +94,7 @@ export class IosEngine {
     const booted = (await this.devices()).filter((device) => device.state === 'Booted')
     const target = udid ?? this.dependencies.getDefaultDevice?.()
     if (target != null) {
-      const device = booted.find((device) => device.udid === target)
+      const device = booted.find((device) => device.udid === target.toUpperCase())
       if (!device) {
         if (udid === undefined) throw new Error(`The default simulator ${target} is not booted. Boot it in Settings › Simulator or pass another booted device's udid.`)
         throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
@@ -108,7 +109,7 @@ export class IosEngine {
   }
 
   async boot(udid: string, options: { openWindow?: boolean } = {}): Promise<void> {
-    const device = (await this.devices()).find((device) => device.udid === udid)
+    const device = (await this.devices()).find((device) => device.udid === udid.toUpperCase())
     if (!device) throw new Error('Choose an exact device udid from ios_devices before booting a simulator.')
     await this.run(SIMCTL_BIN, ['simctl', 'boot', device.udid], { what: 'Booting the simulator', timeoutMs: IOS_COMMAND_TIMEOUTS.boot })
     this.generations.set(device.udid, { state: 'Booted', generation: randomUUID() })
@@ -260,7 +261,7 @@ export class IosEngine {
       if (/unable to find utility ["']?simctl|requires Xcode|invalid active developer path|spawn xcrun ENOENT/i.test(String(error))) throw new Error('iOS Simulator control requires Xcode; install and open Xcode, then select it in Settings › Locations › Command Line Tools.')
       throw error
     })
-    const target = udid ?? (await resolveTarget()).udid
+    const target = udid?.toUpperCase() ?? (await resolveTarget()).udid
     const signal = currentIosInputSignal()
     const assertCurrent = () => {
       signal?.throwIfAborted()

@@ -6620,7 +6620,10 @@ export class AppStore {
         return
       }
       const next = admitFixedTool(this.#snapshot.workbench, view, false, conversationToolContext(this.#snapshot.workbench, effectiveWindowMode(this.#snapshot.windowMode, this.#snapshot.workbench) === 'editor'))
-      if (!next) { this.resultNotice('warning', 'Open a conversation or Team before opening this tool.'); return }
+      if (!next) {
+        this.resultNotice('warning', view.kind === 'simulator' ? 'Open a conversation to view its Simulator.' : 'Open a conversation or Team before opening this tool.')
+        return
+      }
       this.#setWorkbench(next)
       return
     }

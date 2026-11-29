@@ -288,7 +288,7 @@ export const createDefaultHost = (
   const state = new StateStore(join(stateDir, 'state.json'))
   const defaultDevice = () => {
     const saved = state.state.preferences['iosDefaultDevice']
-    return typeof saved === 'string' && SIMULATOR_UDID.test(saved) ? saved : null
+    return typeof saved === 'string' && SIMULATOR_UDID.test(saved) ? saved.toUpperCase() : null
   }
   const iosEngine = new IosEngine({
     ...(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {}),

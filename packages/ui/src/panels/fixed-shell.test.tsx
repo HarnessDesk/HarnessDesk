@@ -111,30 +111,33 @@ it('a draft has four tool doors and no second body header', () => {
   expect(container.querySelector('[data-slot="workbench-main"] header')).toBeNull()
 })
 
-it('a conversation opens and closes its Simulator panel from the toolbar', () => {
+it.each([
+  ['dynamic', { kind: 'dynamic', namespace: 'hd_simulator' }, ''],
+  ['ACP', { kind: 'builtin' }, 'mcp__harnessdesk__'],
+] as const)('a conversation shows %s Simulator captures and closes from the toolbar', (_runtime, source, prefix) => {
   const store = mountWork(true)
-  act(() => store.showView('simulator'))
-  const opener = button('Simulator')
-  expect(opener).not.toBeNull()
-  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]).toMatchObject({ tool: 'simulator', open: true })
-  expect(container.querySelector('[aria-label="Simulator preview"]')?.textContent).toContain('Waiting for the first capture')
-  const settings = vi.fn()
-  Object.assign(store, { openDestination: settings })
-  act(() => button('Simulator settings')!.click())
-  expect(settings).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })
-  const source = { kind: 'dynamic', namespace: 'hd_simulator' } as const
   const udid = '11111111-1111-1111-1111-111111111111'
   const png = 'data:image/png;base64,iVBORw0KGgo='
   const frame: ToolCallItem = {
-    type: 'toolCall', id: itemId('capture'), tool: 'ios_screenshot', source, args: { udid }, status: 'completed',
+    type: 'toolCall', id: itemId('capture'), tool: prefix + 'ios_screenshot', source, args: { udid }, status: 'completed',
     result: [{ type: 'text', text: `${udid} · 1320 × 2868 pixels · frame` }, { type: 'image', url: png }],
   }
-  const items: ToolCallItem[] = [{ ...frame, id: itemId('devices'), tool: 'ios_devices', result: [{ type: 'text', text: `● iPhone 18 Pro Max · iOS-27-0 · ${udid}` }] }, frame]
+  const items: ToolCallItem[] = [{ ...frame, id: itemId('devices'), tool: prefix + 'ios_devices', result: [{ type: 'text', text: `● iPhone 18 Pro Max · iOS-27-0 · ${udid}` }] }, frame]
   const original = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
   const publish = (next: ToolCallItem[]) => act(() => store.patch({ sessions: new Map(store.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, {
     ...original, turns: [{ id: turnId('simulator-turn'), status: 'inProgress', items: next }],
   }) }))
+  publish([{ ...frame, source: { kind: 'builtin' }, tool: 'mcp__unrelated__ios_screenshot' }])
+  expect(button('Simulator')).toBeNull()
   publish(items)
+  const opener = button('Simulator')
+  expect(opener).not.toBeNull()
+  act(() => opener!.click())
+  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]).toMatchObject({ tool: 'simulator', open: true })
+  const settings = vi.fn()
+  Object.assign(store, { openDestination: settings })
+  act(() => button('Simulator settings')!.click())
+  expect(settings).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })
   const panel = () => container.querySelector('[aria-label="Simulator preview"]')!
   expect(panel().textContent).toContain('iPhone 18 Pro Max')
   expect(panel().querySelector('img')?.getAttribute('src')).toBe(png)
@@ -146,6 +149,22 @@ it('a conversation opens and closes its Simulator panel from the toolbar', () =>
   expect(panel().querySelector('img')?.getAttribute('src')).toBe(png)
   act(() => opener!.click())
   expect(opener!.getAttribute('aria-pressed')).toBe('false')
+})
+
+it('keeps the Simulator toolbar control available on a draft opened via the command', () => {
+  const store = mountDraft()
+  act(() => store.showView('simulator'))
+  expect(container.querySelector('[aria-label="Simulator preview"]')?.textContent).toContain('Waiting for the first capture')
+  expect(button('Simulator')?.getAttribute('aria-pressed')).toBe('true')
+  act(() => button('Simulator')!.click())
+  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]?.open).toBe(false)
+})
+
+it('does not open a Simulator preview on a Team room', async () => {
+  const { store } = await mountTeam()
+  act(() => store.showView('simulator'))
+  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]?.tool).not.toBe('simulator')
+  expect(container.querySelector('[aria-label="Simulator preview"]')).toBeNull()
 })
 it('draft Details opens without a legacy payload and the panel toggle closes it', () => {
   const store = mountDraft()

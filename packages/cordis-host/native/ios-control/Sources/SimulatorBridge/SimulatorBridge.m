@@ -160,7 +160,7 @@ BOOL HDUsesUsKeyboard(NSDictionary *preferences, NSDictionary *global) {
     return YES;
 }
 - (BOOL)verifyRotation:(NSInteger)rotation error:(NSError **)error {
-    // Observe immediately before dispatch, after the helper's queue and DTUHID liveness wait.
+    // Observe before dispatch, after the helper's queue and DTUHID liveness wait.
     NSTask *task = [NSTask new]; task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xcrun"];
     task.arguments = @[@"simctl", @"io", _udid, @"enumerate"];
     NSMutableDictionary *environment = NSProcessInfo.processInfo.environment.mutableCopy;

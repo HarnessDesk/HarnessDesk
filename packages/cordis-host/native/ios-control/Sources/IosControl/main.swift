@@ -125,9 +125,8 @@ while let line = readLine() {
             let normalized = try samples.map { sample in Sample(phase: sample.phase, points: try sample.points.map(geometry.normalize), tMs: sample.tMs) }
             if pixelInput && kind != "tapSequence" { try connection.verifyRotation(rotation) }
             let output = transport(connection)
-            try Gesture.deliver(normalized, beforeStart: {
-                if kind == "tapSequence" { try connection.verifyRotation(rotation) }
-            }, sink: output.contact, sleep: waitInput)
+            let observeRotation: (() throws -> Void)? = kind == "tapSequence" ? { try connection.verifyRotation(rotation) } : nil
+            try Gesture.deliver(normalized, beforeStart: observeRotation, sink: output.contact, sleep: waitInput)
             Thread.sleep(forTimeInterval: 0.08)
         }
         let response: [String: Any] = ["id": id, "protocolVersion": 1, "result": result]

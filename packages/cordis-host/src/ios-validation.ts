@@ -1,6 +1,6 @@
 import type { IosAction, IosFrame } from './ios-types.js'
 import { IOS_TAP_SEQUENCE } from '@harnessdesk/protocol'
-import { IOS_ENGINE_BOUNDS_MS } from './ios-timeouts.js'
+import { IOS_ENGINE_BOUNDS_MS, IOS_NATIVE_ROTATION_PROBE_MS } from './ios-timeouts.js'
 const record = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('A simulator input action must be an object.')
   return value as Record<string, unknown>
@@ -65,7 +65,10 @@ export function iosActionWorkMs(action: IosAction): number {
   if (action.kind === 'text') return action.text.length * 50
   if (action.kind === 'key') return action.count * 100
   if (action.kind === 'drag') return action.path.at(-1)?.tMs ?? 0
-  if (action.kind === 'tapSequence') return action.points.length * IOS_TAP_SEQUENCE.holdMs + (action.points.length - 1) * action.intervalMs
+  if (action.kind === 'tapSequence') {
+    return action.points.length * (IOS_TAP_SEQUENCE.holdMs + IOS_NATIVE_ROTATION_PROBE_MS)
+      + (action.points.length - 1) * action.intervalMs
+  }
   return 'durationMs' in action ? action.durationMs : 0
 }
 /** Installed calls also allow captures around input; only validated actions extend IPC deadlines. */

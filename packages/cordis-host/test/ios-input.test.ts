@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { validateIosAction } from '../src/ios-validation.js'
+import { iosActionWorkMs, validateIosAction } from '../src/ios-validation.js'
 import { IosHelper } from '../src/ios-helper.js'
 import { IosEngine } from '../src/ios-engine.js'
 import { iosService, PNG } from './fixtures/ios.js'
@@ -118,6 +118,41 @@ test('tap sequences require a frame and validate the entire path before delivery
   assert.throws(() => validateIosAction({ ...action, frameId: undefined }, bounds), /frame ID/i)
   assert.throws(() => validateIosAction({ ...action, points: points.concat({ x: 5, y: 0 }) }, bounds), /outside|inside/)
   assert.throws(() => validateIosAction({ ...action, points: Array.from({ length: 13 }, () => points[0]) }, bounds), /2.*12/)
+})
+
+test('a full tap sequence budgets a native orientation probe before every tap', () => {
+  const points = Array.from({ length: 12 }, () => ({ x: 0, y: 0 }))
+  const work = iosActionWorkMs({ kind: 'tapSequence', points, intervalMs: 500, frameId: 'frame' })
+  assert.ok(work >= 12 * 5_000 + 12 * 80 + 11 * 500)
+})
+
+test('a tap sequence sends one helper request and captures its final frame', async () => {
+  const udid = 'AAAAAAAA-1111-1111-1111-111111111111'
+  let captures = 0
+  let requests = 0
+  const engine = new IosEngine({
+    run: async (_binary, args) => {
+      if (args[1] === 'list') return { stdout: JSON.stringify({ devices: { iOS: [{ udid, state: 'Booted' }] } }), stderr: '' }
+      if (args[3] === 'enumerate') return { stdout: 'Screen Type: Integrated\nPixel Size: {1, 1}\nUI Orientation: Portrait\n', stderr: '' }
+      if (args[3] === 'screenshot') { captures++; writeFileSync(args[4]!, PNG) }
+      return { stdout: '', stderr: '' }
+    },
+    input: { request: async (target, action, geometry) => {
+      requests++
+      assert.equal(target, udid)
+      assert.equal(action.kind, 'tapSequence')
+      assert.equal(geometry?.rotation, 0)
+      return { method: 'dtuhid' }
+    } },
+  })
+  const start = await engine.frame(udid)
+  const frame = await engine.interact({
+    kind: 'tapSequence', points: [{ x: 0, y: 0 }, { x: 0, y: 0 }], intervalMs: 160, frameId: start.frameId,
+  }, udid.toLowerCase())
+  assert.equal(requests, 1)
+  assert.equal(captures, 2)
+  assert.equal(frame.inputMethod, 'dtuhid')
+  assert.notEqual(frame.frameId, start.frameId)
 })
 
 test('only a tap falls back to the measured Simulator window when no native helper was built', async () => {

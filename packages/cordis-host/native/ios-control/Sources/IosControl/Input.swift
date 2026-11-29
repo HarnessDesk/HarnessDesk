@@ -95,12 +95,20 @@ enum Gesture {
         result.append(Sample(phase: .end, points: to, tMs: durationMs))
         return result
     }
-    static func deliver(_ samples: [Sample], beforeStart: () throws -> Void = {}, sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
+    static func deliver(_ samples: [Sample], beforeStart: (() throws -> Void)? = nil,
+                        uptimeMs: () -> Int = { Int(ProcessInfo.processInfo.systemUptime * 1000) },
+                        sink: (Sample) throws -> Void, sleep: (Int) throws -> Void) throws {
         var held: Sample?, elapsed = 0
         do {
             for sample in samples {
-                if sample.tMs > elapsed { try sleep(sample.tMs-elapsed) }
-                if sample.phase == .start { try beforeStart() }
+                var delay = sample.tMs - elapsed
+                if sample.phase == .start, let beforeStart {
+                    // Observe during the gap and keep the full contact hold once it starts.
+                    let began = uptimeMs()
+                    try beforeStart()
+                    delay -= uptimeMs() - began
+                }
+                if delay > 0 { try sleep(delay) }
                 // A send may reach the guest before its acknowledgement fails.
                 if sample.phase != .end { held = sample }
                 try sink(sample)
