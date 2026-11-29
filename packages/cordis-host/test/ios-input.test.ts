@@ -44,6 +44,12 @@ test('a measured match with the last frame captures only after input', async () 
     input: { request: async () => { events.push('input'); return {} } },
   })
   const frame = await engine.frame(target)
+  assert.match(frame.frameId, /^[A-Za-z0-9_-]{64}$/)
+  await assert.rejects(
+    engine.interact({ kind: 'tap', x: 0, y: 0, frameId: frame.frameId.slice(1) }, target),
+    /copy the complete frame ID/i,
+  )
+  assert.ok(!events.includes('input'))
   for (const frameId of [frame.frameId, undefined]) {
     events.length = 0
     const after = await engine.interact({ kind: 'tap', x: 0, y: 0, ...(frameId ? { frameId } : {}) }, target)

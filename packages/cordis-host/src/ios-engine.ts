@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,8 @@ import type { IosAction, IosAppearance, IosFrame, IosSetup, SimDevice } from './
 import { isPng, runDevice } from './device-exec.js'
 
 const SIMCTL_BIN = 'xcrun'
+const FRAME_NONCE_BYTES = 16
+const FRAME_ID_SHAPE = /^[A-Za-z0-9_-]{64}$/
 const screenRotations = new Map<string, NonNullable<IosFrame['rotation']>>([
   ['portrait', 0], ['portraitupsidedown', 2], ['landscapeleft', 3], ['landscaperight', 1],
 ])
@@ -35,8 +37,9 @@ export class IosEngine {
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly frameKey = randomUUID()
   private readonly geometries = new Map<string, { width: number; height: number; rotation?: number; generation: string; epoch: string }>()
-  private frameId(epoch: string, nonce: string = randomUUID()): string {
-    return `${createHmac('sha256', this.frameKey).update(epoch).update(nonce).digest('hex')}.${nonce}`
+  private frameId(epoch: string, nonce = randomBytes(FRAME_NONCE_BYTES)): string {
+    const signature = createHmac('sha256', this.frameKey).update(epoch).update(nonce).digest()
+    return Buffer.concat([nonce, signature]).toString('base64url')
   }
   constructor(private readonly dependencies: IosEngineDependencies = {}) {
     this.input = dependencies.input ?? new IosHelper(dependencies.helperPath ? { executable: dependencies.helperPath } : {})
@@ -265,9 +268,10 @@ export class IosEngine {
       assertCurrent()
       validateIosAction(action, before)
       if ('frameId' in action && action.frameId !== undefined) {
-        const nonce = action.frameId.split('.')[1]
+        if (!FRAME_ID_SHAPE.test(action.frameId)) throw new Error('Copy the complete frame ID from the last field of the screenshot caption.')
+        const nonce = Buffer.from(action.frameId, 'base64url').subarray(0, FRAME_NONCE_BYTES)
         const epoch = this.geometries.get(device.udid)!.epoch
-        if (!nonce || this.frameId(epoch, nonce) !== action.frameId) throw new Error('The simulator screenshot is stale; capture a fresh frame before sending input.')
+        if (this.frameId(epoch, nonce) !== action.frameId) throw new Error('The simulator screenshot is stale; capture a fresh frame before sending input.')
       }
       let result: Record<string, unknown>
       try { result = await this.input.request(device.udid, action, before, signal) }
