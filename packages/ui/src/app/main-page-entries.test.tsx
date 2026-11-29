@@ -103,6 +103,8 @@ it('replaces a legacy Skills history entry so Back can leave Customize', async (
   const store = libraryStore()
   store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'skills', focus: null } })
   await renderPages(store); await settle(); await settle()
+  await act(async () => { await vi.dynamicImportSettled() })
+  await settle()
   expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'library', section: 'skill' })
   expect(store.getSnapshot().workbench.navigation.back.some(page => page.kind === 'settings' && page.route.kind === 'section' && page.route.section === 'skills')).toBe(false)
   await act(async () => store.navigateBack()); await settle(); await settle()
@@ -140,6 +142,7 @@ it('browses runtime commands absent from the library and reaches their toggle an
   expect(store.setSkillEnabled).toHaveBeenCalledWith({ name: 'native-command', path: undefined }, false, id)
   const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.querySelector('[data-slot="row-title"]')?.textContent === 'Native command')!
   await act(async () => row.click()); await settle()
+  await act(async () => { await vi.dynamicImportSettled() })
   expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'settings', route: { kind: 'skill', name: 'native-command' } })
   expect(container.textContent).toContain('Full command instructions.')
   expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Use in composer')).toBe(true)

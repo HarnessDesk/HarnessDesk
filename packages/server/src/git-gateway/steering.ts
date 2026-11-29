@@ -128,7 +128,7 @@ export class GitSteering {
       args['title'] ??= parts[0]?.trim(); args['body'] ??= parts.filter((_v, i) => i % 2 === 1).map(v => v.trim()).filter(Boolean).join('\n\n')
     }
     if (write.tool === 'pr_create' && (typeof args['title'] !== 'string' || typeof args['body'] !== 'string')) throw new Error('Give --title and --body, or --fill, so HarnessDesk can open the pull request without an editor.')
-    if (write.tool === 'pr_merge') { args['method'] ??= 'squash'; if (!args['head']) throw new Error('Use --match-head-commit with the reviewed commit, or pr_merge.') }
+    if (write.tool === 'pr_merge' && !args['head']) throw new Error('Use --match-head-commit with the reviewed commit, or pr_merge.')
     if (write.tool === 'pr_review') args['event'] ??= 'comment'
     return { tool: write.tool, args }
   }

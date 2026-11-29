@@ -74,8 +74,9 @@ That bound makes a computer call finite end to end — its checks, the approval
 and the operation — and an installed plugin's process and the host's deadline
 for the plugin's tool call both wait for exactly that long, so a person taking
 their time over the card never times the plugin out. Only an explicit Deny is remembered. The always-allow
-and always-deny lists use exact bundle ids; a deny wins, and editing settings
-releases current control.
+and always-deny lists use exact bundle ids. A deny wins. Editing settings
+releases current control, and removing an always-allow rule applies in existing
+conversations. An explicit approval for a conversation lasts until it closes.
 
 | Tier | Apps | Allowed |
 | --- | --- | --- |

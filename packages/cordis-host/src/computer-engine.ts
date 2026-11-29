@@ -167,6 +167,20 @@ export class ComputerEngine implements ComputerCapability {
       if(result.roles.at(-1)!=='AXApplication')throw new Error('Read this app again before clicking: its complete target ancestry could not be checked safely.')
     }
 
+    // Saved rules are read for every call. Only an answer to an approval card
+    // belongs to the conversation.
+    if (!this.#settings().alwaysAllow.some(value => value.toLowerCase() === id)) {
+      await this.#approveApp(owner, app, tier, id)
+    }
+    if (owner.signal.aborted) throw stopped()
+    currentComputerInvocation()
+    // Settings can change while a person is considering an approval.
+    this.#enabled()
+    if (this.#settings().alwaysDeny.some(value => value.toLowerCase() === id)) throw new Error('Computer use for this app is denied in Settings.')
+    if (owner.signal.aborted) throw stopped()
+    return {app,...(await this.#claim(owner))}
+  }
+  async #approveApp(owner: { conversationId: string; signal: AbortSignal }, app: ComputerApp, tier: ComputerTier, id: string): Promise<void> {
     if (!this.#grants.has(owner.conversationId)) this.#grants.set(owner.conversationId, new Map())
     const grants = this.#grants.get(owner.conversationId)!
     let decision = grants.get(id)
@@ -176,7 +190,7 @@ export class ComputerEngine implements ComputerCapability {
       decision = Promise.resolve().then(async () => {
         if(owner.signal.aborted)throw stopped()
         currentComputerInvocation()
-        const answer=settings.alwaysAllow.some(value => value.toLowerCase() === id) ? 'allowed' : await this.#ask({ conversationId: owner.conversationId, app, tier, signal: owner.signal })
+        const answer = await this.#ask({ conversationId: owner.conversationId, app, tier, signal: owner.signal })
         // Cancelling a question is not the person's choice to deny the app.
         if(owner.signal.aborted)throw stopped()
         currentComputerInvocation()
@@ -185,17 +199,14 @@ export class ComputerEngine implements ComputerCapability {
       })
       grants.set(id, decision)
     }
-    let granted:boolean
-    try {granted=await decision}
-    catch(error){if(grants.get(id)===decision)grants.delete(id);throw error}
+    let granted: boolean
+    try { granted = await decision }
+    catch (error) {
+      if (grants.get(id) === decision) grants.delete(id)
+      throw error
+    }
     if (owner.signal.aborted) throw stopped()
-    currentComputerInvocation()
     if (!granted) throw new Error('Computer use for this app was denied for this conversation.')
-    // Settings can change while a person is considering an approval.
-    this.#enabled()
-    if (this.#settings().alwaysDeny.some(value => value.toLowerCase() === id)) throw new Error('Computer use for this app is denied in Settings.')
-    if (owner.signal.aborted) throw stopped()
-    return {app,...(await this.#claim(owner))}
   }
   /**
    * The person's answer, or 'unanswered' once the approval bound passes. The
@@ -255,6 +266,11 @@ export class ComputerEngine implements ComputerCapability {
     this.#stopped.delete(conversationId)
   }
   close(conversationId: string): void { this.release(conversationId); this.#grants.delete(conversationId) }
+  stopOwner(conversationId: string): boolean {
+    if (this.#owner?.conversationId !== conversationId) return false
+    this.stop(conversationId)
+    return true
+  }
   stop(conversationId?: string): void {
     const targets=conversationId===undefined ? [...new Set([...this.#calls.values(),...(this.#owner?[this.#owner.conversationId]:[])])] : [conversationId]
     for(const target of targets)if(this.#turns.has(target)||this.#owner?.conversationId===target){this.#stopped.add(target);this.#turns.get(target)?.abort()}

@@ -191,9 +191,13 @@ const mcpToolIndex = async (): Promise<GatewayTool[]> => {
 }
 
 /** MCP tool names must be unique; namespaces disambiguate only on clashes. */
+const toolNames = new Map<string, string>()
 const toolIndex = async (): Promise<Map<string, GatewayTool>> => {
-  const [{ tools }, mcpTools] = await Promise.all([call<{ tools: GatewayTool[] }>('tools/list'), mcpToolIndex()])
-  return buildToolIndex([...(tools ?? []), ...mcpTools])
+  const [{ tools }, mcpTools] = await Promise.all([
+    call<{ tools: GatewayTool[] }>('tools/list', CALLER ? { caller: CALLER } : {}),
+    mcpToolIndex(),
+  ])
+  return buildToolIndex([...(tools ?? []), ...mcpTools], toolNames)
 }
 
 const respond = (id: unknown, result: object): void => {

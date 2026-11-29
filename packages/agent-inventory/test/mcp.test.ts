@@ -83,6 +83,26 @@ test('removing a TOML block keeps the comment that belongs to the next server', 
   assert.doesNotMatch(next, /\[mcp_servers\.a\]/)
 })
 
+test('a TOML table with quoted keys and whitespace is located for an edit', () => {
+  const text = '[ "mcp_servers" . \'linear\' ] # work account\ncommand = "original"\n'
+  assert.equal(decodeMcpEntry(text, 'toml', 'mcp_servers', 'linear', 'codex')?.command, 'original')
+  const next = applyMcpEdit(text, 'toml', 'mcp_servers', 'linear', {
+    name: 'linear', transport: 'stdio', command: 'replacement',
+  }, 'codex')
+  assert.doesNotMatch(next, /original/)
+  assert.equal(decodeMcpEntry(next, 'toml', 'mcp_servers', 'linear', 'codex')?.command, 'replacement')
+})
+
+test('a TOML removal includes its subtables and preserves other servers between them', () => {
+  const text = '[mcp_servers.first]\ncommand = "a"\n\n[mcp_servers.second]\ncommand = "b"\n\n[mcp_servers.first.env]\nEXAMPLE = "one"\n'
+  const raw = readRawMcpEntry(text, 'toml', 'mcp_servers', 'first')
+  assert.match(raw ?? '', /EXAMPLE/)
+  assert.doesNotMatch(raw ?? '', /mcp_servers\.second/)
+  const next = applyMcpEdit(text, 'toml', 'mcp_servers', 'first', null, 'codex')
+  assert.equal(readRawMcpEntry(next, 'toml', 'mcp_servers', 'first'), null)
+  assert.equal(decodeMcpEntry(next, 'toml', 'mcp_servers', 'second', 'codex')?.command, 'b')
+})
+
 test('the same server spelled in two dialects has one canonical form', () => {
   const claude = decodeRawMcpEntry(
     JSON.stringify({ command: 'npx', args: ['-y', 'srv'], env: { A: '1', B: '2' } }),

@@ -622,7 +622,7 @@ export const teamPlugin: HarnessPlugin = {
         name: 'list_findings',
         title: 'List findings',
         description:
-          'The findings on your Goal, for the card you hold: each id, its title, where it stands, whether it blocks, its sequence (pass that as `expected` when you repair or decide it), and — yours alone — whether you raised it and may decide it right now. `filter` is all, open or blocking. More than 200 is refused rather than cut short.',
+          'The findings on your Goal and what your card may do. Pass the reported sequence as `expected`. Your raising card may withdraw its own mistaken finding with a reason. Other seat decisions require a fresh, later review card of the same Agent and a candidate from `review_candidates`. For a finding this tool marks for a person from an earlier run, leave the decision to them. Record decisions with `decide_finding` before finishing your card. `filter` is all, open or blocking. More than 200 is refused rather than cut short.',
         inputSchema: {
           type: 'object',
           properties: {

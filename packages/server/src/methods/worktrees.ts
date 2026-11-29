@@ -3,6 +3,8 @@ import { resolve, sep } from 'node:path'
 import { isBusy } from '@harnessdesk/protocol'
 
 import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
+import { canonicalPath, pathWithin } from '../path-identity.js'
+import { assertAbsolute } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
 
 /**
@@ -50,16 +52,19 @@ export const worktreeMethods = {
   },
 
   'worktree/remove': async (ctx, params) => {
-    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    assertAbsolute(params.path)
+    const target = canonicalPath(params.path)
+    await confineToOpenRepository(target, ctx.workspaces.openRoots())
     // A conversation mid-turn in the worktree would lose whatever it writes after
     // the folder goes, so the removal is held while any session in it is working.
-    const target = resolve(params.path)
-    const working = ctx.registry.snapshot().find((session) => {
-      const cwd = resolve(session.cwd)
-      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
-    })
-    if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
-    return ctx.worktrees.remove(params.path, { ...(params.force ? { force: true } : {}) })
+    const assertUnused = (path: string): void => {
+      const working = ctx.registry.snapshot().some(session =>
+        (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
+        pathWithin(path, canonicalPath(session.cwd)))
+      if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
+    }
+    assertUnused(target)
+    return ctx.worktrees.remove(target, { ...(params.force ? { force: true } : {}), assertUnused })
   },
 
   'worktree/bringHome': async (ctx, params) => {

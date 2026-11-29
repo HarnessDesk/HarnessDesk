@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
-import { cp, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
@@ -770,6 +770,7 @@ const planRestoreCopy = (
       })
       return
     }
+    applyMcpEdit(currentText, file.format, file.key, name, spec, file.dialect)
     push(state, {
       kind: 'mcp',
       name,
@@ -882,11 +883,17 @@ const mcpFileFor = (
 }
 
 const readFileOrNull = (path: string): string | null => {
+  let fd: number
   try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return null
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
   }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error('The MCP configuration is not a regular file.')
+    return readFileSync(fd, 'utf8')
+  } finally { closeSync(fd) }
 }
 
 // Two specs mean the same server when their canonical forms match — otherwise
@@ -1004,6 +1011,7 @@ const planInstallMcp = (
     }
   }
 
+  applyMcpEdit(currentText, target.format, target.key, name, spec, dialect)
   const nextRaw =
     target.format === 'json'
       ? JSON.stringify(encodeJsonEntry(spec, dialect), null, 2)
@@ -1032,6 +1040,7 @@ const planRemoveMcp = (state: PlanState, intent: { name: string; path: string })
     return
   }
   const text = readFileOrNull(path)
+  applyMcpEdit(text, file.format, file.key, name, null, file.dialect ?? 'claude')
   const raw = readRawMcpEntry(text, file.format, file.key, name)
   if (raw === null) {
     push(state, {
@@ -1382,10 +1391,20 @@ const applyOne = async (
 
   return withLock(resolve(op.targetPath), async () => {
     let text: string | null = null
+    let mode = 0o600
+    let current: Awaited<ReturnType<typeof open>> | undefined
     try {
-      text = await readFile(op.targetPath, 'utf8')
-    } catch {
-      text = null
+      current = await open(op.targetPath, constants.O_RDONLY | constants.O_NONBLOCK)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    if (current) {
+      try {
+        const stats = await current.stat()
+        if (!stats.isFile()) throw new Error('The MCP configuration is not a regular file.')
+        mode = stats.mode & 0o777
+        text = await current.readFile('utf8')
+      } finally { await current.close() }
     }
     const raw = readRawMcpEntry(text, table.format, table.key, op.name)
     const currentDigest = raw === null ? null : digestOf(raw)
@@ -1422,17 +1441,21 @@ const applyOne = async (
       if (!hostable.ok) throw new Error(hostable.reason)
     }
 
+    const next = applyMcpEdit(text, table.format, table.key, op.name, spec, table.dialect ?? 'claude')
     if (op.backup && raw !== null) {
       backupPath = `${backupHome(context.libraryDir, op.name)}.txt`
       await mkdir(dirname(backupPath), { recursive: true })
-      await writeFile(backupPath, `${op.targetPath}\n\n${raw}\n`)
+      await writeFile(backupPath, `${op.targetPath}\n\n${raw}\n`, { mode: 0o600, flag: 'wx' })
     }
 
-    const next = applyMcpEdit(text, table.format, table.key, op.name, spec, table.dialect ?? 'claude')
     await mkdir(dirname(op.targetPath), { recursive: true })
     const tmp = `${op.targetPath}.harnessdesk-tmp-${randomUUID()}`
+    const replacement = await open(tmp, 'wx', mode & 0o600)
     try {
-      await writeFile(tmp, next)
+      try {
+        await replacement.writeFile(next)
+        await replacement.chmod(mode)
+      } finally { await replacement.close() }
       await rename(tmp, op.targetPath)
     } finally {
       await rm(tmp, { force: true }).catch(() => {})

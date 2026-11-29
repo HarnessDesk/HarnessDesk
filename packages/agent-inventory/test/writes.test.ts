@@ -746,6 +746,20 @@ test('an op whose source escapes every known directory fails at apply', async ()
   })
 })
 
+test('an MCP edit and its backup keep private files private', { skip: process.platform === 'win32' }, async () => {
+  await withHome(async (home, libraryDir) => {
+    const target = join(home, '.claude.json')
+    const context = { home, libraryDir }
+    await writeFile(target, JSON.stringify({ mcpServers: { demo: { command: 'demo' } } }), { mode: 0o600 })
+    const plan = await planLibrary([agent('claudecode')], [{ kind: 'removeMcp', name: 'demo', path: target }], context)
+    const [applied] = await applyLibrary(plan.ops, context)
+    assert.equal(applied?.outcome, 'done', applied?.detail ?? 'the MCP edit succeeds')
+    assert.ok(applied.backupPath)
+    assert.equal((await lstat(target)).mode & 0o777, 0o600)
+    assert.equal((await lstat(applied.backupPath)).mode & 0o077, 0)
+  })
+})
+
 test('concurrent MCP apply operations preserve all declarations (#449)', async () => {
   await withHome(async (home, libraryDir) => {
     const target = join(home, '.codex/config.toml')

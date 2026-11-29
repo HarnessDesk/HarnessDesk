@@ -1739,7 +1739,7 @@ export class CursorAcpBridge {
     try {
       const text = this.#textOf(params['prompt'], session)
       if (text.trim() === '') throw new Error('the prompt contains no text')
-      const wantedMaxMode = session.wantedMaxMode
+      const { familyId, modelId, wantedMaxMode } = session
 
       // Two ways to name a model, and only one of them can widen a window.
       // `--model <slug>` names a fixed variant of the flat catalogue, context
@@ -1748,9 +1748,9 @@ export class CursorAcpBridge {
       // instead, which lives in the config rather than on the command line, so
       // the flag comes off and the config carries the choice.
       const wide =
-        wantedMaxMode && session.familyId !== 'auto'
+        wantedMaxMode && familyId !== 'auto'
           ? (() => {
-              const known = this.#parameterisedFor(session.familyId)
+              const known = this.#parameterisedFor(familyId)
               return known ? withContext(known, MAX_CONTEXT) : null
             })()
           : null
@@ -1764,7 +1764,7 @@ export class CursorAcpBridge {
         '--trust',
         '--resume',
         session.chatId,
-        ...(!wide && session.modelId !== 'auto' ? ['--model', session.modelId] : []),
+        ...(!wide && modelId !== 'auto' ? ['--model', modelId] : []),
         ...(session.modeId !== 'default' ? ['--mode', session.modeId] : []),
         // Left off entirely at `default`, because the flag overrides Cursor's
         // own configuration and "no opinion" is not one of its two values.
@@ -1798,7 +1798,7 @@ export class CursorAcpBridge {
           return { stopReason: 'cancelled' }
         }
         try {
-          const outcome = await this.#runTurn(session, args, configHome, wantedMaxMode, spoke, leave)
+          const outcome = await this.#runTurn(session, args, configHome, { familyId, modelId, wantedMaxMode }, spoke, leave)
           // The agent has read the prompt — briefing included — whatever the
           // turn's outcome; the chat remembers it under `--resume`.
           session.briefed = true
@@ -1869,12 +1869,11 @@ export class CursorAcpBridge {
     session: Session,
     args: readonly string[],
     configHome: string,
-    wantedMaxMode: boolean,
+    selection: Pick<Session, 'familyId' | 'modelId' | 'wantedMaxMode'>,
     spoke: { yet: boolean },
     leave: () => void,
   ): Promise<TurnOutcome> {
-    const familyId = session.familyId
-    const modelId = session.modelId
+    const { familyId, modelId, wantedMaxMode } = selection
     const child = spawn(this.#command, [...args], {
       cwd: session.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],

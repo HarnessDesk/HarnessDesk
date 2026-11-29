@@ -527,6 +527,9 @@ export const createDefaultHost = (
   const claimCaller = (runtime: string) => (token: string, id: string) => {
     callers.set(token, bridgeCallerFor(host, runtime, id))
     bounded(callers)
+    // Some peers list tools inside session/new, before the bridge's token
+    // has a session. Refresh that one bridge once the host knows its caller.
+    gateway.toolsChanged(token)
   }
   // Which runtime a bridge's token belongs to, known from the moment the
   // open is sent — before the session has an id. The agent spawns the bridge

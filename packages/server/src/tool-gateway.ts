@@ -92,9 +92,8 @@ export const invokeForBridge = async (
   log?: (message: string, details: Readonly<Record<string, unknown>>) => void,
 ): Promise<ToolResult> => {
   const listed = tools.list('tool', {})
-  const tool =
-    listed.find((entry) => entry.namespace === call.namespace && entry.name === call.name) ??
-    listed.find((entry) => entry.name === call.name)
+  const tool = listed.find((entry) => entry.name === call.name &&
+    (call.namespace === '' || entry.namespace === call.namespace))
   if (!tool) return { ok: false, error: `No tool named ${call.namespace}/${call.name} is registered.` }
   const scope = call.caller !== undefined ? callers.get(call.caller) : undefined
   if (scope) {
@@ -186,7 +185,9 @@ export class ToolGateway {
   /** Every bridge connected right now — ended by `stop`, which must not wait on an agent that has not hung up. */
   readonly #sockets = new Set<Socket>()
   /** The connected sockets that have made a bridge call, the only ones `toolsChanged` writes to. */
-  readonly #bridges = new WeakSet<Socket>()
+  readonly #bridges = new WeakMap<Socket, string | undefined>()
+  readonly #changedCallers = new Set<string>()
+  #allToolsChanged = false
 
   /**
    * The tool set changed — a plugin came, went, reloaded or updated. Tells
@@ -198,13 +199,22 @@ export class ToolGateway {
    * per window, sent when the window closes. The timer is unref'd and
    * cleared by `stop`, so neither a test nor a quitting desk waits on it.
    */
-  toolsChanged(): void {
-    if (this.#pushTimer || !this.#server) return
+  toolsChanged(caller?: string): void {
+    if (!this.#server) return
+    if (caller === undefined) this.#allToolsChanged = true
+    else this.#changedCallers.add(caller)
+    if (this.#pushTimer) return
     this.#pushTimer = setTimeout(() => {
       this.#pushTimer = null
       for (const socket of this.#sockets) {
-        if (!socket.destroyed && this.#bridges.has(socket)) socket.write(`${JSON.stringify({ method: 'tools/changed' })}\n`)
+        const token = this.#bridges.get(socket)
+        if (!socket.destroyed && this.#bridges.has(socket) &&
+          (this.#allToolsChanged || (token !== undefined && this.#changedCallers.has(token)))) {
+          socket.write(`${JSON.stringify({ method: 'tools/changed' })}\n`)
+        }
       }
+      this.#changedCallers.clear()
+      this.#allToolsChanged = false
     }, TOOLS_CHANGED_WINDOW_MS)
     this.#pushTimer.unref()
   }
@@ -212,6 +222,8 @@ export class ToolGateway {
   #pushTimer: NodeJS.Timeout | null = null
 
   async stop(): Promise<void> {
+    this.#changedCallers.clear()
+    this.#allToolsChanged = false
     if (this.#pushTimer) {
       clearTimeout(this.#pushTimer)
       this.#pushTimer = null
@@ -256,7 +268,12 @@ export class ToolGateway {
     const reply = (body: object): void => {
       if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ...body })}\n`)
     }
-    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method)) this.#bridges.add(socket)
+    if (typeof request.method === 'string' && BRIDGE_METHODS.has(request.method)) {
+      const caller = request.params?.['caller']
+      if (typeof caller === 'string' || !this.#bridges.has(socket)) {
+        this.#bridges.set(socket, typeof caller === 'string' ? caller : undefined)
+      }
+    }
     try {
       switch (request.method) {
         case 'tools/list': {

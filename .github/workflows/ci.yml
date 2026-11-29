@@ -483,6 +483,7 @@ jobs:
         with:
           node-version: 22
       - run: node script/test-ios-control.mjs
+      - run: node script/test-mac-control.mjs
 
   verify:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: Build, typecheck, test' || 'Build, typecheck, test' }}"

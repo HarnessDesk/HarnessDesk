@@ -45,7 +45,8 @@ async function rig(t: TestContext, heldWaitMs?: number) {
     await host.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'Use the example app.' }] })
     return session
   }
-  const call = (session: Session): Promise<ToolResult> => invokeForBridge(registry, new Map([['demo-caller', { runtime: String(FAKE_RUNTIME_ID), sessionId: String(session.id) }]]), { namespace: 'computer', name: 'computer_screenshot', args: { app: 'Example Notes' }, caller: 'demo-caller' })
+  const screenshot = registry.list('tool').find(tool => tool.name === 'computer_screenshot')!
+  const call = (session: Session): Promise<ToolResult> => invokeForBridge(registry, new Map([['demo-caller', { runtime: String(FAKE_RUNTIME_ID), sessionId: String(session.id) }]]), { namespace: screenshot.namespace, name: screenshot.name, args: { app: 'Example Notes' }, caller: 'demo-caller' })
   const approve = async (session: Session) => {
     await until(() => !!host.registry.get(FAKE_RUNTIME_ID, session.id)?.approvals.size)
     const approval = [...host.registry.get(FAKE_RUNTIME_ID, session.id)!.approvals.values()][0]!
@@ -108,6 +109,18 @@ test('Stop, global Esc and closing a conversation cancel in-flight work with the
     assert.deepEqual(await work, { ok: false, error: 'Stopped by the person.' })
     assert.equal(r.controls.at(-1), null)
   }
+})
+
+test('global Esc stops the indicator owner while another conversation can finish asking for access', async t => {
+  const r = await rig(t), first = await r.create(), second = await r.create()
+  const waiting = r.call(second)
+  await until(() => !!r.host.registry.get(FAKE_RUNTIME_ID, second.id)?.approvals.size)
+  const firstWork = r.call(first)
+  await r.approve(first)
+  assert.equal((await firstWork).ok, true)
+  await r.host.stopComputerUse(JSON.stringify([String(FAKE_RUNTIME_ID), String(first.id)]))
+  await r.approve(second)
+  assert.equal((await waiting).ok, true)
 })
 
 test('Stop revokes new computer calls while the runtime is still acknowledging the interrupt', async t => {

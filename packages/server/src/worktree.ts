@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -16,6 +16,7 @@ import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { mergeBack, mergeState } from './merge-back.js'
+import { worktreePathKey } from './path-identity.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -322,7 +323,7 @@ export class Worktrees {
     return changes(path)
   }
 
-  remove(path: string, options: { readonly force?: boolean } = {}): Promise<{ readonly branch: string | null }> {
+  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
     return remove(path, { ...options, stateDir: this.stateDir })
   }
 
@@ -358,11 +359,7 @@ export const isManagedWorktree = (worktreePath: string, home: string): boolean =
 }
 
 /** Canonical POSIX paths are exact; only Windows folds separators and casing. */
-export const samePath = (a: string, b: string): boolean => {
-  if (process.platform !== 'win32') return a === b
-  const normalize = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  return normalize(a) === normalize(b)
-}
+export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
 
 export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] => {
   const worktrees: Worktree[] = []
@@ -807,7 +804,7 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 export const remove = async (
   path: string,
   options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean;
-    readonly expectedInventory?: string; readonly assertUnused?: () => void; readonly stateDir: string },
+    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -829,13 +826,13 @@ export const remove = async (
   }
   // Admission can change during the asynchronous Git reads above. Check the
   // live owner at the mutation boundary, with no await before spawning Git.
-  options.assertUnused?.()
+  options.assertUnused?.(target)
   await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
     throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
   })
-  // `git worktree remove --force` leaves an empty directory behind on some
-  // versions; nothing of value is in it by now.
-  await rm(target, { recursive: true, force: true })
+  // Some Git versions leave an empty directory. If the path has already
+  // been reused, leave it alone: Git only removed the worktree it checked.
+  await rmdir(target).catch(() => {})
   return { branch: entry.branch }
 }
 

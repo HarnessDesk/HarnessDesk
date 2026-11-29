@@ -5,6 +5,7 @@ import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf,
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { seedSummaries } from './session-index-seed.js'
+import { worktreePathKey } from './path-identity.js'
 
 export interface SessionIndexChange {
   readonly resolveRepos?: boolean
@@ -52,6 +53,10 @@ export interface SessionWorktreeRecord {
   runtime: RuntimeId; id: SessionId; path: string; branch: string | null; root: string
   state: 'present' | 'removed' | 'kept'
 }
+
+interface StorageWorktreeOwner { runtime: RuntimeId; id: SessionId; updatedAt: number | null; pinned: number }
+export type IndexedWorktree = SessionWorktreeRecord & StorageWorktreeOwner & { title: string | null; hidden: boolean }
+const windowsPaths = process.platform === 'win32'
 
 interface RepoRow { repo_root: string | null; worktree: number; origin_url: string | null; exists: number; checked_at: number; identity: string | null }
 type RepoValue = { repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string }
@@ -104,6 +109,7 @@ export class SessionIndex {
   constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
     this.#onChange = onChange
     this.#db = openSessionDatabase(file)
+    if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -600,11 +606,13 @@ export class SessionIndex {
     return row ? summaryOf(row) : null
   }
 
-  storageWorktrees(): readonly (SessionWorktreeRecord & { title: string | null; updatedAt: number | null; hidden: boolean })[] {
+  storageWorktrees(path?: string): readonly IndexedWorktree[] {
+    const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
     return this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,
-      COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden
-      FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id)`).all() as unknown as
-      (SessionWorktreeRecord & { title: string | null; updatedAt: number | null; hidden: boolean })[]
+      COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden,(p.id IS NOT NULL) AS pinned
+      FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id) LEFT JOIN session_pins p ON p.runtime=w.runtime AND p.id=w.id
+      ${path === undefined ? '' : `WHERE ${indexedPath}=?`}`)
+      .all(...(path === undefined ? [] : [worktreePathKey(path)])) as unknown as IndexedWorktree[]
   }
 
   storageCache(): { count: number; bytes: number } {
@@ -612,9 +620,15 @@ export class SessionIndex {
   }
 
   /** Include conversations in subfolders even if their managed inventory is still being recorded. */
-  storageOwners(path: string): readonly { runtime: RuntimeId; id: SessionId; updatedAt: number }[] {
-    return this.#db.prepare(`SELECT runtime,id,updated_at AS updatedAt FROM sessions WHERE cwd=? OR substr(cwd,1,length(?)+1)=? || '/'`)
-      .all(path, path, path) as unknown as { runtime: RuntimeId; id: SessionId; updatedAt: number }[]
+  storageOwners(path: string): readonly StorageWorktreeOwner[] {
+    const cwd = windowsPaths ? 'worktree_path_key(s.cwd)' : 's.cwd'
+    const key = worktreePathKey(path)
+    // In SQLite's binary ordering, '0' immediately follows '/'. The range
+    // selects only this path's children and uses the cwd index on POSIX.
+    return this.#db.prepare(`SELECT s.runtime,s.id,s.updated_at AS updatedAt,(p.id IS NOT NULL) AS pinned
+      FROM sessions s LEFT JOIN session_pins p USING(runtime,id)
+      WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)`)
+      .all(key, key + '/', key + '0') as unknown as StorageWorktreeOwner[]
   }
 
   worktree(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord | null {

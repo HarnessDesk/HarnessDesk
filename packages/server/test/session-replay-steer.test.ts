@@ -171,10 +171,10 @@ for (const mode of ['announcement', 'read return', 'resume', 'new ids'] as const
 
 test('distinct prompts anchor saved-only notices despite repeated answer text', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-unique-prompts-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const runtime = new FakeRuntime(), sid = sessionId('unique-prompts')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
-  const store = new TranscriptStore(join(dir, 'transcripts')); t.after(() => store.close())
+  const store = new TranscriptStore(join(dir, 'transcripts'))
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const notice: AgentItem = { id: itemId('host'), type: 'notice', kind: 'conversation:warning', text: 'saved notice' }
   const held = [turn('one', [message('u1', 'first', 'user'), message('a1', 'okay', 'assistant'), notice, message('u2', 'second', 'user'), message('a2', 'okay', 'assistant')])]
   store.record({ ...base, turns: held }, { now: true }); await store.flush()
@@ -454,7 +454,7 @@ for (const suffix of ['none', 'person', 'assistant', 'tool'] as const) for (cons
 })
 
 for (const suffix of ['assistant', 'tool'] as const) test(`stable repeated person prompts stay ordinary when the last turn gains an ${suffix} item`, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-repeat-usage-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-repeat-usage-'))
   const runtime = new FakeRuntime(), sid = sessionId('stable-repeat-usage')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const tokens = { totalTokens: 150, inputTokens: 120, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0 }
@@ -463,7 +463,8 @@ for (const suffix of ['assistant', 'tool'] as const) test(`stable repeated perso
   const tool: AgentItem = { id: itemId('tool'), type: 'toolCall', tool: 'read', source: { kind: 'builtin' }, status: 'completed', args: {}, result: [{ type: 'text', text: 'synthetic result' }] }
   const appended = suffix === 'assistant' ? message('a3', 'later answer', 'assistant') : tool
   const replay: Session = { ...base, usage: null, turns: [saved[0]!, turn('two', [...saved[1]!.items, appended])] }
-  const store = new TranscriptStore(join(dir, 'transcripts')); t.after(() => store.close())
+  const store = new TranscriptStore(join(dir, 'transcripts'))
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   store.record({ ...base, turns: saved, usage }, { now: true }); await store.flush()
   assert.equal(reconcileProseReplay(replay, { turns: saved }).kind, 'ordinary')
   const result = await store.enrich(replay)

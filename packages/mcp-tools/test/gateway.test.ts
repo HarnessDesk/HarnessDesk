@@ -191,7 +191,7 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
   await new Promise<void>((resolve) => server.listen(sockPath, resolve))
 
   const proc = spawn(process.execPath, [MAIN], {
-    env: { ...process.env, HD_TOOLS_SOCKET: sockPath },
+    env: { ...process.env, HD_TOOLS_SOCKET: sockPath, HD_TOOLS_CALLER: 'fixture-session' },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const rl = createInterface({ input: proc.stdout })
@@ -239,7 +239,10 @@ test('an external MCP server’s tools are merged into tools/list, and a call fo
     const invokeCalls = gatewayCalls.filter((one) => one.method === 'tools/invoke')
     assert.deepEqual(invokeCalls, [], 'an external server’s tool must never be dispatched through the plugin verb')
     const mcpCall = gatewayCalls.find((one) => one.method === 'mcp/call')
-    assert.deepEqual(mcpCall?.params, { server: 'reviewer-tools', tool: 'flag_issue', args: { line: 3 } })
+    assert.deepEqual(mcpCall?.params, { server: 'reviewer-tools', tool: 'flag_issue', args: { line: 3 }, caller: 'fixture-session' })
+    assert.deepEqual(gatewayCalls.filter(one => one.method === 'tools/list').map(one => one.params), [
+      { caller: 'fixture-session' }, { caller: 'fixture-session' },
+    ])
 
     // A refusal at the real gateway (ceiling, expired caller, hidden name) is
     // reported to the agent as an ordinary tool error, not a protocol fault.

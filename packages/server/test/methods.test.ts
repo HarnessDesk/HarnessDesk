@@ -519,7 +519,7 @@ test('a worktree is brought home or removed only from a repository the window ha
   await dispatch(ctx([inside]), 'worktree/changes', { path: tree })
   assert.deepEqual(
     asked,
-    [`home ${tree}`, `remove ${tree}`, `changes ${tree}`],
+    [`home ${tree}`, `remove ${realpathSync.native(tree)}`, `changes ${tree}`],
     'its main checkout open, a folder inside it, or the worktree itself, is its repository open',
   )
 })
@@ -583,7 +583,7 @@ test("a submodule's worktree is brought home or removed with only the submodule'
   await dispatch(ctx([sub]), 'worktree/changes', { path: listedMain })
   assert.deepEqual(
     asked,
-    [`home ${tree}`, `remove ${tree}`, `changes ${tree}`, `changes ${listedMain}`],
+    [`home ${tree}`, `remove ${realpathSync.native(tree)}`, `changes ${tree}`, `changes ${listedMain}`],
     "the submodule's folder open, or a folder inside it, is its repository open",
   )
 })
@@ -646,6 +646,27 @@ test('worktree removal is refused while a conversation in the worktree is still 
     /A conversation in .* is still working\. Remove it once its turn ends\./,
   )
   assert.equal(removed, false)
+})
+
+test('worktree removal rechecks a turn admitted during Git reads', async () => {
+  const repo = tempDir('hd-methods-repo-busy-')
+  execFileSync('git', ['init', '-q', '-b', 'main', repo])
+  const runtime = runtimeId('fixture')
+  const id = sessionId('synthetic')
+  const status = { type: 'idle' as const }
+  const running = new Set()
+  const ctx = contextWith({
+    workspaces: { openRoots: () => [repo] },
+    registry: { snapshot: () => [{ cwd: repo, runtime, id, status, turns: [] }], get: () => ({ running }) },
+    worktrees: {
+      remove: async (path: string, options: { assertUnused?: (target: string) => void }) => {
+        running.add('new-turn')
+        options.assertUnused?.(path)
+        assert.fail('The new turn should keep the checkout')
+      },
+    },
+  })
+  await assert.rejects(dispatch(ctx, 'worktree/remove', { path: repo }), /still working/)
 })
 
 test('deleting a route forgets its credential only when no other route still refers to it', async () => {

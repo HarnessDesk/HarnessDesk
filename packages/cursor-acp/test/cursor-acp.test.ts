@@ -1442,6 +1442,43 @@ test('only a few cursor-agents boot at once; the rest wait for a seat', async ()
   }
 })
 
+test('a queued turn does not teach Max mode about a model selected afterward', async () => {
+  const state = tempDir('cursor-acp-model-gate-')
+  const hold = join(state, 'go')
+  const patch = join(state, 'result.json')
+  writeFileSync(patch, JSON.stringify({
+    selectedModel: { modelId: 'brain-9', parameters: [{ id: 'context', value: '200k' }] },
+  }))
+  const runtime = isolatedRuntime({
+    id: 'cursor', name: 'Cursor Agent', command: process.execPath, args: [BRIDGE],
+    env: {
+      CURSOR_ACP_COMMAND: FAKE,
+      CURSOR_ACP_STATE_DIR: state,
+      CURSOR_CONFIG_DIR: tempDir('cursor-acp-model-home-'),
+      CURSOR_ACP_START_LIMIT: '1',
+      FAKE_CURSOR_HOLD_FILE: hold,
+      FAKE_CURSOR_CONFIG_RESULT: patch,
+    },
+  })
+  await runtime.start()
+  try {
+    const first = await runtime.createSession({ cwd: WORKDIR })
+    const second = await runtime.createSession({ cwd: WORKDIR })
+    await second.setOption('model', 'brain-9')
+    const tape = record(runtime)
+    await first.send([{ type: 'text', text: 'hold-start' }])
+    await second.send([{ type: 'text', text: 'pong' }])
+    await second.setOption('model', 'fast-1')
+    assert.match(second.options().find(option => option.id === 'max-mode')?.disabled ?? '', /Send one message/)
+    writeFileSync(hold, 'go')
+    await tape.until(event => event.type === 'turn/completed' && event.sessionId === second.id, 15_000)
+    assert.equal(second.settings().model, 'fast-1')
+    assert.match(second.options().find(option => option.id === 'max-mode')?.disabled ?? '', /Send one message/)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 /*
  * A Stop is honoured wherever the turn is — waiting for a start seat, or
  * pausing before another attempt — not only once a process exists. Both

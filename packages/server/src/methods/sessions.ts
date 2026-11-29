@@ -429,7 +429,7 @@ export const sessionMethods = {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
     const record = ctx.registry.get(runtime.info.id, id)
-    if (record?.live && isBusy(record.session)) throw new Error('This conversation is still working. Recreate its worktree once the turn ends.')
+    if (record?.live && (isBusy(record.session) || record.running.size > 0)) throw new Error('This conversation is still working. Recreate its worktree once the turn ends.')
     // A handle opened before the folder went still points at the old one; the
     // reopen after this starts the conversation in the folder put back.
     if (record?.live) await closeSession(ctx, { runtime: runtime.info.id, sessionId: id })

@@ -124,6 +124,54 @@ test('an acquisition cannot stop a borrowed gateway or a replacement', async () 
   }
 })
 
+test('simultaneous first acquisitions share a gateway and only its owner can release it', async () => {
+  const supervisor = new GatewaySupervisor()
+  let reads = 0
+  const options = {
+    upstream: 'http://127.0.0.1:1',
+    resolveKey: async () => { reads += 1; return 'fixture-key' },
+  }
+  const [first, second] = await Promise.all([
+    supervisor.acquire('shared', options),
+    supervisor.acquire('shared', options),
+  ])
+  try {
+    assert.equal(first.gateway, second.gateway)
+    assert.equal(reads, 1)
+    await second.release()
+    assert.equal(await supervisor.ensure('shared', options), first.gateway)
+    await first.release()
+    assert.notEqual(await supervisor.ensure('shared', options), first.gateway)
+  } finally {
+    await Promise.all([first.release(), second.release()])
+    await supervisor.dispose()
+  }
+})
+
+test('stopping a route while its credential loads allows a fresh acquisition', async () => {
+  const supervisor = new GatewaySupervisor()
+  let entered!: () => void
+  const loading = new Promise<void>(resolve => { entered = resolve })
+  let finish!: (key: string) => void
+  const key = new Promise<string>(resolve => { finish = resolve })
+  const upstream = 'http://127.0.0.1:1'
+  const first = supervisor.acquire('route', { upstream, resolveKey: () => { entered(); return key } })
+  const stopped = assert.rejects(first, /stopped while starting/)
+  try {
+    await loading
+    supervisor.stop('route')
+    await stopped
+    const current = await supervisor.ensure('route', { upstream, resolveKey: async () => 'fixture-current' })
+    finish('fixture-retired')
+    assert.equal(await supervisor.ensure('route', { upstream, resolveKey: async () => 'unused' }), current)
+  } finally {
+    finish('fixture-retired')
+    const retired = await first.catch(() => undefined)
+    await retired?.release()
+    await supervisor.dispose()
+  }
+})
+
 test('owned release bounds a child that does not receive EOF', async t => {
   const supervisor = new GatewaySupervisor()
   const spawn = childProcess.spawn

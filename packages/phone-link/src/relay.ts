@@ -1,6 +1,7 @@
 import { CloseCode, HEARTBEAT_PING, HEARTBEAT_PONG, RelayHeaders, RelayLimits, RelayToDesk, decodeDeskFrame, encodeDeskFrame } from '@harnessdesk/contract'
 import WebSocket from 'ws'
 import type { EndpointTransport } from './endpoint.js'
+import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
 /** What the account hands the relay for one connection. The desk key stays with the account: it only signs. */
 export interface RelayCredentials {
@@ -64,6 +65,8 @@ const STABLE_MS = 30_000
 const READY_MS = 15_000
 /** Frames waiting for the relay's rate before the phone whose frame does not fit is let go. */
 const MAX_QUEUED_FRAMES = 4096
+const MAX_QUEUED_BYTES = 32 * 1024 * 1024
+const MAX_SOCKET_BYTES = 2 * RelayLimits.maxFrameBytes
 /** Under the relay's meter, with room for its pings and control messages on the same socket. */
 const PACED_FRAMES_PER_SECOND = Math.floor(RelayLimits.framesPerSecond * 0.9)
 const PACED_BURST = RelayLimits.frameBurst / 2
@@ -274,7 +277,7 @@ export class RelayLink {
         if (bytes.length + 4 > live.maxFrame) return close(CloseCode.FRAME_TOO_LARGE, 'message too large', true)
         if (!live.send(conn, encodeDeskFrame(conn, bytes))) close(CloseCode.RATE_LIMITED, 'too much to send', true)
       },
-      close: (code, reason) => close(code, reason),
+      close: (code, reason) => close(code, reason, code === CloseCode.RATE_LIMITED),
     }
     const attachment = this.#options.attach(conn, message.dev, transport)
     if (!closed) live.phones.set(conn, attachment)
@@ -300,7 +303,7 @@ export class RelayLink {
         return
       }
       live.missed++
-      live.socket.send(HEARTBEAT_PING)
+      live.sendControl(HEARTBEAT_PING)
     }, this.#options.heartbeatMs ?? 20_000)
     live.heartbeat.unref()
   }
@@ -331,6 +334,8 @@ class Live {
   maxPhones: number = RelayLimits.maxPhonesPerDesk
   maxFrame: number = RelayLimits.maxFrameBytes
   readonly #queue: ({ conn: number; frame: Uint8Array } | { conn: number; close: { code: number; reason: string } })[] = []
+  readonly #queueBudget = new SendBudget(MAX_QUEUED_BYTES, MAX_QUEUED_FRAMES)
+  readonly #phoneBudget = new Map<number, SendBudget>()
   #tokens: number
   #filled = Date.now()
   #drain: ReturnType<typeof setTimeout> | null = null
@@ -342,8 +347,14 @@ class Live {
    * rate wait here, in order, so a resume or a long reply arrives late rather than ending the connection.
    */
   send(conn: number, frame: Uint8Array): boolean {
-    if (this.#queue.length === 0 && this.#take()) { this.#write(frame); return true }
-    if (this.#queue.length >= MAX_QUEUED_FRAMES) return false
+    if (this.#queue.length === 0 && this.#hasRoom(frame) && this.#take()) { this.socket.send(frame); return true }
+    if (!this.#queueBudget.take(frame.byteLength)) return false
+    let budget = this.#phoneBudget.get(conn)
+    if (!budget) this.#phoneBudget.set(conn, budget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES))
+    if (!budget.take(frame.byteLength)) {
+      this.#queueBudget.release(frame.byteLength)
+      return false
+    }
     this.#queue.push({ conn, frame })
     this.#schedule()
     return true
@@ -357,14 +368,31 @@ class Live {
 
   /** A phone that has gone sends nothing more. */
   forget(conn: number): void {
-    for (let i = this.#queue.length - 1; i >= 0; i--) if (this.#queue[i]!.conn === conn) this.#queue.splice(i, 1)
+    for (let i = this.#queue.length - 1; i >= 0; i--) {
+      const entry = this.#queue[i]!
+      if (entry.conn !== conn) continue
+      if ('frame' in entry) this.#queueBudget.release(entry.frame.byteLength)
+      this.#queue.splice(i, 1)
+    }
+    this.#phoneBudget.delete(conn)
   }
 
   /** Control messages are not metered by frame count; they go straight out. */
   closePhone(conn: number, code: number, reason: string): void {
     if (this.socket.readyState !== WebSocket.OPEN) return
     const bounded = code >= 4000 && code <= 4999 ? code : CloseCode.PEER_DROPPED
-    this.socket.send(JSON.stringify({ t: 'close', conn, code: bounded, reason: reason.slice(0, 120) }))
+    this.sendControl(JSON.stringify({ t: 'close', conn, code: bounded, reason: reason.slice(0, 120) }))
+    this.#phoneBudget.delete(conn)
+  }
+
+  sendControl(text: string): void {
+    if (this.socket.readyState !== WebSocket.OPEN) return
+    // Leave room for close and heartbeat frames, including when data is paced.
+    if (this.socket.bufferedAmount + Buffer.byteLength(text) > MAX_SOCKET_BYTES + 64 * 1024) {
+      this.socket.terminate()
+      return
+    }
+    this.socket.send(text)
   }
 
   end(): void {
@@ -375,6 +403,7 @@ class Live {
     if (this.#drain) clearTimeout(this.#drain)
     this.#drain = null
     this.#queue.length = 0
+    this.#phoneBudget.clear()
     const phones = [...this.phones.values()]
     this.phones.clear()
     for (const phone of phones) phone.gone()
@@ -390,7 +419,9 @@ class Live {
     return true
   }
 
-  #write(frame: Uint8Array): void { if (this.socket.readyState === WebSocket.OPEN) this.socket.send(frame) }
+  #hasRoom(frame: Uint8Array): boolean {
+    return this.socket.readyState === WebSocket.OPEN && this.socket.bufferedAmount + frame.byteLength <= MAX_SOCKET_BYTES
+  }
 
   #schedule(): void {
     if (this.#drain) return
@@ -399,12 +430,14 @@ class Live {
       while (this.#queue.length > 0) {
         const next = this.#queue[0]!
         if ('close' in next) { this.#queue.shift(); this.closePhone(next.conn, next.close.code, next.close.reason); continue }
-        if (!this.#take()) break
+        if (!this.#hasRoom(next.frame) || !this.#take()) break
         this.#queue.shift()
-        this.#write(next.frame)
+        this.#queueBudget.release(next.frame.byteLength)
+        this.#phoneBudget.get(next.conn)?.release(next.frame.byteLength)
+        this.socket.send(next.frame)
       }
       if (this.#queue.length > 0) this.#schedule()
-    }, Math.ceil(1000 / this.perSecond))
+    }, Math.max(this.socket.bufferedAmount > 0 ? 25 : 0, Math.ceil(1000 / this.perSecond)))
     this.#drain.unref()
   }
 }

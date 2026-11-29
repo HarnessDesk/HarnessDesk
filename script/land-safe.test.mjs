@@ -140,7 +140,7 @@ const harness = ({
       const state = prStates[Math.min(prViews, prStates.length - 1)]
       const isDraft = drafts[Math.min(prViews, drafts.length - 1)]
       prViews += 1
-      return JSON.stringify({ headRefOid, headRefName: headBranches[Math.min(prViews - 1, headBranches.length - 1)], baseRefName: baseBranch, state, isDraft, mergeCommit: { oid: mergeCommit } })
+      return JSON.stringify({ headRefOid, headRefName: headBranches[Math.min(prViews - 1, headBranches.length - 1)], baseRefName: baseBranch, state, isDraft, isCrossRepository: false, mergeCommit: { oid: mergeCommit } })
     }
     if (args[0] === 'api' && args[1].includes('/branches/')) {
       const tip = baseTips[Math.min(baseReads, baseTips.length - 1)]
@@ -525,6 +525,13 @@ test('a development release PR can preserve its commits with a merge commit', as
   assert.deepEqual(merge, ['pr', 'merge', '42', '--repo', 'owner/repo', '--merge', '--match-head-commit', 'head-sha'])
   const view = h.calls.find(args => args[0] === 'pr' && args[1] === 'view')
   assert.ok(view[view.indexOf('--json') + 1].split(',').includes('headRefName'))
+})
+
+test('the HarnessDesk release policy selects a merge commit in the shared preflight', async () => {
+  const h = harness({ headBranches: ['development'] })
+  const code = await landSafe({ pr: '42', repo: 'HarnessDesk/HarnessDesk', head: 'head-sha', method: 'merge', dryRun: true }, h.runner, h.io)
+  assert.equal(code, 0, h.output().stderr)
+  assert.ok(h.calls.some(args => args[1]?.includes('/check-runs')))
 })
 
 for (const branch of ['feature/topic', 'batch/reviewed', 'development/topic', '', undefined]) {

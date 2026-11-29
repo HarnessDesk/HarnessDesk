@@ -61,6 +61,7 @@ it('an Agent destination deactivates retained Settings readers', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
   await settle()
+  await act(async () => { await vi.dynamicImportSettled() })
   await click('Open its Agent')
   expect(container.querySelector('[data-agent-focus]')?.textContent).toBe('fixture-reviewer')
   expect(container.querySelector('[data-page-destination="settings"]')?.hasAttribute('hidden')).toBe(true)

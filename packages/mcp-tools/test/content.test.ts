@@ -61,3 +61,13 @@ test('buildToolIndex disambiguation is deterministic regardless of input tool or
   assert.equal(indexForward.get('search')?.description, indexReverse.get('search')?.description)
 })
 
+test('a previously listed tool keeps its name across catalogue changes', () => {
+  const names = new Map<string, string>()
+  const first = { namespace: 'local', name: 'lookup', description: '', inputSchema: {} }
+  const second = { namespace: 'remote', name: 'lookup', description: '', inputSchema: {}, mcp: { server: 'remote' } }
+  assert.equal(buildToolIndex([second], names).get('lookup'), second)
+  assert.equal(buildToolIndex([first, second], names).get('lookup'), second)
+  assert.equal(buildToolIndex([first], names).get('local_lookup'), first)
+  assert.equal(buildToolIndex([second], names).get('lookup'), second)
+})
+

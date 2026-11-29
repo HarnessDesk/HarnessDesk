@@ -30,26 +30,31 @@ export type GatewayResult =
  * more tools sharing a name, or distinct namespaces normalizing to the same prefix),
  * suffixes with incrementing counters to ensure no tool is silently dropped (#318).
  * Sorts tools deterministically by namespace and name first so disambiguation
- * does not depend on gateway list ordering (#497).
+ * does not depend on gateway list ordering (#497). Keep the assignments for
+ * the lifetime of the bridge. A name previously advertised for one tool
+ * must never name another tool when the first is no longer available.
  */
-export const buildToolIndex = (tools: readonly GatewayTool[]): Map<string, GatewayTool> => {
+export const buildToolIndex = (tools: readonly GatewayTool[], names = new Map<string, string>()): Map<string, GatewayTool> => {
   const sorted = [...tools].sort((a, b) => {
     const nsCmp = a.namespace.localeCompare(b.namespace)
     if (nsCmp !== 0) return nsCmp
     return a.name.localeCompare(b.name)
   })
   const byName = new Map<string, GatewayTool>()
+  const reserved = new Set(names.values())
   for (const tool of sorted) {
-    if (!byName.has(tool.name)) {
-      byName.set(tool.name, tool)
-      continue
-    }
-    const base = `${tool.namespace.replace(/#\d+$/, '')}_${tool.name}`
-    let key = base
-    let count = 2
-    while (byName.has(key)) {
-      key = `${base}_${count}`
-      count += 1
+    const identity = JSON.stringify([tool.mcp ? ['mcp', tool.mcp.server] : ['plugin', tool.namespace], tool.name])
+    let key = names.get(identity)
+    if (key === undefined) {
+      key = tool.name
+      if (reserved.has(key)) {
+        const base = `${tool.namespace.replace(/#\d+$/, '')}_${tool.name}`
+        key = base
+        let count = 2
+        while (reserved.has(key)) key = `${base}_${count++}`
+      }
+      names.set(identity, key)
+      reserved.add(key)
     }
     byName.set(key, tool)
   }

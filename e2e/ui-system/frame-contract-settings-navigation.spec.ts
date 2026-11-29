@@ -37,8 +37,8 @@ for (const theme of WALL_THEMES) {
   test(`D5 preference groups and search in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=settings-middle', theme)
     const nav = page.locator('[data-left-settings]')
-    const labels = await nav.locator('[data-left-group-text]').allTextContents()
-    expect(labels).toEqual(['Preferences', 'Agents', 'Conversations', 'Access'])
+    await expect(nav.getByRole('button', { name: 'General', exact: true })).toBeVisible()
+    await expect(nav.locator('[data-left-group-text]')).toHaveText(['Preferences', 'Agents', 'Conversations', 'Access'])
     for (const row of await nav.locator('[data-left-row]').all()) {
       expect((await row.boundingBox())!.height).toBe(FRAME.rail.settingsRowHeight)
     }
@@ -153,6 +153,8 @@ for (const theme of WALL_THEMES) {
       expect(Math.abs(seatBox.y + seatBox.height - windowBox.y - windowBox.height)).toBeLessThanOrEqual(1)
       await expect(column.locator('[data-left-seat]').getByRole('button', { name: 'Settings', exact: true }))
         .toHaveAttribute('aria-pressed', 'true')
+      await expect(column.getByRole('navigation', { name: 'Settings navigation' })
+        .getByRole('button', { name: 'General', exact: true })).toBeVisible()
       const values = await column.locator('[data-left-row]:visible').evaluateAll(nodes => nodes.map(node => {
         const button = node.querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!
         return { height: button.getBoundingClientRect().height,

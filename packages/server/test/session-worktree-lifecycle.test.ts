@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile, access } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -99,6 +99,23 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     git(repo, 'branch', '-D', tree.branch!)
     await assert.rejects(host.call('session/restoreWorktree', pointer), new RegExp(`branch ${tree.branch} is gone`))
     assert.equal(await exists(tree.path), false)
+  })
+
+  test('Recreate returns a usable cwd when the branch does not contain the old subfolder', async t => {
+    const { host, repo, runtime, tree } = await fixture(t)
+    const empty = join(tree.path, 'empty-working-folder')
+    await mkdir(empty)
+    const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: empty } })
+    const pointer = { runtime: runtime.info.id, sessionId: session.id }
+    await rowOf(host, pointer, row => row.worktree?.state === 'present')
+    git(repo, 'worktree', 'remove', tree.path)
+    await rowOf(host, pointer, row => row.folderGone === true)
+    const restored = await host.call('session/restoreWorktree', pointer)
+    assert.equal(restored.cwd, tree.path)
+    assert.equal(await exists(restored.cwd), true)
+    await host.call('session/resume', { ...pointer, options: { cwd: restored.cwd } })
+    assert.equal(runtime.lastResumeOptions?.cwd, tree.path)
+    assert.equal((await rowOf(host, pointer, row => row.cwd === tree.path && row.folderGone !== true)).cwd, tree.path)
   })
 
   test('Archive after a hand removal lands where Archive alone would: removed, and Unarchive puts it back', async t => {

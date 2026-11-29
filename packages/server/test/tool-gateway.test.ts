@@ -481,8 +481,8 @@ test('toolsChanged pushes one coalesced id-less tools/changed to every connected
     const b = await open()
     const steer = await open()
     // A bridge's first call is `server/info`; the git stand-in sends only `git/steer`.
-    a.socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: {} })}\n`)
-    b.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: {} })}\n`)
+    a.socket.write(`${JSON.stringify({ id: 1, method: 'server/info', params: { caller: 'fixture-a' } })}\n`)
+    b.socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: { caller: 'fixture-b' } })}\n`)
     steer.socket.write(`${JSON.stringify({ id: 1, method: 'git/steer', params: {} })}\n`)
     await wait(50)
     // Control: each bridge has its reply and nothing more until the tool set changes.
@@ -492,10 +492,16 @@ test('toolsChanged pushes one coalesced id-less tools/changed to every connected
     a.lines.length = 0
     b.lines.length = 0
 
+    const pushed = [JSON.stringify({ method: 'tools/changed' })]
+    gateway.toolsChanged('fixture-a')
+    await wait(500)
+    assert.deepEqual(a.lines, pushed)
+    assert.deepEqual(b.lines, [])
+    a.lines.length = 0
+
     // A burst of registry events is one push.
     for (let i = 0; i < 5; i += 1) gateway.toolsChanged()
     await wait(500)
-    const pushed = [JSON.stringify({ method: 'tools/changed' })]
     assert.deepEqual(a.lines, pushed)
     assert.deepEqual(b.lines, pushed)
     assert.equal('id' in JSON.parse(a.lines[0]!), false, 'a push carries no id, so it cannot pass for a reply')

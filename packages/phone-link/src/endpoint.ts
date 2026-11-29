@@ -1,11 +1,12 @@
 import { FirstPhoneMessage, PhoneToDesk, CloseCode } from '@harnessdesk/contract'
 import {
   E2eeError, HELLO_LENGTH, FRAME_HELLO, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
-  idFromPub, verifyEd25519, type Session,
+  idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
 import { PHONE_TIERS, type Device, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
+import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
 /** What a phone may ask for and hear, each with the tier it takes. The desk decides this, never the cloud. */
 export interface PhonePolicy {
@@ -44,7 +45,8 @@ export interface EndpointDeps {
 }
 
 export interface EndpointTransport {
-  send(bytes: Uint8Array): void
+  /** False when this transport cannot retain another frame. */
+  send(bytes: Uint8Array): void | false
   close(code: number, reason: string): void
 }
 
@@ -65,6 +67,7 @@ export class PhoneEndpoint {
   #session: Session | null = null
   #device: Device | null = null
   #queue: Promise<void> = Promise.resolve()
+  #outbound: Promise<void> = Promise.resolve()
   #timer: ReturnType<typeof setTimeout> | null = null
   #liveFrom = 0
   readonly #requests = new Set<Promise<void>>()
@@ -72,6 +75,7 @@ export class PhoneEndpoint {
   #queuedFrames = 0
   #queuedBytes = 0
   #confirming = false
+  readonly #sendBudget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES)
 
   constructor(private readonly deps: EndpointDeps, private readonly transport: EndpointTransport) {
     this.#arm(deps.handshakeMs ?? 10_000, 'no handshake')
@@ -104,7 +108,7 @@ export class PhoneEndpoint {
   /** End the session with a code the phone understands (4423: this phone was removed). */
   kick(code: number, reason: string): void { this.#close(code, reason) }
 
-  async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]) }
+  async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
 
   dispose(): void {
     this.#stage = 'closed'
@@ -127,7 +131,7 @@ export class PhoneEndpoint {
     if (this.closed) return
     this.#session = session
     this.#stage = 'auth'
-    this.transport.send(ready)
+    if (this.transport.send(ready) === false) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
     this.#arm(this.deps.authMs ?? 10_000, 'no sign-in')
   }
 
@@ -230,8 +234,9 @@ export class PhoneEndpoint {
     const { ring } = this.deps
     const read = ring.read(epoch, after, this.#liveFrom)
     if (!read.ok) return this.#send({ t: 'resume.reset', epoch: ring.epoch })
-    await this.#send({ t: 'resume.ok', epoch: ring.epoch, from: after + 1, to: this.#liveFrom })
+    const receipt = this.#send({ t: 'resume.ok', epoch: ring.epoch, from: after + 1, to: this.#liveFrom })
     for (const event of read.events) this.#sendEvent(event)
+    await receipt
   }
 
   #sendEvent(event: RingEvent): void {
@@ -243,8 +248,19 @@ export class PhoneEndpoint {
   }
 
   async #send(message: unknown): Promise<void> {
-    if (this.#stage === 'closed' || !this.#session) return
-    try { this.transport.send(await this.#session.sealJson(message)) } catch (error) { this.#fail(error) }
+    const session = this.#session
+    if (this.closed || !session) return
+    try {
+      const plain = utf8(JSON.stringify(message))
+      if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+      const send = this.#outbound.then(async () => {
+        if (this.closed) return
+        const frame = await session.seal(plain)
+        if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+      }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))
+      this.#outbound = send
+      await send
+    } catch (error) { this.#fail(error) }
   }
 
   async #refuse(code: number, reason: string): Promise<void> {

@@ -226,7 +226,8 @@ export const exportsTaken = (call) => {
 export const importGraph = (files) => {
   const paths = new Set(files.map((file) => file.path))
   return new Map(files.map((file) => {
-    const info = { fileTargets: new Set(), symbols: new Map(), exportAll: new Set(), exports: new Set(), exportDependencies: new Map(), dynamicSymbols: [] }
+    const info = { fileTargets: new Set(), symbols: new Map(), exportAll: new Set(), exports: new Set(), exportDependencies: new Map(),
+      localDependencies: new Map(), dynamicSymbols: [], dynamicByBinding: new Map(), lazyExportEdges: new Map() }
     if (file.path.endsWith('.css')) {
       for (const match of file.source.matchAll(/@import\s+(?:url\()?['"]([^'"]+)['"]/g)) {
         const target = resolveSpecifier(file.path, match[1], paths)
@@ -246,7 +247,7 @@ export const importGraph = (files) => {
       visit(node)
       return names
     }
-    const localDependencies = new Map()
+    const { localDependencies } = info
     const typeNames = new Set(ast.statements
       .filter((statement) => ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement))
       .map((statement) => statement.name.text))
@@ -269,7 +270,7 @@ export const importGraph = (files) => {
      * any export, and stays a whole-file edge: over-reaching is the safe
      * direction for "reachable", and the precise shape is one line to write.
      */
-    const dynamicTargets = (node) => {
+    const dynamicTargets = (node, binding) => {
       if (
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -279,23 +280,31 @@ export const importGraph = (files) => {
         const target = resolveSpecifier(file.path, node.arguments[0].text, paths)
         if (target) {
           const taken = exportsTaken(node)
-          if (taken) for (const symbol of taken) info.dynamicSymbols.push({ target, symbol })
+          const edges = taken ? taken.map((symbol) => ({ target, symbol })) : [{ target, symbol: null }]
+          if (taken) info.dynamicSymbols.push(...edges)
           else info.fileTargets.add(target)
+          if (binding) {
+            if (!info.dynamicByBinding.has(binding)) info.dynamicByBinding.set(binding, [])
+            info.dynamicByBinding.get(binding).push(...edges)
+          }
         }
       }
-      ts.forEachChild(node, dynamicTargets)
+      ts.forEachChild(node, (child) => dynamicTargets(child, binding))
     }
-    dynamicTargets(ast)
 
     for (const statement of ast.statements) {
-      if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
-        localDependencies.set(statement.name.text, identifiersUnder(statement))
-      }
       if (ts.isVariableStatement(statement)) {
         for (const declaration of statement.declarationList.declarations) {
-          if (ts.isIdentifier(declaration.name)) localDependencies.set(declaration.name.text, identifiersUnder(declaration))
+          const binding = ts.isIdentifier(declaration.name) ? declaration.name.text : undefined
+          if (binding) localDependencies.set(binding, identifiersUnder(declaration))
+          dynamicTargets(declaration, binding)
         }
+        continue
       }
+      const named = (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text
+      const binding = named || (ts.isExportAssignment(statement) || statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : undefined)
+      if (named) localDependencies.set(named, identifiersUnder(statement))
+      dynamicTargets(statement, binding)
     }
     for (const statement of ast.statements) {
       if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -430,11 +439,26 @@ export const isReachable = (graph, from, target) => {
     if (current.symbol === '*') {
       for (const symbol of info.exports) pending.push({ path: current.path, symbol })
     }
-    if (info.exports.has(current.symbol)) {
-      for (const dependency of info.exportDependencies.get(current.symbol) ?? []) {
+    const dependencies = info.exportDependencies.get(current.symbol)
+    if (dependencies) {
+      for (const dependency of dependencies) {
         const edge = info.symbols.get(dependency)
         if (edge) pending.push({ path: edge.target, symbol: edge.symbol })
       }
+      if (!info.dynamicByBinding.size) continue
+      // A registry export may call private route bindings that own lazy imports.
+      // Keep those edges separate so an unused lazy sibling stays unreachable.
+      if (!info.lazyExportEdges.has(current.symbol)) {
+        const edges = []
+        const bindings = new Set(dependencies)
+        if (current.symbol === 'default') bindings.add('default')
+        for (const binding of bindings) {
+          for (const lazy of info.dynamicByBinding.get(binding) ?? []) edges.push({ path: lazy.target, symbol: lazy.symbol })
+          for (const dependency of info.localDependencies.get(binding) ?? []) bindings.add(dependency)
+        }
+        info.lazyExportEdges.set(current.symbol, edges)
+      }
+      pending.push(...info.lazyExportEdges.get(current.symbol))
     }
   }
   return false
