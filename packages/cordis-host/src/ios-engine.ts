@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,11 @@ import type { IosAction, IosAppearance, IosFrame, IosSetup, SimDevice } from './
 import { isPng, runDevice } from './device-exec.js'
 
 const SIMCTL_BIN = 'xcrun'
+const FRAME_NONCE_BYTES = 16
+const FRAME_ID_SHAPE = /^[A-Za-z0-9_-]{64}$/
+const screenRotations = new Map<string, NonNullable<IosFrame['rotation']>>([
+  ['portrait', 0], ['portraitupsidedown', 2], ['landscapeleft', 3], ['landscaperight', 1],
+])
 
 
 const assertBundleId = (bundleId: string): void => {
@@ -25,6 +30,7 @@ export interface IosEngineDependencies {
   input?: IosInputTransport
   exists?: typeof existsSync
   helperPath?: string
+  getDefaultDevice?: () => string | null
 }
 export class IosEngine {
   private readonly input: IosInputTransport
@@ -32,8 +38,9 @@ export class IosEngine {
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly frameKey = randomUUID()
   private readonly geometries = new Map<string, { width: number; height: number; rotation?: number; generation: string; epoch: string }>()
-  private frameId(epoch: string, nonce: string = randomUUID()): string {
-    return `${createHmac('sha256', this.frameKey).update(epoch).update(nonce).digest('hex')}.${nonce}`
+  private frameId(epoch: string, nonce = randomBytes(FRAME_NONCE_BYTES)): string {
+    const signature = createHmac('sha256', this.frameKey).update(epoch).update(nonce).digest()
+    return Buffer.concat([nonce, signature]).toString('base64url')
   }
   constructor(private readonly dependencies: IosEngineDependencies = {}) {
     this.input = dependencies.input ?? new IosHelper(dependencies.helperPath ? { executable: dependencies.helperPath } : {})
@@ -66,12 +73,13 @@ export class IosEngine {
     for (const [runtime, list] of Object.entries(parsed.devices)) {
       for (const device of list) {
         if (device.isAvailable === false) continue
-        const previous = this.generations.get(device.udid)
+        const udid = device.udid.toUpperCase()
+        const previous = this.generations.get(udid)
         if (!previous || previous.state !== device.state || previous.lastBootedAt !== device.lastBootedAt) {
-          this.generations.set(device.udid, { state: device.state, generation: randomUUID(), lastBootedAt: device.lastBootedAt })
+          this.generations.set(udid, { state: device.state, generation: randomUUID(), lastBootedAt: device.lastBootedAt })
         }
         out.push({
-          udid: device.udid,
+          udid,
           name: device.name,
           state: device.state,
           runtime: runtime.split('.').pop() ?? runtime,
@@ -84,9 +92,13 @@ export class IosEngine {
   /** The booted device, or a sentence saying how to get one. */
   async booted(udid?: string): Promise<SimDevice> {
     const booted = (await this.devices()).filter((device) => device.state === 'Booted')
-    if (udid !== undefined) {
-      const device = booted.find((device) => device.udid === udid)
-      if (!device) throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
+    const target = udid ?? this.dependencies.getDefaultDevice?.()
+    if (target != null) {
+      const device = booted.find((device) => device.udid === target.toUpperCase())
+      if (!device) {
+        if (udid === undefined) throw new Error(`The default simulator ${target} is not booted. Boot it in Settings › Simulator or pass another booted device's udid.`)
+        throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
+      }
       return device
     }
     if (booted.length > 1) throw new Error(`More than one simulator is booted (${booted.map((device) => device.udid).join(', ')}). Name one with udid.`)
@@ -97,7 +109,7 @@ export class IosEngine {
   }
 
   async boot(udid: string, options: { openWindow?: boolean } = {}): Promise<void> {
-    const device = (await this.devices()).find((device) => device.udid === udid)
+    const device = (await this.devices()).find((device) => device.udid === udid.toUpperCase())
     if (!device) throw new Error('Choose an exact device udid from ios_devices before booting a simulator.')
     await this.run(SIMCTL_BIN, ['simctl', 'boot', device.udid], { what: 'Booting the simulator', timeoutMs: IOS_COMMAND_TIMEOUTS.boot })
     this.generations.set(device.udid, { state: 'Booted', generation: randomUUID() })
@@ -158,11 +170,11 @@ export class IosEngine {
     const dir = mkdtempSync(join(tmpdir(), 'hd-sim-'))
     const file = join(dir, 'shot.png')
     try {
-      const orientationBefore = await this.readRotation(device.udid)
+      const orientationBefore = (await this.readDisplay(device.udid)).rotation
       const observed = this.geometries.get(device.udid)
       if (observed && observed.rotation !== orientationBefore) this.geometries.delete(device.udid)
       await this.run(SIMCTL_BIN, ['simctl', 'io', device.udid, 'screenshot', file], { what: 'Screenshotting the simulator' })
-      const rotation = await this.readRotation(device.udid)
+      const { rotation } = await this.readDisplay(device.udid)
       if (rotation !== orientationBefore) {
         this.geometries.delete(device.udid)
         throw new Error('The simulator display changed orientation during capture; capture a fresh frame.')
@@ -186,12 +198,28 @@ export class IosEngine {
     }
   }
 
-  private async readRotation(udid: string): Promise<0 | 1 | 2 | 3 | undefined> {
+  private async readDisplay(udid: string) {
     const { stdout } = await this.run(SIMCTL_BIN, ['simctl', 'io', udid, 'enumerate'], { what: 'Reading simulator display orientation' }).catch(() => ({ stdout: '', stderr: '' }))
     // The integrated screen has the geometry the screenshot and digitizer share.
     const integrated = stdout.split(/Screen Type: Integrated/)[1]?.split(/Screen Type:/)[0]
     const value = integrated?.match(/UI Orientation:\s*([^\r\n]+)/)?.[1]?.trim().toLowerCase().replace(/[ _-]/g, '')
-    return ({ portrait: 0, portraitupsidedown: 2, landscapeleft: 3, landscaperight: 1 } as const)[value as 'portrait']
+    const rotation = screenRotations.get(value ?? '')
+    const pixels = integrated?.match(/Pixel Size:[ \t]*\{[ \t]*(\d+),[ \t]*(\d+)[ \t]*\}/)
+    return { rotation, size: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : undefined }
+  }
+
+  private async inputFrame(device: SimDevice): Promise<Pick<IosFrame, 'udid' | 'width' | 'height' | 'rotation'>> {
+    const prior = this.geometries.get(device.udid)
+    if (prior && prior.generation === this.generations.get(device.udid)?.generation && prior.rotation !== undefined) {
+      const { rotation, size } = await this.readDisplay(device.udid)
+      const landscape = rotation === 1 || rotation === 3
+      const sameSize = size && ((size.width === prior.width && size.height === prior.height) ||
+        (landscape && size.width === prior.height && size.height === prior.width))
+      // Only reuse measured geometry. Native input checks it again before sending events.
+      if (rotation === prior.rotation && sameSize) return { udid: device.udid, width: prior.width, height: prior.height, rotation }
+      if (rotation !== undefined && (rotation !== prior.rotation || sameSize === false)) this.geometries.delete(device.udid)
+    }
+    return this.captureFrame(device.udid)
   }
 
   private async appearance(udid: string, value?: 'light' | 'dark'): Promise<IosAppearance> {
@@ -229,24 +257,27 @@ export class IosEngine {
   /** Serialize input and its frame together across all capability callers. */
   async interact(action: IosAction, udid?: string): Promise<IosFrame> {
     const inputGeneration = this.input.generation
-    const device = await this.booted(udid).catch((error: unknown) => {
+    const resolveTarget = (id?: string) => this.booted(id).catch((error: unknown) => {
       if (/unable to find utility ["']?simctl|requires Xcode|invalid active developer path|spawn xcrun ENOENT/i.test(String(error))) throw new Error('iOS Simulator control requires Xcode; install and open Xcode, then select it in Settings › Locations › Command Line Tools.')
       throw error
     })
+    const target = udid?.toUpperCase() ?? (await resolveTarget()).udid
     const signal = currentIosInputSignal()
     const assertCurrent = () => {
       signal?.throwIfAborted()
       if (inputGeneration !== this.input.generation) throw new Error('The simulator input helper stopped; queued input was cancelled.')
     }
-    return this.exclusive(device.udid, () => this.inputTurn(async () => {
+    return this.exclusive(target, () => this.inputTurn(async () => {
       assertCurrent()
-      const before = await this.captureFrame(device.udid)
+      const device = await resolveTarget(target)
+      const before = await this.inputFrame(device)
       assertCurrent()
       validateIosAction(action, before)
       if ('frameId' in action && action.frameId !== undefined) {
-        const nonce = action.frameId.split('.')[1]
+        if (!FRAME_ID_SHAPE.test(action.frameId)) throw new Error('Copy the complete frame ID from the last field of the screenshot caption.')
+        const nonce = Buffer.from(action.frameId, 'base64url').subarray(0, FRAME_NONCE_BYTES)
         const epoch = this.geometries.get(device.udid)!.epoch
-        if (!nonce || this.frameId(epoch, nonce) !== action.frameId) throw new Error('The simulator screenshot is stale; capture a fresh frame before sending input.')
+        if (this.frameId(epoch, nonce) !== action.frameId) throw new Error('The simulator screenshot is stale; capture a fresh frame before sending input.')
       }
       let result: Record<string, unknown>
       try { result = await this.input.request(device.udid, action, before, signal) }
@@ -261,7 +292,7 @@ export class IosEngine {
     }))
   }
   /** PR 1 compatibility only: requires exactly one booted device and moves the desktop pointer. */
-  private async legacyTap(x: number, y: number, frame: IosFrame, signal?: AbortSignal): Promise<void> {
+  private async legacyTap(x: number, y: number, frame: Pick<IosFrame, 'udid' | 'width' | 'height'>, signal?: AbortSignal): Promise<void> {
     const booted = (await this.devices()).filter(device => device.state === 'Booted')
     signal?.throwIfAborted()
     if (booted.length > 1) throw new Error(`More than one simulator is booted (${booted.map(device => device.udid).join(', ')}). Tapping uses the Simulator window; shut down the other simulators before tapping.`)

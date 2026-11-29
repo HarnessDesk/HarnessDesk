@@ -6,7 +6,7 @@ import { agentGroups } from '../lib/accounts'
 import { agentReadiness } from './SettingsAgents'
 import { isBlocking, worstReadiness, type Readiness } from '../lib/readiness'
 import { ArchiveIcon, BellIcon, CanvasHandIcon, ExtensionIcon, FolderIcon, GlobeIcon, KeyboardIcon,
-  LeadIcon, MobileIcon, HistoryIcon, ResourceIcon, RouteIcon, ServerIcon, ShieldIcon, SlidersIcon, SparkIcon, ThemeSystemIcon, UserIcon } from './Icons'
+  LeadIcon, MobileIcon, ModelIcon, HistoryIcon, ResourceIcon, RouteIcon, ServerIcon, ShieldIcon, SlidersIcon, SparkIcon, ThemeSystemIcon, UserIcon } from './Icons'
 
 export interface SettingsNavEntry {
   readonly id: Section
@@ -68,6 +68,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
       { id: 'phone', label: 'Mobile', icon: <MobileIcon size={16} />, keywords: MOBILE_KEYWORDS },
       { id: 'permissions', label: 'Permissions', icon: <ShieldIcon size={16} />, keywords: ['git', 'push', 'pull request', 'gateway', 'record', 'approve', 'approval', 'sandbox', 'rules', 'deny', 'allow', 'commands', 'file changes', 'network', 'ceiling', 'ceilings', 'held', 'asked', 'clients', 'command-line', 'answer'] },
       { id: 'computer', label: 'Computer use', icon: <CanvasHandIcon size={16} />, keywords: ['mac', 'native apps', 'accessibility', 'screen recording', 'allow', 'deny', 'permissions', 'computer', 'desktop', 'stop'] },
+      { id: 'simulator', label: 'Simulator', icon: <ModelIcon size={16} />, keywords: ['ios', 'iphone', 'ipad', 'xcode', 'devices', 'default simulator', 'boot', 'runtime'] },
       { id: 'browser', label: 'Browser', icon: <GlobeIcon size={16} />, keywords: ['pane', 'chrome', 'links', 'window', 'profile', 'cookies', 'logins', 'browsing data'] },
     ] },
   ]

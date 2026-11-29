@@ -1,0 +1,40 @@
+import type { HostContext, MethodsUnder } from './context.js'
+
+const simulator = (ctx: HostContext) => {
+  if (!ctx.simulator) throw new Error('iOS Simulator is unavailable on this host.')
+  return ctx.simulator
+}
+
+const iosDevices = async (ctx: HostContext) =>
+  (await simulator(ctx).devices()).filter(device => /^iOS(?:-|$)/i.test(device.runtime))
+
+const deviceById = async (ctx: HostContext, udid: string) => {
+  const device = (await iosDevices(ctx)).find(device => device.udid.toLowerCase() === udid.toLowerCase())
+  if (!device) throw new Error('This iOS simulator is no longer available. Refresh the device list.')
+  return device
+}
+
+/** Settings acts through the same host engine; agents still use the gated plugin capability. */
+export const simulatorMethods = {
+  'simulator/state': async ctx => {
+    const engine = simulator(ctx)
+    const setup = await engine.diagnose()
+    const defaultDevice = engine.defaultDevice()
+    if (!setup.available) return { setup, defaultDevice, devices: [] }
+    try {
+      return { setup, defaultDevice, devices: await iosDevices(ctx) }
+    } catch (error) {
+      return { setup, defaultDevice, devices: [], inventoryError: error instanceof Error ? error.message : String(error) }
+    }
+  },
+  'simulator/setDefault': async (ctx, { udid }) => {
+    const value = udid === null ? null : (await deviceById(ctx, udid)).udid
+    await ctx.state.setPreferences({ iosDefaultDevice: value })
+    return value
+  },
+  'simulator/boot': async (ctx, { udid }) => {
+    const device = await deviceById(ctx, udid)
+    if (device.state === 'Booted' || device.state === 'Booting') return
+    await simulator(ctx).boot(device.udid)
+  },
+} satisfies MethodsUnder<'simulator/'>

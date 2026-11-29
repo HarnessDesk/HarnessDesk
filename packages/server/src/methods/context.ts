@@ -117,6 +117,9 @@ export interface HostContext {
     requestPermissions(): Promise<import('@harnessdesk/protocol').ComputerState>
     openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
   }
+  readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
+    defaultDevice(): string | null
+  }
 
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway

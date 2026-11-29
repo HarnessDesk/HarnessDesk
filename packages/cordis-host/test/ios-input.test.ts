@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { validateIosAction } from '../src/ios-validation.js'
+import { iosActionWorkMs, validateIosAction } from '../src/ios-validation.js'
 import { IosHelper } from '../src/ios-helper.js'
 import { IosEngine } from '../src/ios-engine.js'
 import { iosService, PNG } from './fixtures/ios.js'
@@ -21,6 +21,41 @@ test('two callers cannot interleave input and resulting frames', async () => {
   },input:{request:async()=>{events.push('input');await new Promise(r=>setTimeout(r,20));return {}}}})
   await Promise.all([engine.interact({kind:'tap',x:0,y:0},target),engine.interact({kind:'tap',x:0,y:0},target)])
   assert.deepEqual(events,['frame','input','frame','frame','input','frame'])
+})
+
+test('a measured match with the last frame captures only after input', async () => {
+  const events: string[] = []
+  const engine = new IosEngine({
+    run: async (_bin, args) => {
+      if (args[1] === 'list') {
+        events.push('inventory')
+        return { stdout: JSON.stringify({ devices: { iOS: [{ udid: target, state: 'Booted' }] } }), stderr: '' }
+      }
+      if (args[3] === 'enumerate') {
+        events.push('display')
+        return { stdout: 'Screen Type: Integrated\nPixel Size: {1, 1}\nUI Orientation: Portrait\n', stderr: '' }
+      }
+      if (args[3] === 'screenshot') {
+        events.push('frame')
+        writeFileSync(args[4]!, PNG)
+      }
+      return { stdout: '', stderr: '' }
+    },
+    input: { request: async () => { events.push('input'); return {} } },
+  })
+  const frame = await engine.frame(target)
+  assert.match(frame.frameId, /^[A-Za-z0-9_-]{64}$/)
+  await assert.rejects(
+    engine.interact({ kind: 'tap', x: 0, y: 0, frameId: frame.frameId.slice(1) }, target),
+    /copy the complete frame ID/i,
+  )
+  assert.ok(!events.includes('input'))
+  for (const frameId of [frame.frameId, undefined]) {
+    events.length = 0
+    const after = await engine.interact({ kind: 'tap', x: 0, y: 0, ...(frameId ? { frameId } : {}) }, target)
+    assert.deepEqual(events, ['inventory', 'display', 'input', 'inventory', 'display', 'frame', 'display'])
+    assert.notEqual(after.frameId, frame.frameId)
+  }
 })
 test('invalid actions and stale frame IDs are refused before input', async () => {
   let calls=0
@@ -49,11 +84,11 @@ test('an expired invocation cannot deliver queued input', async () => {
   assert.equal(delivered,1)
 })
 
-test('another caller capturing frames preserves a frame until geometry or rotation changes', async () => {
-  let rotation='Portrait', width=1, calls=0
+test('other captures preserve frame IDs until the display geometry or boot changes', async () => {
+  let rotation='Portrait', width=1, calls=0, lastBootedAt='2026-01-01T00:00:00Z'
   const engine=new IosEngine({run:async(_bin,args)=>{
-    if(args[1]==='list')return {stdout:JSON.stringify({devices:{iOS:[{udid:target,state:'Booted'}]}}),stderr:''}
-    if(args[3]==='enumerate')return {stdout:`Screen Type: Integrated\nUI Orientation: ${rotation}\n`,stderr:''}
+    if(args[1]==='list')return {stdout:JSON.stringify({devices:{iOS:[{udid:target,state:'Booted',lastBootedAt}]}}),stderr:''}
+    if(args[3]==='enumerate')return {stdout:`Screen Type: Integrated\nPixel Size: {${width}, 1}\nUI Orientation: ${rotation}\n`,stderr:''}
     if(args[3]==='screenshot') {const png=Buffer.from(PNG);png.writeUInt32BE(width,16);writeFileSync(args[4]!,png)}
     return {stdout:'',stderr:''}
   },input:{request:async()=>{calls++;return {}}}})
@@ -65,11 +100,59 @@ test('another caller capturing frames preserves a frame until geometry or rotati
   await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:callerA.frameId},target),/stale/)
   rotation='Portrait'; width=2
   await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:callerB.frameId},target),/stale/)
+  const beforeReboot=await engine.frame(target)
+  lastBootedAt='2026-01-02T00:00:00Z'
+  await assert.rejects(engine.interact({kind:'tap',x:0,y:0,frameId:beforeReboot.frameId},target),/stale/)
   assert.equal(calls,2)
 })
 test('text length boundary stays bounded', async () => {
   validateIosAction({kind:'text',text:'A'.repeat(16384)},{width:1,height:1})
   assert.throws(()=>validateIosAction({kind:'text',text:'A'.repeat(16385)},{width:1,height:1}),/16384/)
+})
+
+test('tap sequences require a frame and validate the entire path before delivery', () => {
+  const bounds = { width: 5, height: 5 }
+  const points = [{ x: 0, y: 0 }, { x: 4, y: 4 }]
+  const action = { kind: 'tapSequence', points, intervalMs: 160, frameId: 'frame' }
+  assert.doesNotThrow(() => validateIosAction(action, bounds))
+  assert.throws(() => validateIosAction({ ...action, frameId: undefined }, bounds), /frame ID/i)
+  assert.throws(() => validateIosAction({ ...action, points: points.concat({ x: 5, y: 0 }) }, bounds), /outside|inside/)
+  assert.throws(() => validateIosAction({ ...action, points: Array.from({ length: 13 }, () => points[0]) }, bounds), /2.*12/)
+})
+
+test('a full tap sequence budgets a native orientation probe before every tap', () => {
+  const points = Array.from({ length: 12 }, () => ({ x: 0, y: 0 }))
+  const work = iosActionWorkMs({ kind: 'tapSequence', points, intervalMs: 500, frameId: 'frame' })
+  assert.ok(work >= 12 * 5_000 + 12 * 80 + 11 * 500)
+})
+
+test('a tap sequence sends one helper request and captures its final frame', async () => {
+  const udid = 'AAAAAAAA-1111-1111-1111-111111111111'
+  let captures = 0
+  let requests = 0
+  const engine = new IosEngine({
+    run: async (_binary, args) => {
+      if (args[1] === 'list') return { stdout: JSON.stringify({ devices: { iOS: [{ udid, state: 'Booted' }] } }), stderr: '' }
+      if (args[3] === 'enumerate') return { stdout: 'Screen Type: Integrated\nPixel Size: {1, 1}\nUI Orientation: Portrait\n', stderr: '' }
+      if (args[3] === 'screenshot') { captures++; writeFileSync(args[4]!, PNG) }
+      return { stdout: '', stderr: '' }
+    },
+    input: { request: async (target, action, geometry) => {
+      requests++
+      assert.equal(target, udid)
+      assert.equal(action.kind, 'tapSequence')
+      assert.equal(geometry?.rotation, 0)
+      return { method: 'dtuhid' }
+    } },
+  })
+  const start = await engine.frame(udid)
+  const frame = await engine.interact({
+    kind: 'tapSequence', points: [{ x: 0, y: 0 }, { x: 0, y: 0 }], intervalMs: 160, frameId: start.frameId,
+  }, udid.toLowerCase())
+  assert.equal(requests, 1)
+  assert.equal(captures, 2)
+  assert.equal(frame.inputMethod, 'dtuhid')
+  assert.notEqual(frame.frameId, start.frameId)
 })
 
 test('only a tap falls back to the measured Simulator window when no native helper was built', async () => {

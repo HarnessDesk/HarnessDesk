@@ -2367,6 +2367,18 @@ export class AppStore {
     return this.transport.request('computer/openPermissionSettings', { permission })
   }
 
+  readSimulator(): Promise<import('@harnessdesk/protocol').SimulatorState> {
+    return this.transport.request('simulator/state', {})
+  }
+
+  setDefaultSimulator(udid: string | null): Promise<string | null> {
+    return this.transport.request('simulator/setDefault', { udid })
+  }
+
+  bootSimulator(udid: string): Promise<void> {
+    return this.transport.request('simulator/boot', { udid })
+  }
+
   async loadFeatures(): Promise<void> {
     const revision = ++this.#featureRevision
     const state = await this.transport.request('app/features/read', {})
@@ -6556,7 +6568,7 @@ export class AppStore {
       }
       return
     }
-    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity')
+    if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool })
       return
@@ -6608,7 +6620,10 @@ export class AppStore {
         return
       }
       const next = admitFixedTool(this.#snapshot.workbench, view, false, conversationToolContext(this.#snapshot.workbench, effectiveWindowMode(this.#snapshot.windowMode, this.#snapshot.workbench) === 'editor'))
-      if (!next) { this.resultNotice('warning', 'Open a conversation or Team before opening this tool.'); return }
+      if (!next) {
+        this.resultNotice('warning', view.kind === 'simulator' ? 'Open a conversation to view its Simulator.' : 'Open a conversation or Team before opening this tool.')
+        return
+      }
       this.#setWorkbench(next)
       return
     }
@@ -6723,8 +6738,9 @@ export class AppStore {
    */
   showView(kind: PaneView['kind']): void {
     switch (kind) {
+      case 'simulator':
       case 'run-steps':
-        this.showViewIn('right', { kind: 'run-steps' })
+        this.showViewIn('right', { kind })
         return
       case 'git':
         this.openGitHistory()

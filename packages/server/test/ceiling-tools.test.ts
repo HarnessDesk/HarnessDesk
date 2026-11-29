@@ -50,6 +50,7 @@ test('every tool the desk ships has its line, and a tool it did not place, or di
     ['pr_review', 'pr_comment', 'pr_create', 'pr_update', 'pr_merge'].map((name) => DESK_TOOLS['git']?.[name]),
     ['publish', 'publish', 'publish', 'publish', 'merge'],
   )
+  assert.equal(DESK_TOOLS['simulator']?.['ios_tap_sequence'], 'edit')
   for (const name of ['agent_message', 'notify_person', 'browser_open', 'browser_click', 'browser_pointer', 'browser_key', 'browser_type', 'browser_fill', 'browser_page', 'browser_evaluate', 'browser_cdp', 'browser_close', 'ios_boot', 'ios_install', 'ios_launch', 'ios_tap', 'ios_open_url', 'ios_terminate', 'android_install', 'android_launch', 'android_tap', 'android_key', 'android_text']) {
     const plugin = Object.entries(DESK_TOOLS).find(([, placed]) => Object.hasOwn(placed, name))
     assert.ok(plugin, name)
