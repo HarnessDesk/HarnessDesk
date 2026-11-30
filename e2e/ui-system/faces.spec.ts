@@ -69,7 +69,7 @@ const PAGES: readonly { readonly name: string; readonly url: string; readonly re
   {
     name: 'signed-in account',
     url: '/preview.html?desk-account=settings',
-    ready: '[data-page-destination="settings"]',
+    ready: '[data-page-destination="settings"] span[data-shape="face"]',
     how: 'attribute',
     surfaces: [
       { what: 'the signed-in seat', selector: '[data-left-seat] span[data-shape="face"]' },
