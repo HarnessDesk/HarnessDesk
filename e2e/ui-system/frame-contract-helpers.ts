@@ -18,6 +18,13 @@ export const openFrame = async (page: Page, query: string, theme: 'light' | 'dar
   await page.emulateMedia({ colorScheme: theme })
   await page.mouse.move(width - 1, 899)
   await page.goto(`/preview.html?${query}&theme=${theme}`)
+  const destination = new URLSearchParams(query).get('frame-wall')
+  if (destination === 'dashboard' || destination === 'settings' || destination === 'settings-general' || destination === 'settings-runtimes') {
+    // These destinations mount a page shell before the lazy page supplies its controls.
+    const body = page.locator('[data-page-destination]:not([hidden])')
+    await expect(body).toBeAttached()
+    await expect(body.getByText('Loading page…', { exact: true })).toHaveCount(0)
+  }
   if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
   await page.evaluate(async () => { await document.fonts.ready })
 }

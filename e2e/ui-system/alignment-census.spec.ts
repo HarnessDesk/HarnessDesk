@@ -108,12 +108,10 @@ const wholeTable = (observed: Map<string, string[]>): Census => {
 const recorded = (): Census => JSON.parse(UPDATE ? JSON.stringify(wholeTable(staged)) : readFileSync(TABLE, 'utf8')) as Census
 
 /** Wait for measured descendant geometry to match across samples, or fail with the unsettled page. */
-const settle = async (page: import('@playwright/test').Page) => page.evaluate(async () => {
+const settle = async (page: import('@playwright/test').Page, selector = '#root') => page.locator(selector).evaluate(async root => {
   await document.fonts.ready
   const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   const fingerprint = () => {
-    const root = document.querySelector('#root')
-    if (!root) return 'missing-root'
     return [root, ...root.querySelectorAll('*')].map(element => {
       const rect = element.getBoundingClientRect()
       const round = (value: number) => Math.round(value * 100) / 100
@@ -587,7 +585,6 @@ test('a page toolbar follows the pane gutter while its cards and centred facts k
 
 for (const frameId of PAGE_ITEMS.placement) test(`placement frames are measured without exemptions: ${frameId}`, async ({ page }, testInfo) => {
   await page.goto('/preview.html?notice-placement')
-  await settle(page)
   const frames = page.locator('[data-frame-id^="coverage-notice-"]')
   expect(await frames.count()).toBe(11)
   expect(await frames.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-frame-id')))).toEqual(PAGE_ITEMS.placement)
@@ -595,7 +592,9 @@ for (const frameId of PAGE_ITEMS.placement) test(`placement frames are measured 
   const id = (await frame.getAttribute('data-frame-id'))!
   const notices = frame.locator('[data-slot="composer-notice"], [data-slot="notice-strip"]')
   await expect(notices).toHaveCount(1)
-  const result = await measure(page, `[data-frame-id="${id}"] > div`, 'preview.html', id, id)
+  const selector = `[data-frame-id="${id}"] > div`
+  await settle(page, selector)
+  const result = await measure(page, selector, 'preview.html', id, id)
   await testInfo.attach(`${id}-geometry`, { body: JSON.stringify(result.geometry, null, 2), contentType: 'application/json' })
   for (const check of CHECKS) expect.soft(result.findings[check], `${id}: ${check} ${JSON.stringify(result.diagnostics)}`).toEqual([])
 })

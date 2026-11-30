@@ -49,6 +49,8 @@ const gotoPreview = async (page: Page) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/preview.html')
   await page.waitForSelector('[data-frame-id="sidebar-column"] [data-left-column] [data-left-row] [data-slot="sidebar-menu-button"]')
+  await page.locator('[data-frame-id="settings-sheet"]').getByRole('navigation', { name: 'Settings navigation' })
+    .locator('[aria-current="page"]').waitFor()
   await page.evaluate(async () => { await document.fonts.ready })
 }
 

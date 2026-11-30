@@ -1027,6 +1027,24 @@ test.describe('preview coverage', () => {
       await expect(boardFrame.getByRole('table', { name: 'Jobs', exact: true })).toBeVisible()
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
+    test('coverage page: simulator pane and settings', async () => {
+      const page = getPage()
+      await page.setViewportSize({ width: 420, height: 900 })
+      await page.goto('/preview.html?frame-wall=conversation')
+      await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Simulator', exact: true }).click()
+      await expect(page.getByText('Waiting for the first capture', { exact: true })).toBeVisible()
+      const pane = await collectCoverage(page)
+      expect(pane.covered).toContain('components/SimulatorPane.tsx#SimulatorPane')
+      for (const component of pane.covered) covered.add(component)
+
+      await page.getByRole('button', { name: 'Simulator settings', exact: true }).click()
+      await expect(page.getByRole('combobox', { name: 'Default simulator' })).toBeVisible()
+      const settings = await collectCoverage(page)
+      expect(settings.covered).toContain('components/SimulatorSettings.tsx#SimulatorSettingsSection')
+      for (const component of settings.covered) covered.add(component)
+    })
+
     test(`coverage page: conflict view`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto('/preview.html?conflict-view=pane')
