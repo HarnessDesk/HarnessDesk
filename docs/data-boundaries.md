@@ -231,7 +231,11 @@ encrypted session, and again on every later sign-in, so a phone that did not kee
 that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder, with each phone's name, when
 it paired and when it was last seen (the time its last connection ended, or
-signed in while it is connected). Removing a phone closes its
+signed in while it is connected). Each answer to **Allow this phone?** adds one
+line to the local audit log (`audit.ndjson`): whether the phone was paired or
+declined, its device id, whether it came over this network or the account
+relay, and the grants it was given. The phone's name, the pairing code and the
+six-digit check stay out of it. Removing a phone closes its
 connection and requires pairing again. A phone can remove itself: Disconnect on
 the phone calls `phone/unpair` (read tier), which the phone link names with the
 calling phone, so it never reaches another phone; the desk removes it exactly as

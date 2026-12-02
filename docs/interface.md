@@ -824,7 +824,9 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. While it waits, the phone shows a six-digit check, and the dialog
+shows the same digits: allow it only when the two match. Different digits mean
+another phone has this desk's code. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;

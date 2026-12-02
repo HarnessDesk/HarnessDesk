@@ -7,6 +7,7 @@ import {
   type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
 import { PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
+import type { PhoneAuditEntry } from './audit.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
@@ -165,6 +166,8 @@ export interface PhoneLinkOptions {
   readonly relay?: { readonly heartbeatMs?: number; readonly random?: () => number; readonly maxBackoffMs?: number }
   /** For tests: how long changes are gathered before the Inbox is read for pushes. */
   readonly pushDelayMs?: number
+  /** The desk's audit log: each answer to "Allow this phone?" is recorded with the device id. */
+  readonly audit?: (entry: Omit<PhoneAuditEntry, 'at'>) => void
 }
 
 /** The part of the HarnessDesk account the phone link uses. The desk key stays inside it. */
@@ -302,6 +305,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, call, port: options.port, host: options.host,
     name: options.name ?? hostname(), includeLoopback: options.includeLoopback,
     log: (message, fields) => log.info(message, fields),
+    onPairing: ({ deviceId, outcome, tiers, route }) => options.audit?.({
+      via: 'phone', kind: outcome === 'allowed' ? 'phone/paired' : 'phone/declined', deviceId, route,
+      ...(outcome === 'allowed' ? { tiers } : {}),
+    }),
   })
   const feed = new WorkspaceFeed({
     build: () => host.call('workspace/read', {}),
@@ -464,7 +471,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       alerts: alertsOf(id) })),
-    pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
+    pending: service.pending().map(({ id, name, deviceId, requestedAt, check }) => ({ id, name, deviceId, requestedAt, check })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
     refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),

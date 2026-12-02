@@ -14,7 +14,7 @@ afterEach(() => { clean.splice(0).forEach(fn => fn()); document.body.innerHTML =
 const linked: PhoneLinkState = {
   enabled: true, deskName: 'Studio', deskId: 'desk', port: 4455, relay: 'off',
   devices: [{ id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: null }],
-  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2, check: '042917' }],
   usedCodes: [],
   replacedCodes: [],
   refusals: [],
@@ -62,6 +62,8 @@ it('asks about a waiting phone once, in the dialog, and answers it', async () =>
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('Jane Doe’s tablet showed this desk')
   expect(dialog.textContent).toContain(PHONE_ALLOW_WORDS)
+  // The six digits the phone shows sit beside Allow, grouped in threes.
+  expect(dialog.textContent).toContain('042 917')
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
   expect(allow).toHaveBeenCalledWith('p1')
 })

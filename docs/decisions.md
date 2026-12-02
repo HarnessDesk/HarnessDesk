@@ -7929,3 +7929,24 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A phone's risk reading judges paths as written — 2026-12-11
 
 *Review of round 28.* `insideProject` and `staysPut` in `packages/server/src/phone-thread.ts` judge a path lexically: a symbolic link inside the project that points outside it reads as inside. Resolving each word on disk was not added: the reading runs synchronously on every thread read and push, many times a second while a conversation moves, and a path not yet written could not be resolved anyway. What still refuses whatever a link points at is the sensitive-name list (`SENSITIVE_PATH`, `namesSecret`), the refusal of `~`, `..` and absolute paths outside the project, and the rule that an allow from a phone is once and, from a notification, only for a reader.
+## A first pairing shows the same six digits on the phone and the desk — 2026-12-02
+
+The phone pins the desk's key from the QR code, so a phone always knows it
+reached this desk. The desk had no such check on the phone: anyone holding the
+pairing code (a photo of the QR, a shared screen) could enrol a key of their
+own and reach **Allow this phone?**, which named only the phone's self-chosen
+name. Now both sides compute `pairingCheckCode` (`packages/crypto`), six
+digits from SHA-256 over a fixed label, the handshake transcript hash and the
+enrolled device key, and the desk shows them beside Allow. The transcript
+covers both ephemeral keys and both nonces, so a second phone using the same
+code has its own transcript and its own key, and the desk shows digits the
+person's phone does not. The check is in the test vectors, so the phone app
+reproduces it from the same bytes.
+
+Each answer is recorded in `audit.ndjson` with the device id, route and grants,
+and without the phone's name or the digits. The phone confirming on its own
+screen as well needs a message the phone app sends; until it does, the
+person's Allow after comparing is the confirmation, and the desk still saves
+nothing without it. Rejected: emoji (harder to read aloud, and the font decides
+how they look), and showing the check before the phone has proved its key
+(the digits would bind nothing).
