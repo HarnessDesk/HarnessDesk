@@ -729,6 +729,14 @@ export interface AcpConnectionOptions {
    * object is fixed at construction.
    */
   readonly env?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>)
+  /**
+   * What of the host's own environment the agent starts from, read at every
+   * spawn; `env` and `withEnv` are added on top. Unset, it is all of
+   * `process.env` — every key the host was launched with, which is every
+   * vendor's key on a desk launched from a terminal. A host that runs more
+   * than one vendor's agent should pass the part this agent may see.
+   */
+  readonly baseEnv?: () => Readonly<Record<string, string | undefined>>
   readonly cwd?: string
   readonly onNotification?: (method: string, params: unknown) => void
   /** Agent→client requests (`session/request_permission`). Return the result. */
@@ -1053,7 +1061,7 @@ export class AcpConnection {
       detached: process.platform !== 'win32',
       ...(launch.cwd ? { cwd: launch.cwd } : {}),
       env: {
-        ...process.env,
+        ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
         ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
         ...this.#extraEnv,
       },

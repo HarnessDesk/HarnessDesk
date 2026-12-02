@@ -24,6 +24,7 @@ import { knowledgeOverlay } from './installs/overlay.js'
 import { isUnifiedGrokVersion, type KnownAgent } from './installs/known-agents.js'
 import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
+import { agentBaseEnvironment, agentEnvSettings } from './agent-env.js'
 import { CredentialBroker } from './credentials.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
@@ -371,6 +372,8 @@ export const createDefaultHost = (
       binaryPath: options.codexBinaryPath ?? process.env['HARNESSDESK_CODEX_BINARY'] ?? null,
       codexHome: home,
       env: developerEnv,
+      // Codex sees its own variables and the machine's, not other vendors' keys.
+      baseEnv: () => agentBaseEnvironment(process.env, { brand: 'codex' }),
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path).then(env => env ? { ...env, HD_TOOLS_SOCKET: toolSocketPath(stateDir) } : undefined),
       onGitSession: (caller, session) => claimSteeringCaller(String(id))(caller, session),
       logger: logger.child(id),
@@ -706,6 +709,13 @@ export const createDefaultHost = (
       ...(executable ? { executable } : {}),
       env: agentEnvironment(socketPath, agent.env, agent.id, developerEnv),
       ...(agentRegistry.managedLaunch(agent.id) ? { launchBaseEnv: agentEnvironment(socketPath, undefined, agent.id, developerEnv) } : {}),
+      // Of the desk's own environment, only what this agent may see: no other
+      // vendor's keys. Read at every spawn, so the login shell's PATH and an
+      // edit to the row's `envAllow` reach the next process. See `agent-env.ts`.
+      baseEnv: () => agentBaseEnvironment(process.env, {
+        brand: agent.brand ?? templateBrandFor(agent.id),
+        ...agentEnvSettings(agentRegistry.entry(agent.id)),
+      }),
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),
       ...(toolServer
@@ -830,6 +840,7 @@ export const createDefaultHost = (
       binaryPath: options.codexBinaryPath ?? process.env['HARNESSDESK_CODEX_BINARY'] ?? null,
       codexHome: options.codexHome ?? null,
       env: developerEnv,
+      baseEnv: () => agentBaseEnvironment(process.env, { brand: 'codex' }),
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path).then(env => env ? { ...env, HD_TOOLS_SOCKET: toolSocketPath(stateDir) } : undefined),
       onGitSession: (caller, session) => claimSteeringCaller(String(CODEX_RUNTIME_ID))(caller, session),
       logger: logger.child('codex'),

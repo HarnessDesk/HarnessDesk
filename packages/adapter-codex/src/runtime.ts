@@ -154,6 +154,8 @@ export interface CodexRuntimeOptions {
   readonly logger?: CodexLogger
   /** Extra environment for the Codex process. */
   readonly env?: Readonly<Record<string, string>>
+  /** What of the host's environment Codex starts from; see `CodexAppServerOptions.baseEnv`. Unset: all of it. */
+  readonly baseEnv?: () => Readonly<Record<string, string | undefined>>
   /**
    * Plugin contributions to project into Codex. Optional: the runtime works
    * unchanged without an extension kernel, which is what keeps the two planes
@@ -422,7 +424,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#settleMs = options.settleMs
     this.#codexHome = options.codexHome ?? null
     this.#sessionStore = sessionStoreOf(this.#codexHome)
-    this.#launch = { env: { ...process.env, ...options.env }, overrides: options.configOverrides ?? [] }
+    this.#launch = { env: { ...(options.baseEnv ? options.baseEnv() : process.env), ...options.env }, overrides: options.configOverrides ?? [] }
     this.#providerRead = this.#readProvider()
     this.#binaryPath = options.binaryPath ?? null
     this.#discovery = options.discovery
@@ -443,6 +445,7 @@ export class CodexRuntime implements AgentRuntime {
       experimentalApi: true,
       optOutNotifications: OPT_OUT_NOTIFICATIONS,
       ...(options.env ? { env: options.env } : {}),
+      ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
     }
     this.#server = new CodexAppServer(serverOptions)

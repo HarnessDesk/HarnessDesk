@@ -413,3 +413,34 @@ test('stop after a crash does not trigger another restart', async (t) => {
   await new Promise((r) => setTimeout(r, 400))
   assert.equal(server.state.type, 'stopped')
 })
+
+test('the app-server starts from the base environment it is given, not all of the host’s', async (t) => {
+  // A host variable the base leaves out must not reach Codex; one it keeps, and
+  // the server's own `env` and `CODEX_HOME`, must.
+  process.env['HD_TEST_OTHER_VENDOR_KEY'] = 'placeholder-other-vendor'
+  t.after(() => { delete process.env['HD_TEST_OTHER_VENDOR_KEY'] })
+  const original = childProcess.spawn
+  const seen: Array<Readonly<Record<string, string | undefined>>> = []
+  childProcess.spawn = ((...args: unknown[]) => {
+    const options = args[2] as { env?: Readonly<Record<string, string | undefined>> } | undefined
+    if (Array.isArray(args[1]) && args[1][0] === 'app-server' && options?.env) seen.push(options.env)
+    return Reflect.apply(original, childProcess, args)
+  }) as typeof childProcess.spawn
+  syncBuiltinESMExports()
+  t.after(() => {
+    childProcess.spawn = original
+    syncBuiltinESMExports()
+  })
+  const server = make('normal', {
+    codexHome: '/tmp/hd-base-env-home',
+    baseEnv: () => ({ PATH: process.env['PATH'], OPENAI_API_KEY: 'placeholder-openai' }),
+  })
+  t.after(() => server.stop())
+  await server.start()
+  assert.equal(seen.length, 1)
+  const env = seen[0]!
+  assert.equal(env['HD_TEST_OTHER_VENDOR_KEY'], undefined)
+  assert.equal(env['OPENAI_API_KEY'], 'placeholder-openai')
+  assert.equal(env['FAKE_CODEX_MODE'], 'normal', "the server's own env goes on top")
+  assert.equal(env['CODEX_HOME'], '/tmp/hd-base-env-home')
+})

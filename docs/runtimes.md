@@ -612,6 +612,33 @@ shows as signed out and the field comes back. Treating it as absent rather
 than throwing is what keeps one unreadable entry from taking down the account
 read for every runtime.
 
+#### What else of the desk's environment a runtime sees
+
+**An agent starts from an allowlist, not from everything the desk was
+launched with.** A desk started from a terminal, or on Windows from a session
+whose user variables every process inherits, carries every key the person
+exports — and both spawn sites used to hand all of it to every agent, so
+Claude Code saw the OpenAI key and Codex saw the Anthropic one. Now each agent
+starts from the variables any program needs (PATH, HOME, locale, terminal,
+temp, proxy and CA settings, the OS's own), plus the variables its own vendor
+documents, keyed by the row's brand: `ANTHROPIC_*` and `CLAUDE_*` for Claude
+Code (and `AWS_*` or the Vertex variables when `CLAUDE_CODE_USE_BEDROCK` or
+`CLAUDE_CODE_USE_VERTEX` is set), `OPENAI_*` and `CODEX_*` for Codex,
+`GEMINI_*` and `GOOGLE_*` for Gemini, `XAI_*` for Grok, `DEEPSEEK_*` and
+`DSH_*` for DeepSeek, and so on. What the desk hands the agent itself — the
+broker's key, the row's own `env`, the tool socket — goes on top, unfiltered.
+The table and the base list are `packages/server/src/agent-env.ts`.
+
+Agents that bring a provider of the person's choosing (OpenCode, Cline,
+OpenClaw, Hermes, Pi) and rows with no known brand keep inheriting, because
+any provider's key may be theirs; a row opts in with `"envPolicy":
+"allowlist"`. A row adds names it needs with `"envAllow": ["AWS_PROFILE",
+"AZURE_OPENAI_*"]` in `agents.json` (a trailing `*` is a prefix).
+`HARNESSDESK_AGENT_ENV_ALLOW` in the desk's environment adds names for every
+agent — Codex included, whose custom `env_key` providers need it — and
+`HARNESSDESK_AGENT_ENV=inherit` turns the allowlist off. The policy is read at
+every spawn, so a change reaches the next process.
+
 #### Getting the key into the runtime, and knowing where it already is
 
 Two things make a stored key real.

@@ -56,6 +56,12 @@ export interface CodexAppServerOptions {
   readonly maxRestarts?: number
   readonly logger?: CodexLogger
   readonly env?: Readonly<Record<string, string>>
+  /**
+   * What of the host's own environment the app-server starts from, read at
+   * every spawn; `env` and `codexHome` are added on top. Unset, it is all of
+   * `process.env`, other vendors' keys included.
+   */
+  readonly baseEnv?: () => Readonly<Record<string, string | undefined>>
   /** What discovery reads from the machine. Injected by tests; production passes nothing. */
   readonly discovery?: DiscoveryOptions
   /** The wait before the first restart, doubling for each consecutive one. Injected by tests; default 500 ms. */
@@ -215,7 +221,7 @@ export class CodexAppServer {
     const args = ['app-server']
     for (const override of this.options.configOverrides ?? []) args.push('-c', override)
 
-    const env: NodeJS.ProcessEnv = { ...process.env, ...this.options.env }
+    const env: NodeJS.ProcessEnv = { ...(this.options.baseEnv ? this.options.baseEnv() : process.env), ...this.options.env }
     if (this.options.codexHome) env['CODEX_HOME'] = this.options.codexHome
 
     const child = spawn(installation.path, args, {
