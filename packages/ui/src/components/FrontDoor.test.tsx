@@ -112,6 +112,58 @@ const pointer = (target: EventTarget, type: string, pointerId = 3) => act(() => 
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId }))
 })
 
+it('previews the scoped chat handoff and starts only its checked read-only Flow', async () => {
+  const { ConversationReview } = await import('./ConversationReview')
+  const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
+  const store = new AppStore('ws://localhost:0/')
+  const openGoal = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  const close = vi.fn()
+  const head = 'b'.repeat(40)
+  const base = 'a'.repeat(40)
+  const source = 'read-only-review'
+  const policy = TEAM_START_POLICIES.review
+  const request = requestSpy(store, {
+    'git/status': () => ({ headSha: head, branch: 'feature', files: [{}] }),
+    'flow/catalog': () => [ENTRY('review', 'Project review with a writer')],
+    'authoring/read': () => ({ source }),
+    'agent/list': () => [],
+    'authoring/start/preview': params => {
+      const { vars } = params as { vars: Record<string, string> }
+      return previewOf({ ...emptyFlow('review-token'), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] } },
+        { source, vars: { head, base, pr: 'none', ...vars }, target: { label: 'committed changes', base, head, dirty: false, independence: 'unknown' } })
+    },
+    'flow/start-goal': () => EXECUTION,
+  })
+  const folder = { path: '/checkout', identity: 'fixture-original' }
+  const session = { cwd: '/legacy/alias', folderBinding: folder, id: 'chat', runtime: 'alpha', title: 'Fix retry', git: { sha: base, branch: 'feature' },
+    goal: { objective: 'Stop the retry loop. ' + 'detail '.repeat(800) },
+    turns: [{ status: 'completed', items: [{ type: 'assistantMessage', text: 'Private discussion' },
+      { type: 'command', status: 'completed', command: 'EXAMPLE_FIXTURE=private-value pnpm test --filter private-project', exitCode: 1 }] }] } as unknown as import('@harnessdesk/protocol').Session
+  await act(async () => root.render(<StoreProvider store={store}><ConversationReview session={session} title="Fix retry" author="First seat" onClose={close} /></StoreProvider>))
+  const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Shared review brief"]')
+  expect(field?.value).toContain('Stop the retry loop')
+  expect(field!.value.length).toBeLessThanOrEqual(4096)
+  expect(field?.value).toContain('…')
+  expect(field?.value).not.toContain('private-value')
+  expect(field?.value).not.toContain('private-project')
+  expect(field?.value).toContain('pnpm test')
+  expect(field?.value).toContain('exit 1')
+  expect(field?.value).not.toContain('Private discussion')
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('2 rounds')
+  expect(dialog.textContent).toContain('1 uncommitted file')
+  expect(dialog.textContent).toContain('First seat')
+  expect(request).toHaveBeenCalledWith('git/status', { root: '/checkout', expectedFolder: folder })
+  expect(request.mock.calls.filter(([method]) => method === 'flow/start-goal')).toHaveLength(0)
+  expect(request.mock.calls.filter(([method]) => method === 'authoring/start/preview').at(-1)?.[1]).toMatchObject({ context: { kind: 'diff', root: '/checkout', from: base, to: head }, vars: { focus: field!.value } })
+  await act(async () => button('Start review').click())
+  expect(request.mock.calls.filter(([method]) => method === 'flow/start-goal')).toHaveLength(1)
+  expect(request).toHaveBeenCalledWith('flow/start-goal', expect.objectContaining({ root: '/checkout', expectedFolder: folder, token: 'review-token', sentence: 'Review · Fix retry', vars: expect.objectContaining({ focus: field!.value }) }))
+  expect(openGoal).toHaveBeenCalledWith(EXECUTION.goal)
+  expect(close).toHaveBeenCalledOnce()
+})
+
+
 it('holds the loading picker through a primary press when Flows arrive, then selects the original card', async () => {
   const store = new AppStore('ws://localhost:0/')
   let answer!: (value: FlowEntry[]) => void

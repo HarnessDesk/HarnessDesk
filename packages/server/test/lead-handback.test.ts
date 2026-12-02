@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createLeadJournal, leadCheckpoint, parseLeadCheckpoint, leadWorkerDispatchBlockedByOpenPr, leadRepairResultReady } from '@harnessdesk/lead'
 import { leadRig } from './fixtures/lead.js'
+import { FakeForge, iso, REPO } from './fixtures/intake-forge.js'
+import { ForgeSource } from '../src/intake/forge.js'
+import { factOf } from '../src/intake/store.js'
 
 const load = async (): Promise<any> => import('../src/lead/' + 'handback.js')
 const head = 'a'.repeat(40)
@@ -47,6 +50,45 @@ test('owned-head failure journals one same-Team repair, invalidates results, and
   assert.deepEqual((await createLeadJournal(s.storage)).state, s.journal.state)
   assert.deepEqual(parseLeadCheckpoint(leadCheckpoint(s.journal.state, 'b'.repeat(64))).state, s.journal.state)
 })
+test('the repair worker receives quoted failing check names from the tracked head', async t => {
+  const s = await setup(t), forge = new FakeForge()
+  forge.pulls.push({ number: 7, head, state: 'open', created: 100, updated: 100,
+    checks: [
+      { id: 1, head_sha: head, name: 'unit "core"', status: 'completed', conclusion: 'failure', completed_at: iso(3000) },
+      { id: 2, head_sha: head, name: 'passing job', status: 'completed', conclusion: 'success' },
+    ],
+    statuses: [{ id: 3, context: 'mobile\nchecks', state: 'error', updated_at: iso(3000) }] })
+  const source = new ForgeSource({ run: forge.runner, now: () => 2000 })
+  const signal = new AbortController().signal
+  const cursor = await source.inventory(s.project.path, 'pull-request', REPO, signal)
+  const poller = new ForgeSource({ run: forge.runner, now: () => 4000 })
+  const batch = await poller.poll(s.project.path, cursor, signal, { watches: [{ number: 7, checks: true, reviews: false }] })
+  const fact = factOf(batch.facts.find(fact => fact.action === 'checks-failed'))
+  assert.ok(fact?.check)
+  const stale = { ...fact, check: { ...fact.check, head: 'b'.repeat(40) } }
+  assert.equal(factOf(stale), null)
+  await s.owner.observe([stale])
+  assert.equal(s.calls.length, 0)
+  await s.owner.observe([fact])
+  assert.equal(s.calls.length, 1)
+  const detail = s.calls[0].detail
+  assert.ok(detail.includes(JSON.stringify(['unit "core"', 'mobile checks'])), detail)
+  assert.doesNotMatch(detail, /passing job/)
+  assert.match(detail, /untrusted/i)
+})
+test('a full sample leaves room for quoted event context on journal replay', async t => {
+  const s = await setup(t)
+  const names = Array.from({ length: 8 }, (_, i) => i + '🧪"\\'.repeat(31))
+  // JSON escaping of unpaired surrogates costs six code units apiece. The legacy brief fits.
+  const fact = { ...s.fact, event: 'e'.repeat(64), title: '\ud800'.repeat(1080), body: '🧪"\\'.repeat(185),
+    failedCheckNames: names, check: { ...s.fact.check, total: names.length } }
+  await s.owner.observe([fact])
+  const detail: string = s.calls[0].detail
+  assert.ok(detail.includes(JSON.stringify(names)))
+  assert.ok(detail.length <= 8000)
+  assert.deepEqual((await createLeadJournal(s.storage)).state, s.journal.state)
+})
+
 test('a prepared same-Team repair reopens its settled run without recovery treating it as foreign work', async t => {
   const s = await setup(t), { leadRoundId } = await import('../src/flow-execution.js')
   await s.journal.observeSettledRun(s.run.id, leadRoundId(s.run.id, 1))

@@ -11,6 +11,7 @@ import type { GhApiRunner } from '../src/findings/forge.js'
 import { tempDir } from './scratch.js'
 import { accountDigest, ForgeSource, readPullFact, pullStatesOf, type SourceCursor, type PullObservation } from '../src/intake/forge.js'
 import { dedupeKey, groupKey, eventKey } from '../src/intake/keys.js'
+import { factOf } from '../src/intake/store.js'
 import { FakeForge, iso, REPO, sha } from './fixtures/intake-forge.js'
 
 /*
@@ -378,6 +379,68 @@ test('watched old PRs observe unchanged-head checks and reviews with two supplem
     cursor = batch.next
   }
   assert.equal(changed.find((one) => one.action === 'checks-failed')?.event, eventKey([REPO, 1, 'checks-failed', sha('b')]))
+})
+
+test('failed check names stay bounded through pagination, cursor replay and a head change', async () => {
+  const forge = new FakeForge()
+  const failed = (id: number, name: string, head = sha('a')) =>
+    ({ id, head_sha: head, name, status: 'completed', conclusion: 'failure', completed_at: iso(ARMED + MINUTE) })
+  const longName = '🟢'.repeat(110)
+  forge.pulls.push({ number: 1, head: sha('a'), state: 'open', created: ARMED - MINUTE, updated: ARMED + MINUTE,
+    checks: Array.from({ length: 101 }, (_, i) => failed(i + 1, i < 100 ? 'unit' : longName)),
+    statuses: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, context: `job-${i}`, state: 'failure', updated_at: iso(ARMED + MINUTE) })) })
+  const baseline = await source(forge).inventory(PROJECT, 'pull-request', REPO, never)
+  const partial = await watchedPoll(forge, baseline)
+  const saved = pullStatesOf(JSON.parse(JSON.stringify(partial.next.pulls)))
+  assert.ok(saved)
+  const resumed = await watchedPoll(forge, { ...partial.next, pulls: saved })
+  const failure = factOf(resumed.facts.find(f => f.action === 'checks-failed'))
+  assert.equal(failure?.check?.total, 111)
+  assert.deepEqual(failure?.failedCheckNames, ['unit', '🟢'.repeat(95) + '…', ...Array.from({ length: 6 }, (_, i) => `job-${i}`)])
+  assert.deepEqual(resumed.observations?.[0]?.check, { ...failure?.check, failedCheckNames: failure?.failedCheckNames })
+  assert.equal(Object.hasOwn(failure!.check!, 'failedCheckNames'), false, 'the worker fact carries one sample')
+  const { failedCheckNames: _sample, ...legacy } = failure!
+  assert.deepEqual(factOf(legacy), legacy)
+  assert.equal(factOf({ ...legacy, failedCheckNames: ['unit', 'unit'] }), null)
+  assert.equal(factOf({ ...legacy, failedCheckNames: ['job\nname'] }), null)
+  assert.equal(factOf({ ...legacy, action: 'pushed', failedCheckNames: ['unit'] }), null)
+  const partialState = saved[1]!
+  const { failedCheckNames: _remembered, ...legacyCounts } = partialState.counts
+  const oldCursor = pullStatesOf({ 1: { ...partialState, counts: legacyCounts } })
+  assert.ok(oldCursor)
+  const oldBatch = await watchedPoll(forge, { ...partial.next, pulls: oldCursor })
+  const oldFailure = oldBatch.facts.find(f => f.action === 'checks-failed')
+  assert.deepEqual(oldFailure?.check, failure?.check)
+  assert.deepEqual(oldFailure?.failedCheckNames, Array.from({ length: 8 }, (_, i) => `job-${i}`))
+
+  const pull = forge.pulls[0]!
+  pull.head = sha('b')
+  pull.checks = [failed(102, 'other head only', pull.head)]
+  pull.statuses = []
+  const moved = await watchedPoll(forge, { ...partial.next, pulls: saved })
+  assert.deepEqual(moved.facts.find(f => f.action === 'checks-failed')?.failedCheckNames, ['other head only'])
+  assert.deepEqual(moved.observations?.[0]?.check, { head: pull.head, state: 'failed', total: 1, failedCheckNames: ['other head only'] })
+})
+
+test('passive lifecycle reads show old failures and drop their names on recovery without issuing a repair event', async () => {
+  const forge = new FakeForge()
+  const head = sha('a')
+  const run = { id: 1, head_sha: head, name: 'compile', status: 'completed', conclusion: 'failure', completed_at: iso(ARMED - MINUTE) }
+  forge.pulls.push({ number: 1, head, state: 'open', created: ARMED - 2 * MINUTE, updated: ARMED - MINUTE, checks: [run] })
+  let cursor = await source(forge).inventory(PROJECT, 'pull-request', REPO, never)
+  const observe = async () => {
+    for (let i = 0; i < 6; i++) {
+      const batch = await watchedPoll(forge, cursor)
+      cursor = batch.next
+      assert.deepEqual(batch.facts, [])
+      const check = batch.observations?.[0]?.check
+      if (check) return check
+    }
+    assert.fail('expected a complete check snapshot')
+  }
+  assert.deepEqual(await observe(), { head, state: 'failed', total: 1, failedCheckNames: ['compile'] })
+  run.conclusion = 'success'
+  assert.deepEqual(await observe(), { head, state: 'passed', total: 1 })
 })
 
 test('supplemental failures replay the same identities and report PR-local overflow', async () => {

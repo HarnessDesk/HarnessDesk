@@ -42,7 +42,12 @@ const mount = async (projection = leadProjection(), loading = false, hosted = fa
   const store = new AppStore('ws://localhost:0/'), box = document.createElement('div'); document.body.append(box)
   Object.assign(store.getSnapshot(), previewStore({ leadAvailable: true }).getSnapshot())
   if (!loading) store.lead.changed({ method: 'lead/changed', params: projection })
-  const request = vi.spyOn(store.transport, 'request').mockImplementation(async () => loading ? new Promise<never>(() => {}) : projection as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(async method => {
+    if (loading) return new Promise<never>(() => {})
+    if (method === 'git/record/list') return { repository: projection.thread?.pr?.repository ?? null,
+      entries: [], counts: { all: 0, outside: 0, refused: 0 } } as never
+    return projection as never
+  })
   const root = createRoot(box)
   let navigate: (settings: boolean) => void = () => {}
   let setDoor: (door: { focus: string | null; nonce?: number }) => void = () => {}
@@ -599,7 +604,7 @@ it('shows checks and reviews on the observed head while the person owns the bran
     branch: 'worker', head: 'a'.repeat(40), observedHead: head, branchOwner: 'person', state: 'open',
     check: { head, state: 'passed', total: 1 }, review: { id: 1, head, state: 'approved' }, at: 100 } } })
   expect(box.textContent).toContain('Checks passed')
-  expect(box.textContent).toContain('Review approved')
+  expect(box.textContent).toContain('Latest review approved')
   expect(box.textContent).toContain('Your branch')
   expect(box.querySelector('[data-slot="lead-pr-status"] button')?.getAttribute('title')).toBe(head)
 })
@@ -634,6 +639,37 @@ it('keeps Raise limit available on the current stopped goal', async () => {
     logicalGoalId: 'goal-stopped', usdMicros: 4000000, caps: { usdMicros: 5000000, rounds: 4 } }
   const { box } = await mount({ ...base, thread: { ...base.thread, state: 'stopped', budget: { ...leadBudget, logicalGoalId: 'goal-stopped', stop: { reason: 'cancelled', revision: 3 } }, cards: [warning] } })
   expect(box.textContent).toContain('Raise limit…')
+})
+
+it('shows failed checks and opens the repair Team only for the observed head', async () => {
+  const base = leadProjection(), head = 'b'.repeat(40)
+  const pr = { repository: 'acme/widgets', number: 12, branch: 'fix', head, branchOwner: 'lead' as const, state: 'open' as const,
+    check: { head, state: 'failed' as const, total: 4, failedCheckNames: ['Browser tests', '<example>'] },
+    review: { head, state: 'approved' as const, id: 4 }, at: 1 }
+  const handback = { key: 'repair', event: 'failure', kind: 'checks' as const, head, runId: 'run', teamId: 'team',
+    round: 2, stage: 'running' as const, at: 1, publishedHead: null }
+  const { box, store, update } = await mount({ ...base, thread: { ...base.thread, state: 'running', pr, handback } })
+  const card = () => box.querySelector('[data-slot="lead-pr-status"]')!
+  expect(card().textContent).toContain('Browser tests')
+  expect(card().textContent).toContain('<example>')
+  expect(card().querySelector('example')).toBeNull()
+  const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  await act(async () => button('Open repair Team').click())
+  expect(open).toHaveBeenCalledWith('team')
+  await update({ thread: { ...base.thread, state: 'following', pr: { ...pr, observedHead: 'c'.repeat(40), branchOwner: 'person' }, handback } })
+  expect(card().textContent).toContain('Your branch')
+  expect(card().textContent).not.toContain('Browser tests')
+  expect(card().textContent).not.toContain('Open repair Team')
+  expect(card().textContent).not.toContain('approved')
+  const publishedHead = 'd'.repeat(40)
+  const published = { ...handback, stage: 'awaiting-ci' as const, publishedHead }
+  await update({ thread: { ...base.thread, state: 'following', pr, handback: published } })
+  expect(card().textContent).not.toContain('Open repair Team')
+  await update({ thread: { ...base.thread, state: 'following', pr: { ...pr, head: publishedHead }, handback: published } })
+  expect(card().textContent).toContain('Waiting for CI on the repair')
+  await update({ thread: { ...base.thread, state: 'accepted', pr: { ...pr, state: 'merged' }, handback: published } })
+  expect(card().textContent).toContain('Merged')
+  expect(card().textContent).not.toContain('View checks')
 })
 
 it('links the followed PR with check, review and ownership chips and limits working text to the active repair', async () => {

@@ -449,7 +449,7 @@ const BriefInput = ({ value, disabled, onChange, onReadingChange }: {
 }
 
 /** Names the instructions the preview compiled for this role and slot. */
-const previewAgentName = (preview: FlowPreview, seat: FlowPreviewSeat, roster: ReadonlyMap<string, AgentEntry>): string | null => {
+export const previewAgentName = (preview: FlowPreview, seat: FlowPreviewSeat, roster: ReadonlyMap<string, AgentEntry>): string | null => {
   if (!seat.agent) return null
   const binding = preview.compiled.bindings?.find(one => one.role === seat.role && one.index === seat.index && one.agent.id === seat.agent)
   if (binding?.agent.name) return binding.agent.name

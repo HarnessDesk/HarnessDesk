@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, GoalView, StartContext } from '@harnessdesk/protocol'
+import { DEFAULT_FLOW_BUDGET } from '@harnessdesk/protocol'
+import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
 import { pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, shapeSummary, supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from '../lib/team-start'
-import { agentName, inForce, matchesAgentDefinition } from '../lib/agents'
+import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
 import { raceRoleId } from '../lib/flows'
 import { shortSha } from '../lib/evidence'
@@ -12,7 +13,7 @@ import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart } from './FlowStart'
+import { FlowPreviewReport, FlowStart, previewAgentName } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 
 /**
@@ -33,6 +34,8 @@ export interface FrontDoorProps {
   /** Prefills the board-only Team without borrowing a legal Flow file id. */
   readonly initialPlain?: boolean
   readonly initialTask?: string
+  /** A conversation handoff opens the built-in read-only Review against a committed target. */
+  readonly conversationReview?: { readonly author: string; readonly title: string; readonly folder?: WorkspaceFolderBinding; readonly localFiles: number }
   /** The current editor bytes, including a Flow that has not been saved. */
   readonly initialSource?: string
   readonly initialDone?: string
@@ -79,7 +82,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
 
-export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, onClose, onStarted }: FrontDoorProps) => {
+export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
@@ -89,7 +92,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const projectRoot = context.kind === 'project' && !goal ? root : null
   const [projectBinding, setProjectBinding] = useState(() => ({ root: projectRoot, folder: workspaceFolderAt(snapshot.workspace, projectRoot) }))
   if (projectBinding.root !== projectRoot) setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(snapshot.workspace, projectRoot) })
-  const expectedFolder = projectBinding.folder
+  const expectedFolder = conversationReview?.folder ?? projectBinding.folder
   const [openingProject, setOpeningProject] = useState(false)
   const [catalogProblem, setCatalogProblem] = useState<string | null>(null)
   const [callerProblem, setCallerProblem] = useState(projectProblem ?? null)
@@ -97,7 +100,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const roster = scopedRoster?.project === root ? scopedRoster.entries ?? EMPTY_ROSTER : EMPTY_ROSTER
   const rosterRead = useRef(0)
   const [query, setQuery] = useState('')
-  const [pickerOpen, setPickerOpen] = useState(!initialPlain || initialSource !== undefined)
+  const [pickerOpen, setPickerOpen] = useState(!conversationReview && (!initialPlain || initialSource !== undefined))
   const [press, setPress] = useState<{ pointerId: number; root: string; entries: readonly FlowEntry[] | null; problem: string | null } | null>(null)
   const held = pickerOpen && press?.root === root ? press : null
   const entries = held ? held.entries : catalogEntries
@@ -400,7 +403,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
   }
-  const startable = preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
+  const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
+  const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
   const startReason = starting ? 'Starting the Team…'
@@ -408,6 +412,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : problem ? 'Resolve the shape error first.'
     : readingAccounts ? 'Reading signed-in runtimes…'
     : !flow ? 'Reading the shape…'
+    : conversationReview && compiled?.format === 'agents' && !inputs.some(input => input.id === 'focus') ? 'The Review Flow does not accept a shared brief.'
+    : conversationReview && !sharedBriefChecked && !errors.length ? 'Checking the shared brief…'
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
     : policyPending || !preview ? 'Checking the seats and inputs…'
@@ -453,12 +459,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     setStarting(true)
     setStartProblem(null)
     try {
+      const defaultReview = chosen?.origin === 'builtin' && chosen.id === 'review' && primary?.id === 'focus' && task === primary.default
+      const teamSentence = conversationReview ? `Review · ${conversationReview.title}` : defaultReview ? preview.sentence : task.trim()
       const execution = await store.startFlowGoal({
         root,
         ...(expectedFolder ? { expectedFolder } : {}),
         source: preview.source,
         token: preview.flow.token,
-        sentence: sentence.trim() || task.trim().slice(0, 2000) || preview.sentence,
+        sentence: sentence.trim() || teamSentence.slice(0, 2000) || preview.sentence,
         vars: preview.vars,
         ...(preview.goal ? { goal: preview.goal } : {}),
       })
@@ -596,26 +604,39 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const locked = starting || !!created
   const reason = startBlocked ?? (plainTeam
     ? starting ? 'Starting the Team…' : openingProject ? 'Opening the project…' : selectionProblem ?? (!plainValid ? taskIssue ?? doneIssue ?? 'Add a task first.' : null)
-    : chosen ? startReason : 'Choose a Flow first.')
+    : chosen ? startReason : conversationReview ? 'Waiting for the built-in Review Flow.' : 'Choose a Flow first.')
   const canStart = !startBlocked && (plainTeam ? plainValid && !selectionProblem && !openingProject && !starting : !!chosen && startable && sentenceValid && !briefReading && !policyPending && !starting)
   const dryRun = (): void => {
     if (plainTeam) setPlainDryRun(true)
     else if (source) { setDryRunOpen(true); void runPreview(source, vars) }
   }
 
+  const taskLabel = conversationReview ? 'Shared review brief' : chosen?.id === 'comparison' ? 'What should both try?' : 'What should they do?'
+  const budget = compiled?.format === 'agents' ? compiled.flow.budget ?? DEFAULT_FLOW_BUDGET : null
   return (
-    <Dialog title="New Team" titleAside={<Chip tone="neutral">{project}</Chip>}
+    <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={<Chip tone="neutral">{project}</Chip>}
       size="wide" tall={pickerOpen ? 'available' : false} onClose={onClose}
       footer={<>
-        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : 'Start Team'}</Button>
+        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
       </>}
       footerAside={reason && <Note id="team-start-reason" role="status">{`${reason}`}</Note>}
-      footerNavigation={<><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
+      footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
     >
       <FormStack>
-        <Field label={chosen?.id === 'comparison' ? 'What should both try?' : 'What should they do?'} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
-          {control => <Textarea {...control} aria-label={chosen?.id === 'comparison' ? 'What should both try?' : 'What should they do?'} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
+        {conversationReview && <Rows>
+          <Row title={conversationReview.title} desc={root} control={preview?.target.head && <Chip tone="neutral" title={preview.target.base ? `${preview.target.base} → ${preview.target.head}` : preview.target.head}>
+            {preview.target.base ? `${shortSha(preview.target.base)} → ` : ''}{shortSha(preview.target.head)}
+          </Chip>} />
+          {preview && <Row title="Read-only reviewers" desc={preview.flow.seats.map(seat =>
+            `${previewAgentName(preview.flow, seat, roster) ?? seat.role} · ${seatTaken(seat.plan)?.label ?? 'No seat available'}`).join(' / ') || 'No seats reported'} />}
+          {budget && <Row title="Review limits" desc={`${budget.rounds} rounds maximum · ${budget.withoutProgress} without new evidence. You decide after the reviews. Cost estimate unavailable.`} />}
+        </Rows>}
+        {conversationReview && preview && <Note>{conversationReview.localFiles > 0 && `${conversationReview.localFiles} uncommitted file${conversationReview.localFiles === 1 ? '' : 's'} excluded. `}
+          {preview.target.independence === 'unknown' && `The conversation used ${conversationReview.author}. Reviewer independence from the author is unverified.`}
+        </Note>}
+        <Field label={taskLabel} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
+          {control => <Textarea {...control} aria-label={taskLabel} maxLength={conversationReview ? 4096 : undefined} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
             const next = event.target.value
             taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
             if (primary && !plainTeam) {
@@ -630,7 +651,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             else if (!plainTeam && compiled?.format === 'agents') void editPolicy({ ...compiled.flow, seed: { ...compiled.flow.seed, title: next } })
           }} />}
         </Field>
-        {!pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
+        {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
           origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
           policy={compiled?.format === 'agents' ? compiled.flow : undefined} empty={plainTeam}
           showGraph={plainTeam || !flow}
@@ -684,7 +705,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             details: <>
               {preview && context.kind !== 'project' && <Row title={preview.target.head ? <span title={preview.target.head}>{`${preview.target.label} at ${shortSha(preview.target.head)}`}</span> : preview.target.label} desc={[preview.target.dirty ? 'Not committed — a working-tree snapshot, never a committed head.' : null, preview.target.independence === 'unknown' ? 'Independence from the author is unknown.' : null].filter(Boolean).join(' ') || undefined} />}
               {inputs.filter(input => bound.has(input.id)).map(input => { const value = vars[input.id] ?? ''; const kind = bound.get(input.id); return <Row key={input.id} title={input.label} desc={(kind === 'head' || kind === 'base') && value ? <span title={value}>{shortSha(value)}</span> : value || '—'} /> })}
-              {initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
+              {!conversationReview && initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
             </>,
           }} />}
           {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}

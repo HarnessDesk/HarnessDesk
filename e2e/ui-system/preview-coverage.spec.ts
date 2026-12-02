@@ -792,7 +792,7 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
       // Use the configured base URL: the inventory page starts on about:blank.
@@ -800,6 +800,12 @@ test.describe('preview coverage', () => {
       try {
         await page.goto(`/preview.html?${query}`)
         if (['lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=work-ledger'].includes(query)) await expect(page.getByRole('region', { name: / thread$/ })).toBeVisible()
+        if (query === 'lead-synthetic=handback-running') {
+          const status = page.getByRole('region', { name: 'Tracked pull request' })
+          await expect(status).toContainText('Browser tests')
+          await status.scrollIntoViewIfNeeded()
+          expect((await collectCoverage(page)).covered).toContain('components/LeadPullRequestStatus.tsx#LeadPullRequestStatus')
+        }
         if (query === 'lead-synthetic=settings-configured') await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
         // The Lead's offered note sits under the reply it came with, with Keep, Edit and No.
         if (query === 'lead-synthetic=memory-proposal') await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible()
@@ -817,6 +823,38 @@ test.describe('preview coverage', () => {
           await page.getByRole('button', { name: 'Keep signed in', exact: true }).click()
         }
       } finally { await page.context().close() }
+    })
+
+    test('coverage Run comparison from a continued Team Run', async () => {
+      const page = getPage()
+      await page.goto('/preview.html?run-view')
+      const team = page.locator('#run-view-team')
+      await selectTeamPage(team, 'run')
+      await team.getByRole('button', { name: 'Run again…', exact: true }).click()
+      const start = page.getByRole('dialog', { name: 'Run again', exact: true })
+      await start.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect(start).toHaveCount(0)
+      const details = await teamDetails(team)
+      await details.getByRole('button', { name: 'Compare runs' }).click()
+      await expect(page.getByRole('table', { name: 'Recorded Run comparison' })).toBeVisible()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain('components/RunComparison.tsx#RunComparison')
+      for (const component of result.covered) covered.add(component)
+    })
+
+    test('coverage review handoff from an ordinary conversation', async () => {
+      const page = getPage()
+      await page.goto('/preview.html?frame-wall=conversation&frame-chat-review=1')
+      await page.locator('header').getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Request independent review…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Request independent review' })
+      await expect(dialog.getByRole('textbox', { name: 'Shared review brief' })).toHaveValue(/pnpm test — exit 0/)
+      await expect(dialog.getByRole('button', { name: 'Start review' })).toBeEnabled()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain('components/ConversationReview.tsx#ConversationReview')
+      for (const component of result.covered) covered.add(component)
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
     })
 
     test(`coverage page 2`, async () => {
