@@ -1,0 +1,36 @@
+{
+  "head": "ebe52c0061a23d7c764b8732c0be9df31adb295e",
+  "base": "dce65903c7dcb882ff90f142fd0d53ec3de9c293",
+  "images": [
+    {
+      "path": "after/chat-switch.png",
+      "width": 736,
+      "height": 720,
+      "sha256": "1c9afbccff4a1c657e89cc346a1e8358ea6b88b87eedbc60cb34112833483869"
+    },
+    {
+      "path": "after/context.png",
+      "width": 520,
+      "height": 506,
+      "sha256": "8ca2ecce7659f82184c8f8ef737bd1580e8b0ed794317740997fdaf8e7020c60"
+    },
+    {
+      "path": "after/sent.png",
+      "width": 520,
+      "height": 506,
+      "sha256": "62ef31568847fc650eb08b450c67207e82ea7ec894c0f7aa78b0fd7cf904f8a9"
+    },
+    {
+      "path": "before/handoff-draft.png",
+      "width": 736,
+      "height": 720,
+      "sha256": "46a58aec1cd192e47cd1551c71d603765d99bdeb66b63570045f131db2d080c2"
+    },
+    {
+      "path": "comparisons/switch-agent.png",
+      "width": 1520,
+      "height": 792,
+      "sha256": "b88a0591e557ce1358ee9d74f0b22448f23bc02471eb09888669d517ead6e876"
+    }
+  ]
+}
