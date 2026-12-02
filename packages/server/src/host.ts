@@ -322,7 +322,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, sameWorkspaceFolder, verifyWorkspaceSelection } from './workspace.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { seatAgent } from './methods/agents.js'
@@ -7718,6 +7718,8 @@ export class Host {
     const folders = [...captured.map(folder => ({ folder, session: undefined })), ...reported]
     await Promise.all(folders.map(async ({ folder, session }) => {
       if (!candidate(folder.path) && !(session && target && pathWithin(session.cwd, target))) return
+      // A broader open folder must not let a request walk a stalled nested volume again.
+      if (target && rootHeld(folder.path)) throw volumeSilent(target)
       const measured = await measureWorkspaceFolder(session?.cwd ?? folder.path, undefined, folderReadDeadline(folder.path, startFolder))
       if (measured.settled !== 'value') {
         // The named runtime can serve its own nonexistent local directory. No local action uses this grant.

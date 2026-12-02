@@ -367,7 +367,7 @@ test('a stalled nested root holds its own files while a read elsewhere in the ou
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const outer = harness.stateDir
+  const outer = await realpath(harness.stateDir)
   const inner = join(outer, 'mount')
   await mkdir(inner)
   await client.call('workspace/open', { path: outer })

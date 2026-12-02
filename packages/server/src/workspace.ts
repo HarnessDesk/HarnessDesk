@@ -77,6 +77,7 @@ export async function readWorkspaceFolder(path: string, expected?: WorkspaceFold
 const folderReads = new WeakMap<typeof readWorkspaceFolder, Map<string, Promise<WorkspaceFolderBinding>>>()
 export const WORKSPACE_FOLDER_TIMEOUT_MS = 1_000
 export const measureWorkspaceFolder = (path: string, reader = readWorkspaceFolder, deadlineMs = WORKSPACE_FOLDER_TIMEOUT_MS): Promise<Within<WorkspaceFolderBinding>> => {
+  if (rootHeld(path)) return Promise.resolve({ settled: 'late' })
   let active = folderReads.get(reader)
   if (!active) {
     active = new Map()
@@ -207,7 +208,7 @@ export const outsideEveryWorkspace = (target: string): Error =>
   new Error(`${target} is outside every open workspace. Open its folder first to read from it.`)
 
 /** What a request is told when its volume did not say where a path leads. */
-const volumeSilent = (target: string): PathUnresolvableError =>
+export const volumeSilent = (target: string): PathUnresolvableError =>
   new PathUnresolvableError(
     target,
     Object.assign(new Error(`${target} could not be checked: its volume did not answer in time.`), { code: 'ETIMEDOUT' }),
@@ -238,9 +239,10 @@ const unanswered = new Map<string, number>()
 
 /** Holds `roots` until every one of `walks` has come back, whichever way it ends. */
 export const holdRoots = (roots: readonly string[], walks: readonly Promise<unknown>[]): void => {
-  for (const root of roots) unanswered.set(root, (unanswered.get(root) ?? 0) + 1)
+  const held = roots.map(root => directFolderPath(resolve(root)))
+  for (const root of held) unanswered.set(root, (unanswered.get(root) ?? 0) + 1)
   void Promise.allSettled(walks).then(() => {
-    for (const root of roots) {
+    for (const root of held) {
       const left = (unanswered.get(root) ?? 1) - 1
       if (left > 0) unanswered.set(root, left)
       else unanswered.delete(root)
@@ -248,7 +250,12 @@ export const holdRoots = (roots: readonly string[], walks: readonly Promise<unkn
   })
 }
 
-export const rootHeld = (root: string): boolean => unanswered.has(resolve(root))
+export const rootHeld = (path: string): boolean => {
+  if (unanswered.size === 0) return false
+  const target = directFolderPath(resolve(path))
+  for (const root of unanswered.keys()) if (isWithinPath(root, target)) return true
+  return false
+}
 
 const confinedTarget = async (
   path: string,
@@ -264,7 +271,7 @@ const confinedTarget = async (
   const named = [...admitted].filter(base => isWithinPath(base, target))
   if (named.length === 0) throw outsideEveryWorkspace(target)
   // A root with a call still out on its volume is not asked again.
-  if (named.some(rootHeld)) throw volumeSilent(target)
+  if (rootHeld(target)) throw volumeSilent(target)
   const stop = new AbortController()
   let walks: readonly Promise<string>[] = []
   const answered = await within(() => {
