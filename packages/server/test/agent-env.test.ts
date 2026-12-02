@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+
+import {
+  AGENT_ENV_ALLOW_VAR,
+  AGENT_ENV_POLICY_VAR,
+  agentBaseEnvironment,
+  agentEnvPolicy,
+  agentEnvSettings,
+} from '../src/agent-env.js'
+import { tempDir } from './scratch.js'
+
+/**
+ * Every agent used to start with the whole of the desk's environment, so a
+ * desk launched from a terminal handed Claude Code the OpenAI key, Codex the
+ * Anthropic key, and every one of them `GH_TOKEN`. These pin the allowlist
+ * that replaced it. Values are placeholders; nothing here is a real key.
+ */
+
+const HOST = {
+  PATH: '/usr/local/bin:/usr/bin:/bin',
+  HOME: '/home/jane',
+  LANG: 'en_US.UTF-8',
+  LC_ALL: 'en_US.UTF-8',
+  TERM: 'xterm-256color',
+  HTTPS_PROXY: 'http://proxy.example.com:3128',
+  no_proxy: 'localhost',
+  SystemRoot: 'C:\\Windows',
+  ANTHROPIC_API_KEY: 'placeholder-anthropic', // hd-secrets-ok: placeholder
+  OPENAI_API_KEY: 'placeholder-openai',
+  XAI_API_KEY: 'placeholder-xai',
+  GEMINI_API_KEY: 'placeholder-gemini',
+  DEEPSEEK_API_KEY: 'placeholder-deepseek', // hd-secrets-ok: placeholder
+  GH_TOKEN: 'placeholder-github',
+  AWS_SECRET_ACCESS_KEY: 'placeholder-aws',
+  HDB_CANARY_SECRET: 'placeholder-canary',
+} as const
+
+const VENDOR_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'] as const
+
+test('each known agent sees its own vendor key and no other', () => {
+  const own: Record<string, string> = {
+    claudecode: 'ANTHROPIC_API_KEY',
+    codex: 'OPENAI_API_KEY',
+    grok: 'XAI_API_KEY',
+    geminicli: 'GEMINI_API_KEY',
+    deepseek: 'DEEPSEEK_API_KEY',
+  }
+  for (const [brand, key] of Object.entries(own)) {
+    const env = agentBaseEnvironment(HOST, { brand })
+    assert.equal(env[key], HOST[key as keyof typeof HOST], `${brand} keeps ${key}`)
+    for (const other of VENDOR_KEYS.filter((name) => name !== key)) {
+      assert.equal(env[other], undefined, `${brand} must not see ${other}`)
+    }
+    assert.equal(env['GH_TOKEN'], undefined, `${brand} must not see GH_TOKEN`)
+    assert.equal(env['AWS_SECRET_ACCESS_KEY'], undefined, `${brand} must not see AWS keys`)
+    assert.equal(env['HDB_CANARY_SECRET'], undefined, `${brand} must not see an unknown variable`)
+  }
+})
+
+test('what a program needs to run is kept, in any case', () => {
+  const env = agentBaseEnvironment(HOST, { brand: 'claudecode' })
+  for (const name of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TERM', 'HTTPS_PROXY', 'no_proxy', 'SystemRoot']) {
+    assert.equal(env[name], HOST[name as keyof typeof HOST], name)
+  }
+})
+
+test('a Claude row on Bedrock keeps the AWS variables, and only then', () => {
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'claudecode' })['AWS_SECRET_ACCESS_KEY'], undefined)
+  const bedrock = agentBaseEnvironment({ ...HOST, CLAUDE_CODE_USE_BEDROCK: '1' }, { brand: 'claudecode' })
+  assert.equal(bedrock['AWS_SECRET_ACCESS_KEY'], HOST.AWS_SECRET_ACCESS_KEY)
+  assert.equal(agentBaseEnvironment({ ...HOST, CLAUDE_CODE_USE_BEDROCK: '1' }, { brand: 'codex' })['AWS_SECRET_ACCESS_KEY'], undefined, 'the flag is Claude’s alone')
+})
+
+test('the person can allow more, by name or by prefix, for one row or for every agent', () => {
+  const row = agentBaseEnvironment(HOST, { brand: 'codex', allow: ['GH_TOKEN', 'AWS_*'] })
+  assert.equal(row['GH_TOKEN'], HOST.GH_TOKEN)
+  assert.equal(row['AWS_SECRET_ACCESS_KEY'], HOST.AWS_SECRET_ACCESS_KEY)
+  assert.equal(row['ANTHROPIC_API_KEY'], undefined, 'and nothing they did not name')
+  const desk = agentBaseEnvironment({ ...HOST, [AGENT_ENV_ALLOW_VAR]: 'HDB_CANARY_SECRET, GH_TOKEN' }, { brand: 'grok' })
+  assert.equal(desk['HDB_CANARY_SECRET'], HOST.HDB_CANARY_SECRET)
+  assert.equal(desk['GH_TOKEN'], HOST.GH_TOKEN)
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'grok', allow: ['*'] })['OPENAI_API_KEY'], undefined, 'a bare * allows nothing')
+})
+
+test('agents that bring their own provider, and unknown rows, inherit until they opt in', () => {
+  assert.equal(agentEnvPolicy(HOST, { brand: 'opencode' }), 'inherit')
+  assert.equal(agentEnvPolicy(HOST, {}), 'inherit')
+  assert.equal(agentBaseEnvironment(HOST, { brand: 'opencode' })['OPENAI_API_KEY'], HOST.OPENAI_API_KEY)
+  const opted = agentBaseEnvironment(HOST, { brand: 'opencode', policy: 'allowlist', allow: ['OPENAI_API_KEY'] })
+  assert.equal(opted['OPENAI_API_KEY'], HOST.OPENAI_API_KEY)
+  assert.equal(opted['ANTHROPIC_API_KEY'], undefined)
+  assert.equal(opted['PATH'], HOST.PATH)
+})
+
+test('one switch puts every agent back on the whole environment', () => {
+  const env = agentBaseEnvironment({ ...HOST, [AGENT_ENV_POLICY_VAR]: 'inherit' }, { brand: 'claudecode' })
+  assert.equal(env['OPENAI_API_KEY'], HOST.OPENAI_API_KEY)
+  assert.equal(agentEnvPolicy(HOST, { brand: 'claudecode', policy: 'inherit' }), 'inherit', 'or one row')
+})
+
+test("a row's settings are read from its stored entry, and nonsense in it is ignored", () => {
+  assert.deepEqual(agentEnvSettings({ envPolicy: 'allowlist', envAllow: ['AWS_PROFILE', 7, '', 'AZURE_*'] }), { policy: 'allowlist', allow: ['AWS_PROFILE', 'AZURE_*'] })
+  assert.deepEqual(agentEnvSettings({ envPolicy: 'everything', envAllow: 'AWS_PROFILE' }), {})
+  assert.deepEqual(agentEnvSettings(null), {})
+})
+
+/**
+ * The end-to-end form: two real agent processes, started the way the desk
+ * starts them, from one `process.env` holding both vendors' keys. Each writes
+ * the environment it actually got to a file named in its arguments (not in
+ * its environment, which is what is under test), then runs on as the scripted
+ * ACP agent so the runtime's handshake completes.
+ */
+test("agent A's process cannot see agent B's key, and the reverse", async () => {
+  const dir = tempDir('hd-agent-env-')
+  const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
+  const fake = join(repoRoot, 'packages/adapter-acp/test/fixtures/fake-acp-agent.mjs')
+  const wrapper = join(dir, 'dump-env-then-agent.mjs')
+  await writeFile(
+    wrapper,
+    [
+      "import { writeFileSync } from 'node:fs'",
+      "import { pathToFileURL } from 'node:url'",
+      'const [dump, agent] = process.argv.slice(2)',
+      'writeFileSync(dump, JSON.stringify(process.env))',
+      'process.argv.splice(2, 2)',
+      'await import(pathToFileURL(agent).href)',
+    ].join('\n'),
+  )
+  const planted = { ANTHROPIC_API_KEY: HOST.ANTHROPIC_API_KEY, XAI_API_KEY: HOST.XAI_API_KEY, HDB_CANARY_SECRET: HOST.HDB_CANARY_SECRET }
+  const before = Object.fromEntries(Object.keys(planted).map((key) => [key, process.env[key]]))
+  Object.assign(process.env, planted)
+  const runtimes: AcpRuntime[] = []
+  try {
+    const start = async (id: string, brand: string): Promise<Record<string, string>> => {
+      const dump = join(dir, `${id}.json`)
+      const runtime = new AcpRuntime({
+        id,
+        name: id,
+        brand,
+        command: process.execPath,
+        args: [wrapper, dump, fake],
+        env: { HD_TOOLS_AGENT: id },
+        // Exactly what bootstrap hands every ACP row.
+        baseEnv: () => agentBaseEnvironment(process.env, { brand }),
+      })
+      runtimes.push(runtime)
+      await runtime.start()
+      return JSON.parse(await readFile(dump, 'utf8')) as Record<string, string>
+    }
+    const claude = await start('claude-code', 'claudecode')
+    const grok = await start('grok', 'grok')
+
+    assert.equal(claude['ANTHROPIC_API_KEY'], HOST.ANTHROPIC_API_KEY, 'Claude gets its own key')
+    assert.equal(claude['XAI_API_KEY'], undefined, "Claude does not get Grok's key")
+    assert.equal(grok['XAI_API_KEY'], HOST.XAI_API_KEY, 'Grok gets its own key')
+    assert.equal(grok['ANTHROPIC_API_KEY'], undefined, "Grok does not get Claude's key")
+    for (const env of [claude, grok]) {
+      assert.equal(env['HDB_CANARY_SECRET'], undefined, 'neither gets an unrelated host variable')
+      assert.equal(env['PATH'], process.env['PATH'], 'both can still find programs')
+    }
+    assert.equal(claude['HD_TOOLS_AGENT'], 'claude-code', "the row's own env still goes on top")
+  } finally {
+    await Promise.all(runtimes.map((runtime) => runtime.dispose()))
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+})
