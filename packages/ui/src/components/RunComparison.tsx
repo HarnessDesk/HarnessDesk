@@ -72,7 +72,7 @@ const checkRecords = (run: FlowExecution, evidence: BoardEvidence | undefined, f
 
 const Pair = ({ label, before, after, changed = false }: { label: string; before: ReactNode; after: ReactNode; changed?: boolean }) =>
   <TableRow>
-    <TableHead variant="row" className="align-top break-all"><InlineParts>{label}{changed && <Chip tone="info">Changed</Chip>}</InlineParts></TableHead>
+    <TableHead variant="row" className="align-top break-words"><InlineParts>{label}{changed && <Chip tone="info">Changed</Chip>}</InlineParts></TableHead>
     {[before, after].map((value, index) => <TableCell key={index} variant="panel" className="align-top whitespace-pre-wrap">
       {typeof value === 'string' ? sanitizeText(value) : value}
     </TableCell>)}

@@ -60,11 +60,9 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
       const status = await store.transport.request('git/status', { root, ...(expected ? { expectedFolder: expected } : {}) })
       const head = status?.headSha
       if (!head) return { error: 'A committed change is needed for this review. Commit the changes you want reviewed, then try again.' }
-      // Use the conversation's recorded starting revision when available. Otherwise review
-      // the current commit against its first parent, as the history pane does for a merge.
-      const base = recorded && recorded !== head ? recorded : (await store.transport.request('git/commit', { root, sha: head })).parents[0]
-      if (!base && !status.branch) return { error: 'This first commit is detached. Give it a branch to review it.' }
-      const context: StartContext = base ? { kind: 'diff', root, from: base, to: head } : { kind: 'branch', root, branch: status.branch! }
+      if (!recorded || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(recorded)) return { error: 'This conversation has no recorded starting commit for the review.' }
+      if (recorded.toLowerCase() === head.toLowerCase()) return { error: 'No new commits since this conversation’s recorded revision. Commit the changes you want reviewed, then try again.' }
+      const context: StartContext = { kind: 'diff', root, from: recorded, to: head }
       // A project may have a different Flow named “Review”. This shortcut uses the
       // read-only built-in the label describes, even when the project shadows it.
       const definition = await store.readAuthoring({ kind: 'flow', origin: 'builtin', id: 'review', root })

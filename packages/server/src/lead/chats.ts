@@ -586,7 +586,7 @@ export class LeadChats {
       const scope = this.#liveScope(call, attemptId, () => createdId)
       try {
         // A chat the Lead starts never inherits a permission the person picked for their own chats (Bypass and the like).
-        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(chosen ? { agent: chosen } : {}) }, this.ports.project.path, async id => {
+        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(chosen ? { agent: chosen } : {}) }, this.ports.project.path, async (id, runtime) => {
           createdId = id
           await admit(id)
           if (params.moveFrom) {
@@ -596,7 +596,10 @@ export class LeadChats {
           }
           if (!id && agent && params.agent !== undefined) {
             if (!(await this.ports.recovery!.candidates(params.moveFrom)).some(one => (one.agent ?? one.key) === agent)) refuse('That agent is no longer available.')
-            const quota = cause === 'automatic' ? await this.ports.slots?.checkHeadroom(agent) : undefined
+          }
+          if (!id && cause === 'automatic') {
+            // The worker has resolved the account for this attempt, including any fallback.
+            const quota = await this.ports.slots?.checkHeadroom(runtime)
             if (quota && !quota.ok) refuse(quota.reason)
           }
           if (params.moveFrom && !moveClaimed) { await this.incidents!.claimMove(params.moveFrom); moveClaimed = true }

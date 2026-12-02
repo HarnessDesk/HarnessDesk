@@ -940,7 +940,9 @@ stays beside the model in the composer, with its own usage card.
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
 - **Request independent review** opens the built-in review Flow for the conversation's
-  committed change. The preview identifies the checkout and revisions, shows how
+  committed change, from its recorded starting commit to the checkout's current HEAD.
+  It explains when the starting commit is missing or HEAD has not advanced.
+  The preview identifies the checkout and revisions, shows how
   many uncommitted files are excluded, and lets the person edit the shared brief
   and inspect the proposed seats and limits before starting a Team.
 

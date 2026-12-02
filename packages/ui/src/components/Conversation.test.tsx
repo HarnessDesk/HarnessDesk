@@ -948,6 +948,26 @@ it('uses the source header’s title for a review when only the first typed requ
   expect(document.querySelector('[role="dialog"] [data-slot="row-title"]')?.textContent).toBe('Avoid duplicate orders')
 })
 
+it.each([
+  [undefined, 'starting commit'],
+  ['HEAD', 'starting commit'],
+  ['b'.repeat(40), 'No new commits'],
+])('refuses a guessed review range when the starting revision is %s', async (base, reason) => {
+  const one = session({ git: typeof base === 'string' ? { sha: base } : null, turns: [{
+    id: turnId('source'), status: 'completed', items: [{ id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Review the checkout' }] }],
+  }] })
+  const { store } = rig(one)
+  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'git/commit'
+    ? { parents: ['a'.repeat(40)] } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
+  store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason)
+  expect(store.readAuthoring).not.toHaveBeenCalled()
+  expect(store.openFrontDoor).not.toHaveBeenCalled()
+})
+
 it('opens a separate review from this pane and explains when its checkout has no commit', async () => {
   const one = session({ cwd: '/review/source', turns: [{ id: turnId('source'), status: 'completed', items: [
     { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Fix the retry' }] },

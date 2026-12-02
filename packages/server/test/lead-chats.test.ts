@@ -62,7 +62,18 @@ const rig = async (t: TestContext, recovery = false) => {
     live: () => live, publish: (event: any) => { published.push(event) },
     work: {
       threadRead: async (params: any) => { calls.push({ method: 'read', params }); return { id: params.id, title: 'Project chat', agent: { name: 'Agent' }, status: 'done', turns: transcript } },
-      startInProject: async (params: any, root: string, admit: (id?: string) => Promise<void>, _effect: unknown, _scope: unknown, input?: readonly UserContent[]) => { await admit(); if (startProblem === 'throw') throw new Error('Creation failed before dispatch'); if (startProblem) return { id: '', problem: 'Creation refused' }; row('created'); if (firstRefused) return { id: 'fixture:created', problem: 'The first message did not start.' }; await admit('fixture:created'); sentInput.push(input); calls.push({ method: 'start', params: { ...params, root } }); return { id: 'fixture:created' } },
+      startInProject: async (params, root, admit, _effect, _scope, input) => {
+        const resolved = runtimeId(params.agent ?? 'fixture')
+        await admit?.(undefined, resolved)
+        if (startProblem === 'throw') throw new Error('Creation failed before dispatch')
+        if (startProblem) return { id: '', problem: 'Creation refused' }
+        row('created')
+        if (firstRefused) return { id: 'fixture:created', problem: 'The first message did not start.' }
+        await admit?.('fixture:created', resolved)
+        sentInput.push(input)
+        calls.push({ method: 'start', params: { ...params, root } })
+        return { id: 'fixture:created' }
+      },
       sessionSend: async (params: any, admit: () => Promise<void>, _effect: unknown, scope: (cwd: string) => Promise<void>, input?: readonly UserContent[]) => { await admit(); sentInput.push(input); queuedScope = scope; calls.push({ method: 'send', params }); await onSend?.(_effect as () => void); return { queued: true } },
       stop: async (params: any, admit: () => Promise<void>, effectStarted?: () => void) => { await admit(); effectStarted?.(); calls.push({ method: 'stop', params }); return {} },
     },
@@ -1073,6 +1084,30 @@ test('a paced account that is gone by creation time gives way to the desk defaul
   assert.equal(result.id, 'fixture:created')
   assert.equal((result as any).account, undefined, 'the desk default ran, so no paced account is named')
   assert.deepEqual(tried, ['fixture-2', undefined])
+})
+
+test('the default fallback must have reserve when a paced runtime disappears before creation', async t => {
+  const r = await rig(t)
+  const metered: (string | undefined)[] = []
+  Object.assign(r.ports, {
+    pacing: { choose: async () => ({ agent: 'fixture-2', label: 'Account two' }) },
+    slots: new LeadSlots({ automaticLive: () => 0, mark: async () => {}, headroom: async runtime => {
+      metered.push(runtime)
+      return runtime === 'fixture' ? 1 : 80
+    } }),
+  })
+  const start = r.ports.work.startInProject.bind(r.ports.work)
+  r.ports.work.startInProject = (params, ...rest) => params.agent === 'fixture-2'
+    ? Promise.resolve({ id: '', problem: 'Agent unavailable' })
+    : start(params, ...rest)
+  const params = { text: 'Review the checkout' }
+  r.authorize('lead/chat/start', params)
+  await assert.rejects(r.service.start(params), /close to its limit/)
+  assert.equal(metered.at(-1), 'fixture')
+  assert.equal(r.calls.filter(call => call.method === 'start').length, 0)
+  assert.equal(r.sentInput.length, 0)
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start({ ...params, cause: 'person' })).id)
 })
 
 test('pacing that fails does not stop the chat from starting on the desk default', async t => {
