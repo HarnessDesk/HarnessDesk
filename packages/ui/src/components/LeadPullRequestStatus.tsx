@@ -1,5 +1,5 @@
 import type { LeadHandback, LeadPullRequest, LeadThread } from '@harnessdesk/protocol'
-import { Button, Chip, Dot, Row, Rows } from '../design'
+import { Button, Chip, Dot, InlineParts, Row, Rows } from '../design'
 import { openExternal } from '../lib/desktop'
 import { sanitizeText } from '../lib/sanitize'
 import { BranchIcon, ExternalIcon, PullRequestIcon } from './Icons'
@@ -40,18 +40,18 @@ export const LeadPullRequestStatus = ({ pr, repair, phase, onOpenTeam }: {
   const active = phase === 'running' && repair?.stage === 'running'
   const repairState = phase === 'waiting-for-user' ? 'Waiting for you' :
     phase === 'stopped' ? 'Goal stopped' : repair?.stage === 'running' && phase !== 'running' ? 'Repair recorded' : repair && stages[repair.stage]
-  return <section aria-label="Tracked pull request" data-slot="lead-pr-status" className="min-w-0">
+  return <section aria-label="Tracked pull request" data-slot="lead-pr-status">
     <Rows>
       <Row title={<Button variant="link" size="inline-link" title={head} onClick={() => openExternal(url)}>
         <PullRequestIcon size={16} /><span className="break-all">{pr.repository} #{pr.number}</span><ExternalIcon size={12} />
-      </Button>} desc={<span className="inline-flex max-w-full items-center gap-1">
-        <BranchIcon size={12} /><span className="truncate">{sanitizeText(pr.branch)}</span><span>·</span><code>{head.slice(0, 7)}</code>
-      </span>} control={<Chip variant="quiet" tone={pr.state === 'merged' ? 'brand' : 'neutral'}>{open ? ownership : pr.state === 'merged' ? 'Merged' : 'Closed'}</Chip>} />
+      </Button>} desc={<InlineParts>
+        <BranchIcon size={12} /><span className="break-all">{sanitizeText(pr.branch)}</span><span>·</span><code>{head.slice(0, 7)}</code>
+      </InlineParts>} control={<Chip variant="quiet" tone={pr.state === 'merged' ? 'brand' : 'neutral'}>{open ? ownership : pr.state === 'merged' ? 'Merged' : 'Closed'}</Chip>} />
       {open && <>
-        <Row title={<span className="inline-flex items-center gap-2"><Dot tone={checkTone} />{checks}</span>} desc={check?.state === 'failed' && check.failedCheckNames?.length ? <ul className="m-0 list-none p-0">
+        <Row title={<InlineParts><Dot tone={checkTone} />{checks}</InlineParts>} desc={check?.state === 'failed' && check.failedCheckNames?.length ? <ul className="list-none">
           {check.failedCheckNames.map(name => <li key={name} className="break-words">{sanitizeText(name)}</li>)}
         </ul> : undefined} control={<Button variant="ghost" size="sm" onClick={() => openExternal(`${url}/checks`)}>View checks<ExternalIcon size={12} /></Button>} />
-        <Row density="compact" title={<span className="inline-flex items-center gap-2"><Dot tone={reviewTone} />{reviewText}</span>} />
+        <Row density="compact" title={<InlineParts><Dot tone={reviewTone} />{reviewText}</InlineParts>} />
         {repair ? <Row title={active ? <span data-slot="lead-live-line" data-kind="handback">{`Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}`}</span> : repairState}
           desc={active ? undefined : `${repair.kind === 'checks' ? 'Check repair' : 'Review feedback'} · round ${repair.round}`}
           control={<Button variant="outline" size="sm" onClick={() => onOpenTeam(repair.teamId)}>Open repair Team</Button>} /> :

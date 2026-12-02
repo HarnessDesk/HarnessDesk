@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { BoardEvidence, FlowExecution, FlowSeat, RuntimeInfo } from '@harnessdesk/protocol'
-import { Button, Chip, CodeText, Dialog, FormStack, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, ToolFold } from '../design'
+import { Button, Chip, CodeText, Dialog, FormStack, InlineParts, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, ToolFold } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 import { wordOf } from '../lib/agents'
@@ -58,22 +58,22 @@ const checkRecords = (run: FlowExecution, evidence: BoardEvidence | undefined, f
     const revision = fact.dirty ? 'Uncommitted changes' : fact.counted === false ? 'Unverified revision' : `Commit ${fact.at.slice(0, 12)}`
     const context = [revision, fact.advisory ? 'Advisory' : null,
       freshness.state !== 'fresh' && freshness.state !== 'final' ? 'Earlier observation' : null].filter(Boolean).join(' · ')
-    return [<div key={record.id} className="flex min-w-0 flex-col gap-1">
-      <Text role="row">{sanitizeText(fact.name)} · {outcome && `${sanitizeText(outcome)} · `}{result}</Text>
-      <CodeText wrap>{sanitizeText(fact.run)}</CodeText>
-      <Text role="meta" title={sanitizeText(fact.at)}>{sanitizeText(context)}</Text>
+    return [<div key={record.id}>
+      <Text as="p" role="row">{sanitizeText(fact.name)} · {outcome && `${sanitizeText(outcome)} · `}{result}</Text>
+      <CodeText as="pre" wrap>{sanitizeText(fact.run)}</CodeText>
+      <Text as="p" role="meta" title={sanitizeText(fact.at)}>{sanitizeText(context)}</Text>
       {fact.tail && <ToolFold label="Output"><CodeText block wrap>{sanitizeText(fact.tail)}</CodeText></ToolFold>}
     </div>]
   }))
-  if (records.length) return <div className="flex min-w-0 flex-col gap-3">{records}</div>
+  if (records.length) return <FormStack>{records}</FormStack>
   return scoped.some(card => card.facts.some(one => one.record.fact.kind === 'check' && one.record.restored))
     ? 'Only restored check records are available' : 'No checks recorded'
 }
 
 const Pair = ({ label, before, after, changed = false }: { label: string; before: ReactNode; after: ReactNode; changed?: boolean }) =>
   <TableRow>
-    <TableHead variant="row" className="align-top py-2 [overflow-wrap:anywhere]"><span className="inline-flex flex-wrap items-center gap-1">{label}{changed && <Chip tone="info">Changed</Chip>}</span></TableHead>
-    {[before, after].map((value, index) => <TableCell key={index} variant="panel" className="align-top whitespace-pre-wrap py-2">
+    <TableHead variant="row" className="align-top break-all"><InlineParts>{label}{changed && <Chip tone="info">Changed</Chip>}</InlineParts></TableHead>
+    {[before, after].map((value, index) => <TableCell key={index} variant="panel" className="align-top whitespace-pre-wrap">
       {typeof value === 'string' ? sanitizeText(value) : value}
     </TableCell>)}
   </TableRow>
@@ -124,9 +124,9 @@ const ComparisonDialog = ({ execution, predecessor, onClose }: { execution: Flow
   const sourcesMatch = typeof first === 'object' && typeof second === 'object' ? first.source === second.source : null
   const sourceCell = (source: SourceRead, run?: FlowExecution | null) => {
     if (!run) return unavailable
-    return <div className="flex min-w-0 flex-col items-start gap-1">
-      <span>{sanitizeText(run.document.flow.name)}</span>
-      {run.revision && <CodeText wrap>{sanitizeText(run.revision)}</CodeText>}
+    return <div>
+      <div>{sanitizeText(run.document.flow.name)}</div>
+      {run.revision && <CodeText as="pre" wrap>{sanitizeText(run.revision)}</CodeText>}
       {typeof source === 'object' ? <ToolFold label="Saved source"><CodeText block wrap>{sanitizeText(source.source)}</CodeText></ToolFold>
         : <Text role="meta">{source === 'reading' ? 'Reading saved source…' : 'Saved source unavailable'}</Text>}
     </div>
@@ -135,7 +135,7 @@ const ComparisonDialog = ({ execution, predecessor, onClose }: { execution: Flow
   return <Dialog title="Compare runs" size="wide" onClose={onClose}>
     <FormStack>
       <Table aria-label="Recorded Run comparison" variant="framed" density="compact" className="table-fixed">
-        <TableHeader><TableRow><TableHead className="w-1/4">Record</TableHead><TableHead>Earlier Run</TableHead><TableHead>This Run</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>Record</TableHead><TableHead>Earlier Run</TableHead><TableHead>This Run</TableHead></TableRow></TableHeader>
         <TableBody>
           <Pair label="Run state" before={earlierValue(stateOf)} after={stateOf(execution)} />
           {inputs.map(key => <Pair key={key} label={sanitizeText(execution.document.flow.inputs?.find(input => input.id === key)?.label ?? key)}
@@ -150,7 +150,7 @@ const ComparisonDialog = ({ execution, predecessor, onClose }: { execution: Flow
           <Pair label="Elapsed" before={earlierValue(elapsed)} after={elapsed(execution)} />
           <Pair label="Base revision" before={earlierValue(baseOf)} after={baseOf(execution)} />
           <Pair label="Recorded checks" before={earlierValue(run => checkRecords(run, evidence, evidenceFailed))} after={checkRecords(execution, evidence, evidenceFailed)} />
-          <Pair label="Flow" changed={sourcesMatch === false} before={sourceCell(first, earlier)} after={<div className="flex flex-col items-start gap-1">{sourceCell(second, execution)}
+          <Pair label="Flow" changed={sourcesMatch === false} before={sourceCell(first, earlier)} after={<div>{sourceCell(second, execution)}
             {sourcesMatch === true && <Chip tone="neutral">Same source</Chip>}</div>} />
         </TableBody>
       </Table>

@@ -76,10 +76,10 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
     return () => { live = false }
   }, [attempt, folder, root, expected, recorded, store])
 
-  if (!read || 'error' in read) return <Dialog title="Request independent review" onClose={onClose} footer={<>
-    {read && <Button onClick={() => { setRead(null); setAttempt(previous => previous + 1) }}>Try again</Button>}
+  if (!read || 'error' in read) return <Dialog title="Request independent review" onClose={onClose} footer={read ? <>
+    <Button variant="default" onClick={() => { setRead(null); setAttempt(previous => previous + 1) }}>Try again</Button>
     <Button variant="secondary" onClick={onClose}>Cancel</Button>
-  </>}>{read ? <ActionError>{read.error}</ActionError> : <Note role="status">Reading the conversation’s checkout…</Note>}</Dialog>
+  </> : <Button variant="default" onClick={onClose}>Cancel</Button>}>{read ? <ActionError>{read.error}</ActionError> : <Note role="status">Reading the conversation’s checkout…</Note>}</Dialog>
   return <FrontDoor context={read.context} initial={{ id: 'review', origin: 'builtin' }} initialSource={read.source} initialTask={brief}
     conversationReview={{ author, title: sanitizeText(title), folder: expected, localFiles: read.localFiles }}
     onClose={onClose} onStarted={execution => { store.openGoal(execution.goal); onClose() }} />
