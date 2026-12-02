@@ -1,7 +1,7 @@
 import { FirstPhoneMessage, PhoneToDesk, CloseCode } from '@harnessdesk/contract'
 import {
   E2eeError, HELLO_LENGTH, FRAME_HELLO, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
-  idFromPub, utf8, verifyEd25519, type Session,
+  idFromPub, pairingCheckCode, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
 import { PHONE_TIERS, type Device, type DeviceRegistry, type PhoneTier } from './registry.js'
@@ -20,6 +20,19 @@ export interface Enrollment {
   readonly name: string
   readonly devicePub: string
   readonly deviceId: string
+  /**
+   * The six digits the phone shows for this pairing (`pairingCheckCode`). The desk shows the same digits beside
+   * "Allow this phone?", and they match only when the phone asking is the phone that holds this handshake and key.
+   */
+  readonly check: string
+}
+
+/** How a first pairing ended, for the desk's audit log. A refusal before the person was asked is not one. */
+export interface PairingOutcome {
+  readonly deviceId: string
+  readonly name: string
+  readonly outcome: 'allowed' | 'declined'
+  readonly tiers: readonly PhoneTier[]
 }
 
 export interface EndpointDeps {
@@ -42,6 +55,8 @@ export interface EndpointDeps {
   readonly expectDevice?: string
   onFailure?(reason: string): void
   onAuthenticated?(device: Device): void
+  /** The person answered "Allow this phone?" (or the question timed out, which is a no). */
+  onPairing?(outcome: PairingOutcome): void
 }
 
 export interface EndpointTransport {
@@ -169,8 +184,13 @@ export class PhoneEndpoint {
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId })
+    // The check is over this handshake and the enrolled key, so a phone that only copied the pairing code shows
+    // different digits from the person's own phone.
+    const check = await pairingCheckCode(th, devicePub)
+    if (this.closed) return
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, check })
     this.#confirming = false
+    this.deps.onPairing?.({ deviceId, name: parsed.data.name, outcome: tiers === null ? 'declined' : 'allowed', tiers: tiers ?? [] })
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
     const pushKey = generatePushKey()

@@ -77,7 +77,20 @@ export interface ClientAuditEntry {
   readonly surface?: 'mcp'
 }
 
-export type AuditEntry = SessionAuditEntry | ClientAuditEntry
+/**
+ * A phone's first pairing, answered at the desk: which device, how it reached the desk, and what it was allowed.
+ * Its name stays out — it is whatever the phone called itself — and so do the pairing code and the check digits.
+ */
+export interface PhoneAuditEntry {
+  readonly at: number
+  readonly via: 'phone'
+  readonly kind: 'phone/paired' | 'phone/declined'
+  readonly deviceId: string
+  readonly route: 'nearby' | 'account'
+  readonly tiers?: readonly string[]
+}
+
+export type AuditEntry = SessionAuditEntry | ClientAuditEntry | PhoneAuditEntry
 
 const STEP_TYPES = new Set(['command', 'fileChange', 'toolCall', 'webSearch'])
 
@@ -190,7 +203,8 @@ export class AuditLog {
       } catch {
         continue
       }
-      if (entry.via === 'client') continue
+      // Only session entries answer the per-repository question; the door's and the phone's have their own readers.
+      if (entry.via !== undefined) continue
       if (entry.at < cutoff) continue
       /* One containment test, shared with the plugin gate. Spelled out here as
          string arithmetic it was wrong twice over: `${root}/` doubles the

@@ -4447,7 +4447,8 @@ export class Host {
       // Off goes first, so a phone link that fails to close cannot leave the poll running.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
-          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            audit: entry => this.#audit.append({ at: Date.now(), ...entry }) })
         this.#harnessDeskAccount.watchPhones(true)
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
       return

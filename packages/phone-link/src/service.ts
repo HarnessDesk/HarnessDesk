@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PairingOutcome, type PhonePolicy } from './endpoint.js'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
 import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
@@ -30,6 +30,8 @@ export interface PhoneLinkOptions {
   readonly confirmTimeoutMs?: number
   readonly maxSockets?: number
   readonly log?: (message: string, fields?: Record<string, unknown>) => void
+  /** Each answer to "Allow this phone?", with how the phone reached the desk, for the desk's audit log. */
+  readonly onPairing?: (outcome: PairingOutcome & { readonly route: PhoneRoute }) => void
 }
 
 export interface PendingEnrollment extends Enrollment {
@@ -280,6 +282,9 @@ export class PhoneLinkService {
       confirm: enrollment => this.#ask(enrollment),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
       onAuthenticated: device => { this.options.log?.('phone signed in', { device: device.id, route }); this.#changed('devices') },
+      onPairing: outcome => {
+        try { this.options.onPairing?.({ ...outcome, route }) } catch (error) { this.options.log?.('pairing record failed', { error: String(error) }) }
+      },
     }, transport)
     this.#endpoints.add(endpoint)
     this.#routes.set(endpoint, route)

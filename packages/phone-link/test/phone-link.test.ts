@@ -185,6 +185,40 @@ describe('the LAN link', () => {
     assert.equal(service.devices().length, 0)
   })
 
+  test('the desk asks with the same six digits the phone shows, and records the answer', async () => {
+    const outcomes: unknown[] = []
+    await start({ onPairing: outcome => outcomes.push(outcome) })
+    const phone = await pair()
+    const request = await allowNext()
+    assert.match(request.check, /^\d{6}$/)
+    assert.equal(request.check, await phone.pairingCheck())
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.deepEqual(outcomes, [{ deviceId: phone.id, name: 'Jane’s phone', outcome: 'allowed', tiers: ['read', 'run'], route: 'nearby' }])
+    phone.close()
+  })
+
+  test('a phone that copied the pairing code shows the desk different digits, and a no saves nothing', async () => {
+    const outcomes: { outcome: string; deviceId: string }[] = []
+    await start({ onPairing: outcome => outcomes.push(outcome) })
+    const code = service.createPairingCode()
+    // The person's own phone has scanned the code and is about to connect; someone with a photo of it gets there first.
+    const mine = await PhoneSim.fromCode(code.url)
+    await mine.open(service.port, service.deskPub)
+    const theirs = await PhoneSim.fromCode(code.url)
+    await theirs.open(service.port, service.deskPub)
+    await theirs.enroll(theirs.offer!.enroll, 'Jane’s phone')
+    for (let i = 0; i < 100 && service.pending().length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const [request] = service.pending()
+    assert.ok(request)
+    assert.equal(request.check, await theirs.pairingCheck())
+    assert.notEqual(request.check, await mine.pairingCheck(), 'the desk shows digits the person’s phone does not')
+    assert.ok(service.deny(request.id))
+    assert.equal((await theirs.next(m => m.t === 'error')).code, 4401)
+    assert.equal(service.devices().length, 0)
+    assert.deepEqual(outcomes.map(one => [one.outcome, one.deviceId]), [['declined', theirs.id]])
+    mine.close()
+  })
+
   test('a pairing code works once', async () => {
     await start()
     const code = service.createPairingCode()

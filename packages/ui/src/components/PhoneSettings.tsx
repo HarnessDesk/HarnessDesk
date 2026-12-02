@@ -19,6 +19,9 @@ const pairingText = (pairing: PhonePairing) => {
     : `Scan it with the phone on this network. It works once, until ${until}.`
 }
 
+/** The pairing check as a person reads it: two groups of three, the way the phone shows it. */
+export const checkText = (check: string) => `${check.slice(0, 3)} ${check.slice(3)}`
+
 const refusal = (error: unknown): string => {
   const code = (error as { wireCode?: string })?.wireCode
   if (code === 'phone-link-unavailable') return 'The phone link is off on this desk.'
@@ -48,7 +51,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
     </Section>
     {state.pending.length > 0 && <Section title="Waiting for you">
       <Rows>{state.pending.map(pending => <Row key={pending.id} title={`Allow ${pending.name}?`}
-        desc="It showed this desk's code. It can read the Lead's conversation, send to it and answer its cards."
+        desc={`Allow it only if its screen shows ${checkText(pending.check)}. It can read the Lead's conversation, send to it and answer its cards.`}
         control={<InlineParts><Button disabled={busy} onClick={() => onAllow(pending)}>Allow</Button><Button variant="quiet" disabled={busy} onClick={() => onDeny(pending)}>Not now</Button></InlineParts>} />)}</Rows>
     </Section>}
     <Section title="Phones">
@@ -93,7 +96,9 @@ export const PhoneAsk = () => {
   if (!ask) return null
   return <ConfirmDialog title="Allow this phone?" confirmLabel="Allow" cancelLabel="Not now" busy={busy}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text role="prose">{ask.name} showed this desk's pairing code. Once allowed, it can read the Lead's conversation, send to it and answer its cards.</Text>
+    <Text role="prose">{ask.name} showed this desk's pairing code. Allow it only if its screen shows the same number:</Text>
+    <Text role="metric" aria-label={`Pairing check ${ask.check.split('').join(' ')}`}>{checkText(ask.check)}</Text>
+    <Text role="prose">A different number means another phone has this desk's code. Choose Not now. Once allowed, it can read the Lead's conversation, send to it and answer its cards.</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>
 }

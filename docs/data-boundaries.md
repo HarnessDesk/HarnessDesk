@@ -195,7 +195,11 @@ retained entries in `savedApprovals`. The paired phone receives this bounded
 history, including read-only revoked rows and an uncertainty flag for unacknowledged dispatches; it is excluded from the Lead provider conversation. Each paired phone also gets a push key of its own when it pairs, inside the
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
 that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
-live under `phone-link/` in the local state folder. Removing a phone closes its
+live under `phone-link/` in the local state folder. Each answer to **Allow this
+phone?** adds one line to the local audit log (`audit.ndjson`): whether the
+phone was paired or declined, its device id, whether it came over this network
+or the account relay, and the grants it was given. The phone's name, the
+pairing code and the six-digit check stay out of it. Removing a phone closes its
 connection and requires pairing again. Turning Mobile off closes LAN and relay
 connections but keeps the independent pairing registry; turning it back on uses
 the same identity and pairings. Account sign-out and deletion do not remove this
