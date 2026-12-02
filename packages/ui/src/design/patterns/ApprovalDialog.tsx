@@ -42,11 +42,13 @@ export const ApprovalCode = ({ className, ...props }: ComponentProps<'pre'>) => 
  * interface's own type, the way every other branch, folder and file name in
  * the app is (`docs/design.md`), and only a command keeps the code face.
  */
-export const ApprovalMeta = ({ label, kind = 'code', className, children, ...props }: ComponentProps<'div'> & {
+export const ApprovalMeta = ({ label, kind = 'code', wrap, className, children, ...props }: ComponentProps<'div'> & {
   label: ReactNode
   kind?: 'code' | 'folder' | 'person'
+  /** Show the complete value when it is part of the consent decision. */
+  wrap?: boolean
 }) => (
-  <div data-slot="approval-meta" data-kind={kind} className={`${styles.meta} ${className ?? ''}`} {...props}>
+  <div data-slot="approval-meta" data-kind={kind} data-wrap={wrap || undefined} className={`${styles.meta} ${className ?? ''}`} {...props}>
     <span className={styles.metaLabel}>{label}</span>
     <span className={styles.metaValue}>{children}</span>
   </div>

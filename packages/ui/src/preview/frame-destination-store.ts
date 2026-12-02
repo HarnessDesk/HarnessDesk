@@ -1,4 +1,5 @@
 import { DEFAULT_LANE_PREFERENCES, parseClientMessage } from '@harnessdesk/protocol'
+import { projectActionFolder } from '../lib/chats'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore, type AppSnapshot } from '../state/store'
 import type { Worktree, HostMethodName, HostParams, RuntimeId, SessionId } from '@harnessdesk/protocol'
@@ -26,6 +27,11 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
   let indexedHistory: AppSnapshot['history'] | null = null
   let terminalSequence = 0
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
+    if (method === 'workspace/verifyFolder') {
+      const { folder } = params as HostParams<'workspace/verifyFolder'>
+      const known = projectActionFolder(store.getSnapshot(), folder.path)
+      return known?.path === folder.path && (folder.identity === undefined || folder.identity === known.identity)
+    }
     if (method === 'simulator/state') return fixture.readSimulator()
     if (method === 'simulator/setDefault') return fixture.setDefaultSimulator((params as HostParams<'simulator/setDefault'>).udid)
     if (method === 'simulator/boot') return fixture.bootSimulator((params as HostParams<'simulator/boot'>).udid)
@@ -35,12 +41,12 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     if (setupFixture && method === 'workspace/open') {
       const path = (params as { path: string }).path
-      if (path === setupCheckout?.path || path === seed.workspace?.path) return { path, name: path.split('/').at(-1) ?? path, lastOpenedAt: 1 }
+      if (path === setupCheckout?.path || path === seed.workspace?.path) return { path, realPath: path, name: path.split('/').at(-1) ?? path, lastOpenedAt: 1 }
     }
     // Page terminals admit their named folder without navigating the fixture.
     if (method === 'workspace/open' && store.getSnapshot().workbench.navigation.current.kind !== 'work') {
       const { path } = params as HostParams<'workspace/open'>
-      return { path, name: path.split('/').at(-1) || path, lastOpenedAt: 1 }
+      return { path, realPath: path, name: path.split('/').at(-1) || path, lastOpenedAt: 1 }
     }
     if (method === 'session/read' || method === 'session/resume') {
       const query = params as { runtime: RuntimeId; sessionId: SessionId }

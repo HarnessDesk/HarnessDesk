@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } from '@harnessdesk/protocol'
 
 import { runtimeLabel } from '../lib/accounts'
+import { workspaceForActions } from '../lib/chats'
 import { projectGroupRootOf } from '../lib/projects'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
@@ -342,6 +343,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        under the fixed word alone, typing what the nav says found nothing (#219). */
     const skillsLabel = snapshot.runtimes.find((one) => one.id === snapshot.activeRuntime)?.presentation.skillsLabel ?? null
     const close = host.close
+    const workspace = workspaceForActions(snapshot)
     const actions: Entry[] = [
       {
         id: 'new',
@@ -362,8 +364,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <BranchIcon size={14} />,
         run: () => {
           close()
-          if (snapshot.workspace?.git?.sha === null) store.askCommit(snapshot.workspace.path)
-          else store.askNewWorktree(snapshot.workspace?.path ?? null)
+          if (workspace?.git?.sha === null) store.askCommit(workspace.path)
+          else store.askNewWorktree(workspace?.path ?? null)
         },
       },
       /*
@@ -372,7 +374,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        * shown to refuse, since typing "team" with no project open should
        * find nothing rather than a row this dispatch cannot honour.
        */
-      ...(snapshot.workspace?.path
+      ...(workspace
         ? [
             {
               id: 'start-team',
@@ -382,7 +384,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()
-                host.openFrontDoor(snapshot.workspace!.path)
+                host.openFrontDoor(workspace.path)
               },
             },
           ]
@@ -531,23 +533,26 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     /* Open is the default door to each Agent; starting one is an explicit query. */
+    const offerAgentStarts = /\bstart\b/i.test(query) && !snapshot.agentsStale &&
+      snapshot.agentsProject === (snapshot.workspace?.path ?? null)
     const roster: Entry[] = inForce(snapshot.agents ?? []).flatMap((entry) => {
       const definition = entry.definition
       if (!definition) return []
       const plan = snapshot.agentPlans.get(entry.id)
       const seat = seatTaken(plan)
       return [
-        ...(/\bstart\b/i.test(query) ? [{
+        ...(offerAgentStarts ? [{
           id: `start-as-${entry.id}`,
           group: 'Agents' as const,
           label: `Start as ${definition.name}`,
           hint: seat?.label,
-          disabled: !plan ? 'Reading where this Agent can start' : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
+          disabled: !plan ? (snapshot.agentPlansFailed ? 'Seats could not be checked' : 'Reading where this Agent can start')
+            : !seat ? firstReason(plan) ?? 'No available seat here' : undefined,
           icon: seat ? <RuntimeMark runtime={markFor(seat, snapshot.runtimes)} /> : <AgentIcon size={14} />,
           keywords: `agent new conversation ${definition.description ?? ''}`,
           run: () => {
             close()
-            void store.startAsAgent(entry.id)
+            void store.startAsAgent(entry)
           },
         }] : []),
         {

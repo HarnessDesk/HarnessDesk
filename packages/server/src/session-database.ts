@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 11
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -139,6 +139,19 @@ export function openSessionDatabase(file: string): DatabaseSync {
     })
     if (version < 9) migrate(9, () => {
       db.exec('ALTER TABLE sessions ADD COLUMN last_completed_at REAL; ALTER TABLE sessions ADD COLUMN last_completed_turn TEXT; PRAGMA user_version = 9;')
+    })
+    if (version < 10) migrate(10, () => {
+      db.exec('ALTER TABLE repos ADD COLUMN available_project_folder TEXT; PRAGMA user_version = 10;')
+    })
+    if (version < 11) migrate(11, () => {
+      db.exec(`CREATE TABLE session_folders(runtime TEXT NOT NULL,id TEXT NOT NULL,cwd TEXT NOT NULL,
+          path TEXT NOT NULL,identity TEXT,PRIMARY KEY(runtime,id));
+        CREATE INDEX session_folders_path ON session_folders(path);
+        CREATE TRIGGER forget_session_folder AFTER DELETE ON sessions BEGIN
+          DELETE FROM session_folders WHERE runtime=old.runtime AND id=old.id; END;
+        ALTER TABLE repos ADD COLUMN physical_path TEXT;
+        ALTER TABLE repos ADD COLUMN folder_identity TEXT;
+        PRAGMA user_version = 11;`)
     })
     return db
   } catch (error) { db.close(); throw error }

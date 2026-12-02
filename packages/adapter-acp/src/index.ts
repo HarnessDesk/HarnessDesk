@@ -4,6 +4,7 @@ export {
   readKeyValue,
   secretReadOrder,
   secretSourcePath,
+  type AcpAccountRecord,
   type AcpAgentConfig,
   type AcpLaunchDecision,
   type AcpSecretSource,

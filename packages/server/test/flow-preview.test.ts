@@ -50,7 +50,7 @@ const rig = (): Rig => {
     port: {
       confine: async () => { counts.confine += 1 },
       agents: async () => { counts.agents += 1; return state.agentsRoster },
-      previewAgent: async (_root, agent, _seats, _grant) => {
+      previewAgent: async ({ id: agent }, _seats, _grant) => {
         counts.previewAgent += 1
         const plan: SeatPlan = {
           id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit' as CeilingLevel, hold: 'asked' },
@@ -398,7 +398,7 @@ rules:
   })
   const port = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => {
+    previewAgent: async ({ id: agent }, _seats, grant) => {
       if (agent === 'reviewer') {
         const base = plan(agent, [{ runtime: 'codex' }, { runtime: 'claude-code' }], grant)
         return {
@@ -435,7 +435,7 @@ test('a refused seat explains account and runtime availability in the blocking p
   ]
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent) => ({
+    previewAgent: async ({ id: agent }) => ({
       id: agent, from: 'prefer', winner: null, blocked: null, ceiling: null,
       candidates: reasons.map((reason, index) => ({
         seat: { runtime: `candidate-${index}` }, label: `Candidate ${index}`, runtimeName: `Candidate ${index}`,
@@ -473,7 +473,7 @@ rules:
   }
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => {
+    previewAgent: async ({ id: agent }, _seats, grant) => {
       const list = candidates[agent]!
       return {
         id: agent, from: 'prefer', winner: 0, blocked: null,
@@ -576,9 +576,9 @@ test('strict token cannot downgrade', async () => {
   const seen: { requireHeld?: boolean; unattended?: boolean }[] = []
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (root, agent, seats, grant, options) => {
+    previewAgent: async (entry, seats, grant, options) => {
       seen.push({ ...(options?.requireHeld ? { requireHeld: true } : {}), ...(options?.unattended ? { unattended: true } : {}) })
-      return state.port.previewAgent(root, agent, seats, grant, options)
+      return state.port.previewAgent(entry, seats, grant, options)
     },
     resolveTarget: async () => 'facts-1',
   }
@@ -698,7 +698,7 @@ rules:
   const checked: string[] = []
   const port: FlowPreviewPort = {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => ({
+    previewAgent: async ({ id: agent }, _seats, grant) => ({
       id: agent, from: 'prefer', winner: 0, blocked: null,
       ceiling: { level: grant, hold: 'asked' },
       candidates: [{ seat: { runtime: agent === 'writer' ? 'alpha' : agent === 'reviewer' ? 'beta' : 'gamma' }, label: agent, runtimeName: agent, state: 'taken', reason: null, fix: null }],
@@ -741,7 +741,7 @@ test('retrying one finished check uses its frozen policy even if its earlier Age
 test('seat overrides compile per card without rewriting the file, and bind the token with attendance', async () => {
   const state = rig()
   const seen: { seats: readonly FlowSeat[]; unattended: boolean }[] = []
-  state.port.previewAgent = async (_root, agent, seats, _grant, options) => {
+  state.port.previewAgent = async ({ id: agent }, seats, _grant, options) => {
     seen.push({ seats, unattended: options?.unattended === true })
     return { id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'read', hold: 'held' }, candidates: [{ seat: seats[0] ?? { runtime: 'alpha' }, label: 'Demo', runtimeName: 'Demo', state: 'taken', reason: null, fix: null }] }
   }
@@ -782,7 +782,7 @@ test('overrides refuse unknown and non-agent roles and malformed seats as previe
 
 test('unattended preview uses the same seating policy as a trigger freeze, and snapshots caller options', async () => {
   const state = rig()
-  state.port.previewAgent = async (_root, agent, _seats, _grant, options) => ({ id: agent, from: 'prefer', winner: null, blocked: options?.unattended ? 'This ceiling can only be asked.' : null, ceiling: null, candidates: [] })
+  state.port.previewAgent = async ({ id: agent }, _seats, _grant, options) => ({ id: agent, from: 'prefer', winner: null, blocked: options?.unattended ? 'This ceiling can only be asked.' : null, ceiling: null, candidates: [] })
   const previews = new FlowPreviews(state.port)
   const unattended = await previews.preview('/repo', FLOW, {}, undefined, undefined, { attended: false })
   const trigger = await previews.freeze('/repo', FLOW, { unattended: true })
@@ -797,7 +797,7 @@ test('unattended preview uses the same seating policy as a trigger freeze, and s
 
 test('a read role with no held ceiling names the missing ceiling in its dry-run problem', async () => {
   const state = rig()
-  state.port.previewAgent = async (_root, id) => ({
+  state.port.previewAgent = async ({ id }) => ({
     id, from: 'prefer', winner: null, blocked: null, ceiling: null,
     candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'passed',
       reason: { kind: 'unheld', level: 'read', detail: null, required: true }, fix: { kind: 'seats' } }],
@@ -831,7 +831,7 @@ const unreadableWriterPort = (): FlowPreviewPort => {
   state.agentsRoster = [AGENT('writer'), AGENT('reviewer')]
   return {
     ...state.port,
-    previewAgent: async (_root, agent, _seats, grant) => ({
+    previewAgent: async ({ id: agent }, _seats, grant) => ({
       id: agent, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'asked' },
       candidates: [{ seat: { runtime: agent === 'writer' ? 'alpha' : 'beta' }, label: agent === 'writer' ? 'Alpha' : 'Beta', runtimeName: agent, state: 'taken', reason: null, fix: null }],
     }),

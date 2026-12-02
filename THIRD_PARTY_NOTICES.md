@@ -64,14 +64,12 @@ products only.
 
 ## Modifications, as Apache-2.0 §4(b) asks
 
-`packages/claude-acp` builds on Zed's Claude Code bridge rather than
-reimplementing it, and changes it in four ways: `HarnessDeskClaudeAgent` extends
-`ClaudeAcpAgent` to forward session controls, models and usage the base bridge
-does not surface; two constants it defines but does not export are reproduced
-rather than deep-imported, noted at the site; `main.ts` follows the shape of the
-upstream entry point with this package's agent in place of its own; and the
-client it notifies is wrapped so a `session/load` replay is filtered the way the
-base bridge already filters a live turn.
+`packages/claude-acp` builds on Zed's Claude Code bridge. HarnessDesk patches
+the 0.114.0 package's exports and v1 router to accept an agent factory.
+`HarnessDeskClaudeAgent` extends the shipped agent with session controls,
+models, usage and replay filtering. Two upstream constants are reproduced
+with attribution at their use sites. The entry point follows the upstream
+startup sequence and registers HarnessDesk's extensions on the v1 router.
 
 The Agent Client Protocol itself (https://agentclientprotocol.com) is a published
 specification; `packages/transport-acp` and `packages/cursor-acp` implement it
@@ -79,8 +77,7 @@ independently and vendor no schema.
 
 ## Packages used as dependencies
 
-Published packages, none vendored or modified. Each ships its own licence inside
-the packaged app.
+Each published package ships its own licence inside the packaged app.
 
 | Package | Licence | Used for |
 | --- | --- | --- |

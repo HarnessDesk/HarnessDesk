@@ -1,5 +1,5 @@
 import { sessionVisible } from '../state/session-visible'
-import { isChatFolder } from '../lib/chats'
+import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder } from '../lib/conversation-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
@@ -42,6 +42,7 @@ import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, t
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
+import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
@@ -213,7 +214,7 @@ const SessionRow = memo(({
       trace,
       error: status.type === 'error' ? status.message ?? 'Failed' : null,
       backgrounded: (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running').length,
-      folderGone: snapshot.foldersGone.get(summary.cwd) ?? null,
+      folderGone: missingSessionFolder(summary, snapshot),
       active: snapshot.activeSessionKey === key,
       visible: sessionVisible(snapshot, key),
       needsYou: needsYou || trace === 'waiting',
@@ -492,18 +493,9 @@ const GroupHead = ({
      a clone of it included; where an action takes place is only ever the
      home, or the folder that was opened, and that is this. */
   const current = projectGroupRootOf(snapshot.workspace) === group.root
-  /*
-   * `group.root` is a comparison key — the canonical form grouping and
-   * dedup compare by, `projectGroupRootOf`'s own answer, which for a
-   * non-git folder opened through an alias is the host's `realPath` rather
-   * than what was actually opened. Acting on it directly reopened that
-   * exact alias as a second, indistinguishable workspace the moment "+" or
-   * an action in the menu ran (#907) — the dedup this row exists to prove
-   * undone by the row's own controls. `projectRootOf` is the answer that
-   * was never meant to be corrected this way; for the project standing
-   * open, that is the spelling every action here keeps to.
-   */
-  const actualRoot = current ? (projectRootOf(snapshot.workspace) ?? group.root) : group.root
+  const actualRoot = current ? snapshot.workspace?.realPath ?? projectRootOf(snapshot.workspace) ?? group.root : group.root
+  const verified = knownProject(group)
+  const displayedRoot = current ? snapshot.workspace?.path ?? actualRoot : actualRoot
   const stopped = projectRoots(group)
     .map((root) => captureForRoot(root, snapshot.captureHealth, snapshot.workspaces))
     .find((health) => health?.state === 'stopped')
@@ -519,15 +511,15 @@ const GroupHead = ({
       onDragLeave={drag.onLeave}
       onDrop={(event) => drag.onDrop(event, group.root)}
       onDragEnd={drag.onEnd}
-      onContextMenu={menu.open}
+      onContextMenu={verified ? menu.open : undefined}
     >
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
-        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${actualRoot}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
+        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
-        action={{ kind: 'new', label: `New session in ${group.name}`,
-          onClick: () => { void store.startSessionIn(actualRoot) } }} />
+        action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
+          onClick: () => { void store.startSessionIn(actualRoot) } } : undefined} />
       <WorkspaceMenu
         group={group}
         current={current}
@@ -559,12 +551,13 @@ const roomMembers = (
     .filter(hasConversation)
     .map(({key, record}) => {
       const recorded = historyByKey.get(String(key))
-      const listed = shown.get(String(key)) ?? (recorded && (options.keepGone || !snapshot.foldersGone.has(recorded.cwd)) ? recorded : undefined)
+      const listed = shown.get(String(key)) ?? (recorded && (options.keepGone || !missingSessionFolder(recorded, snapshot)) ? recorded : undefined)
       if (listed) return listed
       const live = snapshot.sessions.get(key)
       // A search already put its matches in `shown`. Outside that list, a
       // hidden gone-folder member must not be recreated from its Seat record.
-      if (!options.keepGone && snapshot.foldersGone.has(recorded?.cwd ?? live?.cwd ?? room.cwd ?? room.root)) return undefined
+      const member = recorded ?? (live && sessionFolderRecord(snapshot, live))
+      if (!options.keepGone && (member ? missingSessionFolder(member, snapshot) : snapshot.foldersGone.has(room.cwd ?? room.root))) return undefined
       return live ?? ((record.openedAt > 0 || snapshot.goals.get(room.id)?.receipt) ? {
         id: record.session.sessionId as SessionSummary['id'], runtime: record.session.runtime as SessionSummary['runtime'],
         // The Seat's job is the fallback; its agent's name is not a title.
@@ -943,6 +936,7 @@ const rowOf = (session: Session): SessionSummary => ({
   title: session.title ?? null,
   preview: session.preview ?? firstAsk(session),
   cwd: session.cwd,
+  ...(session.folderBinding ? { folderBinding: session.folderBinding } : {}),
   status: session.status,
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
@@ -957,6 +951,10 @@ const rowOf = (session: Session): SessionSummary => ({
  * ran in a folder that is gone, which no project holds but Pinned still does;
  * and the folders that are gone, which are not listed at all.
  */
+// An unresolved historical spelling is not another verified project. Its presence
+// must not move the user's project into a different sidebar band mid-interaction.
+const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || group.sessions.some(row => row.folderBinding !== null)
+
 export interface ProjectList {
   readonly groups: ProjectGroup[]
   readonly noFolder: SessionSummary[]
@@ -989,7 +987,7 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
       liveRows
         .map(
           (row) =>
-            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.status.type}`,
+            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.folderBinding?.path ?? ''}\u0000${row.status.type}`,
         )
         .join('\u0001'),
     [liveRows],
@@ -1044,26 +1042,40 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     const pinnedKeys = new Set(snapshot.listPrefs.pinnedSessions.map(String))
     const shown: SessionSummary[] = []
     const hidden: SessionSummary[] = []
+    // A conversation's own removed worktree can be put back from its branch (#2443).
+    const visible = (summary: SessionSummary) => searching || !missingSessionFolder(summary, snapshot) || recreatableWorktree(summary)
     for (const summary of filtered) {
-      // A conversation's own worktree, removed while it stayed, can be put
-      // back from its branch: it keeps its place under its project (#2443).
-      if (!searching && snapshot.foldersGone.has(summary.cwd) && !recreatableWorktree(summary)) hidden.push(summary)
-      else shown.push(summary)
+      if (visible(summary)) shown.push(summary)
+      else hidden.push(summary)
     }
     const forgotten = new Set(snapshot.listPrefs.forgottenFolders ?? [])
-    const gone = goneProjectFolders(snapshot.foldersGone, forgotten, hidden.map(summary => summary.cwd), roomRoots, searching)
+    // Losing the opened alias hides its conversation. A separately verified
+    // physical directory still earns the project its row and folder actions.
+    const projectOnly = hidden.filter(summary => summary.folderBinding !== null && summary.availableProjectFolder && !forgotten.has(summary.cwd))
+    const gone = goneProjectFolders(snapshot.foldersGone, forgotten, hidden.map(measuredSessionFolder), roomRoots, searching)
     const hiddenPinned = hidden.filter((summary) => pinnedKeys.has(String(sessionKey(summary.runtime, summary.id))))
     // The open workspace leads, then what the user pinned in the order they
     // pinned it, then the rest by the chosen order. A worktree you have open
     // is the project it is a checkout of, so the row it leads is that one.
     const projectWorkspace = snapshot.workspace && !isChatFolder(snapshot.workspace.path, snapshot.chatsFolderRoots) ? snapshot.workspace : null
     const list = groupByProject(
-      shown.filter((summary) => !isChatFolder(summary.cwd, snapshot.chatsFolderRoots)),
+      [...shown, ...projectOnly].filter((summary) => !isChatFolder(summary.cwd, snapshot.chatsFolderRoots)),
       snapshot.workspaces.filter(workspace => !isChatFolder(workspace.path, snapshot.chatsFolderRoots)),
       projectWorkspace,
       { identityHistory: identityHistory.filter(summary => !isChatFolder(summary.cwd, snapshot.chatsFolderRoots)), goneFolders: searching ? undefined : new Set(snapshot.foldersGone.keys()),
         seatProjects: seatProjectsOf(snapshot.goals) },
-    )
+    ).map(group => {
+      if (!projectOnly.length) return group
+      const hiddenSessions = group.sessions.filter(summary => !visible(summary))
+      return hiddenSessions.length ? { ...group, hiddenSessions, sessions: group.sessions.filter(visible) } : group
+    })
+    // A legacy conversation may know only a reused spelling. Its workspace's
+    // separately verified physical folder still has its own project actions.
+    for (const summary of filtered) {
+      const folder = summary.availableProjectFolder
+      if (summary.folderBinding !== null || !folder || forgotten.has(summary.cwd) || list.some(group => group.folders.includes(folder))) continue
+      list.push({ root: folder, name: folderName(folder), sessions: [], updatedAt: summary.updatedAt, folders: [folder] })
+    }
     const pinned = migratedRoots(snapshot.listPrefs.pinned, snapshot.workspace, list)
     // A folder just opened has no sessions to be grouped by, and a list that
     // does not mention the folder you are in leaves "where am I" to the branch
@@ -1071,7 +1083,9 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     // unless it is a copy of a project the list already has.
     const current = projectGroupRootOf(projectWorkspace)
     const holding = groupHolding(list, projectWorkspace)
-    const currentGone = snapshot.workspace !== null && snapshot.foldersGone.has(snapshot.workspace.path)
+    const currentGone = projectWorkspace?.realPath
+      ? snapshot.unavailableWorkspaceFolder === projectWorkspace.realPath
+      : projectWorkspace !== null && snapshot.foldersGone.has(projectWorkspace.path)
     if (current && !snapshot.listPrefs.agent && !holding && (searching || !currentGone)) {
       list.push({ root: current, name: folderName(current), sessions: [], updatedAt: 0, folders: [current] })
     }
@@ -1138,7 +1152,7 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     const chatFolders = [...new Set([...noFolder.map(summary => summary.cwd),
       ...openRoomRoots.split('\u0000').filter(root => root !== '' && isChatFolder(root, snapshot.chatsFolderRoots))])]
     return { groups, noFolder, chatFolders, hiddenPinned, gone }
-  }, [snapshot.history, snapshot.historyIdentity, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.workspace, snapshot.workspaces, roomRoots, openRoomRoots, searching])
+  }, [snapshot.history, snapshot.historyIdentity, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
 /**
@@ -1187,6 +1201,7 @@ export const useConversationOrder = (): readonly string[] => {
     const closed = new Set(migratedRoots(folded, snapshot.workspace, groups))
     const pinnedRoots = migratedRoots(pinnedProjects, snapshot.workspace, groups)
     const current = groupHolding(groups, snapshot.workspace)
+    const fewProjects = groups.filter(knownProject).length <= 2
     const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
     const roomsByProject = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], false)
     const shownTeams = new Set(teamsInput(snapshot).filter(input => teamInSidebar(teamListRow(input))).map(input => input.team.id))
@@ -1200,7 +1215,7 @@ export const useConversationOrder = (): readonly string[] => {
     return conversationOrder({
       pinned,
       projects: groups.map((group) => {
-        const near = group === current || pinnedRoots.includes(group.root) || groups.length <= 2
+        const near = group === current || pinnedRoots.includes(group.root) || (fewProjects && knownProject(group))
         return { open: !closed.has(group.root) && (near || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
       }),
       chats: noFolder.filter(loose),
@@ -1569,10 +1584,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   // The project the folder you have open belongs to — its home, or a clone of
   // it — read from the groups, never by comparing the folder with a home.
   const currentGroup = groupHolding(groups, snapshot.workspace)
+  const fewProjects = groups.filter(knownProject).length <= 2
   const pinnedRoots = migratedRoots(snapshot.listPrefs.pinned, snapshot.workspace, groups)
   const near = groups.filter(
     (group) =>
-      group === currentGroup || pinnedRoots.includes(group.root) || groups.length <= 2,
+      group === currentGroup || pinnedRoots.includes(group.root) || (fewProjects && knownProject(group)),
   )
   const far = groups.filter((group) => !near.includes(group))
 
@@ -1721,7 +1737,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           onNewWorktree={(root) => store.askNewWorktree(root)}
           drag={drag}
         />}
-        {open && !searching && allRooms.length === 0 && group.sessions.length === 0 && (
+        {open && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
           <LeftColumnEmpty>No conversations yet — ⌘N starts one here.</LeftColumnEmpty>
         )}
         {open && (allRooms.length > 0 || loose.length > 0) && (

@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { GoalView, WrapPreview } from '@harnessdesk/protocol'
+import type { GoalView, WrapChoices, WrapPreview } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
@@ -28,12 +28,62 @@ const type = (field: HTMLTextAreaElement | HTMLInputElement, value: string): voi
   field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+const finishCard = (id: number, title: string): void => {
+  const select = document.querySelector<HTMLSelectElement>(`[aria-label="Disposition for #${id} · ${title}"]`)!
+  act(() => { select.value = 'finished'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const reason = document.querySelector<HTMLInputElement>(`[aria-label="Reason for marking ${title} finished"]`)!
+  act(() => type(reason, 'Checked the result'))
+}
+
+it.each(['open', 'claimed', 'blocked', 'abandoned'] as const)('records why a card in state %s can be marked finished', async (state) => {
+  const live = { ...view, board: { ...view.board, intents: view.board.intents.map(card => card.id === 2 ? { ...card, state } : card) } }
+  const previewGoalWrap = vi.fn(() => new Promise<WrapPreview>(() => {}))
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={live} onClose={vi.fn()} /></StoreProvider>))
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Reviewed both cards'))
+  const second = document.querySelector<HTMLSelectElement>('[aria-label="Disposition for #2 · Open"]')!
+  act(() => { second.value = 'finished'; second.dispatchEvent(new Event('change', { bubbles: true })) })
+  const review = [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!
+  expect(review.disabled).toBe(true)
+  const reason = document.querySelector<HTMLInputElement>('[aria-label="Reason for marking Open finished"]')!
+  act(() => type(reason, '   '))
+  expect(review.disabled).toBe(true)
+  act(() => type(reason, '  Checked both answers  '))
+  act(() => review.click())
+  expect(previewGoalWrap).toHaveBeenCalledWith('g1', { summary: 'Reviewed both cards', cards: [
+    { id: 1, resolution: 'finished', reason: null },
+    { id: 2, resolution: 'finished', reason: 'Checked both answers' },
+  ] })
+})
+
+it('restores separate reasons when a card is reconsidered or temporarily unselected', () => {
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
+  const disposition = document.querySelector<HTMLSelectElement>('[aria-label="Disposition for #2 · Open"]')!
+  const choose = (value: string) => act(() => { disposition.value = value; disposition.dispatchEvent(new Event('change', { bubbles: true })) })
+  const reason = () => document.querySelector<HTMLInputElement>('[aria-label^="Reason for"]')!
+  choose('dropped')
+  act(() => type(reason(), 'Deferred to the next release'))
+  choose('finished')
+  expect(reason().value).toBe('')
+  act(() => type(reason(), 'Checked the completed work'))
+  choose('')
+  choose('dropped')
+  expect(reason().value).toBe('Deferred to the next release')
+  choose('finished')
+  expect(reason().value).toBe('Checked the completed work')
+})
+
 it('keeps preview and final wrap as separate decisions and invalidates an edited preview', async () => {
-  expect(choicesOf({ summary: '', cards: new Map() })).toBeNull()
+  expect(choicesOf({ summary: '', cards: new Map() }, [])).toBeNull()
   const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'dropped', reason: 'No longer needed' }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  let completePreview!: () => void
+  let sequence = 0
   const store = {
     subscribe: () => () => {}, getSnapshot: () => snapshot,
-    previewGoalWrap: vi.fn(async () => preview), wrapGoal: vi.fn(async () => ({ ...preview.receipt, id: 'r1', wrappedAt: 3 })),
+    previewGoalWrap: vi.fn((_goal: string, choices: WrapChoices) => new Promise<WrapPreview>(resolve => {
+      completePreview = () => resolve({ stamp: `s${++sequence}`, receipt: { ...preview.receipt, summary: choices.summary } })
+    })), wrapGoal: vi.fn(async () => ({ ...preview.receipt, id: 'r1', wrappedAt: 3 })),
   } as unknown as AppStore
   const close = vi.fn()
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={close} /></StoreProvider>))
@@ -44,22 +94,30 @@ it('keeps preview and final wrap as separate decisions and invalidates an edited
   const reason = document.querySelector<HTMLInputElement>('[aria-label="Reason for dropping Open"]')!
   act(() => type(reason, 'No longer needed'))
   act(() => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt')!.click())
-  await act(async () => {})
+  expect([summary, reason, ...selects].every(control => control.disabled)).toBe(true)
+  await act(async () => completePreview())
   expect(store.previewGoalWrap).toHaveBeenCalledTimes(1)
   expect(store.wrapGoal).not.toHaveBeenCalled()
   expect(document.querySelector('[data-slot="goal-receipt"]')).not.toBeNull()
+  expect(document.querySelector('[aria-label="What finished"]')).toBeNull()
   act(() => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Edit')!.click())
   expect(document.querySelector('[data-slot="goal-receipt"]')).toBeNull()
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Reviewed again'))
+  act(() => [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!.click())
+  await act(async () => completePreview())
+  expect(document.querySelector('[data-slot="goal-receipt"]')?.textContent).toContain('Reviewed again')
+  await act(async () => [...document.querySelectorAll('button')].find(one => one.textContent === 'Wrap Team')!.click())
+  expect(store.wrapGoal).toHaveBeenCalledWith('g1', 's2', { summary: 'Reviewed again', cards: preview.receipt.cards })
+  expect(close).toHaveBeenCalledTimes(1)
 })
 
 it('sends one final commit and preserves the draft on a stale stamp refusal', async () => {
-  const preview = { stamp: 'old', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: null }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  const preview = { stamp: 'old', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: 'Checked the result' }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview), wrapGoal: vi.fn(async () => { throw new Error('This Goal changed while you reviewed its receipt.') }) } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
   const summary = document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!
   act(() => type(summary, 'Finished'))
-  const second = [...document.querySelectorAll<HTMLSelectElement>('select')][1]!
-  act(() => { second.value = 'finished'; second.dispatchEvent(new Event('change', { bubbles: true })) })
+  finishCard(2, 'Open')
   act(() => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt')!.click())
   await act(async () => {})
   const wrap = [...document.querySelectorAll<HTMLButtonElement>('button')].find((one) => one.textContent === 'Wrap Team')!
@@ -70,19 +128,37 @@ it('sends one final commit and preserves the draft on a stale stamp refusal', as
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')?.value).toBe('Finished')
 })
 
+it('submits the reviewed choices and asks for a reason if a finished card reopens during review', async () => {
+  const done = { ...view, board: { ...view.board, intents: view.board.intents.map(card => ({ ...card, state: 'done' as const })) } }
+  const preview = { stamp: 'old', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview),
+    wrapGoal: vi.fn(async () => { throw new Error('This Goal changed while you reviewed its receipt.') }) } as unknown as AppStore
+  const show = (current: GoalView) => act(() => root.render(<StoreProvider store={store}><GoalWrap view={current} onClose={vi.fn()} /></StoreProvider>))
+  show(done)
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+  const button = (text: string) => [...document.querySelectorAll('button')].find(one => one.textContent === text)!
+  await act(async () => button('Review receipt').click())
+  show(view)
+  await act(async () => button('Wrap Team').click())
+  expect(store.wrapGoal).toHaveBeenCalledWith('g1', 'old', { summary: 'Finished', cards: [
+    { id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: null },
+  ] })
+  expect(document.body.textContent).toContain('changed while you reviewed')
+  expect(button('Review receipt').disabled).toBe(true)
+})
+
 /*
  * A Run that ends wraps its Team too, even under a person who has the receipt
  * open for review. Wrapping a Team that is wrapped is not a decision left to
  * make, so the question stays on screen and says so (#1317, round 1).
  */
 it('stops offering to wrap a Goal that is wrapped while its receipt is under review', async () => {
-  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: null }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: 'Checked the result' }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview), wrapGoal: vi.fn(async () => ({ ...preview.receipt, id: 'r1', wrappedAt: 3 })) } as unknown as AppStore
   const close = vi.fn()
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={close} /></StoreProvider>))
   act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
-  const second = [...document.querySelectorAll<HTMLSelectElement>('select')][1]!
-  act(() => { second.value = 'finished'; second.dispatchEvent(new Event('change', { bubbles: true })) })
+  finishCard(2, 'Open')
   act(() => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt')!.click())
   await act(async () => {})
   const wrap = (): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('button')].find((one) => one.textContent === 'Wrap Team')!
@@ -106,15 +182,14 @@ it('stops offering to wrap a Goal that is wrapped while its receipt is under rev
  * not tell the person who just pressed Wrap Goal that the Team is wrapped.
  */
 it('does not announce the wrap it is itself in the middle of making', async () => {
-  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: null }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [{ id: 1, resolution: 'finished', reason: null }, { id: 2, resolution: 'finished', reason: 'Checked the result' }], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
   let answer: () => void = () => {}
   const wrapGoal = vi.fn(() => new Promise<never>((resolve) => { answer = () => resolve(undefined as never) }))
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(async () => preview), wrapGoal } as unknown as AppStore
   const close = vi.fn()
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={close} /></StoreProvider>))
   act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
-  const second = [...document.querySelectorAll<HTMLSelectElement>('select')][1]!
-  act(() => { second.value = 'finished'; second.dispatchEvent(new Event('change', { bubbles: true })) })
+  finishCard(2, 'Open')
   act(() => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt')!.click())
   await act(async () => {})
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('button')].find((one) => one.textContent === 'Wrap Team')!.click() })
@@ -137,14 +212,13 @@ it('a card added while the dialog is open is one more to choose for, never a cra
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, previewGoalWrap: vi.fn(), wrapGoal: vi.fn() } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
   act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
-  const pickFinished = (select: HTMLSelectElement) => act(() => { select.value = 'finished'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  pickFinished([...document.querySelectorAll<HTMLSelectElement>('select')][1]!)
+  finishCard(2, 'Open')
   const grown = { ...view, board: { ...view.board, intents: [...view.board.intents, { id: 3, title: 'Added later', state: 'open', files: [], dependsOn: [], updatedAt: 3 }] } } as unknown as GoalView
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={grown} onClose={vi.fn()} /></StoreProvider>))
   expect(document.querySelector('[aria-label="Disposition for #3 · Added later"]')).not.toBeNull()
   const review = () => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt') as HTMLButtonElement
   expect(review().disabled).toBe(true)
-  pickFinished(document.querySelector<HTMLSelectElement>('[aria-label="Disposition for #3 · Added later"]')!)
+  finishCard(3, 'Added later')
   expect(review().disabled).toBe(false)
 })
 
@@ -165,6 +239,8 @@ it('prefills an editable summary and Not kept disposition from the run, distingu
   const selects = [...document.querySelectorAll<HTMLSelectElement>('select')]
   expect(selects[1]!.value).toBe('dropped')
   expect(selects[1]!.selectedOptions[0]?.textContent).toBe('Not kept')
+  const reason = document.querySelector<HTMLInputElement>('[aria-label="Reason for not keeping Improve the session store"]')!
+  expect(reason.placeholder).toBe('Why was this attempt not kept?')
   expect(selects[0]!.getAttribute('aria-label')).not.toBe(selects[1]!.getAttribute('aria-label'))
   act(() => type(summary, 'My own summary'))
   expect(summary.value).toBe('My own summary')

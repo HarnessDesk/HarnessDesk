@@ -96,6 +96,7 @@ import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
+import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { SetupDesk } from './SetupDesk'
@@ -455,7 +456,8 @@ export const Conversation = ({
   mainContent?: ReactNode
 }) => {
   const store = useStore()
-  const { goals, runtimes, approvals, worktrees, loadingSessions, healthByRuntime, activeRuntime, health, foldersGone, editorState, workbench, narrowWindow, sidebarCollapsed, sidebarFloating } = useSnapshot()
+  const snapshot = useSnapshot()
+  const { goals, runtimes, approvals, worktrees, loadingSessions, healthByRuntime, activeRuntime, health, editorState, workbench, narrowWindow, sidebarCollapsed, sidebarFloating } = snapshot
   const session = useActiveSession()
   const sessionPresent = Boolean(session)
   const sessionCwd = session?.cwd
@@ -518,9 +520,9 @@ export const Conversation = ({
     : sessionHealth?.state === 'unavailable'
       ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
       : null
-  /* Keyed on the folder rather than on this conversation: the fact belongs to
-     the folder, and every conversation that ran in it is in the same state. */
-  const folderGone = session ? (foldersGone.get(session.cwd) ?? null) : null
+  // A directory recreated at the same path has its own availability.
+  const folderRow = session && sessionFolderRecord(snapshot, session)
+  const folderGone = folderRow && missingSessionFolder(folderRow, snapshot)
 
   const items = useMemo(() => (session ? allItems(session) : []), [session])
   const hasRealTurn = session?.turns.some(turn => !isNoticeTurn(turn)) ?? false
@@ -859,8 +861,8 @@ export const Conversation = ({
             folder has been deleted cannot be added to by anybody — so the box
             that implies it can is replaced by the note saying so, rather than
             left sitting there to be typed into and refused. */}
-        {!composer ? null : folderGone && session ? (
-          <FolderGone folder={session.cwd} said={folderGone} />
+        {!composer ? null : folderGone && folderRow ? (
+          <FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />
         ) : sessionCannotRun ? (items.length > 0 && <ComposerDock><ReadingMeasure><Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text></ReadingMeasure></ComposerDock>) : (
           <Composer onChooseProject={onChooseProject} />
         )}

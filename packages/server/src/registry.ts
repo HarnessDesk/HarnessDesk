@@ -326,10 +326,19 @@ export class SessionRegistry {
     }, held.owner), complete, this)
   }
   /** The owner must have confirmed the exact generation is dead before calling this. */
-  coordinatedOwnerDied(runtime: RuntimeId, owner: object): void {
+  coordinatedOwnerDied(runtime: RuntimeId, owner: object, released?: SessionId): void {
     const held = [...this.#coordinatedOwners].filter(([, binding]) => binding.runtime === runtime && (binding.exactOwner === owner || binding.owner === owner || binding.unboundAdmission && binding.observer === owner))
     if (!held.length) return
-    for (const [key, binding] of held) { this.#coordinated.runtimeDied(binding.owner); this.#coordinatedOwners.delete(key) }
+    for (const [key, binding] of held) {
+      // A caller still waiting on this handle's planned release needs the next
+      // owner. An unexpected death, or an attempt already bound to it, expires.
+      if (released && key === sessionKey(runtime, released) && binding.unboundAdmission && binding.observer === owner) {
+        binding.observer = undefined
+        continue
+      }
+      this.#coordinated.runtimeDied(binding.owner)
+      this.#coordinatedOwners.delete(key)
+    }
   }
 
 

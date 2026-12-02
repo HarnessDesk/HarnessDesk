@@ -5,6 +5,7 @@ import test from 'node:test'
 import { parseClientMessage, runtimeId, sessionId, type AgentRuntime } from '@harnessdesk/protocol'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { StateStore } from '../src/state.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { tempDir } from './scratch.js'
 
 const setup = async () => {
@@ -27,7 +28,7 @@ const setup = async () => {
   } as unknown as HostContext
   Object.assign(ctx, { workspaces: {
     open: async (path: string) => { await state.touchWorkspace({ path, name: path, lastOpenedAt: Date.now() }); return { path } },
-    gitStatus: async () => null, repoOf: async () => null, topLevel: async () => null, realPath: async (path: string) => path,
+    readFolder: readWorkspaceFolder, forgetBoardRoots: () => {}, gitStatus: async () => null, repoOf: async () => null, topLevel: async () => null, realPath: async (path: string) => path,
   } as unknown as HostContext['workspaces'] })
   return { root, state, ctx, created, runtime }
 }

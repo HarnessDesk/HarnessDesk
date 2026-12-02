@@ -10,7 +10,7 @@ import type { EvidencePlane } from '../evidence/plane.js'
 import { foldSeats } from '../evidence/records.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { exportProvenance, importProvenance } from './backup.js'
-import { admitProject, gitReader, oid, releaseProject, sweepViews, type GitReader, type ReaderOptions, type RepoHandle } from './git.js'
+import { admitProject, gitReader, MissingGitMetadataError, oid, releaseProject, sweepViews, type GitReader, type ReaderOptions, type RepoHandle } from './git.js'
 import { captureHealth } from './health.js'
 import { digest, object, ProvenanceJournal, ProvenanceJournalChangedError, ProvenanceJournalLimitError, readCheckpoint, type JournalEntry } from './journal.js'
 import { RefObserver, type WorkerCheckpoint } from './observer.js'
@@ -52,6 +52,9 @@ interface Project {
   observed: Set<string>
   excluded: Set<string>
 }
+const admissionProblem = (error: unknown): string => error instanceof MissingGitMetadataError ? 'not-a-repository'
+  : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'folder-unavailable' : 'external-metadata'
+
 const journalProblem = (error: unknown): string => error instanceof ProvenanceJournalChangedError ? 'journal-changed'
   : error instanceof ProvenanceJournalLimitError ? 'journal-limit-exceeded' : 'storage-failed'
 
@@ -166,7 +169,7 @@ export class ProvenancePlane {
           const state = this.#state(root, null)
           this.#projects.set(root, state)
           this.#aliases.set(root, root)
-          this.#problem(state, 'stopped', (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'folder-unavailable' : 'external-metadata')
+          this.#problem(state, 'stopped', admissionProblem(error))
         }
       }
     }).catch(() => this.#port.log('provenance registration failed'))
@@ -426,7 +429,7 @@ export class ProvenancePlane {
         } catch (error) {
           if (!state.observer) await this.#release(state.handle)
           state.handle = null
-          this.#problem(state, 'stopped', 'external-metadata')
+          this.#problem(state, 'stopped', admissionProblem(error))
           throw error
         }
       }
@@ -459,7 +462,7 @@ export class ProvenancePlane {
           state.handle = await this.#admit(root, this.#roots)
         } catch (error) {
           state.handle = null
-          this.#problem(state, 'stopped', 'external-metadata')
+          this.#problem(state, 'stopped', admissionProblem(error))
           throw error
         }
       }

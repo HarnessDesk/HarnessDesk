@@ -86,7 +86,7 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
           {...(card.reason ? { desc: card.reason } : {})}
           control={<span className="inline-flex flex-wrap items-center justify-end gap-2">
             {member && <SeatFace name={member.agent ?? member.seatLabel} {...faces?.get(member.seat)} />}
-            <Chip tone={card.resolution === 'finished' ? 'success' : 'neutral'}>{card.resolution === 'finished' ? 'Finished' : 'Dropped'}</Chip>
+            <Chip tone={card.resolution === 'finished' ? 'success' : 'neutral'}>{card.resolution === 'finished' ? 'Finished' : card.notKept ? 'Not kept' : 'Dropped'}</Chip>
           </span>}
         />
       })}

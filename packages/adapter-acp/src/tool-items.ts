@@ -99,12 +99,36 @@ const unifiedDiff = (oldText: string, newText: string, oldLine: number, newLine:
   return `@@ -${oldLine + from - (oldEnd === from ? 1 : 0)},${oldEnd - from} +${newLine + from - (newEnd === from ? 1 : 0)},${newEnd - from} @@\n${body}`
 }
 
+const diffBlocksOf = (update: AcpToolCallUpdate): readonly { path: string; oldText: string | null; newText: string }[] =>
+  (Array.isArray(update.content) ? update.content : []).filter(block =>
+    block?.type === 'diff' && typeof block.path === 'string' && block.path.trim() &&
+    typeof block.newText === 'string' && (block.oldText === null || typeof block.oldText === 'string'))
+
+const editPathsOf = (args: unknown, locations: AcpToolCallUpdate['locations'], cwd: string): string[] => {
+  const input = objectOf(args)
+  const paths = [...(Array.isArray(locations) ? locations.map(location => location?.path) : []), ...PATH_KEYS.map(key => input?.[key])]
+  return paths.filter((path): path is string => typeof path === 'string' && Boolean(path.trim())).map(path => resolve(cwd, path))
+}
+
+/**
+ * A permission can repeat only the call ID. A pending move or delete may name files without a transcript diff.
+ * These are display facts, never filesystem grants.
+ */
+export const permissionEditPaths = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, cwd: string): readonly string[] => {
+  const pending = previous?.call.status === 'inProgress' && previous.call.id === update.toolCallId ? previous : undefined
+  const earlier = pending?.item.type === 'fileChange' ? pending.item.changes : []
+  const diffs = diffBlocksOf(update)
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
+  if (!earlier.length && !diffs.length && kind !== 'edit' && kind !== 'delete' && kind !== 'move') return []
+  const input = { ...objectOf(pending?.call.args), ...objectOf(update.rawInput) }
+  const paths = editPathsOf(input, update.locations ?? pending?.locations, cwd)
+  return [...new Set([...diffs.map(block => resolve(cwd, block.path)), ...paths, ...earlier.map(change => change.path)])]
+}
+
 const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[] | undefined => {
   const changes = new Map<string, FileChange>()
   const regions = new Map<string, { count: number; delta: number }>()
-  for (const block of Array.isArray(update.content) ? update.content : []) {
-    if (!block || block.type !== 'diff' || typeof block.path !== 'string' || !block.path.trim() ||
-      typeof block.newText !== 'string' || !(block.oldText === null || typeof block.oldText === 'string')) continue
+  for (const block of diffBlocksOf(update)) {
     const path = resolve(cwd, block.path)
     const region = regions.get(path) ?? { count: 0, delta: 0 }
     const locations = Array.isArray(update.locations) ? update.locations.filter(location => location?.path === block.path) : []
@@ -142,15 +166,8 @@ export const projectToolItem = (
   const base = { id: call.id, status: call.status, startedAt: call.startedAt, completedAt: call.completedAt }
   if (kind === 'edit' || changes) {
     const byPath = new Map((changes ?? []).map(change => [change.path, change]))
-    const input = objectOf(call.args)
-    const paths: unknown[] = [
-      ...(Array.isArray(locations) ? locations.map(location => location?.path) : []),
-      ...PATH_KEYS.map(key => input?.[key]),
-    ]
-    for (const path of paths) {
-      if (typeof path !== 'string' || !path.trim()) continue
-      const absolute = resolve(cwd, path)
-      if (!byPath.has(absolute)) byPath.set(absolute, { path: absolute, kind: { type: 'update' }, diff: '' })
+    for (const path of editPathsOf(call.args, locations, cwd)) {
+      if (!byPath.has(path)) byPath.set(path, { path, kind: { type: 'update' }, diff: '' })
     }
     changes = [...byPath.values()]
     // The tool reply is written for the model; a file card carries only changes.
@@ -164,7 +181,8 @@ export const projectToolItem = (
       const stored = call.result?.find(part => part.type === 'json')
       const raw = stored?.type === 'json' ? stored.value : undefined
       const envelope = objectOf(raw)
-      const output = objectOf(envelope?.success) ?? envelope
+      const success = objectOf(envelope?.success)
+      const output = success ?? envelope
       const printed = [output?.stdout, output?.stderr].filter((value): value is string => typeof value === 'string').join('')
       const blocks = Array.isArray(raw) ? raw.flatMap(part => {
         const block = objectOf(part)
@@ -172,10 +190,14 @@ export const projectToolItem = (
       }).join('\n') : ''
       const outputText = typeof raw === 'string' ? raw : printed || blocks || text
       const exitCode = output?.exitCode ?? output?.exit_code
+      const confirmed = success !== null || envelope?.success === true
+      const launched = call.status === 'completed' && envelope?.isBackground === true &&
+        envelope.error == null && output?.error == null &&
+        (confirmed ? exitCode == null || exitCode === 0 : !('success' in envelope) && exitCode === 0)
       item = {
         ...base, type: 'command', command, cwd: typeof objectOf(call.args)?.cwd === 'string' ? objectOf(call.args)!.cwd as string : cwd, origin: 'agent', actions: [{ type: 'unknown', command }],
         ...(outputText ? { output: outputText } : {}),
-        ...(typeof exitCode === 'number' ? { exitCode } : {}),
+        ...(launched ? { startedInBackground: true } : typeof exitCode === 'number' ? { exitCode } : {}),
       }
     }
   }

@@ -49,8 +49,8 @@ export interface FlowPreviewPort {
   confine(root: string): Promise<void>
   /** The Agent roster this preview resolves against, project-first. */
   agents(root: string): Promise<readonly AgentEntry[]>
-  /** One Agent's seat plan for the exact seats and grant a role names; `requireHeld` passes over every seat that cannot hold. */
-  previewAgent(root: string, agent: string, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
+  /** Weigh the same project roster entry that supplied the role's definition, with that role's seats and grant. */
+  previewAgent(entry: AgentEntry, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
   /** Dry attachment decisions for the final winning candidate, after independence has been checked. */
   preflightAttachments?(root: string, agent: AgentEntry, seat: FlowSeat, ceiling: CeilingLevel): Promise<NonNullable<FlowPreviewSeat['attachments']>>
   /** Reads the provider a runtime would use in this checkout; null means independence cannot be proven. */
@@ -331,18 +331,21 @@ export class FlowPreviews {
       const raw: {
         readonly role: AgentRole
         readonly binding: (typeof compiled.bindings)[number]
+        readonly entry: AgentEntry
         readonly plan: SeatPlan
       }[] = []
       for (const role of compiled.document.flow.roles) {
         if (role.kind !== 'agent') continue
         const bindings = compiled.bindings.filter((one) => one.role === role.id).sort((a, b) => a.index - b.index)
         for (const binding of bindings) {
-          const plan = await this.#port.previewAgent(root, binding.agent.id, binding.seats, binding.grant, {
+          // The compiler makes a binding only for an entry present in this roster.
+          const entry = agents.find(one => one.id === binding.agent.id)!
+          const plan = await this.#port.previewAgent(entry, binding.seats, binding.grant, {
             ...(unattended ? { unattended: true } : {}),
             ...(requireHeld ? { requireHeld: true as const } : {}),
             includeCandidateCeilings: true,
           })
-          raw.push({ role, binding, plan })
+          raw.push({ role, binding, entry, plan })
         }
       }
       const providerCache = new Map<string, Promise<string | null>>()
@@ -374,7 +377,7 @@ export class FlowPreviews {
         ordered.push(...(rawByRole.get(id) ?? []))
       }
       for (const { role } of raw) visit(role.id)
-      for (const { role, binding, plan: originalPlan } of ordered) {
+      for (const { role, binding, entry, plan: originalPlan } of ordered) {
         let plan = originalPlan
         // `rolesAtPredecessor` uses the same `handedCheckout` rule as a run;
         // either an isolated role or a role opened on handed work reads its lane.
@@ -494,8 +497,7 @@ export class FlowPreviews {
           ...(providersByRole.get(role.id) ?? []),
           selected ? await provider(selected.seat.runtime, providerRoot) : null,
         ])
-        const entry = agents.find(one => one.id === binding.agent.id)
-        const attachments = !plan.blocked && selected && plan.ceiling && entry?.definition &&
+        const attachments = !plan.blocked && selected && plan.ceiling && entry.definition &&
           (entry.definition.skills.length > 0 || entry.definition.mcp.length > 0)
           ? await this.#port.preflightAttachments?.(root, entry, selected.seat, plan.ceiling.level)
           : undefined

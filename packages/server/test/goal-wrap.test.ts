@@ -422,3 +422,17 @@ test('receipt card context and member roles are optional for old records and val
   assert.equal(receiptOf({ ...receipt, members: [{ ...receipt.members![0], role: 'writer' }] }, 'g1', 'receipt'), true)
   assert.equal(receiptOf({ ...receipt, members: [{ ...receipt.members![0], role: 2 }] }, 'g1', 'receipt'), false)
 })
+
+test('freezes a confirmed comparison loss only on a dropped card and stamps the observed result', () => {
+  const approved = choices({ cards: [{ id: 1, resolution: 'dropped', reason: 'The other answer was clearer.' }] })
+  const confirmed = input({ cards: [{ id: 1, state: 'done', notKept: true }] })
+  const preview = previewWrap(confirmed, approved)
+  assert.deepEqual(preview.receipt.cards, [{ ...approved.cards[0], notKept: true }])
+  assert.deepEqual(previewWrap(confirmed, choices()).receipt.cards, choices().cards)
+  assert.deepEqual(previewWrap(input(), approved).receipt.cards, approved.cards)
+  assert.notEqual(preview.stamp, previewWrap(input(), approved).stamp)
+  const receipt = { ...preview.receipt, id: 'receipt', wrappedAt: 1 }
+  assert.equal(receiptOf(receipt, 'g1', 'receipt'), true)
+  assert.equal(receiptOf({ ...receipt, cards: [{ ...receipt.cards[0], notKept: 'yes' }] }, 'g1', 'receipt'), false)
+  assert.equal(receiptOf({ ...receipt, cards: [{ ...receipt.cards[0], resolution: 'finished' }] }, 'g1', 'receipt'), false)
+})

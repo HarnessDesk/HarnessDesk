@@ -108,6 +108,26 @@ const settled = async (): Promise<void> => {
   })
 }
 
+it('keeps the focused editor connected to the selected command until the picker closes', () => {
+  mount()
+  box().focus()
+  act(() => type('/'))
+  const list = container.querySelector('[role="listbox"]')!
+  const rows = list.querySelectorAll('[role="option"]')
+  expect(rows.length).toBeGreaterThan(1)
+  expect(document.getElementById(box().getAttribute('aria-controls')!)).toBe(list)
+  const selected = () => document.getElementById(box().getAttribute('aria-activedescendant')!)
+  expect(selected()).toBe(rows[0])
+  act(() => press('ArrowDown'))
+  expect(selected()).toBe(rows[1])
+  expect(selected()?.getAttribute('aria-selected')).toBe('true')
+  expect(document.activeElement).toBe(box())
+  act(() => press('Escape'))
+  expect(box().hasAttribute('aria-controls')).toBe(false)
+  expect(box().hasAttribute('aria-activedescendant')).toBe(false)
+  expect(box().value).toBe('/')
+})
+
 it('a file picked from @ on its own line keeps the line break', async () => {
   mount()
   act(() => type('first line\n@rea'))

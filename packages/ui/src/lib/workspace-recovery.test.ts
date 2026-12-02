@@ -7,6 +7,7 @@ it.each([
   '/work/storefront is outside every open workspace. Open its folder first to read from it.',
   'The project checkout changed. Open the project folder again, then preview again.',
   'The project checkout changed. Open the project folder again, then try again.',
+  'The project folder changed or is no longer available. Open the intended folder again.',
 ])('offers project recovery for the host instruction: %s', text => {
   expect(projectNeedsOpening(text)).toBe(true)
 })

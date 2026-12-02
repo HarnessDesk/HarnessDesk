@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -8,6 +8,7 @@ import { tempDir } from './scratch.js'
 import type { RuntimeFiles, UiDecoration, WireNotification } from '@harnessdesk/protocol'
 
 import { EditorPlane } from '../src/editor-plane.js'
+import { LocalFiles, readWorkspaceFolder } from '../src/workspace.js'
 
 /**
  * The editor plane, host-side.
@@ -125,6 +126,27 @@ test('applying edits writes the file, shows it, and returns the new hash', async
   assert.match(hash, /^[0-9a-f]{64}$/)
   // The person is shown what was changed under them rather than finding it later.
   assert.equal(editor.documents().length, 1)
+})
+
+test('the editor preserves a selected alias spelling and refuses it after the directory changes', async () => {
+  const first = await realpath(await workspace()), second = await realpath(await workspace())
+  const alias = join(await realpath(await workspace()), 'selected'), path = join(alias, 'note.txt')
+  await writeFile(join(first, 'note.txt'), 'first\n')
+  await writeFile(join(second, 'note.txt'), 'second\n')
+  await symlink(first, alias, 'dir')
+  const folder = await readWorkspaceFolder(alias)
+  const roots = () => [first, second], openedAlias = () => ({ path: alias, folder })
+  const files = new LocalFiles({ roots, openedAlias })
+  const editor = new EditorPlane({ roots, openedAlias, push: () => {}, files: () => files })
+  await editor.open(path, 'reader')
+  assert.equal(editor.documents()[0]?.path, path)
+  await editor.applyEdits(path, [{ fromLine: 1, text: 'edited' }], 'formatter')
+  assert.equal(await readFile(join(first, 'note.txt'), 'utf8'), 'edited\n')
+  await unlink(alias)
+  await symlink(second, alias, 'dir')
+  await assert.rejects(editor.open(path, 'reader'), /folder changed/)
+  await assert.rejects(editor.applyEdits(path, [{ fromLine: 1, text: 'changed' }], 'formatter'), /folder changed/)
+  assert.equal(await readFile(join(second, 'note.txt'), 'utf8'), 'second\n')
 })
 
 test('a path outside every open root is refused before anything is read', async () => {

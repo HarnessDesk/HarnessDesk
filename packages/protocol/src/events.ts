@@ -205,6 +205,10 @@ export type AgentEvent =
        */
       readonly type: 'account/changed'
       readonly runtime: RuntimeId
+      /** The host refreshed its observations without receiving a sign-in change. */
+      readonly background?: true
+      /** The adapter discovered this change during a read and its outstanding reads already account for it. */
+      readonly pendingReadsCurrent?: true
     }
   | {
       readonly type: 'notice'

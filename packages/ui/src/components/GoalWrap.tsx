@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 
-import type { GoalReceipt, GoalView, WrapChoices, WrapPreview } from '@harnessdesk/protocol'
+import type { GoalReceipt, GoalView, IntentState, WrapChoices, WrapPreview } from '@harnessdesk/protocol'
 
 import { Button, Dialog, Field, FormStack, Input, NativeSelect, Note, Row, Rows, Textarea } from '../design'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
@@ -11,12 +11,21 @@ import { GoalReceipt as GoalReceiptView } from './GoalReceipt'
 
 export type { WrapDraft } from '../lib/wrap-draft'
 
-export const choicesOf = (draft: WrapDraft): WrapChoices | null => {
+type Resolution = WrapChoices['cards'][number]['resolution']
+type EditedCard = { resolution: Resolution | null; reasons: Partial<Record<Resolution, string>> }
+
+const needsReason = (resolution: Resolution | null, state: IntentState): boolean =>
+  resolution === 'dropped' || (resolution === 'finished' && state !== 'done')
+
+export const choicesOf = (draft: WrapDraft, intents: GoalView['board']['intents']): WrapChoices | null => {
   if (!draft.summary.trim()) return null
-  const cards: { id: number; resolution: 'finished' | 'dropped'; reason: string | null }[] = []
-  for (const [id, choice] of draft.cards) {
-    if (choice.resolution === null || (choice.resolution === 'dropped' && !choice.reason.trim())) return null
-    cards.push({ id, resolution: choice.resolution, reason: choice.resolution === 'dropped' ? choice.reason.trim() : null })
+  const cards: WrapChoices['cards'][number][] = []
+  for (const { id, state } of intents) {
+    const choice = draft.cards.get(id)
+    if (!choice?.resolution) return null
+    const reason = needsReason(choice.resolution, state) ? choice.reason.trim() : null
+    if (reason === '') return null
+    cards.push({ id, resolution: choice.resolution, reason })
   }
   return { summary: draft.summary.trim(), cards }
 }
@@ -28,39 +37,48 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
   /* A Run that ends wraps its Team too, even under a person who has the receipt open for review: wrapping a Team that
      is wrapped is not a decision left to make, so the question stays and says so (#1317). `view` is the live Goal. */
   const record = isRecord(view)
-  const [edited, setDraft] = useState<{ summary: string | null; cards: WrapDraft['cards'] }>({ summary: null, cards: new Map() })
+  const [edited, setDraft] = useState<{ summary: string | null; cards: ReadonlyMap<number, EditedCard> }>({ summary: null, cards: new Map() })
   /* Each default follows readable Run facts until the person edits that field. */
   const draft = useMemo<WrapDraft>(() => ({
     summary: edited.summary ?? initial.summary,
-    cards: new Map(view.board.intents.map((intent) => [intent.id, edited.cards.get(intent.id) ?? initial.cards.get(intent.id)!])),
-  }), [edited, view.board.intents, initial.summary, initial.cards])
-  const [preview, setPreview] = useState<WrapPreview | null>(null)
+    cards: new Map([...initial.cards].map(([id, initialChoice]) => {
+      const edit = edited.cards.get(id)
+      if (!edit) return [id, initialChoice]
+      const { resolution } = edit
+      const initialReason = resolution === initialChoice.resolution ? initialChoice.reason : ''
+      const reason = resolution ? edit.reasons[resolution] ?? initialReason : ''
+      return [id, { resolution, reason }]
+    })),
+  }), [edited, initial])
+  const [preview, setPreview] = useState<(WrapPreview & { choices: WrapChoices }) | null>(null)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const choices = choicesOf(draft)
+  const choices = choicesOf(draft, view.board.intents)
 
-  const changeCard = (id: number, patch: Partial<{ resolution: 'finished' | 'dropped' | null; reason: string }>): void => {
-    const cards = new Map(edited.cards)
-    const intent = view.board.intents.find((one) => one.id === id)
-    cards.set(id, { ...(draft.cards.get(id) ?? (intent ? initial.cards.get(intent.id)! : { resolution: null, reason: '' })), ...patch })
-    setDraft({ ...edited, cards })
+  const changeCard = (id: number, resolution: Resolution | null, reason?: string): void => {
+    setDraft(current => {
+      const cards = new Map(current.cards)
+      const reasons = cards.get(id)?.reasons ?? {}
+      cards.set(id, { resolution, reasons: resolution && reason !== undefined ? { ...reasons, [resolution]: reason } : reasons })
+      return { ...current, cards }
+    })
     setPreview(null)
   }
   const review = async (): Promise<void> => {
     if (!choices || pending.current || record) return
     pending.current = true
     setBusy(true); setProblem(null)
-    try { setPreview(await store.previewGoalWrap(view.goal.id, choices)) }
+    try { setPreview({ ...await store.previewGoalWrap(view.goal.id, choices), choices }) }
     catch (error) { setProblem(error instanceof Error ? error.message : 'The desk could not preview this receipt.') }
     finally { pending.current = false; setBusy(false) }
   }
   const commit = async (): Promise<void> => {
-    if (!preview || !choices || pending.current || record) return
+    if (!preview || pending.current || record) return
     pending.current = true
     setBusy(true); setProblem(null)
     try {
-      await store.wrapGoal(view.goal.id, preview.stamp, choices)
+      await store.wrapGoal(view.goal.id, preview.stamp, preview.choices)
       onClose()
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The desk did not wrap this Team.'
@@ -89,23 +107,30 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} /> : (
         <FormStack>
           <Field label="What finished">
-            {(control) => <Textarea {...control} aria-label="What finished" autoFocus value={draft.summary} onChange={(event) => { setDraft({ ...edited, summary: event.target.value }); setPreview(null) }} />}
+            {(control) => <Textarea {...control} aria-label="What finished" autoFocus disabled={busy} value={draft.summary} onChange={(event) => {
+              const summary = event.target.value
+              setDraft(current => ({ ...current, summary }))
+            }} />}
           </Field>
           <Rows>
             {view.board.intents.map((intent) => {
               const choice = draft.cards.get(intent.id)!
+              const notKept = initial.notKept.has(intent.id)
+              const dropped = choice.resolution === 'dropped'
               return (
                 <Row
                   key={intent.id}
                   title={`#${intent.id} · ${intent.title}`}
-                  desc={choice.resolution === 'dropped' ? (
-                    <Input aria-label={`Reason for dropping ${intent.title}`} value={choice.reason} onChange={(event) => changeCard(intent.id, { reason: event.target.value })} />
+                  desc={needsReason(choice.resolution, intent.state) ? (
+                    <Input aria-label={dropped ? `Reason for ${notKept ? 'not keeping' : 'dropping'} ${intent.title}` : `Reason for marking ${intent.title} finished`}
+                      placeholder={dropped ? (notKept ? 'Why was this attempt not kept?' : 'Why is this card being dropped?') : 'Why is this card finished?'}
+                      disabled={busy} value={choice.reason} onChange={(event) => changeCard(intent.id, choice.resolution, event.target.value)} />
                   ) : undefined}
                   control={
-                    <NativeSelect value={choice.resolution ?? ''} aria-label={`Disposition for #${intent.id} · ${intent.title}`} onChange={(event) => changeCard(intent.id, { resolution: event.target.value === '' ? null : event.target.value as 'finished' | 'dropped' })}>
+                    <NativeSelect value={choice.resolution ?? ''} disabled={busy} aria-label={`Disposition for #${intent.id} · ${intent.title}`} onChange={(event) => changeCard(intent.id, event.target.value === '' ? null : event.target.value as Resolution)}>
                       <option value="">Choose…</option>
                       <option value="finished">Finished</option>
-                      <option value="dropped">{initial.notKept.has(intent.id) ? 'Not kept' : 'Dropped'}</option>
+                      <option value="dropped">{notKept ? 'Not kept' : 'Dropped'}</option>
                     </NativeSelect>
                   }
                 />

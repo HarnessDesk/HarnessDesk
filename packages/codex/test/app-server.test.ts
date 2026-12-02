@@ -103,14 +103,18 @@ test('a JSON-RPC error becomes a CodexRpcError carrying code and data', async (t
   )
 })
 
-test('a request that is never answered times out', async (t) => {
+test('an unanswered request times out while the same child remains ready for other requests', async (t) => {
   const server = make('normal')
   t.after(() => server.stop())
   await server.start()
+  const child = server.processId
   await assert.rejects(
     () => server.request('never/answers' as never, {} as never, { timeoutMs: 150 }),
     (error: unknown) => error instanceof CodexError && error.code === 'timeout',
   )
+  assert.equal(server.state.type, 'ready')
+  assert.equal(server.processId, child)
+  assert.ok(await server.request('model/list', {}))
 })
 
 test('an aborted request rejects as cancelled', async (t) => {

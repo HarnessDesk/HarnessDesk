@@ -32,6 +32,7 @@ import {
 import WebSocket from 'ws'
 
 import { Host, Logger, StateStore, serve } from '../src/index.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, silent, start, stop } from './fixtures/harness.js'
 
@@ -844,15 +845,8 @@ test('workspaces persist across host restarts', async (t) => {
  *
  * `#openWorkspace` now stores `realPath` on the persisted record itself
  * (`WorkspaceRecord`, `state.ts`) at the moment a folder is opened, and
- * `workspace/recent` reads it straight back for every entry but the single
- * one it also resolves live (`latest`, which alone still carries fresh git
- * facts too) — never a filesystem call per remembered entry. So this test
- * opens a second folder after the alias, on purpose: the alias is then read
- * out of the `rest` branch, which does no live resolve at all, and its
- * `realPath` must still be there — read from what was recorded when it was
- * opened, not from anything asked again just now. `realPath` is a comparison
- * key only throughout: never used here to open, read or write anything, only
- * compared against what a real `realpath` of the same link answers.
+ * `workspace/recent` returns that recorded folder even after another folder
+ * leads the list, across both a renderer reload and a host relaunch.
  */
 test('a non-git folder opened through an alias keeps its realPath through a recent-list reload and a relaunch, once it is no longer latest (#943)', async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'hd-workspace-alias-'))
@@ -872,10 +866,7 @@ test('a non-git folder opened through an alias keeps its realPath through a rece
   assert.equal(opened.path, link, 'kept at the spelling it was opened at')
   assert.equal(opened.realPath, resolved, "workspace/open's own return already carries realPath (#907)")
 
-  // A second folder, opened after it: the alias is no longer `latest`, so the
-  // list's answer for it comes from the `rest` branch — the one with no live
-  // resolve of its own — rather than from the one entry `workspace/recent`
-  // still asks the filesystem about directly.
+  // Older entries are read entirely from the saved list.
   const second = join(scratch, 'second')
   await mkdir(second)
   await client.call('workspace/open', { path: second })
@@ -910,6 +901,89 @@ test('a non-git folder opened through an alias keeps its realPath through a rece
   assert.equal(afterRelaunch[0]?.path, second, 'the remembered order survives the relaunch too')
   const relaunched = afterRelaunch.find((one) => one.path === link)
   assert.equal(relaunched?.realPath, resolved, 'a relaunch must not drop the stored comparison key either')
+})
+
+test('recent workspaces keep the captured Git roots for a package and linked worktree after switching away', async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'hd-recent-packages-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const repo = join(scratch, 'repo'), folder = join(repo, 'packages', 'desk')
+  const alias = join(scratch, 'chosen-folder'), linked = join(scratch, 'linked'), other = join(scratch, 'other')
+  await mkdir(folder, { recursive: true })
+  await mkdir(other)
+  await gitIn(repo, 'init', '-q', '-b', 'main')
+  await gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'Initial commit')
+  await gitIn(repo, 'worktree', 'add', '-q', '--detach', linked)
+  await symlink(folder, alias)
+  const mainRoot = await realpath(repo), packageFolder = await realpath(folder), linkedRoot = await realpath(linked)
+
+  let harness = await start()
+  t.after(() => stop(harness))
+  let client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  await client.call('workspace/open', { path: alias })
+  await client.call('workspace/open', { path: linked })
+  await client.call('workspace/open', { path: other })
+  await rm(alias)
+  await symlink(other, alias)
+  const checkRecent = async () => {
+    const entries = await client.call('workspace/recent', {}) as HostResult<'workspace/recent'>
+    assert.deepEqual(entries.map(({ path }) => path), [other, linked, alias])
+    const facts = entries.slice(1).map(({ realPath, repo, checkoutRoot }) => [realPath, repo?.root, repo?.worktree, checkoutRoot])
+    assert.deepEqual(facts, [[linkedRoot, mainRoot, true, linkedRoot], [packageFolder, mainRoot, false, mainRoot]])
+  }
+  await checkRecent()
+  client.close()
+  await harness.server.close()
+  await harness.host.dispose()
+  harness = await start({}, harness.stateDir)
+  client = await Client.connect(harness.server)
+  await checkRecent()
+})
+
+test('the newest recent workspace stays at the folder opened by another window when its alias moves', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-recent-windows-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const gamma = join(root, 'gamma'), beta = join(root, 'beta'), plain = join(root, 'alpha-folder')
+  const repo = join(root, 'alpha-repo'), pkg = join(repo, 'pkg'), tree = join(root, 'linked')
+  await Promise.all([gamma, beta, plain, pkg].map(folder => mkdir(folder, { recursive: true })))
+  await gitIn(beta, 'init', '-q', '-b', 'beta')
+  await gitIn(repo, 'init', '-q', '-b', 'alpha')
+  await gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'Initial commit')
+  await gitIn(repo, 'worktree', 'add', '-q', '-b', 'linked', tree)
+  await mkdir(join(tree, 'pkg'))
+  const harness = await start()
+  t.after(() => stop(harness))
+  const reader = await Client.connect(harness.server), opener = await Client.connect(harness.server)
+  t.after(() => { reader.close(); opener.close() })
+  await reader.call('workspace/open', { path: gamma })
+  for (const [name, folder] of [['folder', plain], ['package', pkg], ['linked-package', join(tree, 'pkg')]] as const) {
+    await t.test(name, async () => {
+      const alias = join(root, name)
+      await symlink(folder, alias)
+      const opened = await opener.call('workspace/open', { path: alias }) as HostResult<'workspace/open'>
+      await rm(alias)
+      await symlink(beta, alias)
+      const recent = await reader.call('workspace/recent', {}) as HostResult<'workspace/recent'>
+      const latest = recent[0]
+      assert.equal(latest?.path, alias)
+      assert.equal(latest.realPath, await realpath(folder))
+      assert.deepEqual(latest.repo, opened.repo)
+      assert.equal(latest.checkoutRoot, opened.checkoutRoot)
+      // Recent status has a deadline and may be unread on a busy disk.
+      if (latest.git) assert.deepEqual(latest.git, opened.git)
+      assert.equal(recent.find(entry => entry.path === gamma)?.realPath, await realpath(gamma))
+
+      const reopened = await opener.call('workspace/open', { path: alias }) as HostResult<'workspace/open'>
+      const betaRoot = await realpath(beta)
+      assert.equal(reopened.realPath, betaRoot)
+      assert.equal(reopened.repo?.root, betaRoot)
+      assert.equal(reopened.checkoutRoot, betaRoot)
+      assert.equal(reopened.git?.branch, 'beta')
+      const [updated] = await reader.call('workspace/recent', {}) as HostResult<'workspace/recent'>
+      assert.equal(updated?.realPath, betaRoot)
+      assert.deepEqual(updated.repo, reopened.repo)
+    })
+  }
 })
 
 test('interrupt and steer route to the live session', async (t) => {
@@ -1405,6 +1479,8 @@ test('file reads go through the runtime\'s own view when it declares one', async
   }
   assert.equal(read.kind, 'text')
   assert.equal(read.content, 'from the fake runtime')
+  await assert.rejects(client.call('workspace/readFile', { path: '/w/README.md' }), /outside every open workspace/)
+  await assert.rejects(client.call('git/status', { root: '/w' }), /outside every open workspace/)
   assert.deepEqual(await client.call('workspace/readFile', { path: '/w/missing.png', runtime: FAKE_RUNTIME_ID }), { kind: 'missing' })
   const originalRead = harness.runtime.files.read.bind(harness.runtime.files)
   harness.runtime.files.read = async (path) => {
@@ -3588,6 +3664,12 @@ catch (error) { process.exit(error.status ?? 1) }
   })
   const boundary = join(scratch, 'filesystem-boundary')
   await mkdir(boundary)
+  // These membership tests seed folders the user has opened, including old
+  // spellings of one physical project. A pathname-only recent requires reopening.
+  const openedRecord = async (path: string) => {
+    const folder = await readWorkspaceFolder(path)
+    return { path, realPath: folder.path, folderIdentity: folder.identity, name: 'project', lastOpenedAt: 0 }
+  }
   // Creating a mounted volume is not portable. Inject the complete C-locale
   // diagnostic observed from Git at a filesystem boundary, only for this root;
   // the other roots and all non-discovery verbs still use real Git.
@@ -3599,7 +3681,7 @@ catch (error) { process.exit(error.status ?? 1) }
   ] as const) {
     await t.test(name, async () => {
       await mkdir(join(opened, 'pkg'), { recursive: true })
-      state.state.workspaces = roots.map((path) => ({ path, name: 'project', lastOpenedAt: 0 }))
+      state.state.workspaces = await Promise.all(roots.map(openedRecord))
       await install(`if (args[1] === ${JSON.stringify(boundary)}) { console.error(${JSON.stringify(boundaryDiagnostic)}); process.exit(128) }`)
       const status = await client.call('git/status', { root: asked }) as { root: string } | null
       if (asked === boundary) assert.equal(status, null)
@@ -3613,7 +3695,8 @@ catch (error) { process.exit(error.status ?? 1) }
   await t.test('forty repeated roots, including a symlink alias, cost two common-directory reads', async () => {
     const alias = join(scratch, 'alias')
     await symlink(opened, alias)
-    state.state.workspaces = Array.from({ length: 40 }, (_, i) => ({ path: i % 2 ? alias : opened, name: 'opened', lastOpenedAt: 0 }))
+    const record = await openedRecord(opened)
+    state.state.workspaces = Array.from({ length: 40 }, (_, i) => ({ ...record, path: i % 2 ? alias : opened }))
     await install('')
     await assert.rejects(() => client.call('git/log', { root: inside }), {
       message: `${inside} is inside an open folder, but git there resolves to a repository (${join(other, '.git')}) ` +
@@ -3625,7 +3708,8 @@ catch (error) { process.exit(error.status ?? 1) }
     process.env.PATH = originalPath
   })
   await t.test('repeated roots cost one top-level read when the requested folder is outside', async () => {
-    state.state.workspaces = Array.from({ length: 40 }, () => ({ path: opened, name: 'opened', lastOpenedAt: 0 }))
+    const record = await openedRecord(opened)
+    state.state.workspaces = Array.from({ length: 40 }, () => ({ ...record }))
     await install('')
     await assert.rejects(() => client.call('git/log', { root: other }), {
       message: `${other} is outside every open workspace. Open its folder first to read from it.`,
@@ -3637,7 +3721,7 @@ catch (error) { process.exit(error.status ?? 1) }
   await t.test('slow reads use one deadline for the whole membership lookup', async () => {
     const extra = join(scratch, 'extra')
     await mkdir(extra)
-    state.state.workspaces = [{ path: opened, name: 'opened', lastOpenedAt: 0 }, { path: extra, name: 'extra', lastOpenedAt: 0 }]
+    state.state.workspaces = await Promise.all([opened, extra].map(openedRecord))
     const timeout = AbortSignal.timeout.bind(AbortSignal)
     const deadlines: number[] = []
     const clock = t.mock.method(AbortSignal, 'timeout', (ms: number) => {
@@ -3656,7 +3740,7 @@ catch (error) { process.exit(error.status ?? 1) }
     }
   })
   await t.test('a slow top-level fallback uses the same refusal sentence', async () => {
-    state.state.workspaces = [{ path: join(opened, 'x'), name: 'inside', lastOpenedAt: 0 }]
+    state.state.workspaces = [await openedRecord(join(opened, 'x'))]
     const timeout = AbortSignal.timeout.bind(AbortSignal)
     const clock = t.mock.method(AbortSignal, 'timeout', () => timeout(300))
     await install('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)')
@@ -3743,7 +3827,7 @@ test('git/status does not crash when persisted workspaces contain malformed reco
     stateFile,
     JSON.stringify({
       workspaces: [
-        { id: 'ws-valid', path: repo },
+        { id: 'ws-valid', path: repo, realPath: await realpath(repo) },
         { id: 'ws-missing-path' },
         { id: 'ws-null-path', path: null },
         { id: 'ws-number-path', path: 123 },

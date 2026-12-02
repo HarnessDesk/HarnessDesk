@@ -188,6 +188,7 @@ export class AcpAccounts {
       id: newId,
       name: given && given !== '' ? given : this.#nextName(originalId, originalName),
       command: original['command'],
+      ...(typeof original['cwd'] === 'string' ? { cwd: original['cwd'] } : {}),
       ...(original['args'] !== undefined ? { args: original['args'] } : {}),
       ...(original['brand'] !== undefined ? { brand: original['brand'] } : {}),
       ...(original['tagline'] !== undefined ? { tagline: original['tagline'] } : {}),

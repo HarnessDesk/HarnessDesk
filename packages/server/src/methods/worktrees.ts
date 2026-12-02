@@ -4,7 +4,7 @@ import { isBusy } from '@harnessdesk/protocol'
 
 import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
-import { assertAbsolute } from '../workspace.js'
+import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
 
 /**
@@ -20,7 +20,8 @@ export const worktreeMethods = {
   // open is a linked worktree. A folder in no repository answers an empty
   // list, not a refusal: the store asks this of every folder it opens.
   'worktree/list': async (ctx, params) => {
-    const main = await openRepositoryRoot(params.root, ctx.workspaces.openRoots())
+    const target = await workspaceActionPath(params.root, params.expectedFolder)
+    const main = await openRepositoryRoot(target, await ctx.workspaces.openRoots(target, 'repository', params.root))
     return main === null ? [] : ctx.worktrees.list(main)
   },
 
@@ -34,7 +35,7 @@ export const worktreeMethods = {
   // checkout of a repository open here. Git then runs in the path that was
   // judged, not in the wire's spelling resolved again.
   'worktree/create': async (ctx, params) => {
-    const root = await ctx.workspaces.confineGitRoot(params.root)
+    const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
     return ctx.worktrees.create(root, {
       name: params.name,
       ...(params.base ? { base: params.base } : {}),
@@ -47,14 +48,14 @@ export const worktreeMethods = {
   // remembers, the folders of live conversations, and what sits inside or
   // around them), as `worktree/create` is to its open roots.
   'worktree/changes': async (ctx, params) => {
-    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     return ctx.worktrees.changes(params.path)
   },
 
   'worktree/remove': async (ctx, params) => {
     assertAbsolute(params.path)
     const target = canonicalPath(params.path)
-    await confineToOpenRepository(target, ctx.workspaces.openRoots())
+    await confineToOpenRepository(target, await ctx.workspaces.openRoots(target, 'repository', params.path))
     // A conversation mid-turn in the worktree would lose whatever it writes after
     // the folder goes, so the removal is held while any session in it is working.
     const assertUnused = (path: string): void => {
@@ -68,7 +69,7 @@ export const worktreeMethods = {
   },
 
   'worktree/bringHome': async (ctx, params) => {
-    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     // The dialog holds the move while a conversation in the worktree is
     // working, but a turn can start between the dialog and this request. The
     // registry is the host's own record of every live session, so the move
@@ -83,7 +84,7 @@ export const worktreeMethods = {
   },
 
   'worktree/mergeState': async (ctx, params) => {
-    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     return ctx.worktrees.mergeState(params.path)
   },
 
@@ -92,7 +93,7 @@ export const worktreeMethods = {
   // So is one working in the main checkout, where a clean merge writes. A
   // conversation in another worktree nested under it is not in the way.
   'worktree/mergeBack': async (ctx, params) => {
-    await confineToOpenRepository(params.path, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     const target = resolve(params.path)
     const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
     const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
@@ -115,12 +116,12 @@ export const worktreeMethods = {
   // opened here, as every verb above is; the host keeps to session branches
   // and to `git branch -d`'s refusals unless the person confirmed `force`.
   'worktree/sessionBranches': async (ctx, params) => {
-    await confineToOpenRepository(params.root, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.root, await ctx.workspaces.openRoots(params.root, 'repository'))
     return ctx.sessionWorktrees.branches(params.root)
   },
 
   'worktree/deleteSessionBranches': async (ctx, params) => {
-    await confineToOpenRepository(params.root, ctx.workspaces.openRoots())
+    await confineToOpenRepository(params.root, await ctx.workspaces.openRoots(params.root, 'repository'))
     return ctx.sessionWorktrees.deleteBranches(params)
   },
 } satisfies MethodsUnder<'worktree/'>

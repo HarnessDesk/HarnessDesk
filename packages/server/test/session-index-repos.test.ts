@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import type { RepoInfo } from '@harnessdesk/protocol'
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
 import { SessionIndexRepos } from '../src/session-index-repos.js'
-import { SessionIndex } from '../src/session-index.js'
+import { SessionIndex, type CachedSessionRepo, type SessionIndexChange } from '../src/session-index.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { HARDENED_GIT_CONFIG } from '../src/git-hardening.js'
 
 const run = promisify(execFile)
-type CachedRepo = { repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string }
 const memoryIndex = () => {
-  const values = new Map<string, CachedRepo>()
-  return { repo: (cwd: string) => values.get(cwd) ?? null, putRepo: (cwd: string, value: CachedRepo) => { values.set(cwd, value) } }
+  const values = new Map<string, CachedSessionRepo>()
+  return { repo: (cwd: string) => values.get(cwd) ?? null, putRepo: (cwd: string, value: CachedSessionRepo) => { values.set(cwd, value) } }
 }
 
 // Fixtures stay in a throwaway folder. No account configuration is read by Git.
@@ -220,7 +220,7 @@ test('missing folders never spawn Git, and non-repositories persist negative ans
   assert.equal(f.calls.length, 1)
   assert.deepEqual(index.repo(missing), { repo: null, exists: false, checkedAt: 73, identity: index.repo(missing)?.identity })
   assert.equal(typeof index.repo(missing)?.identity, 'string')
-  assert.deepEqual(index.repo(f.base), { repo: null, exists: true, checkedAt: 73, identity: index.repo(f.base)?.identity })
+  assert.deepEqual(index.repo(f.base), { repo: null, exists: true, checkedAt: 73, folder: await readWorkspaceFolder(f.base), identity: index.repo(f.base)?.identity })
   assert.equal(typeof index.repo(f.base)?.identity, 'string')
   const second = new SessionIndexRepos(index, { execute: f.execute, env: f.env })
   second.read(missing); second.read(f.base)
@@ -369,7 +369,6 @@ test('a failed background revalidation retains the last repository answer and re
 })
 
 test('a later refresh resolves a retargeted folder from its new canonical identity', async () => {
-  const { symlink, unlink } = await import('node:fs/promises')
   const f = await fixture()
   const other = join(f.base, 'other')
   await mkdir(other)
@@ -386,6 +385,65 @@ test('a later refresh resolves a retargeted folder from its new canonical identi
   await repos.flush()
   assert.equal(repos.read(alias)?.root, other)
   assert.equal(f.calls.length, 2)
+  await repos.close()
+})
+
+test('a lost workspace alias keeps only a verified physical project, including after restart and recent eviction', async () => {
+  const f = await fixture()
+  const folder = join(f.base, 'alpha'), alias = join(f.base, 'chosen-folder'), db = join(f.base, 'sessions.sqlite')
+  await mkdir(folder)
+  await symlink(folder, alias, 'junction')
+  const runtime = runtimeId('demo'), id = sessionId('note')
+  let index = new SessionIndex(db)
+  index.upsert({ runtime, id, cwd: alias, createdAt: 1, updatedAt: 1, status: { type: 'idle' } }, { origin: 'desk' })
+  const binding = await readWorkspaceFolder(folder)
+  let repos = new SessionIndexRepos(index, { savedFolder: () => binding, env: f.env })
+  const measure = async () => { repos.read(alias, true); await repos.flush(); return index.get(runtime, id) }
+  await measure()
+  await repos.close()
+  index.close()
+  await unlink(alias)
+  index = new SessionIndex(db)
+  repos = new SessionIndexRepos(index, { env: f.env })
+  const missing = await measure()
+  assert.equal(missing?.cwd, alias)
+  assert.equal(missing?.folderGone, true)
+  assert.equal(missing?.availableProjectFolder, folder)
+  await rmdir(folder)
+  assert.equal((await measure())?.availableProjectFolder, undefined)
+  await symlink(f.repo, folder, 'junction')
+  assert.equal((await measure())?.availableProjectFolder, undefined, 'a different directory at the old physical path is not this project')
+  await unlink(folder)
+  await writeFile(folder, 'ordinary file')
+  assert.equal((await measure())?.availableProjectFolder, undefined)
+  await unlink(folder)
+  // This is another existing directory, so filesystem inode reuse cannot make the
+  // replacement test pass accidentally.
+  const replacement = join(f.base, 'replacement')
+  await mkdir(replacement)
+  await rename(replacement, folder)
+  assert.equal((await measure())?.availableProjectFolder, undefined, 'a new directory does not inherit the captured identity')
+  await repos.close()
+  index.close()
+})
+
+test('an already missing alias needs a saved workspace binding, and adopts a new target only after explicit selection', async () => {
+  const f = await fixture(), alias = join(f.base, 'old-link')
+  const other = join(f.base, 'other')
+  await mkdir(other)
+  const index = memoryIndex()
+  let saved: Awaited<ReturnType<typeof readWorkspaceFolder>> | undefined
+  const repos = new SessionIndexRepos(index, { savedFolder: () => saved, env: f.env })
+  const refresh = async () => { repos.read(alias, true); await repos.flush(); return index.repo(alias) }
+  assert.equal((await refresh())?.availableProjectFolder, undefined)
+  saved = { path: f.repo }
+  assert.equal((await refresh())?.availableProjectFolder, undefined, 'a legacy path cannot identify a replacement')
+  saved = await readWorkspaceFolder(f.repo)
+  assert.equal((await refresh())?.availableProjectFolder, f.repo)
+  await symlink(other, alias, 'junction')
+  assert.equal((await refresh())?.availableProjectFolder, f.repo)
+  saved = await readWorkspaceFolder(other)
+  assert.equal((await refresh())?.availableProjectFolder, other)
   await repos.close()
 })
 
@@ -461,4 +519,69 @@ test('recovery leaves known-present, unknown and other folders untouched', async
     assert.deepEqual(index.repo(present), available)
     assert.deepEqual(index.repo(other), missing)
   } finally { await repos.close() }
+})
+
+
+test('capturing a creation folder publishes no removal before the conversation has a row', async () => {
+  const changes: SessionIndexChange[] = []
+  const index = new SessionIndex(':memory:', change => changes.push(change))
+  const runtime = runtimeId('demo'), id = sessionId('new'), cwd = '/synthetic/project'
+  try {
+    index.captureFolder(runtime, id, cwd, { path: cwd })
+    await Promise.resolve()
+    assert.equal(changes.length, 0)
+    index.upsert({ runtime, id, cwd, createdAt: 1, updatedAt: 1, status: { type: 'idle' } })
+    await Promise.resolve()
+    assert.deepEqual(changes.map(change => change.upserted.map(row => row.id)), [[id]])
+    assert.deepEqual(changes.flatMap(change => change.removed), [])
+    index.captureFolder(runtime, id, cwd, { path: cwd })
+    await Promise.resolve()
+    assert.equal(changes.length, 1)
+  } finally { index.close() }
+})
+
+test('two conversations retain their own directory and checkout facts across alias reuse, replacement and restart', async () => {
+  const f = await fixture(), alias = join(f.base, 'chosen'), beta = join(f.base, 'beta'), db = join(f.base, 'bindings.sqlite')
+  await mkdir(beta)
+  await symlink(f.repo, alias, 'junction')
+  const runtime = runtimeId('demo'), old = sessionId('original'), later = sessionId('later')
+  let index = new SessionIndex(db), repos = new SessionIndexRepos(index, { env: f.env })
+  const row = (id: typeof old) => ({ runtime, id, cwd: alias, createdAt: 1, updatedAt: 1, status: { type: 'idle' as const } })
+  const capture = async (id: typeof old) => {
+    const folder = await readWorkspaceFolder(alias)
+    index.captureFolder(runtime, id, alias, folder)
+    index.upsert(row(id))
+    return folder
+  }
+  const alpha = await capture(old)
+  await unlink(alias); await symlink(beta, alias, 'junction')
+  await capture(later)
+  const refresh = async () => {
+    for (const path of [alias, f.repo, beta]) repos.read(path, true)
+    await repos.flush()
+  }
+  try {
+    await refresh()
+    assert.equal(index.get(runtime, old)?.repo?.root, f.repo)
+    assert.equal(index.get(runtime, old)?.availableProjectFolder, f.repo)
+    assert.equal(index.get(runtime, later)?.repo, null)
+    assert.equal(index.get(runtime, later)?.availableProjectFolder, beta)
+    await unlink(alias)
+    await refresh()
+    assert.equal(index.repo(alias)?.exists, false)
+    assert.deepEqual(index.list().data.map(row => [row.id, row.folderGone]).sort(), [[later, false], [old, false]])
+    await repos.close(); index.close()
+    index = new SessionIndex(db); repos = new SessionIndexRepos(index, { env: f.env })
+    assert.equal(index.get(runtime, old)?.folderGone, false)
+    assert.equal(index.get(runtime, later)?.folderGone, false)
+    const replacement = join(f.base, 'replacement')
+    await mkdir(replacement); await rename(f.repo, join(f.base, 'moved')); await rename(replacement, f.repo)
+    await refresh()
+    assert.deepEqual(index.folder(runtime, old), { cwd: alias, binding: alpha })
+    assert.equal(index.get(runtime, old)?.availableProjectFolder, undefined)
+    assert.equal(index.get(runtime, old)?.folderGone, true)
+    assert.equal(index.get(runtime, later)?.folderGone, false)
+    assert.equal(index.get(runtime, old)?.repo, null)
+    assert.equal(index.get(runtime, later)?.availableProjectFolder, beta)
+  } finally { await repos.close(); index.close() }
 })

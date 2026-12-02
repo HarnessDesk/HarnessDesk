@@ -228,6 +228,7 @@ export const approvalDecisionValidator: Validator<ApprovalDecision> = taggedUnio
  * not even the right shape should not get that far.
  */
 const isRuntimeId: Validator<RuntimeId> = (value, path = '') => runtimeId(isString(value, path))
+const workspaceFolderBinding = shape({ path: isString, identity: optional(isString) })
 
 /** A string with something in it. An empty id or folder names nothing, and would be read as "the default". */
 const isFilled: Validator<string> = (value, path = '') => {
@@ -392,6 +393,15 @@ const goalShape = <T extends Record<string, unknown>>(
   }
 }
 
+// Existing requests keep their original shape when no folder check was requested.
+const withWorkspaceFolder = <T extends Record<string, unknown>>(read: Validator<T>) =>
+  (value: unknown, path = '') => {
+    const object = isObject(value, path)
+    if (!Object.hasOwn(object, 'expectedFolder')) return read(object, path)
+    const { expectedFolder, ...params } = object
+    return { ...read(params, path), expectedFolder: workspaceFolderBinding(expectedFolder, `${path}.expectedFolder`) }
+  }
+
 /** Preserve every role key, including prototype names: the Flow compiler
  * must report an unknown role rather than silently dropping its override. */
 const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = '') => {
@@ -431,6 +441,8 @@ const goalDependencies: Validator<string[]> = (value, path = '') => {
   if (ids.length > 128) throw new ValidationError(path, 'expected at most 128 dependencies')
   return ids
 }
+const agentEntrySelection = goalShape({ path: isFilled, origin: literalUnion('project', 'user', 'builtin'), digest: isFilled })
+
 const goalGrant = taggedUnion<import('./goal.js').SeatGrant, 'kind'>('kind', {
   permission: goalShape({ kind: literalUnion('permission'), permission: grantValidator }),
   ceiling: goalShape({ kind: literalUnion('ceiling'), level: literalUnion('read', 'edit', 'publish', 'merge') }),
@@ -481,15 +493,15 @@ const goalValidators = {
     root: atMost(4096, isFilled), cwd: optional(atMost(4096, isFilled)), sentence: goalSentence,
     checkout: optional(literalUnion('shared', 'isolated')), dependsOn: optional(goalDependencies),
   }),
-  'goal/start': goalShape({
+  'goal/start': withWorkspaceFolder(goalShape({
     root: atMost(4096, isFilled), sentence: goalSentence,
     checkout: optional(literalUnion('shared', 'isolated')),
-  }),
+  })),
   'goal/update': goalShape({
     goal: goalId, revision: goalInteger(0), sentence: optional(goalSentence), dependsOn: optional(goalDependencies),
   }),
   'goal/seat': goalShape({
-    goal: goalId, agent: goalIdentifier, seats: optional(seatListValidator),
+    goal: goalId, agent: goalIdentifier, expected: optional(agentEntrySelection), seats: optional(seatListValidator),
     grant: optional(goalGrant), card: optional(goalInteger(1)), isolate: optional(isBoolean),
   }),
   'goal/assign': goalShape({
@@ -966,7 +978,7 @@ const triggerDefinitionsValidator: Validator<TriggerDefinition[]> = (value, path
 }
 
 const authoringValidators = {
-  'authoring/read': goalShape({ target: anyAuthoringTarget }),
+  'authoring/read': withWorkspaceFolder(goalShape({ target: anyAuthoringTarget })),
   'authoring/flow/remove': goalShape({
     target: ((value: unknown, path = '') => {
       const target = writableAuthoringTarget(value, path)
@@ -975,7 +987,7 @@ const authoringValidators = {
     }) as Validator<Extract<WritableAuthoringTarget, { readonly kind: 'flow' }>>,
     expected: authoringDigest,
   }),
-  'authoring/agent/patch': goalShape({
+  'authoring/agent/patch': withWorkspaceFolder(goalShape({
     target: ((value: unknown, path = '') => {
       const target = writableAuthoringTarget(value, path)
       if (target.kind !== 'agent') throw new ValidationError(`${path}.kind`, 'expected an Agent')
@@ -983,13 +995,13 @@ const authoringValidators = {
     }) as Validator<Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>>,
     expected: authoringDigest,
     edit: agentFieldEdit,
-  }),
-  'authoring/save/preview': goalShape({
+  })),
+  'authoring/save/preview': withWorkspaceFolder(goalShape({
     target: writableAuthoringTarget,
     expected: ((value: unknown, path = '') => (value === null ? null : authoringDigest(value, path))) as Validator<string | null>,
     source: atMost(256 * 1024),
     agents: optional(authoringAgents),
-  }),
+  })),
   'authoring/save/apply': goalShape({ token: triggerOpaque }),
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
@@ -1073,12 +1085,12 @@ const insightValidators = {
   'insight/goal': goalShape({ goal: goalId }),
   'insight/goals': goalShape({ goals: distinctGoals(INSIGHT_GOALS_LIMIT) }),
   'insight/usage': insightQuery,
-  'insight/agent': goalShape({ root: optional(atMost(4096, isFilled)), agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin') }),
+  'insight/agent': withWorkspaceFolder(goalShape({ root: optional(atMost(4096, isFilled)), agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin') })),
   'insight/compare': insightCompare,
-  'insight/order/preview': goalShape({
+  'insight/order/preview': withWorkspaceFolder(goalShape({
     root: atMost(4096, isFilled), from: insightMillis, to: insightMillis, goals: insightGoals,
     left: insightSelector, right: insightSelector, agent: goalIdentifier, origin: literalUnion('project', 'user', 'builtin'), current: optional(seatListValidator),
-  }),
+  })),
   'insight/order/apply': goalShape({ stamp: atMost(256, isFilled) }),
 }
 
@@ -1265,7 +1277,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'diagnostics/bundle': isObject,
   'runtime/warm': shape({ runtime: isString }),
   'runtime/models': shape({ runtime: isString }),
-  'runtime/account': shape({ runtime: isString }),
+  'runtime/account': shape({ runtime: isString, background: optional(isBoolean) }),
   'runtime/limits': shape({ runtime: isString }),
   'usage/reports': isObject,
   'usage/refresh': shape({ runtime: optional(isString) }),
@@ -1399,7 +1411,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),
   'session/read': shape({ runtime: isString, sessionId: isString }),
-  'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })) }),
+  'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
@@ -1482,7 +1494,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/recent': isObject,
   'workspace/commands/read': shape({ root: isString }),
   'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
-  'workspace/open': shape({ path: isString }),
+  'workspace/verifyFolder': shape({ folder: workspaceFolderBinding }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,
@@ -1532,6 +1545,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/open': shape({
     runtime: isString,
     cwd: isString,
+    expectedFolder: optional(workspaceFolderBinding),
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
     command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
@@ -1542,8 +1556,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/stop': shape({ terminalId: isString }),
   'terminal/close': shape({ terminalId: isString }),
 
-  'worktree/list': shape({ root: isString }),
-  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
+  'worktree/list': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
+  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding) }),
   'worktree/changes': shape({ path: isString }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),
@@ -1632,7 +1646,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     retry: optional(shape({ run: isFilled, card: goalInteger(1) })),
     independent: optional(confirmedRoles),
   }),
-  'flow/start-goal': goalShape({
+  'flow/start-goal': withWorkspaceFolder(goalShape({
     seats: optional(flowSeatOverrides),
     attended: optional(isBoolean),
     root: isString,
@@ -1643,7 +1657,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     continues: optionalNullable(isFilled),
     goal: optional(startGoal),
     cause: optional(literalUnion('person', 'automatic')),
-  }),
+  })),
   'flow/execution': goalShape({ run: isFilled }),
   'flow/execution/stop': goalShape({ run: isFilled, reason: atMost(4096, isFilled) }),
   'flow/execution/source': goalShape({ run: isFilled }),
@@ -1660,55 +1674,56 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),
   'flow/customize/apply': goalShape({ root: isString, id: isFilled, token: isFilled }),
 
-  'agent/list': shape({ project: optional(isString) }),
-  'agent/read': shape({ id: isString, project: optional(isString) }),
-  'agent/seat/dry': shape({ ids: optional(arrayOf(isString)), project: optional(isString) }),
-  'agent/seat': shape({
+  'agent/list': withWorkspaceFolder(shape({ project: optional(isString) })),
+  'agent/read': withWorkspaceFolder(shape({ id: isString, project: optional(isString) })),
+  'agent/seat/dry': withWorkspaceFolder(shape({ ids: optional(arrayOf(isString)), project: optional(isString), intent: optional(literalUnion('start')) })),
+  'agent/seat': withWorkspaceFolder(shape({
     id: isFilled,
     cwd: isFilled,
     project: optional(isString),
+    expected: optional(agentEntrySelection),
     seats: optional(seatListValidator),
     permission: optional(grantValidator),
-  }),
+  })),
   'agent/seating/read': isObject,
   'agent/seating/set': shape({
     id: isFilled,
     seats: (value: unknown, path = '') => (value === null ? null : seatListValidator(value, path)),
     expected: optionalNullable(seatListValidator),
   }),
-  'agent/create': shape({
+  'agent/create': withWorkspaceFolder(shape({
     name: atMost(AGENT_NAME_LIMIT, isFilled),
     description: optional(atMost(AGENT_DESCRIPTION_LIMIT)),
     ceiling: ceilingValidator,
     seat: flowSeatValidator,
     to: literalUnion('user', 'project'),
     project: optional(isString),
-  }),
-  'agent/ceiling/preview': shape({
+  })),
+  'agent/ceiling/preview': withWorkspaceFolder(shape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     level: ceilingValidator,
-  }),
-  'agent/ceiling/write': shape({
+  })),
+  'agent/ceiling/write': withWorkspaceFolder(shape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     level: ceilingValidator,
     digest: isFilled,
-  }),
-  'agent/copy': shape({
+  })),
+  'agent/copy': withWorkspaceFolder(shape({
     id: isFilled,
     from: literalUnion('project', 'user', 'builtin'),
     to: literalUnion('user', 'project'),
     project: optional(isString),
-  }),
-  'agent/remove': shape({ id: isFilled, origin: literalUnion('user', 'project'), project: optional(isString) }),
-  'agent/reveal': shape({
+  })),
+  'agent/remove': withWorkspaceFolder(shape({ id: isFilled, origin: literalUnion('user', 'project'), project: optional(isString) })),
+  'agent/reveal': withWorkspaceFolder(shape({
     id: isFilled,
     origin: optional(literalUnion('project', 'user', 'builtin')),
     project: optional(isString),
-  }),
+  })),
 
   // `goalShape`, not the plain `shape` most methods above use: decision 2 of
   // Task 5 is explicit that these particular methods reject an extra key
@@ -1716,43 +1731,43 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   // client can never plant on a request it does not own. `goalShape` is
   // exactly that check (already proven by every `goal/*` method above);
   // named for where it was first needed, not for what it is.
-  'attachment/agent': goalShape({
+  'attachment/agent': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     project: optional(isString),
-  }),
-  'attachment/edit/preview': goalShape({
+  })),
+  'attachment/edit/preview': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     skills: arrayOf(isString),
     mcp: arrayOf(isString),
-  }),
-  'attachment/edit/write': goalShape({
+  })),
+  'attachment/edit/write': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     skills: arrayOf(isString),
     mcp: arrayOf(isString),
     digest: isFilled,
-  }),
-  'attachment/notes': goalShape({
+  })),
+  'attachment/notes': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     project: optional(isString),
-  }),
-  'attachment/notes/clear': goalShape({
+  })),
+  'attachment/notes/clear': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('user', 'project'),
     project: optional(isString),
     digest: isFilled,
-  }),
-  'attachment/review': goalShape({
+  })),
+  'attachment/review': withWorkspaceFolder(goalShape({
     id: isFilled,
     origin: literalUnion('project', 'user', 'builtin'),
     root: atMost(4096, isFilled),
     runtime: optional(isFilled),
-  }),
+  })),
   'attachment/approve': goalShape({ token: atMost(200, isFilled), acknowledgeHidden: optional(isBoolean) }),
   'attachment/seat': goalShape({ seat: isFilled }),
 
@@ -1769,10 +1784,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'git/record/list': shape({ root: isString, branch: optional(isString), number: optional(goalInteger(1)), view: optional(literalUnion('all', 'outside', 'refused')), limit: optional(goalInteger(1)), before: optional(isString) }),
   'git/record/attribute': shape({ root: isString, branch: isString, sha: isString }),
-  'git/status': shape({ root: isString }),
+  'git/status': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'git/concludingMessage': shape({ root: isString }),
   'git/conflictMarkerSize': shape({ root: isString, path: isString }),
-  'git/branches': shape({ root: isString }),
+  'git/branches': withWorkspaceFolder(shape({ root: isString })),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),
   'git/log': shape({

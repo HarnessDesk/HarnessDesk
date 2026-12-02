@@ -24,15 +24,15 @@ import { Composer } from './Composer'
 const runtime = { id: runtimeId('demo'), name: 'Demo', presentation: { name: 'Demo' }, capabilities: NO_CAPABILITIES } as unknown as RuntimeInfo
 
 const widgets: WorkspaceEntry = {
-  path: '/work/widgets',
+  path: '/work/widgets', realPath: '/work/widgets', folderIdentity: 'widgets',
   name: 'widgets',
   lastOpenedAt: 2,
   repo: { root: '/work/widgets', worktree: false, origin: 'acme.dev/jane/widgets' },
 }
-const other: WorkspaceEntry = { path: '/work/other', name: 'other', lastOpenedAt: 3 }
+const other: WorkspaceEntry = { path: '/work/other', realPath: '/work/other', folderIdentity: 'other', name: 'other', lastOpenedAt: 3 }
 
 describe('matching a link to an open project', () => {
-  const worktree: WorkspaceEntry = { ...widgets, path: '/work/widgets-wt', lastOpenedAt: 9, repo: { ...widgets.repo!, worktree: true } }
+  const worktree: WorkspaceEntry = { ...widgets, path: '/work/widgets-wt', realPath: '/work/widgets-wt', lastOpenedAt: 9, repo: { ...widgets.repo!, worktree: true } }
   it.each([
     ['jane/widgets', widgets],
     ['Jane/Widgets', widgets],
@@ -47,6 +47,13 @@ describe('matching a link to an open project', () => {
     ['/work', null],
   ] as const)('%s', (repo, expected) => {
     expect(matchPromptLinkProject(repo, [other, worktree, widgets])).toBe(expected)
+  })
+
+  it('ignores unverified entries even when their pathname, checkout or remote name matches', () => {
+    for (const entry of [{ ...widgets, requiresOpen: true as const }, { ...widgets, realPath: undefined }]) {
+      expect(matchPromptLinkProject('/work/widgets', [entry])).toBeNull()
+      expect(matchPromptLinkProject('jane/widgets', [entry])).toBeNull()
+    }
   })
 
   it('says a pull request and a Flow as plain words, and nothing when there are none', () => {
@@ -78,6 +85,7 @@ const mountDesk = async () => {
   Object.assign(store.getSnapshot(), { runtimes: [runtime], activeRuntime: runtime.id, health: { state: 'ready' } })
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params?: { path?: string }) => {
     if (method === 'workspace/recent') return recent()
+    if (method === 'workspace/verifyFolder') return true
     if (method === 'workspace/open') return [other, widgets].find((entry) => entry.path === params?.path) ?? other
     if (method === 'runtime/health') return { state: 'ready' }
     if (method === 'session/list') return { data: [], cursor: null }
@@ -161,6 +169,36 @@ describe('a prompt link on the desk', () => {
     expect(marker()).toBeNull()
     expect(request.mock.calls.some(([method]) => method === 'workspace/open')).toBe(false)
     neverSent(request)
+  })
+
+  it('a link cannot open an unresolved recent or disturb the current draft', async () => {
+    const { store, request } = await mountDesk()
+    type('My draft')
+    const unverified = { path: '/work/saved', name: 'Saved', lastOpenedAt: 1, requiresOpen: true as const }
+    heldRecent = [Promise.resolve([unverified, other])]
+    await act(async () => { expect(await store.fillFromPromptLink({ repo: unverified.path, prompt: 'From link', pr: null, flow: null })).toBe('unmatched') })
+    expect(request.mock.calls.some(([method]) => method === 'workspace/open')).toBe(false)
+    expect(textarea()?.value).toBe('My draft')
+    expect(store.getSnapshot().workspace?.realPath).toBe(other.realPath)
+  })
+
+  it('leaves a typed draft alone if the current project directory changed before a link arrived', async () => {
+    const { store, request } = await mountDesk()
+    type('My draft')
+    const normal = request.getMockImplementation()!
+    request.mockImplementation((async (method: string, args: unknown) => method === 'workspace/verifyFolder' ? false : normal(method as never, args as never)) as never)
+    await act(async () => { expect(await store.fillFromPromptLink({ repo: other.path, prompt: 'From link', pr: null, flow: null })).toBe('not-opened') })
+    expect(textarea()?.value).toBe('My draft')
+    expect(store.getSnapshot().promptLinkDraft).toBe(null)
+  })
+
+  it('opens an already measured project at its captured directory with its identity', async () => {
+    const { store, request } = await mountDesk()
+    const alias = { ...widgets, path: '/work/saved' }
+    heldRecent = [Promise.resolve([other, alias])]
+    await act(async () => { expect(await store.fillFromPromptLink({ repo: alias.path, prompt: 'From link', pr: null, flow: null })).toBe('filled') })
+    expect(request).toHaveBeenCalledWith('workspace/open', { path: widgets.realPath, expectedFolder: { path: widgets.realPath, identity: widgets.folderIdentity } })
+    expect(store.getSnapshot().workspace?.realPath).toBe(widgets.realPath)
   })
 
   it('sets a draft already being typed aside to restore, rather than overwriting it', async () => {

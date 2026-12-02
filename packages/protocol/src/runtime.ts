@@ -1070,6 +1070,13 @@ export const localSessionClose = <T extends AgentEvent>(event: T, handle: AgentS
 }
 export const localSessionCloseOrigin = (event: AgentEvent): AgentSession | undefined => localCloseOrigins.get(event)
 
+/** A process that finished a deliberate idle or handle release for this conversation. */
+export interface RuntimeResumeRelease {
+  readonly sessionId: SessionId
+  /** The handle that initiated the release. A shared process can also retire owners for other sessions. */
+  readonly handle?: AgentSession
+}
+
 /** Internal ownership of one resume attempt; never sent over the renderer wire. */
 export interface RuntimeResumeAttempt {
   readonly result: Promise<AgentSession>
@@ -1077,6 +1084,14 @@ export interface RuntimeResumeAttempt {
   readonly ownsHandle?: (handle: AgentSession) => boolean
   /** Resolve only once this exact attempt cannot affect a future open; preserve a published/shared handle. */
   readonly retire: (state: { readonly published: boolean }) => Promise<void>
+}
+
+/** A locally captured conversation folder. Verify it again before a provider opens a process there. */
+export interface SessionReopenFolder {
+  /** The working directory as first recorded in this conversation's history. */
+  readonly historyCwd: string
+  readonly path: string
+  verify(): Promise<void>
 }
 
 export interface AgentRuntime {
@@ -1268,6 +1283,8 @@ export interface AgentRuntime {
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
+  /** A passive read may reuse a recent account observation when refreshing the live source is costly. */
+  getAccountForPolling?(): Promise<AccountStatus>
   /** Internal, ephemeral account identity. Never starts an idle runtime. */
   accountIdentitySnapshot?(): Promise<{ readonly key: string; readonly generation: number } | null>
   /** Changes whenever an identity snapshot can no longer be trusted. */
@@ -1295,6 +1312,8 @@ export interface AgentRuntime {
 
   listSessions(query?: ListSessionsQuery): Promise<Page<SessionSummary>>
   searchSessions(query: string): Promise<Page<SessionSummary>>
+  /** For runtimes that reopen a conversation to read it, including history previews. */
+  setReopenFolderResolver?(resolve: (id: SessionId) => SessionReopenFolder | undefined): void
   /** Load a transcript without making the session live. */
   readSession(id: SessionId): Promise<Session>
   /** Metadata only; null when no source can be named. Never reads the body. */
@@ -1339,8 +1358,8 @@ export interface AgentRuntime {
   resumeOwner?(id: SessionId): object
   /** Start an attempt under that same owner only after the host has installed its coordinator. */
   beginResumeAttempt?(id: SessionId, options: Partial<SessionOptions>, owner: object): RuntimeResumeAttempt
-  /** Report only confirmed owner death, never a mere timeout or host-side detach. */
-  onResumeOwnerDied?(listener: (owner: object) => void): Unsubscribe
+  /** Report confirmed owner death and, for a deliberate release, its exact initiating handle. */
+  onResumeOwnerDied?(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe
   forkSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
 
   /**

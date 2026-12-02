@@ -1,6 +1,7 @@
 import { findOption, refuseOptionValue, type AgentRuntime, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { assertAbsoluteCwd } from '../workspace.js'
+import { readRuntimeAccount } from '../account-reads.js'
 import type { AccountRuntimePrefix, InstallRuntimePrefix } from './accounts.js'
 import type { MethodsUnder } from './context.js'
 import type { RuntimeExtensionPrefix } from './runtime-extensions.js'
@@ -36,7 +37,7 @@ export const runtimeMethods = {
 
   'runtime/models': (ctx, params) => ctx.runtimes.resolve(params).listModels(),
 
-  'runtime/account': (ctx, params) => ctx.runtimes.resolve(params).getAccount(),
+  'runtime/account': (ctx, params) => readRuntimeAccount(ctx.runtimes.resolve(params), params.background === true),
 
   'runtime/limits': (ctx, params) => {
     // Through the service, so a runtime that cannot meter itself still

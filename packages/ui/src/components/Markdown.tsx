@@ -10,6 +10,7 @@ import { Marked } from 'marked'
 
 import { Button, copyButtonIconMarkup } from '../design'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
+import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -128,7 +129,7 @@ export const Markdown = ({
   }, [])
 
   const html = useMemo(() => {
-    const parsed = (document ? markedDocument : marked).parse(text, {
+    const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), {
       async: false,
     }) as string
     return renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark')

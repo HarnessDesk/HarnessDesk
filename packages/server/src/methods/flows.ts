@@ -303,9 +303,13 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     if (!ctx.leadStarts) throw new Error('lead-guard-unavailable')
     await ctx.leadStarts.validateStart(redeemed.lead)
   }
-  await ctx.workspaces.admitTeamProject(params.root)
+  await ctx.workspaces.admitTeamProject(params.root, params.expectedFolder)
+  const root = params.expectedFolder?.path ?? params.root
+  const contextRoot = bound?.target.context.root
+  const cwd = contextRoot === params.root ? root : contextRoot ?? redeemed.continuation?.cwd
   return ctx.flows.startGoal({
-    root: params.root,
+    root,
+    ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
     sentence: params.sentence,
     source: params.source,
     sourcePath: null,
@@ -321,7 +325,7 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     /* Where the run works and what it works on, as the host resolved them
        for the token — the folder its context named, and the commit every
        Seat is pinned to — never re-read from the request. */
-    ...(bound ? { cwd: bound.target.context.root } : redeemed.continuation ? { cwd: redeemed.continuation.cwd } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
     ...(bound?.target.resolved ? { target: bound.target.resolved } : {}),
     authorization: {
       sourceDigest: sourceDigest(params.source),

@@ -49,9 +49,8 @@ export class CodexFiles implements RuntimeFiles {
   }
 
   async read(path: string, maxBytes: number): Promise<Uint8Array> {
-    // Codex exposes neither a metadata size nor a bounded read, so this limit
-    // can only be enforced after fetching its base64 payload. Check its decoded
-    // byte length before allocating decoded bytes or passing anything upward.
+    // Older servers omit the size, and a file can grow after stat. Check the
+    // received payload before allocating decoded bytes or passing them upward.
     const response = await this.server.request('fs/readFile', { path })
     const size = Buffer.byteLength(response.dataBase64, 'base64')
     if (size > maxBytes) throw new RuntimeFileTooLargeError(size)
@@ -79,6 +78,8 @@ export class CodexFiles implements RuntimeFiles {
       kind: response.isDirectory ? 'directory' : response.isFile ? 'file' : 'other',
       isSymlink: response.isSymlink,
       modifiedAt: response.modifiedAtMs > 0 ? response.modifiedAtMs : null,
+      ...(response.isFile && typeof response.sizeBytes === 'number' && Number.isSafeInteger(response.sizeBytes) && response.sizeBytes >= 0
+        ? { size: response.sizeBytes } : {}),
     }
   }
 

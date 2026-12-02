@@ -62,11 +62,10 @@ test('renumbered prose-only replay after a steer does not duplicate persisted me
 
 test('a reused turn and message ID cannot pair different person prompts', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-identity-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const runtime = new FakeRuntime(), sid = sessionId('identity-session')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const store = new TranscriptStore(join(dir, 'transcripts'))
-  t.after(() => store.close())
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   store.record({ ...base, turns: [turn('same-turn', [message('same-user', 'original person request', 'user'), message('old-answer', 'old answer', 'assistant'), message('old-extra', 'old extra', 'assistant')])] }, { now: true })
   await store.flush()
   const replay = { ...base, turns: [turn('same-turn', [message('same-user', 'different person request', 'user'), message('new-answer', 'new answer', 'assistant')])] }
@@ -75,11 +74,10 @@ test('a reused turn and message ID cannot pair different person prompts', async 
 
 test('the same prompt still restores a thinner turn by ID', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-thin-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const runtime = new FakeRuntime(), sid = sessionId('thin-session')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const store = new TranscriptStore(join(dir, 'transcripts'))
-  t.after(() => store.close())
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const prompt = message('same-user', 'same request', 'user')
   store.record({ ...base, turns: [turn('same-turn', [prompt, message('old-extra', 'saved work', 'assistant'), message('answer', 'answer', 'assistant')])] }, { now: true })
   await store.flush()
@@ -89,11 +87,10 @@ test('the same prompt still restores a thinner turn by ID', async t => {
 
 test('reordered repeated prompts do not borrow the other turn’s saved work', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-repeated-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const runtime = new FakeRuntime(), sid = sessionId('repeated-session')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const store = new TranscriptStore(join(dir, 'transcripts'))
-  t.after(() => store.close())
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const first = [message('first-user', 'repeat', 'user'), message('first-a', 'first answer', 'assistant'), message('first-extra', 'first saved step', 'assistant')]
   const second = [message('second-user', 'repeat', 'user'), message('second-a', 'second answer', 'assistant'), message('second-extra', 'second saved step', 'assistant')]
   store.record({ ...base, turns: [turn('one', first), turn('two', second)] }, { now: true }); await store.flush()
@@ -103,11 +100,10 @@ test('reordered repeated prompts do not borrow the other turn’s saved work', a
 
 test('explicit rollback removes the discarded turn from durable history', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-steer-rollback-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const runtime = new FakeRuntime(), sid = sessionId('rollback-session')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const store = new TranscriptStore(join(dir, 'transcripts'))
-  t.after(() => store.close())
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const first = turn('one', [message('first', 'keep', 'user')])
   const second = turn('two', [message('second', 'remove', 'user')])
   store.record({ ...base, turns: [first, second] }, { now: true }); await store.flush()
@@ -350,12 +346,13 @@ for (const scenario of ['appended tail', 'same turn tail', 'same turn silent', '
 })
 
 test('reconciled store read restores usage only while the same final turn remains', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'hd-replay-usage-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await mkdtemp(join(tmpdir(), 'hd-replay-usage-'))
   const runtime = new FakeRuntime(), sid = sessionId('usage-session')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const tokens = { totalTokens: 150, inputTokens: 120, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0 }
   const usage = { contextUsed: 120, contextWindow: 1000, total: tokens, last: tokens }
-  const store = new TranscriptStore(join(dir, 'transcripts')); t.after(() => store.close())
+  const store = new TranscriptStore(join(dir, 'transcripts'))
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   store.record({ ...base, turns: [turn('one', [message('u', 'first', 'user'), message('a', 'answer', 'assistant')])], usage }, { now: true }); await store.flush()
   const replay = { ...base, usage: null, turns: [turn('one', [message('new-u', 'first', 'user'), message('new-a', 'answer', 'assistant')])] }
   assert.deepEqual((await store.enrich(replay)).usage, usage)
@@ -400,12 +397,13 @@ test('a later source turn may reuse an old segmentation ID without duplicating i
 })
 
 for (const suffix of ['none', 'person', 'assistant', 'tool'] as const) test(`stable-ID same-turn ${suffix} append invalidates saved usage in store`, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-usage-store-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-usage-store-'))
   const runtime = new FakeRuntime(), sid = sessionId('stable-usage-store')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const tokens = { totalTokens: 150, inputTokens: 120, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0 }
   const usage = { contextUsed: 120, contextWindow: 1000, total: tokens, last: tokens }
-  const store = new TranscriptStore(join(dir, 'transcripts')); t.after(() => store.close())
+  const store = new TranscriptStore(join(dir, 'transcripts'))
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const existing = [message('u', 'first', 'user'), message('a', 'answer', 'assistant')]
   store.record({ ...base, turns: [turn('one', existing)], usage }, { now: true }); await store.flush()
   const newItems: AgentItem[] = suffix === 'none' ? [] : suffix === 'person' ? [message('u2', 'later', 'user'), message('a2', 'reply', 'assistant')] : suffix === 'assistant' ? [message('a2', 'later answer', 'assistant')] :
@@ -486,12 +484,13 @@ test('stable append proof refuses changed prefix content and reused item IDs', (
 })
 
 for (const timing of ['omitted', 'changed'] as const) test(`stable-ID ${timing} item timings with an appended tool invalidate store usage`, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-time-store-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await mkdtemp(join(tmpdir(), 'hd-stable-time-store-'))
   const runtime = new FakeRuntime(), sid = sessionId('stable-time-store')
   const base: Session = { ...new FakeSession(runtime, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
   const tokens = { totalTokens: 150, inputTokens: 120, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0 }
   const usage = { contextUsed: 120, contextWindow: 1000, total: tokens, last: tokens }
-  const store = new TranscriptStore(join(dir, 'transcripts')); t.after(() => store.close())
+  const store = new TranscriptStore(join(dir, 'transcripts'))
+  t.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }) })
   const raw = [message('u', 'first', 'user'), message('a', 'answer', 'assistant')]
   const saved = raw.map(item => ({ ...item, startedAt: 10, completedAt: 20, durationMs: 10 }))
   store.record({ ...base, turns: [turn('one', saved)], usage }, { now: true }); await store.flush()

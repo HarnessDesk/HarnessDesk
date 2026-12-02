@@ -11,9 +11,9 @@ export const goalMethods = {
   'goal/read': async (ctx, params) => goalViewForWire(await ctx.goals.view(params.goal)),
   'goal/seen': async (ctx, params) => goalViewForWire(await ctx.goals.seen(params.goal, params.newsAt)),
   'goal/create': async (ctx, params) => goalViewForWire(await ctx.goals.create(params)),
-  'goal/start': async (ctx, params) => {
-    await ctx.workspaces.admitTeamProject(params.root)
-    return goalViewForWire(await ctx.goals.create(params))
+  'goal/start': async (ctx, { expectedFolder, ...input }) => {
+    await ctx.workspaces.admitTeamProject(input.root, expectedFolder)
+    return goalViewForWire(await ctx.goals.create({ ...input, root: expectedFolder?.path ?? input.root }, { expectedFolder }))
   },
   'goal/update': async (ctx, params) => goalViewForWire(await ctx.goals.update(params.goal, params.revision, {
     ...(params.sentence === undefined ? {} : { sentence: params.sentence }),

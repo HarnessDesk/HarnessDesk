@@ -1,14 +1,17 @@
-import type { AccountStatus, RuntimeId } from '@harnessdesk/protocol'
+import type { AccountStatus, AgentRuntime, RuntimeId } from '@harnessdesk/protocol'
 
 import type { Logger } from './log.js'
 
 export const ACCOUNT_READ_DEADLINE_MS = 10_000
+export const readRuntimeAccount = (runtime: AgentRuntime, background: boolean): Promise<AccountStatus> =>
+  background && runtime.getAccountForPolling ? runtime.getAccountForPolling() : runtime.getAccount()
 
 /** One read per account generation, including after callers stop waiting. */
 export class AccountReads {
   #pending: Promise<AccountStatus> | null = null
+  #background = false
   /** How the read in flight is ended early: its callers handed on, or refused. */
-  #ending: { readonly handOver: () => void; readonly refuse: (error: Error) => void } | null = null
+  #ending: { readonly handOver: (read?: () => Promise<AccountStatus>, background?: boolean) => void; readonly refuse: (error: Error) => void } | null = null
   #closed = false
 
   constructor(private readonly runtime: RuntimeId, private readonly logger: Logger) {}
@@ -45,12 +48,15 @@ export class AccountReads {
     ending?.refuse(new Error('Account read stopped because its runtime registration closed.'))
   }
 
-  read(read: () => Promise<AccountStatus>): Promise<AccountStatus> {
+  read(read: () => Promise<AccountStatus>, background = false): Promise<AccountStatus> {
     if (this.#closed) return Promise.reject(new Error('Account read stopped because its runtime registration closed.'))
-    return this.#pending ?? this.#begin(read)
+    // A poll may reuse the last local observation. Share a fresh request
+    // with its waiters when someone explicitly asks for the current account.
+    if (this.#pending && this.#background && !background) this.#ending?.handOver(read, false)
+    return this.#pending ?? this.#begin(read, background)
   }
 
-  #begin(read: () => Promise<AccountStatus>): Promise<AccountStatus> {
+  #begin(read: () => Promise<AccountStatus>, background: boolean): Promise<AccountStatus> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let ended = false
     // Includes lifecycle waits and synchronous adapter failures in the bound.
@@ -68,12 +74,13 @@ export class AccountReads {
         reject(new Error(`Account read timed out after ${ACCOUNT_READ_DEADLINE_MS}ms.`))
       }), ACCOUNT_READ_DEADLINE_MS)
       this.#ending = {
-        handOver: () => end(() => resolve(this.#begin(read))),
+        handOver: (next = read, nextBackground = background) => end(() => resolve(this.#begin(next, nextBackground))),
         refuse: (error) => end(() => reject(error)),
       }
       void attempt.then((status) => end(() => resolve(status)), (error: unknown) => end(() => reject(error)))
     })
     this.#pending = pending
+    this.#background = background
     const release = (): void => {
       // A change can already have started a newer shared read.
       if (this.#pending === pending) {

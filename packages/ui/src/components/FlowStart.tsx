@@ -3,7 +3,7 @@ import { useId, useCallback, useEffect, useRef, useState, type ReactNode } from 
 import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, Switch, Text, Textarea } from '../design'
-import { agentName, firstReason, fixWords, markFor, reasonWords, seatTaken } from '../lib/agents'
+import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatTaken } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords } from '../lib/flows'
@@ -448,6 +448,15 @@ const BriefInput = ({ value, disabled, onChange, onReadingChange }: {
   )
 }
 
+/** Names the instructions the preview compiled for this role and slot. */
+const previewAgentName = (preview: FlowPreview, seat: FlowPreviewSeat, roster: ReadonlyMap<string, AgentEntry>): string | null => {
+  if (!seat.agent) return null
+  const binding = preview.compiled.bindings?.find(one => one.role === seat.role && one.index === seat.index && one.agent.id === seat.agent)
+  if (binding?.agent.name) return binding.agent.name
+  const entry = roster.get(seat.agent)
+  return entry && (seat.plan.identity === undefined || matchesAgentDefinition(entry, seat.plan.identity)) ? agentName(entry) : seat.agent
+}
+
 /** The report's complete Seat section, including Agent identities and candidates. */
 export const FlowPreviewSeats = ({ preview, roster }: {
   readonly preview: FlowPreview
@@ -457,7 +466,7 @@ export const FlowPreviewSeats = ({ preview, roster }: {
     <SectionHead level="label" name={preview.seats.length === 0 ? 'It opens no Agents' : `It opens ${preview.seats.length} ${preview.seats.length === 1 ? 'seat' : 'seats'}`} />
     <Rows>
       {preview.seats.length === 0 && <Row title="This flow names no Agent role" />}
-      {preview.seats.map(seat => <SeatPreviewRows key={`${seat.role}-${seat.index}`} seat={seat} roster={roster} />)}
+      {preview.seats.map(seat => <SeatPreviewRows key={`${seat.role}-${seat.index}`} seat={seat} name={previewAgentName(preview, seat, roster) ?? 'No Agent'} />)}
     </Rows>
   </section>
 )
@@ -599,10 +608,8 @@ const SeatAttachmentRows = ({ seat }: { readonly seat: FlowPreviewSeat }) => {
 }
 
 /** One role's slot: the Agent it names, its effective ceiling, and every candidate this machine tried. */
-const SeatPreviewRows = ({ seat, roster }: { readonly seat: FlowPreviewSeat; readonly roster: ReadonlyMap<string, AgentEntry> }) => {
+const SeatPreviewRows = ({ seat, name }: { readonly seat: FlowPreviewSeat; readonly name: string }) => {
   const snapshot = useSnapshot()
-  const agent = seat.agent ? roster.get(seat.agent) : undefined
-  const name = agent ? agentName(agent) : seat.agent ?? 'No Agent'
   const winner = seatTaken(seat.plan)
   const reason = !winner ? firstReason(seat.plan) : null
   return (
@@ -712,10 +719,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     else onPolicy(withComparisonJudge(flow, template, next ?? null))
   }
   const judgeAlternative = judgeOn ? alternativeFor(judgePreview) : undefined
-  const instructionName = (seat: FlowPreviewSeat): string => {
-    const agent = seat.agent ? roster.get(seat.agent) : undefined
-    return agent ? agentName(agent) : seat.agent ?? 'No instructions'
-  }
+  const instructionName = (seat: FlowPreviewSeat): string => previewAgentName(preview, seat, roster) ?? 'No instructions'
   const instructionControl = (seat: FlowPreviewSeat): ReactNode => {
     const role = flow.roles.find(one => one.id === seat.role)
     if (role?.kind !== 'agent') return null
@@ -723,8 +727,10 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     return <NativeSelect aria-label={`Instructions for ${role.id} ${seat.index + 1}`} disabled={disabled} value={seat.agent ?? ''} onChange={event => {
       editRole({ ...role, uses: slots.map(one => one.index === seat.index ? event.target.value : one.agent ?? role.uses[0] ?? ''), count: undefined })
     }}>
-      {seat.agent && !roster.has(seat.agent) && <option value={seat.agent}>{seat.agent}</option>}
-      {[...roster.values()].filter(one => one.definition).map(one => <option key={one.id} value={one.id}>{agentName(one)}</option>)}
+      {!seat.agent || !roster.get(seat.agent)?.definition ? <option value={seat.agent ?? ''} disabled={!seat.agent}>{instructionName(seat)}</option> : null}
+      {[...roster.values()].filter(one => one.definition).map(one => <option key={one.id} value={one.id}>
+        {one.id === seat.agent ? instructionName(seat) : agentName(one)}
+      </option>)}
     </NativeSelect>
   }
   const seatContent = (seat: FlowPreviewSeat) => {

@@ -55,6 +55,19 @@ test('a usage limit in the message is read the same way', () => {
   assert.equal(mapTurnError({ message: "You've hit your usage limit. It resets at 3:20 PM." }).code, 'credits')
 })
 
+for (const [scope, codexErrorInfo] of [
+  ['key', 'apiKeySpendLimitExceeded'],
+  ['project', 'projectSpendLimitExceeded'],
+  ['organization', 'organizationSpendLimitExceeded'],
+] as const) {
+  test(`an API ${scope} spend limit preserves its scope and counts as exhausted credit`, () => {
+    const message = `Your API ${scope} has reached its spend limit.`
+    const error = mapTurnError({ message, codexErrorInfo })
+    assert.equal(error.code, 'credits')
+    assert.equal(error.message, message)
+  })
+}
+
 test('0.167 terminal and policy-capacity failures are not read as a retryable rate limit', () => {
   assert.equal(mapTurnError({ message: 'No such model', codexErrorInfo: 'modelNotFound' }).code, 'unknown')
   assert.equal(mapTurnError({ message: 'Capacity restricted by policy', codexErrorInfo: 'policyCapacityUnavailable' }).code, 'unknown')

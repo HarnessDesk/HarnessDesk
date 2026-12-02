@@ -10,7 +10,7 @@ import {
 } from '@harnessdesk/protocol'
 import type { EditorEngine } from '@harnessdesk/cordis-host'
 
-import { asText, confine, sha256 } from './workspace.js'
+import { asText, confine, sha256, type ConfineOptions } from './workspace.js'
 
 /**
  * The editor plane, host-side.
@@ -63,7 +63,8 @@ export interface EditorPlaneOptions {
    */
   readonly files: () => RuntimeFiles
   /** The paths a plugin may reach — the same roots the renderer is held to. */
-  readonly roots: () => string[]
+  readonly roots: (path: string) => string[] | Promise<string[]>
+  readonly openedAlias?: ConfineOptions['openedAlias']
   readonly push: (notification: WireNotification) => void
   readonly log?: (level: 'warn' | 'info', message: string) => void
 }
@@ -211,7 +212,7 @@ export class EditorPlane implements EditorEngine {
    * terms, because the two answer different questions: the gate asks what
    * this plugin may reach, and this asks what is open at all.
    */
-  #confine(path: string): Promise<string> {
-    return confine(path, this.options.roots())
+  async #confine(path: string): Promise<string> {
+    return confine(path, await this.options.roots(path), { openedAlias: this.options.openedAlias })
   }
 }

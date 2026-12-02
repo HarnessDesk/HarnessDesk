@@ -1263,8 +1263,9 @@ test('(F1, host) an older #watchProjects call finishing late does not re-add a p
   await writeFile(join(p, '.harnessdesk', 'agents', 'scout', 'AGENT.md'), brief('Look.'))
   await client.call('workspace/open', { path: p })
 
+  const physical = await realpath(p)
   const changedP = () =>
-    client.notifications.some((one) => 'method' in one && one.method === 'agent/changed' && one.params.project === p)
+    client.notifications.some((one) => 'method' in one && one.method === 'agent/changed' && one.params.project === physical)
   // Proved live before anything about it is raced.
   let n = 0
   await proveLive(
@@ -1583,8 +1584,10 @@ test('(G5) through the host: a remembered folder’s git top level is asked once
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const first = tempDir('hd-agent-watch-first-')
-  const second = tempDir('hd-agent-watch-second-')
+  const first = await realpath(tempDir('hd-agent-watch-first-'))
+  const second = await realpath(tempDir('hd-agent-watch-second-'))
+  const alias = join(countingDir, 'project-link')
+  await symlink(first, alias, 'dir')
   const topLevelAsks = async (folder: string): Promise<number> =>
     (await readFile(asked, 'utf8'))
       .split('\n')
@@ -1595,11 +1598,12 @@ test('(G5) through the host: a remembered folder’s git top level is asked once
 
   // Two asks per open of a new folder, with the same words: the open's own
   // `git status` asks where the top is, and so does the roster's watch.
-  await client.call('workspace/open', { path: first })
+  await client.call('workspace/open', { path: alias })
   await untilRead(async () => (await topLevelAsks(first)) >= 2, 'the first open asking git about its folder')
   await pause(300)
   const before = await topLevelAsks(first)
   assert.equal(before, 2, 'the open and the watch each asked once')
+  assert.equal(await topLevelAsks(alias), 0, 'the same checkout has one cached Git lookup across both spellings')
   await client.call('workspace/open', { path: second })
   // Proof the second open's watch asked git about what it holds: its own folder.
   await untilRead(async () => (await topLevelAsks(second)) >= 2, 'the second open asking git about its folder')

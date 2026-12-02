@@ -420,61 +420,38 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
   )
 }
 
-/**
- * A select with a type-ahead when the list is long. Sixty model rows are a
- * scroll hunt; three typed letters are not. The input also gives stray
- * keystrokes somewhere harmless to land while the menu is open, and Enter
- * picks the top match.
- */
-/** The keys a filter field keeps from the menu around it, beside any printable one. */
-const FIELD_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'])
-
-const FilterableChoices = ({ option, close }: { option: SelectOption; close: () => void }) => {
+const ModelMenu = ({ option, close, children }: {
+  option: SelectOption | null
+  close: () => void
+  children: ReactNode
+}) => {
   const store = useStore()
   const key = useSessionKey()
   const [query, setQuery] = useState('')
-  if (option.choices.length < 6) return <ChoiceRows option={option} />
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? option.choices.filter(
-        (choice) =>
-          choice.label.toLowerCase().includes(needle) || choice.value.toLowerCase().includes(needle),
-      )
-    : option.choices
-  return (
-    <>
-      <MenuSearch
-        autoFocus
-        label={`Type to filter ${option.choices.length} choices…`}
-        value={query}
-        onChange={setQuery}
-        onKeyDown={(event) => {
-          /* Editing keys are the field's, not the menu's. The menu jumps to
-             the row a typed letter starts, and takes the key to do it — so the
-             field, inside the menu, never received one: typing into it did
-             nothing. ← → Home End move the caret, where the menu would close
-             the flyout or jump to a row. ↑ ↓ Tab Escape and Enter stay the
-             menu's: they move between rows, leave, or pick. */
-          if (event.key.length === 1 || FIELD_KEYS.has(event.key)) {
-            event.stopPropagation()
-            return
-          }
-          if (event.key !== 'Enter') return
-          event.preventDefault()
-          const first = filtered.find((choice) => !choice.disabled)
-          if (first) {
-            void (key ? store.setOption(option.id, first.value, key) : store.setOption(option.id, first.value))
-            close()
-          }
-        }}
-      />
-      {filtered.length === 0 ? (
-        <MenuNote>Nothing matches “{query}”.</MenuNote>
-      ) : (
-        <ChoiceRows option={option} choices={filtered} />
-      )}
-    </>
-  )
+  if (!option || option.choices.length < FOLD_FROM) return <Menu close={close}>{children}</Menu>
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = needle ? option.choices.filter(choice =>
+    choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle),
+  ) : option.choices
+  const results = matches.length > 0
+    ? <ChoiceRows option={option} choices={matches} />
+    : <MenuNote>Nothing matches “{query}”.</MenuNote>
+  return <Menu close={close}>
+    <MenuSearch label="Search models" autoFocus value={query} onChange={setQuery} onKeyDown={event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!needle) {
+        close()
+        return
+      }
+      const first = matches.find(choice => !choice.disabled)
+      if (!first || option.disabled) return
+      void (key ? store.setOption(option.id, first.value, key) : store.setOption(option.id, first.value))
+      close()
+    }} />
+    {needle ? results : children}
+  </Menu>
 }
 
 const currentLabel = (option: SelectOption): string =>
@@ -696,7 +673,7 @@ export const ModelControl = () => {
           }
          panelWidth="wide" icons="none">
           {(close) => (
-            <Menu close={close}>
+            <ModelMenu close={close} option={model.type === 'select' ? model : null}>
               <StaleDefaultRows stale={stale} />
               {statuses.length > 0 && <MenuLabel>{name} {statuses.map((status) =>
                 <Chip key={status} tone="neutral">{status}</Chip>)}</MenuLabel>}
@@ -789,7 +766,7 @@ export const ModelControl = () => {
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  <FilterableChoices option={{ ...model, choices: rest }} close={close} />
+                  <ChoiceRows option={model} choices={rest} />
                 </Submenu>
               )}
 
@@ -833,7 +810,7 @@ export const ModelControl = () => {
                 />
               )}
               <RuntimeBuildNote />
-            </Menu>
+            </ModelMenu>
           )}
         </OptionPopover>
       </InToolbar>
@@ -1462,7 +1439,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               )}
             {branch && workspace.git?.sha === null ? (
               <Row title="Make a first commit to work in a worktree" control={
-                <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(workspace.path) }}>Commit</Button>
+                <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(workspace.realPath ?? workspace.path) }}>Commit</Button>
               } />
             ) : <MenuItem
               icon={<NewWorktreeIcon size={14} />}
@@ -1475,7 +1452,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 : 'Worktrees need a git repository. This folder is not one.'}
               onSelect={() => {
                 close()
-                store.askNewWorktree(workspace.path)
+                store.askNewWorktree(workspace.realPath ?? workspace.path)
               }}
             />}
             {others.length > 0 && (

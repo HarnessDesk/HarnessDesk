@@ -36,6 +36,41 @@ test('a custom entry round-trips through the store', async (t) => {
   assert.deepEqual(configs[0]?.args, ['--acp'])
 })
 
+test('loading saved stock registry rows repairs their arguments without changing the stored commands', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'agents.json')
+  const store = new AgentRegistryStore(path)
+  const harn = {
+    id: 'harn', name: 'Harn', command: join(dir, 'acp-agents', 'harn', '0.10.204', 'harn'),
+    args: ['serve', 'acp'], registry: { id: 'harn', version: '0.10.204' },
+  }
+  const minion = {
+    id: 'minion-code', name: 'Minion', command: 'uvx',
+    args: ['minion-code@0.1.44', 'acp'], registry: { id: 'minion-code', version: '0.1.44' },
+  }
+  store.add(harn)
+  store.add(minion)
+  const original = await readFile(path, 'utf8')
+  const [h, m] = store.configs()
+  assert.deepEqual(h?.args, ['serve', 'acp', '--session-environment', 'isolated'])
+  assert.deepEqual(m?.args, ['--with', 'agent-client-protocol==0.8.1', ...minion.args])
+  assert.equal(await readFile(path, 'utf8'), original)
+  const customRegistry = new AgentRegistryStore(path, undefined, 'https://example.test/registry.json')
+  assert.deepEqual(customRegistry.configs().map(c => c.args), [harn.args, minion.args])
+  store.patch(harn.id, { command: '/opt/bin/harn' })
+  store.patch(minion.id, { command: '/opt/bin/uvx' })
+  assert.deepEqual(store.configs().map(c => c.args), [harn.args, minion.args])
+  store.patch(harn.id, { command: harn.command, args: ['serve', 'acp', '--session-environment', 'inherited'] })
+  store.patch(minion.id, { command: minion.command, args: ['--with', 'custom', ...minion.args] })
+  assert.deepEqual(store.configs().map(c => c.args), [
+    ['serve', 'acp', '--session-environment', 'inherited'], ['--with', 'custom', ...minion.args],
+  ])
+  store.patch(harn.id, { args: harn.args, registry: { ...harn.registry, custom: true } })
+  store.patch(minion.id, { args: minion.args, registry: undefined })
+  assert.deepEqual(store.configs().map(c => c.args), [harn.args, minion.args])
+})
+
 test('a template entry expands to the bridge this build carries', async (t) => {
   const dir = await tempDir()
   t.after(() => rm(dir, { recursive: true, force: true }))

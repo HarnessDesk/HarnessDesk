@@ -391,7 +391,7 @@ it('starts a conversation as it without a second return-to-work after store sele
   const { store, onLeave } = mount({ focus: 'judge' })
   act(() => button('Start a conversation as Judge').click())
   await settle()
-  expect(store.startAsAgent).toHaveBeenCalledWith('judge')
+  expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }))
   expect(onLeave).not.toHaveBeenCalled()
 })
 
@@ -1166,7 +1166,7 @@ it('a successful update removes the flag, and project navigation closes an old p
   act(() => {
     snapshot = {
       ...snapshot,
-      agentsProject: '/w/another',
+      workspace: { path: '/w/another', name: 'another', lastOpenedAt: 2 }, agentsProject: '/w/another',
       agents: [{ ...ROSTER[0]!, path: '/w/another/.harnessdesk/agents/code-reviewer/AGENT.md' }],
     }
     for (const listener of listeners) listener()
@@ -1174,7 +1174,7 @@ it('a successful update removes the flag, and project navigation closes an old p
   await vi.waitFor(() => expect(hasButton('Update…')).toBe(true))
   act(() => button('Update…').click())
   await act(async () => {
-    snapshot = { ...snapshot, agentsProject: '/w/third' }
+    snapshot = { ...snapshot, workspace: { path: '/w/third', name: 'third', lastOpenedAt: 3 } }
     for (const listener of listeners) listener()
   })
   expect(document.body.querySelector('[role="dialog"]')).toBeNull()
@@ -1326,7 +1326,7 @@ it('an Agent above edit can be started at a higher ceiling by choice, says how e
   expect(confirmButton().textContent).toBe('Start at Merge')
   act(() => confirmButton().click())
   await settle()
-  expect(store.startAsAgent).toHaveBeenCalledWith('judge', { ceiling: 'merge' })
+  expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }), { ceiling: 'merge' })
   expect(onLeave).not.toHaveBeenCalled()
 })
 
@@ -1342,7 +1342,7 @@ it('a level its runtime can only be asked to keep says so, and is offered only w
   await settle()
   act(() => button('Start a conversation as Judge').click())
   await settle()
-  expect(seats.store.startAsAgent).toHaveBeenCalledWith('judge')
+  expect(seats.store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }))
   act(() => root.unmount())
   root = createRoot(container)
 
@@ -1359,4 +1359,69 @@ it('an Agent whose ceiling is edit offers no higher start', async () => {
   higher('edit', ['edit', 'publish', 'merge'])
   await settle()
   expect(hasButton('Start at a higher ceiling…')).toBe(false)
+})
+
+it.each([
+  { realPath: '/w/storefront', checkoutRoot: null, expected: '/w/storefront' },
+  { realPath: '/w/linked/pkg', checkoutRoot: '/w/linked', expected: '/w/linked' },
+])('reads the selected Agent file from its physical checkout at $expected', async ({ realPath, checkoutRoot, expected }) => {
+  const entry = ROSTER[0]!
+  const workspace = { path: '/w/selected', realPath, checkoutRoot, folderIdentity: 'captured', name: 'selected', lastOpenedAt: 1 }
+  const snapshot = { ...snapshotFor(SEATING), workspace, agentsProject: workspace.path }
+  const store = storeFor(snapshot)
+  await act(async () => root.render(<StoreProvider store={store}><AgentTestScope>
+    <AgentPage entry={entry} onBack={() => {}} />
+  </AgentTestScope></StoreProvider>))
+  expect(store.readAuthoring).toHaveBeenCalledWith({ kind: 'agent', origin: 'project', id: entry.id, root: expected })
+})
+
+it('dismisses a selected Agent’s pending edit when the same folder path reopens with a new identity', async () => {
+  const workspace = { path: '/w/selected', realPath: '/w/storefront', folderIdentity: 'first', name: 'selected', lastOpenedAt: 1 }
+  let snapshot: AppSnapshot = { ...snapshotFor(SEATING), workspace, agentsProject: workspace.path }
+  const listeners = new Set<() => void>()
+  const preview = deferred<import('@harnessdesk/protocol').CeilingUpdate>()
+  const store = storeFor(snapshot, {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    previewCeiling: vi.fn(() => preview.promise), writeCeiling: vi.fn(),
+  })
+  await act(async () => root.render(<StoreProvider store={store}><AgentTestScope>
+    <RosterTest focus="code-reviewer" />
+  </AgentTestScope></StoreProvider>))
+  await act(async () => button('Update…').click())
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+  await act(async () => {
+    snapshot = { ...snapshot, workspace: { ...workspace, folderIdentity: 'second' } }
+    for (const listener of listeners) listener()
+  })
+  await act(async () => preview.resolve({ path: ROSTER[0]!.path, digest: 'first', line: 3, before: 'permission: read', after: 'ceiling: read', diff: 'diff' }))
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  expect(store.readAuthoring).toHaveBeenCalledTimes(2)
+  expect(store.writeCeiling).not.toHaveBeenCalled()
+})
+
+it.each(['found', 'refused'] as const)('keeps the roster visible when a file read is %s after Back to Agents', async outcome => {
+  const base = snapshotFor(SEATING)
+  const workspace = { ...base.workspace!, realPath: '/w/storefront', folderIdentity: 'selected' }
+  const entry = ROSTER.find(one => one.origin === 'project')!
+  const pending = deferred<void>()
+  const store = storeFor({ ...base, workspace }, {
+    readAgent: vi.fn(async () => {
+      await pending.promise
+      if (outcome === 'refused') throw new Error('The selected folder changed.')
+      return entry
+    }),
+    resultNotice: vi.fn(),
+  })
+  await act(async () => root.render(<StoreProvider store={store}><AgentTestScope>
+    <RosterTest focus={entry.id} />
+  </AgentTestScope></StoreProvider>))
+  await act(async () => button('Open file').click())
+  expect(store.readAgent).toHaveBeenCalledWith(entry.id, workspace.realPath)
+  await act(async () => button('Back to Agents').click())
+  await act(async () => pending.resolve())
+  expect(hasButton('New Agent…')).toBe(true)
+  expect(store.openFile).not.toHaveBeenCalled()
+  expect(store.returnToWork).not.toHaveBeenCalled()
+  expect(store.resultNotice).not.toHaveBeenCalled()
 })

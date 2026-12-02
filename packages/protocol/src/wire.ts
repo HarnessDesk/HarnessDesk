@@ -13,7 +13,7 @@ import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
-import type { AgentEntry, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
+import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
 import type {
   AgentFieldEdit,
@@ -708,6 +708,17 @@ export type WorktreeMergeBack =
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
+/** The physical working directory captured when a folder was selected. Older records carry only its path. */
+export interface WorkspaceFolderBinding {
+  readonly path: string
+  readonly identity?: string
+}
+
+/** The original selected folder can also authorize Agent definitions at its enclosing checkout. */
+export interface WorkspaceSelection {
+  readonly expectedFolder?: WorkspaceFolderBinding
+}
+
 export interface WorkspaceEntry {
   readonly path: string
   readonly name: string
@@ -732,17 +743,16 @@ export interface WorkspaceEntry {
    */
   readonly checkoutRoot?: string | null
   /**
-   * `path`, with every symlink in it resolved — macOS's own `/var` ->
-   * `/private/var` among them — whether or not this folder is a git
-   * repository. `repo.root`/`checkoutRoot` already answer this canonically
-   * for one; outside git there is nothing else to compare a folder opened
-   * through a link against the same folder's own sessions, whose `cwd` an
-   * agent process starting there already reports resolved. Grouping reads
-   * this when the other two are absent; nothing that acts on a folder
-   * (opening it, starting work in it) ever should — `path` is what was
-   * opened, and stays what was opened.
+   * The exact physical folder when this workspace was opened, including a
+   * package inside a Git checkout. A recent row can use it to revisit the
+   * same folder after a symlink moves. `path` retains the spelling chosen
+   * in the active workspace. Older records may lack this field.
    */
   readonly realPath?: string
+  /** Host-observed directory identity for detecting another directory moved into the same path. */
+  readonly folderIdentity?: string
+  /** A historical folder whose directory identity is unknown needs an explicit open before project actions. */
+  readonly requiresOpen?: true
 }
 
 /**
@@ -1053,7 +1063,7 @@ export interface HostMethods {
   'goal/seen': { params: { goal: GoalId; newsAt?: number }; result: GoalView }
   'goal/create': { params: Omit<GoalCreateInput, 'origin'>; result: GoalView }
   /** The person's plain Team start admits only the project selected in the dialog. */
-  'goal/start': { params: Pick<GoalCreateInput, 'root' | 'sentence' | 'checkout'>; result: GoalView }
+  'goal/start': { params: Pick<GoalCreateInput, 'root' | 'sentence' | 'checkout'> & { readonly expectedFolder?: WorkspaceFolderBinding }; result: GoalView }
   'goal/update': {
     params: { goal: GoalId; revision: number; sentence?: string; dependsOn?: readonly GoalId[] }
     result: GoalView
@@ -1226,7 +1236,7 @@ export interface HostMethods {
   /** Begin a costly or unmeasured start on intent, without waiting. */
   'runtime/warm': { params: { readonly runtime: RuntimeId }; result: null }
   'runtime/models': { params: { readonly runtime: RuntimeId }; result: readonly ModelInfo[] }
-  'runtime/account': { params: { readonly runtime: RuntimeId }; result: AccountStatus }
+  'runtime/account': { params: { readonly runtime: RuntimeId; readonly background?: boolean }; result: AccountStatus }
   'runtime/limits': { params: { readonly runtime: RuntimeId }; result: RateLimits | null }
   /**
    * Every metered account's standing, across every agent — the Usage screen's
@@ -1278,9 +1288,9 @@ export interface HostMethods {
    */
   'insight/goals': { params: { readonly goals: readonly GoalId[] }; result: InsightGoalsReport }
   'insight/usage': { params: InsightQuery; result: InsightReport }
-  'insight/agent': { params: { readonly root?: string; readonly agent: string; readonly origin: AgentOrigin }; result: InsightReport }
+  'insight/agent': { params: WorkspaceSelection & { readonly root?: string; readonly agent: string; readonly origin: AgentOrigin }; result: InsightReport }
   'insight/compare': { params: InsightCompareQuery; result: InsightComparison }
-  'insight/order/preview': { params: InsightOrderQuery; result: InsightOrderPreview }
+  'insight/order/preview': { params: WorkspaceSelection & InsightOrderQuery; result: InsightOrderPreview }
   'insight/order/apply': { params: { readonly stamp: string }; result: MachineSeating }
   'runtime/options': { params: { readonly runtime: RuntimeId }; result: readonly ConfigOption[] }
   /**
@@ -1701,7 +1711,7 @@ export interface HostMethods {
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {
-    params: { readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string } }
+    params: { readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
   'session/resume': {
@@ -1710,7 +1720,7 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly options?: Partial<SessionOptions>
     }
-    result: Session
+    result: Session & Pick<SessionSummary, 'folderGone'>
   }
   'session/fork': {
     params: {
@@ -2027,9 +2037,11 @@ export interface HostMethods {
   }
 
   'workspace/recent': { params: Record<string, never>; result: readonly WorkspaceEntry[] }
+  /** Whether an opened physical directory still exists at its recorded location. Null if the disk has not answered. */
+  'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
   'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
-  'workspace/open': { params: { readonly path: string }; result: WorkspaceEntry }
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }
@@ -2124,6 +2136,7 @@ export interface HostMethods {
     params: {
       readonly runtime: RuntimeId
       readonly cwd: string
+      readonly expectedFolder?: WorkspaceFolderBinding
       readonly size: TerminalSize
       /** Run under this conversation's permissions. */
       readonly sessionId?: SessionId
@@ -2154,10 +2167,10 @@ export interface HostMethods {
    * Every checkout of the repository `root` is in, refused for a repository
    * not opened here. A folder in no repository has none: an empty list.
    */
-  'worktree/list': { params: { readonly root: string }; result: readonly Worktree[] }
+  'worktree/list': { params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: readonly Worktree[] }
   'worktree/create': {
     /** `base` wins; otherwise `fromDefault` uses the known default branch, or HEAD for a local repository without one. */
-    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean }
+    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Worktree
   }
   'worktree/changes': { params: { readonly path: string }; result: WorktreeChanges }
@@ -2429,7 +2442,7 @@ export interface HostMethods {
     result: FlowPreview
   }
   /** Starts a new Goal from a frozen, previewed flow. The only v2 call that spends anything. */
-  'flow/start-goal': { params: FlowStartRequest; result: FlowExecution }
+  'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding }; result: FlowExecution }
   /** One run's current execution state. */
   'flow/execution': { params: { readonly run: string }; result: FlowExecution }
   /** Stops one run as the person. An already ended run is returned unchanged. */
@@ -2481,7 +2494,7 @@ export interface HostMethods {
   // the files they are. Every save is previewed whole and written in one
   // journaled transaction; nothing here writes on selection or on a start.
   /** A file exactly as it is on disk, with what is in the way of using it. */
-  'authoring/read': { params: { readonly target: AuthoringTarget }; result: AuthoringDocument }
+  'authoring/read': { params: WorkspaceSelection & { readonly target: AuthoringTarget }; result: AuthoringDocument }
   /** Moves one writable Flow file to the Trash, only at the digest the person confirmed. */
   'authoring/flow/remove': {
     params: { readonly target: Extract<WritableAuthoringTarget, { readonly kind: 'flow' }>; readonly expected: string }
@@ -2489,11 +2502,11 @@ export interface HostMethods {
   }
   /** One field of an Agent, changed in place and previewed; the host encodes the value. */
   'authoring/agent/patch': {
-    params: { readonly target: Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>; readonly expected: string; readonly edit: AgentFieldEdit }
+    params: WorkspaceSelection & { readonly target: Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>; readonly expected: string; readonly edit: AgentFieldEdit }
     result: AuthoringSavePreview
   }
   /** What saving this source (and any new Agents it names) would write, before anything is. */
-  'authoring/save/preview': { params: AuthoringSaveInput; result: AuthoringSavePreview }
+  'authoring/save/preview': { params: WorkspaceSelection & AuthoringSaveInput; result: AuthoringSavePreview }
   /** Writes exactly what one preview showed. A token applied already answers its saved result again. */
   'authoring/save/apply': { params: { readonly token: string }; result: AuthoringSaveResult }
   /** Saves that began and did not finish, each with what is known to have landed. */
@@ -2549,12 +2562,12 @@ export interface HostMethods {
    * or cannot be read, is one entry saying why, and names nothing beyond it.
    */
   'agent/list': {
-    params: { readonly project?: string }
+    params: WorkspaceSelection & { readonly project?: string }
     result: readonly AgentEntry[]
   }
   /** One Agent by its directory name, chosen exactly as `agent/list` chooses; null when nobody defined it. */
   'agent/read': {
-    params: { readonly id: string; readonly project?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly project?: string }
     result: AgentEntry | null
   }
   /**
@@ -2562,7 +2575,9 @@ export interface HostMethods {
    * nothing. The reads a seating makes before it chooses, each held to the
    * same deadline; one read of the desk serves every Agent asked about. `ids`
    * absent is every Agent in force, in the roster's order; an id nobody
-   * defined is answered with why, never dropped.
+   * defined is answered with why, never dropped. Each result identifies the
+   * roster entry that was weighed, including a broken entry, or carries
+   * `identity: null` when the requested id was absent.
    *
    * "Opening nothing" is about conversations: none is opened for any Agent
    * named here, and none is named either. Learning an ACP agent's models for
@@ -2571,7 +2586,12 @@ export interface HostMethods {
    * or the model picker would have started to answer the same question.
    */
   'agent/seat/dry': {
-    params: { readonly ids?: readonly string[]; readonly project?: string }
+    params: WorkspaceSelection & {
+      readonly ids?: readonly string[]
+      readonly project?: string
+      /** A person is starting a conversation and can wait for its selected folder to answer. */
+      readonly intent?: 'start'
+    }
     result: readonly SeatPlan[]
   }
   /**
@@ -2600,10 +2620,12 @@ export interface HostMethods {
    * problem. `cwd` is where the conversation works, and must be absolute.
    */
   'agent/seat': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly cwd: string
       readonly project?: string
+      /** Catalogue selection that must still be in force before this seat opens. */
+      readonly expected?: AgentEntrySelection
       /**
        * Overrides the Agent's own preference for this one seating. Empty is no
        * override; longer than `SEAT_PREFERENCE_LIMIT` is refused, as a `prefer`
@@ -2652,7 +2674,7 @@ export interface HostMethods {
    * refusal, never an overwrite.
    */
   'agent/create': {
-    params: {
+    params: WorkspaceSelection & {
       readonly name: string
       readonly description?: string
       /** Written as `ceiling:`; `permission:` is read only for compatibility. */
@@ -2664,7 +2686,7 @@ export interface HostMethods {
     result: AgentEntry
   }
   'agent/ceiling/preview': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly origin: 'user' | 'project'
       readonly project?: string
@@ -2673,7 +2695,7 @@ export interface HostMethods {
     result: CeilingUpdate
   }
   'agent/ceiling/write': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly origin: 'user' | 'project'
       readonly project?: string
@@ -2690,12 +2712,12 @@ export interface HostMethods {
    * from the same catalog/trust machinery a real Seat opening consults.
    */
   'attachment/agent': {
-    params: { readonly id: string; readonly origin: AgentOrigin; readonly project?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin: AgentOrigin; readonly project?: string }
     result: AgentAttachmentsView
   }
   /** Previews exactly the `skills:`/`mcp:` lines a write would change, touching nothing else. */
   'attachment/edit/preview': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly origin: 'user' | 'project'
       readonly project?: string
@@ -2706,7 +2728,7 @@ export interface HostMethods {
   }
   /** Writes exactly the previewed edit, bound to the digest that preview showed. */
   'attachment/edit/write': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly origin: 'user' | 'project'
       readonly project?: string
@@ -2718,12 +2740,12 @@ export interface HostMethods {
   }
   /** Reads `NOTES.md` beside an Agent's file. A missing file is `text: null`, never created by reading it. */
   'attachment/notes': {
-    params: { readonly id: string; readonly origin: AgentOrigin; readonly project?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin: AgentOrigin; readonly project?: string }
     result: AgentNotesView
   }
   /** Clears `NOTES.md` to empty — an explicit action bound to the exact digest shown. */
   'attachment/notes/clear': {
-    params: { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string; readonly digest: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string; readonly digest: string }
     result: AgentNotesView
   }
   /**
@@ -2748,7 +2770,7 @@ export interface HostMethods {
      * for the runtime `agent/seat` would choose for this Agent by default,
      * so what a person approves is what the Seat will actually check.
      */
-    params: { readonly id: string; readonly origin: AgentOrigin; readonly root: string; readonly runtime?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin: AgentOrigin; readonly root: string; readonly runtime?: string }
     result: AttachmentReview
   }
   /**
@@ -2765,7 +2787,7 @@ export interface HostMethods {
    * where the copy would itself be shadowed by what it copies.
    */
   'agent/copy': {
-    params: {
+    params: WorkspaceSelection & {
       readonly id: string
       readonly from: AgentOrigin
       readonly to: 'user' | 'project'
@@ -2775,12 +2797,12 @@ export interface HostMethods {
   }
   /** *Remove…*: moves a user or project Agent's folder to the Trash. Needs the desktop app; what ships cannot be removed. */
   'agent/remove': {
-    params: { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string }
     result: null
   }
   /** Shows the file an Agent comes from in the OS file browser — the winner, or the copy at `origin`. Needs the desktop app. */
   'agent/reveal': {
-    params: { readonly id: string; readonly origin?: AgentOrigin; readonly project?: string }
+    params: WorkspaceSelection & { readonly id: string; readonly origin?: AgentOrigin; readonly project?: string }
     result: null
   }
 
@@ -2848,7 +2870,7 @@ export interface HostMethods {
   }
   'git/record/attribute': { params: { readonly root: string; readonly branch: string; readonly sha: string }; result: ForgeRequester | 'outside' }
 
-  'git/status': { params: { readonly root: string }; result: GitStatus | null }
+  'git/status': { params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: GitStatus | null }
   /**
    * The message git has waiting for the commit that concludes a stopped
    * merge, cherry-pick or revert (`MERGE_MSG`), its comment lines taken out
@@ -2862,7 +2884,7 @@ export interface HostMethods {
    */
   'git/conflictMarkerSize': { params: { readonly root: string; readonly path: string }; result: { readonly size: number } }
   'git/branches': {
-    params: { readonly root: string }
+    params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }
     result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number }[]
   }
   /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */

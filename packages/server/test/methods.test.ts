@@ -9,6 +9,7 @@ import { tempDir } from './scratch.js'
 import { knownMethods, runtimeId, sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
 
 import { dispatch, hostMethods, methodDomains, type HostContext } from '../src/methods/index.js'
+import { StateStore } from '../src/state.js'
 import * as terminalModule from '../src/methods/terminals.js'
 
 /**
@@ -120,13 +121,14 @@ test('client methods belong only to the client door', async () => {
 })
 
 test('a terminal for a runtime that runs no processes is hosted by one that does, and says so', async () => {
-  const root = tempDir('hd-methods-')
+  const root = realpathSync(tempDir('hd-methods-'))
   const acp = fakeRuntime('acp')
   const asleep = fakeRuntime('asleep', { processes: true, ready: false })
   const codex = fakeRuntime('codex', { processes: true })
   const opened: unknown[] = []
   const ctx = contextWith({
     runtimes: { resolve: () => acp, all: () => [acp, asleep, codex] },
+    sessions: { terminalFolder: async () => ({ path: root }) },
     workspaces: { openRoots: () => [root] },
     terminals: {
       open: async (request: unknown) => {
@@ -962,20 +964,11 @@ test('a worktree is not merged back while a conversation in it is working', asyn
   assert.equal(asked, 1, 'and it goes once the turn is over')
 })
 
-/**
- * `workspace/recent` still resolves the most recent workspace's `realPath`
- * live, and used to await it unbounded: a stalled mount held up the whole
- * list, not just its own row. It now races that resolve against a bound
- * (`RECENT_LATEST_READ_TIMEOUT_MS`) and answers with the saved key — the same
- * comparison key `#openWorkspace` already persisted onto the record — the
- * moment the live resolve misses it, rather than waiting on a filesystem call
- * that may never return (#939).
- */
-test('the most recent workspace answers with its saved key when its live realpath resolve never returns', { timeout: 5_000 }, async (t) => {
+test('a legacy recent workspace keeps its opened spelling when the missing real path cannot be read', { timeout: 5_000 }, async (t) => {
   const { RECENT_LATEST_READ_TIMEOUT_MS } = await import('../src/methods/workspace.js')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const folder = tempDir('hd-methods-recent-stalled-')
-  const latest = { path: folder, name: 'folder', lastOpenedAt: 1, realPath: `${folder}-saved-key` }
+  const latest = { path: folder, name: 'folder', lastOpenedAt: 1 }
   const ctx = contextWith({
     state: { state: { workspaces: [latest] } },
     workspaces: {
@@ -983,13 +976,107 @@ test('the most recent workspace answers with its saved key when its live realpat
       repoOf: async () => null,
       topLevel: async () => null,
       // A live resolve that never settles on its own — a stalled mount.
-      realPath: () => new Promise<string>(() => {}),
+      readFolder: () => new Promise(() => {}),
     },
   })
   const settled = dispatch(ctx, 'workspace/recent', {})
   t.mock.timers.tick(RECENT_LATEST_READ_TIMEOUT_MS)
-  const recent = (await settled) as unknown as { path: string; realPath?: string }[]
-  assert.equal(recent[0]?.realPath, latest.realPath, 'the saved key answers once the bound is reached')
+  const [recent] = await settled
+  assert.equal(recent?.path, folder)
+  assert.equal(recent?.realPath, undefined)
+  assert.equal(recent?.requiresOpen, true)
+})
+
+test('recent workspaces measure only the latest directory and skip Git for an unverified alias', async () => {
+  const alias = tempDir('hd-methods-recent-alias-'), saved = `${alias}-saved`, live = `${alias}-live`
+  const older = { path: `${alias}-older`, name: 'older', lastOpenedAt: 1 }
+  for (const realPath of [saved, undefined, 'relative']) {
+    const latest = { path: alias, name: 'latest', lastOpenedAt: 2, realPath, folderIdentity: realPath === saved ? 'saved-dir' : undefined }
+    const probes: string[] = [], resolutions: string[] = []
+    const gitRead = async (path: string) => { probes.push(path); return null }
+    const ctx = contextWith({
+      state: { state: { workspaces: [latest, older] } },
+      workspaces: { gitStatus: gitRead, repoOf: gitRead, topLevel: gitRead,
+        readFolder: async (path: string) => { resolutions.push(path); return { path: path === saved ? saved : live, identity: 'saved-dir' } } },
+    })
+    const entries = await dispatch(ctx, 'workspace/recent', {})
+    const known = realPath === saved
+    assert.equal(entries[0]?.path, alias)
+    assert.equal(entries[0]?.realPath, known ? saved : undefined)
+    assert.equal(entries[0]?.requiresOpen, known ? undefined : true)
+    assert.equal(entries[1]?.realPath, undefined)
+    assert.equal(entries[1]?.requiresOpen, true)
+    assert.deepEqual(probes, known ? Array(3).fill(saved) : [])
+    assert.deepEqual(resolutions, known ? [saved, saved] : [alias])
+  }
+})
+
+test('an earlier folder measurement cannot restore an entry a different window explicitly reopened', async () => {
+  const dir = tempDir('hd-stale-recent-'), path = join(dir, 'project'), state = new StateStore(join(dir, 'state.json'))
+  await state.load()
+  await state.touchWorkspace({ path, name: 'project', lastOpenedAt: 1 })
+  let finish!: (folder: { path: string; identity: string }) => void
+  const pending = new Promise<{ path: string; identity: string }>(resolve => { finish = resolve })
+  const ctx = contextWith({ state, workspaces: { readFolder: () => pending } })
+  const stale = dispatch(ctx, 'workspace/recent', {})
+  await state.touchWorkspace({ path, name: 'new project', lastOpenedAt: 2, realPath: path, folderIdentity: 'new' })
+  finish({ path, identity: 'old' })
+  const [latest] = await stale
+  assert.equal(latest?.folderIdentity, 'new')
+  assert.equal(latest?.git, null)
+  assert.equal((await new StateStore(join(dir, 'state.json')).load()).workspaces[0]?.folderIdentity, 'new')
+})
+
+test('a stalled identity write keeps the latest direct project in recents until it can be restored', { timeout: 5_000 }, async t => {
+  const { RECENT_LATEST_READ_TIMEOUT_MS } = await import('../src/methods/workspace.js')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const path = tempDir('hd-stalled-restored-identity-')
+  let saving!: () => void
+  const started = new Promise<void>(resolve => { saving = resolve })
+  const ctx = contextWith({
+    state: {
+      state: { workspaces: [{ path, name: 'project', lastOpenedAt: 1 }] },
+      rememberWorkspaceFolder: () => { saving(); return new Promise(() => {}) },
+    },
+    workspaces: { readFolder: async () => ({ path: realpathSync(path), identity: 'original' }) },
+  })
+  const response = dispatch(ctx, 'workspace/recent', {})
+  await started
+  t.mock.timers.tick(RECENT_LATEST_READ_TIMEOUT_MS)
+  const [latest] = await response
+  assert.equal(latest?.requiresOpen, true)
+  assert.equal(latest?.folderIdentity, undefined)
+})
+
+test('a project replaced during a recent Git read publishes only its recorded facts', async () => {
+  const path = tempDir('hd-changed-during-git-')
+  const record = { path, realPath: path, folderIdentity: 'original', name: 'project', lastOpenedAt: 1 }
+  let identity = 'original'
+  const ctx = contextWith({
+    state: { state: { workspaces: [record] } },
+    workspaces: {
+      readFolder: async () => ({ path, identity }),
+      gitStatus: async () => { identity = 'replacement'; return { branch: 'other-project', headSha: 'other-head' } },
+      repoOf: async () => null, topLevel: async () => null,
+    },
+  })
+  const [latest] = await dispatch(ctx, 'workspace/recent', {})
+  assert.equal(latest?.git, null)
+  assert.equal(latest?.folderIdentity, 'original')
+})
+
+test('a newest recorded package keeps its checkout when Git can no longer read the folder', async () => {
+  const root = tempDir('hd-methods-recent-checkout-'), folder = join(root, 'linked', 'pkg')
+  const identity = { project: root, checkoutRoot: join(root, 'linked'), gitCommonDir: join(root, '.git') }
+  const ctx = contextWith({
+    state: { state: { workspaces: [{ path: join(root, 'alias'), realPath: folder, folderIdentity: 'known', shellIdentity: identity, name: 'pkg', lastOpenedAt: 1 }] } },
+    workspaces: { readFolder: async () => { throw new Error('missing folder') } },
+  })
+  const [entry] = await dispatch(ctx, 'workspace/recent', {})
+  assert.equal(entry?.realPath, folder)
+  assert.deepEqual(entry.repo, { root, worktree: true })
+  assert.equal(entry.checkoutRoot, identity.checkoutRoot)
+  assert.equal(entry.git, null)
 })
 
 /**
@@ -1005,18 +1092,21 @@ test('the most recent workspace answers with an empty git status, repo and check
   const { RECENT_LATEST_READ_TIMEOUT_MS } = await import('../src/methods/workspace.js')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const folder = tempDir('hd-methods-recent-stalled-fields-')
-  const latest = { path: folder, name: 'folder', lastOpenedAt: 1, realPath: folder }
+  const latest = { path: folder, name: 'folder', lastOpenedAt: 1, realPath: folder, folderIdentity: 'dir' }
+  let started!: () => void
+  const reading = new Promise<void>(resolve => { started = resolve })
   const ctx = contextWith({
     state: { state: { workspaces: [latest] } },
     workspaces: {
       // Every one of the three stalls on its own — none ever settles.
-      gitStatus: () => new Promise<null>(() => {}),
+      gitStatus: () => { started(); return new Promise<null>(() => {}) },
       repoOf: () => new Promise<null>(() => {}),
       topLevel: () => new Promise<null>(() => {}),
-      realPath: async () => folder,
+      readFolder: async () => ({ path: folder, identity: 'dir' }),
     },
   })
   const settled = dispatch(ctx, 'workspace/recent', {})
+  await reading
   t.mock.timers.tick(RECENT_LATEST_READ_TIMEOUT_MS)
   const recent = (await settled) as unknown as { path: string; git: unknown; repo: unknown; checkoutRoot: unknown }[]
   assert.equal(recent[0]?.git, null, 'a stalled git status answers null once the bound is reached')

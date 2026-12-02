@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
@@ -16,7 +16,7 @@ import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { mergeBack, mergeState } from './merge-back.js'
-import { worktreePathKey } from './path-identity.js'
+import { pathWithin, worktreePathKey } from './path-identity.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -142,6 +142,9 @@ const canonical = async (path: string): Promise<string> => {
   }
 }
 
+/** Resolve aliases in a checkout's parent while keeping the worktree entry itself distinct. */
+export const worktreeEntryPath = async (path: string): Promise<string> => join(await canonical(dirname(path)), basename(path))
+
 /** Where a repository's worktrees go: outside it, under HarnessDesk's own directory. */
 export const worktreeHome = async (repoRoot: string, stateDir: string): Promise<string> => {
   // The container exists before its path is canonicalised, or a first run
@@ -170,6 +173,12 @@ export const managedWorktreePath = async (repoPath: string, stateDir: string, na
  */
 export const repositoryRoot = async (path: string): Promise<string | null> =>
   (await located(path, false))?.root ?? null
+
+/** Ask an admitted checkout whether it knows this path, without running Git in the candidate directory. */
+export async function hasRegisteredCheckout(root: string, path: string, signal: AbortSignal): Promise<boolean> {
+  const read = await readGit(root, ['worktree', 'list', '--porcelain', '-z'], { signal, killSignal: 'SIGKILL' }).catch(() => null)
+  return read?.stdout.split('\0').some(field => field.startsWith('worktree ') && pathWithin(field.slice('worktree '.length), path)) ?? false
+}
 
 /**
  * Which repository a folder belongs to, and whether it is a linked worktree
@@ -1026,9 +1035,11 @@ export const deleteSessionBranch = async (
 /** Recreate the same managed path from its retained branch; no new branch. */
 export const restore = async (root: string, path: string, branch: string, stateDir: string): Promise<void> => {
   const home = await worktreeHomePath(root, stateDir)
-  if (!isManagedWorktree(path, home)) throw new Error('That path is not a managed worktree.')
+  // The checkout is absent, but a saved alias can still resolve through its parent.
+  const target = await worktreeEntryPath(path)
+  if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
-  await personGit(root, ['worktree', 'add', path, branch])
+  await personGit(root, ['worktree', 'add', target, branch])
 }
 
 /** Full inventory, including entries beyond the display cap. */

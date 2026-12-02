@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 import { serve } from '../../packages/server/dist/src/index.js'
 import { COLLECT, TILDIFY, USER, textReasons } from './audit.mjs'
 import { createFlowRig } from './flow-rig.mjs'
@@ -15,16 +15,16 @@ const out = resolve(process.argv[2] ?? join(tmpdir(), 'hd-shared-composer-frames
 mkdirSync(out, { recursive: true })
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'hd-shared-composer-')))
 process.env.HARNESSDESK_HOME = join(scratch, 'home')
+process.env.FAKE_CODEX_FULLER_COMPLETION = '1'
 let rig, server, browser, page
 const evidence = []
 try {
   rig = await createFlowRig({ home: process.env.HARNESSDESK_HOME, work: join(scratch, 'person', 'work'), scriptedTurns: false })
-  const sessions = []
-  for (let at = 0; at < 4; at++) {
-    sessions.push(await rig.host.call('session/create', { runtime: 'codex', options: { cwd: rig.repo } }))
+  const team = await rig.host.call('goal/start', { root: rig.repo, sentence: 'Checkout retry comparison', checkout: 'shared' })
+  const room = team.goal.id
+  for (const agent of ['implementer', 'code-reviewer', 'researcher', 'test-reviewer']) {
+    await rig.host.call('goal/seat', { goal: room, agent, seats: [{ runtime: 'codex' }], grant: { kind: 'ceiling', level: 'read' } })
   }
-  const room = (await rig.host.teamPlane.createRoom(rig.repo, 'Checkout retry comparison')).id
-  for (const session of sessions) await rig.host.teamPlane.joinRoom(room, session.runtime, session.id)
   const peers = await rig.host.call('team/peers', { room })
   console.log('Fake seats:', peers.map(one => ({ nickname: one.nickname, sessionId: one.sessionId })))
   server = await serve({ host: rig.host, logger: rig.logger, port: 0, uiRoot: join(root, 'packages/ui/dist') })
@@ -35,27 +35,58 @@ try {
   await page.waitForFunction(() => window.__hdStore?.getSnapshot().status === 'open')
   await page.evaluate(path => window.__hdStore.openWorkspace(path), rig.repo)
   await page.evaluate((id) => { window.__hdStore.dismissStanding({ key: 'import:offer', kind: 'import:offer', lifetime: 'once' }); window.__hdStore.openTeamRoom(id) }, room)
-  for (const at of [0, 1]) {
-    await page.getByRole('button', { name: 'Team members', exact: true }).click()
-    await page.getByRole('button', { name: /^Watch / }).nth(at).click()
+  await page.waitForFunction(id => window.__hdStore.getSnapshot().teams.get(id)?.members.length === 4, room)
+  const finishTurns = async () => {
+    await expect.poll(async () => {
+      await page.evaluate(async () => {
+        const store = window.__hdStore
+        for (const { key, approval } of store.getSnapshot().approvals) {
+          const allow = approval.options.find(option => option.intent === 'approve')
+          const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: allow.id })
+          if (!result.ok) throw new Error('The scripted approval could not be answered.')
+        }
+      })
+      const peers = await rig.host.call('team/peers', { room })
+      const board = await rig.host.call('team/state', { room })
+      return peers.every(peer => !peer.busy) && !board.channel.some(one => one.kind === 'message' && one.state === 'queued')
+    }, { timeout: 30000 }).toBe(true)
   }
-  await page.keyboard.press('Escape')
+  // Each Agent seat receives its brief as a turn before the person sends one.
+  await page.waitForFunction(() => window.__hdStore.getSnapshot().approvals.length === 4)
+  await finishTurns()
+  const watch = async name => {
+    const seats = page.getByRole('button', { name: 'Seats', exact: true })
+    if (await seats.getAttribute('aria-expanded') === 'false') await seats.click()
+    const label = `Actions for ${name}`
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await page.getByRole('dialog', { name: label, exact: true }).getByRole('menuitem', { name: 'Watch beside', exact: true }).click()
+  }
+  const tileAction = async (name, action) => {
+    await page.getByRole('button', { name: `${name} actions`, exact: true }).click()
+    await page.getByRole('menuitem', { name: action, exact: true }).click()
+  }
+  const chatLayout = async name => {
+    await page.getByRole('button', { name: /^(Chat|Split)$/ }).click()
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+  }
+  for (const peer of peers.slice(0, 2)) await watch(peer.nickname)
   await page.mouse.move(0, 0)
   const box = page.locator('[data-shared-composer] [data-slot="composer-text"]')
   await box.waitFor({ state: 'visible' })
   await box.fill('Keep this room draft while reading one attempt.')
-  await page.getByRole('button', { name: 'Expand GPT', exact: true }).click()
+  const firstSeat = peers[0].nickname
+  await tileAction(firstSeat, `Expand ${firstSeat}`)
   assert.equal(await box.isVisible(), false)
-  await page.getByRole('button', { name: 'Collapse GPT', exact: true }).click()
+  await tileAction(firstSeat, `Collapse ${firstSeat}`)
   assert.equal(await box.inputValue(), 'Keep this room draft while reading one attempt.')
   await page.setViewportSize({ width: 800, height: 1000 })
   await page.waitForFunction(() => document.querySelector('[data-shared-composer]')?.hidden)
   assert.equal(await page.locator('[data-slot="side-by-side-tile"]:not([data-hidden]) [data-slot="composer-text"]').count(), 1)
   await page.setViewportSize({ width: 1680, height: 1000 })
   await box.waitFor({ state: 'visible' })
-  await page.getByRole('tab', { name: /^Chat\b/ }).click()
+  await chatLayout('Chat')
   assert.equal(await page.locator('[data-slot="composer-text"]').inputValue(), 'Keep this room draft while reading one attempt.')
-  await page.getByRole('button', { name: 'Side by side', exact: true }).click()
+  await chatLayout('Split')
   await box.waitFor({ state: 'visible' })
   assert.equal(await box.inputValue(), 'Keep this room draft while reading one attempt.')
   evidence.push('Expand and narrow layouts show the individual composer; Chat and the grid retain the same waiting room draft.')
@@ -106,8 +137,8 @@ try {
   for (const [count, message] of [[1, 'Only the first attempt should receive this.'], [2, 'Only the first two attempts should receive this.']]) {
     while (await page.locator('[data-shared-composer] [data-slot="composer-chip"] button').count()) await page.locator('[data-shared-composer] [data-slot="composer-chip"] button').first().click()
     for (let at = 0; at < count; at++) {
-      await box.fill('@GPT')
-      await page.getByRole('option').nth(at).click()
+      await box.fill('@')
+      await page.getByRole('option').filter({ hasText: peers[at].nickname }).click()
     }
     await box.fill(message)
     await box.press('Enter')
@@ -119,10 +150,7 @@ try {
   }
   evidence.push('@ one and @ several reached exactly those Seats and queued behind their pending turns.')
   while (await page.locator('[data-shared-composer] [data-slot="composer-chip"] button').count()) await page.locator('[data-shared-composer] [data-slot="composer-chip"] button').first().click()
-  for (const at of [2, 3]) {
-    await page.getByRole('button', { name: 'Team members', exact: true }).click()
-    await page.getByRole('button', { name: /^Watch / }).nth(at).click()
-  }
+  for (const peer of peers.slice(2)) await watch(peer.nickname)
   await page.mouse.move(0, 0)
   await box.fill('Compare all four attempts.')
   await box.press('Enter')
@@ -150,34 +178,25 @@ try {
     const dockTop = tile.closest('[data-slot="side-by-side-grid"]').querySelector('[data-shared-composer]').getBoundingClientRect().top
     const popup = tile.querySelector('[data-slot="dialog-popup"]')
     popup.scrollTop = popup.scrollHeight
-    const buttons = [...popup.querySelectorAll('button')].map(button => { const rect = button.getBoundingClientRect(); return [rect.top, rect.bottom] })
+    const buttons = [...popup.querySelectorAll('button')].map(button => {
+      const rect = button.getBoundingClientRect(), x = rect.left + rect.width / 2
+      const clickable = [rect.top + 1, rect.top + rect.height / 2, rect.bottom - 1].every(y => button.contains(document.elementFromPoint(x, y)))
+      return { top: rect.top, bottom: rect.bottom, clickable }
+    })
     return { body: [body.top, body.bottom], dockTop, buttons }
   }))
-  assert(shortGeometry.every(one => one.body[1] > one.body[0] && one.buttons.every(([top, bottom]) => top >= one.body[0] - 1 && bottom <= Math.min(one.body[1], one.dockTop) + 1)), JSON.stringify(shortGeometry))
+  assert(shortGeometry.every(one => one.body[1] > one.body[0] && one.buttons.length > 0 && one.buttons.every(button =>
+    button.clickable && button.top >= one.body[0] - 1 && button.bottom <= Math.min(one.body[1], one.dockTop) + 1)), JSON.stringify(shortGeometry))
   evidence.push('At the minimum 520px window height, every tile keeps a nonzero body and each approval can scroll to its answer buttons.')
   await page.setViewportSize({ width: 1680, height: 1000 })
-  await page.getByRole('tab', { name: /^Chat\b/ }).click()
+  await chatLayout('Chat')
   await page.getByText('Compare the retry budget and explain the tradeoffs.', { exact: true }).waitFor()
   assert.equal(await page.getByText('Compare the retry budget and explain the tradeoffs.', { exact: true }).count(), 1)
   evidence.push('Chat renders the shared message once.')
-  // Stage a readable transcript frame by denying the scripted requests
-  // explicitly. The shared composer never participates in those answers.
-  for (let at = 0; at < 16; at++) {
-    await page.waitForFunction(() => window.__hdStore.getSnapshot().approvals.length > 0 || [...window.__hdStore.getSnapshot().sessions.values()].every(one => one.turns.at(-1)?.status !== 'inProgress'))
-    const pending = await page.evaluate(() => {
-      const one = window.__hdStore.getSnapshot().approvals[0]
-      return one ? { key: one.key, id: one.approval.id, option: one.approval.options.find(option => option.intent === 'deny')?.id } : null
-    })
-    if (!pending) break
-    assert(pending.option)
-    await page.evaluate(({ key, id, option }) => window.__hdStore.respondToApproval(key, id, { type: 'option', optionId: option }), pending)
-  }
-  await page.waitForFunction(() => window.__hdStore.getSnapshot().approvals.length === 0)
-  await page.getByRole('button', { name: 'Side by side', exact: true }).click()
-  for (const name of ['GPT 3', 'GPT 4']) {
-    await page.getByRole('button', { name: `${name} actions`, exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Take off the grid', exact: true }).click()
-  }
+  // Finish the scripted commands and their queued turns before taking the transcript frame.
+  await finishTurns()
+  await chatLayout('Split')
+  for (const peer of peers.slice(2)) await tileAction(peer.nickname, 'Take off the grid')
   await box.fill('Compare the retry limits across these attempts.')
   await capture('shared-composer-transcripts')
   writeFileSync(join(out, 'evidence.json'), `${JSON.stringify({ evidence, geometry, fourGeometry, shortGeometry }, null, 2)}\n`)

@@ -13,7 +13,7 @@ import { formatCountdownShort } from '../lib/usage'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import { runtimeTint } from '../lib/accounts'
 import { AgentIcon, ResetIcon, TeamIcon } from './Icons'
-import { Banner, Button, EmptyState, AvatarStack, MenuItem, Page, Text, TeamsBoard, TeamsBoardColumn, TeamsBoardCard, TeamsBoardToolbar, TeamsBoardWrapped } from '../design'
+import { Banner, Button, EmptyState, AvatarStack, MenuItem, Note, Page, Text, TeamsBoard, TeamsBoardColumn, TeamsBoardCard, TeamsBoardToolbar, TeamsBoardWrapped } from '../design'
 
 const words = (value: string): string => {
  const box=document.createElement('template'); box.innerHTML=sanitizeHtml(value)
@@ -90,8 +90,16 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
  const marks=useMemo(()=>new Map(inputs.flatMap(input=>teamSeats(input.goal,input.team,input.execution).filter(hasConversation).map(seat=>[seat.record.id,snapshot.runtimes.find(runtime=>runtime.id===seat.record.session.runtime)] as const))),[inputs,snapshot.runtimes])
  const items=useMemo(()=>inputs.map(input=>teamBoardItem(input,snapshot.teamsPrefs)),[inputs,snapshot.teamsPrefs])
  const projects=useMemo(()=>[...new Set(inputs.map(input=>input.team.root))].sort().map(id=>({id,label:folderName(id)})),[inputs])
- const matching=useMemo(()=>items.filter(item=>(!project || item.row.project===project) &&
-  `${plain(item.row.sentence)} ${plain(item.summary)} ${folderName(item.row.project)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())),[items,project,search])
+ const matching=useMemo(()=>{
+  const query=search.trim().toLocaleLowerCase()
+  return items.filter(item=>{
+   if(project && item.row.project!==project)return false
+   if(!query)return true
+   const fields=[plain(item.row.sentence),plain(item.summary),folderName(item.row.project),
+    ...(item.column==='needs-you'?[item.status]:[]),...item.row.seats.map(seat=>plain(seat.name))]
+   return fields.join(' ').toLocaleLowerCase().includes(query)
+  })
+ },[items,project,search])
  const columns={
   'needs-you':matching.filter(item=>item.column==='needs-you'),
   working:matching.filter(item=>item.column==='working'),
@@ -137,13 +145,18 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
   title={plain(item.title)} brief={say(item.row).sentence} summary={item.column==='needs-you'?item.status:plain(item.summary)}
   issue={item.column==='needs-you'?plain(item.summary):undefined} attention={item.column==='needs-you'} unread={item.row.unread}
   path={item.path} faces={faces(item.row)} project={folderName(item.row.project)} age={<StateTime since={item.createdAt}/>} open={()=>open(item.row)}/>
+ const problem=snapshot.goalList.status==='failed'?snapshot.goalList.error:snapshot.goalProblem
+ const refresh=()=>{void store.loadGoals().catch(()=>undefined)}
  return <MinuteClock><Page width="wide" fill>
-  <DestinationBar place="Teams" more={close=><MenuItem icon={<ResetIcon/>} label="Refresh Teams" onSelect={()=>{void store.loadGoals().catch(()=>undefined);close()}}/>}/>
+  <DestinationBar place="Teams" more={close=><MenuItem icon={<ResetIcon/>} label="Refresh Teams" onSelect={()=>{refresh();close()}}/>}/>
   <TeamsBoardToolbar create={onNew} disabled={!snapshot.workspace} project={project} projects={projects} changeProject={setProject} search={search} changeSearch={setSearch}/>
-  {snapshot.goalProblem && <Banner tone="warning" title="Teams could not be refreshed">{words(snapshot.goalProblem)}</Banner>}
-  {items.length===0?<EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project.">
+  {problem !== null && <Banner tone="warning" title={items.length?'Teams could not be refreshed':'Could not load Teams'}
+   actions={<Button variant="secondary" onClick={refresh}>Retry</Button>}>{words(problem)}</Banner>}
+  {items.length===0 && problem===null && snapshot.goalList.status==='loading' && <Note role="status">Loading Teams…</Note>}
+  {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project.">
    <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={onNew}>New Team</Button>
-  </EmptyState>:<>
+  </EmptyState>}
+  {items.length>0 && <>
    {matching.length===0 && <Text role="meta">No Teams match this search and project.</Text>}
    <TeamsBoard>
     <TeamsBoardColumn label="Needs you" tone="warning" count={columns['needs-you'].length}>{columns['needs-you'].map(card)}</TeamsBoardColumn>

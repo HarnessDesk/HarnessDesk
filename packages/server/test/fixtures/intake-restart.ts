@@ -300,7 +300,7 @@ export const desk = async (home: string, options: DeskOptions = {}) => {
   const previews = new FlowPreviews({
     confine: async () => {},
     agents: async () => [agentEntry('reviewer')],
-    previewAgent: async (_root, id, seatsAsked, grant: CeilingLevel): Promise<SeatPlan> => ({
+    previewAgent: async ({ id }, seatsAsked, grant: CeilingLevel): Promise<SeatPlan> => ({
       id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'held' },
       candidates: (seatsAsked.length ? seatsAsked : [{ runtime: 'alpha' }]).map((seat, index) => ({
         seat, label: seat.runtime, runtimeName: seat.runtime, state: index === 0 ? 'taken' : 'untried', reason: null, fix: null,

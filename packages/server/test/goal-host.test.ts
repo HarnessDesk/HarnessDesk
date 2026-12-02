@@ -6,8 +6,9 @@ import { test } from 'node:test'
 import { isBusy, type GoalReceipt, type GoalView, type SeatRecord, type Session, type TeamState, type WrapPreview } from '@harnessdesk/protocol'
 
 import { EvidenceStore } from '../src/evidence/store.js'
+import { EvidencePlane } from '../src/evidence/plane.js'
 import { headOf } from '../src/evidence/revision.js'
-import { Client, halt, start } from './fixtures/harness.js'
+import { Client, halt, start, stop } from './fixtures/harness.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { tempDir } from './scratch.js'
 import { GoalStore } from '../src/goals/store.js'
@@ -400,6 +401,9 @@ test('Goal create and board mutation route through the real Host and survive res
     const listed = await secondClient.call('goal/list', { root: work }) as readonly GoalView[]
     assert.equal(listed[0]?.goal.id, created.goal.id)
     assert.deepEqual(listed[0]?.board.intents.map((intent) => intent.title), ['Do the work'])
+    assert.ok(released.captured && listed[0]?.captured && listed[0].board.captured)
+    assert.notEqual(listed[0].captured.epoch, released.captured.epoch)
+    assert.equal(listed[0].board.captured.epoch, listed[0].captured.epoch)
   } finally {
     client.close()
     await harness.server.close().catch(() => {})
@@ -409,6 +413,205 @@ test('Goal create and board mutation route through the real Host and survive res
     await second?.host.dispose().catch(() => {})
     await rm(harness.stateDir, { recursive: true, force: true })
     await rm(work, { recursive: true, force: true })
+  }
+})
+
+for (const action of ['block', 'release', 'reopen'] as const) {
+  test(`a refused card ${action} stays out of Team reads, reconnect replay and later saves`, async t => {
+    const work = tempDir('hd-team-card-save-')
+    const rig = await start()
+    const writer = await Client.connect(rig.server)
+    const reader = await Client.connect(rig.server)
+    t.after(async () => { writer.close(); reader.close(); await stop(rig) })
+    await writer.call('workspace/open', { path: work })
+    const { goal } = await writer.call('goal/create', { root: work, sentence: 'Check card actions' }) as GoalView
+    const room = goal.id
+    const { id } = await writer.call('team/add', { room, title: 'Review' }) as { id: number }
+    if (action === 'release') {
+      const session = await writer.call('session/create', { runtime: 'fake', options: { cwd: work } }) as Session
+      await writer.call('goal/assign', { goal: room, card: id, session: { runtime: 'fake', sessionId: session.id } })
+    } else if (action === 'reopen') {
+      await writer.call('team/intent', { room, id, action: 'done' })
+    }
+    const before = await reader.call('team/state', { room }) as TeamState
+    let entered!: () => void, release!: () => void
+    const saving = new Promise<void>(resolve => { entered = resolve })
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const save = GoalStore.prototype.save
+    const signal = { block: 'blocked', release: 'released', reopen: 'reopened' }[action]
+    const gate = t.mock.method(GoalStore.prototype, 'save', async function (this: GoalStore, ...args: Parameters<typeof save>) {
+      if (args[0].goal.id === room && args[0].board.channel.some(entry => entry.kind === 'signal' && entry.signal === signal && entry.intent === id)) {
+        entered()
+        await waiting
+        throw new Error('Card save refused')
+      }
+      return save.apply(this, args)
+    })
+    const command = { room, id, action }
+    const first = writer.call('team/intent', command).catch((error: Error) => error)
+    await saving
+    let second: Promise<unknown> | undefined
+    try {
+      second = reader.call('team/intent', command).catch((error: Error) => error)
+      const fresh = await Client.connect(rig.server)
+      t.after(() => fresh.close())
+      const direct = await fresh.call('team/state', { room }) as TeamState
+      const rooms = await fresh.call('team/rooms', { root: work }) as TeamState[]
+      const replay = fresh.notifications.find(message => 'method' in message && message.method === 'team/changed' && message.params.state.id === room)
+      assert.ok(replay && 'method' in replay && replay.method === 'team/changed')
+      for (const state of [direct, rooms.find(one => one.id === room), replay.params.state]) {
+        assert.ok(state)
+        assert.deepEqual(state.intents, before.intents)
+        assert.deepEqual(state.channel, before.channel)
+      }
+    } finally {
+      release()
+      const responses = await Promise.all([first, second])
+      gate.mock.restore()
+      for (const response of responses) {
+        assert.ok(response instanceof Error && 'code' in response, 'both windows receive the refusal')
+        assert.equal(response.code, 'refused')
+        assert.match(response.message, /Card save refused/)
+      }
+    }
+    await writer.call('team/add', { room, title: 'Unrelated' })
+    const after = await reader.call('goal/read', { goal: room }) as GoalView
+    assert.deepEqual(after.board.intents.find(one => one.id === id), before.intents[0])
+    assert.deepEqual(after.board.channel.filter(entry => entry.kind === 'signal' && entry.intent === id), before.channel.filter(entry => entry.kind === 'signal' && entry.intent === id))
+    await writer.call('team/intent', command)
+    const retry = await reader.call('team/state', { room }) as TeamState
+    assert.equal(retry.intents[0]?.state, action === 'block' ? 'blocked' : 'open')
+    assert.ok(retry.channel.some(entry => entry.kind === 'signal' && entry.signal === signal && entry.intent === id))
+  })
+}
+
+test('a Goal read during a refused card completion keeps the committed board and activity', async t => {
+  const work = tempDir('hd-goal-save-')
+  const rig = await start()
+  const reader = await Client.connect(rig.server)
+  const writer = await Client.connect(rig.server)
+  t.after(async () => { reader.close(); writer.close(); await stop(rig) })
+  await writer.call('workspace/open', { path: work })
+  const opened = await writer.call('goal/start', { root: work, sentence: 'Review a completion', checkout: 'shared' }) as GoalView
+  const goal = opened.goal.id
+  const { id } = await writer.call('team/add', { room: goal, title: 'Review' }) as { id: number }
+  const before = await reader.call('goal/read', { goal }) as GoalView
+  let entered!: () => void
+  let release!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const save = GoalStore.prototype.save
+  const gate = t.mock.method(GoalStore.prototype, 'save', async function (this: GoalStore, ...args: Parameters<typeof save>) {
+    if (args[0].goal.id === goal && args[0].board.intents.some(card => card.id === id && card.state === 'done')) {
+      entered()
+      await waiting
+      throw new Error('Card save refused')
+    }
+    return save.apply(this, args)
+  })
+  const command = { room: goal, id, action: 'done' }
+  const completion = writer.call('team/intent', command)
+  let repeat: Promise<unknown> | undefined
+  try {
+    await Promise.race([started, completion.then(() => { throw new Error('Save was never attempted') })])
+    // The second window sends the same completion before its point and list reads.
+    repeat = reader.call('team/intent', command).then(() => null, (error: Error) => error.message)
+    const held = await reader.call('goal/read', { goal }) as GoalView
+    const [listed] = await reader.call('goal/list', { root: work }) as GoalView[]
+    for (const view of [held, listed]) {
+      assert.equal(view?.board.intents[0]?.state, 'open')
+      assert.equal(view.activity, before.activity)
+      assert.equal(view.uncheckedDone, 0)
+      assert.equal(view.goal.revision, before.goal.revision)
+    }
+  } finally {
+    release()
+    await assert.rejects(completion, /Card save refused/)
+    const repeatResult = await repeat
+    gate.mock.restore()
+    assert.match(String(repeatResult), /Card save refused/, 'neither window can acknowledge the refused completion')
+  }
+  const rolledBack = await reader.call('goal/read', { goal }) as GoalView
+  assert.equal(rolledBack.board.intents[0]?.state, 'open')
+  assert.equal(rolledBack.uncheckedDone, 0)
+  await writer.call('team/intent', command)
+  const saved = await reader.call('goal/read', { goal }) as GoalView
+  assert.equal(saved.board.intents[0]?.state, 'done')
+  assert.equal(saved.activity, 'ready-to-wrap')
+  assert.equal(saved.uncheckedDone, 1)
+})
+
+test('two clients receive ordered board and Seat captures across an evidence wait and a board-only policy change', async t => {
+  const work = tempDir('hd-team-capture-')
+  const role = join(work, '.harnessdesk', 'agents', 'qa')
+  await mkdir(role, { recursive: true })
+  await writeFile(join(role, 'AGENT.md'), '---\nname: Demo reviewer\npermission: read\nprefer: [fake]\n---\nReview this change.\n')
+  const rig = await start()
+  const reader = await Client.connect(rig.server)
+  const writer = await Client.connect(rig.server)
+  t.after(async () => { reader.close(); writer.close(); await stop(rig) })
+  await writer.call('workspace/open', { path: work })
+  const opened = await writer.call('goal/start', { root: work, sentence: 'Two snapshots', checkout: 'shared' }) as GoalView
+  const goal = opened.goal.id
+  await writer.call('team/add', { room: goal, title: 'First' })
+  const one = await reader.call('goal/read', { goal }) as GoalView
+  let release!: () => void
+  let entered!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const evidence = EvidencePlane.prototype.board
+  let hold = true
+  t.mock.method(EvidencePlane.prototype, 'board', async function (this: EvidencePlane, room: string) {
+    if (room === goal && hold) {
+      hold = false
+      entered()
+      await waiting
+    }
+    return evidence.call(this, room)
+  })
+  const delayed = reader.call('goal/read', { goal }) as Promise<GoalView>
+  await started
+  try {
+    const seat = await writer.call('goal/seat', { goal, agent: 'qa' }) as SeatRecord
+    const staffed = await writer.call('goal/read', { goal }) as GoalView
+    assert.equal(staffed.goal.revision, one.goal.revision)
+    assert.deepEqual(staffed.members.map(member => member.id), [seat.id])
+    await writer.call('team/inbound', { ...seat.session, mode: 'hold' })
+    const key = `${seat.session.runtime}\u0000${seat.session.sessionId}`
+    const policyPush = () => reader.notifications.findLast(message => 'method' in message && message.method === 'team/changed'
+      && message.params.state.id === goal && message.params.state.inbound?.[key] === 'hold')
+    await reader.until(() => policyPush() !== undefined, 5_000, 'the new inbound policy')
+    const policy = policyPush()
+    assert.ok(policy && 'method' in policy && policy.method === 'team/changed')
+    const board = policy.params.state
+    assert.equal(board.updatedAt, staffed.board.updatedAt)
+    assert.equal(board.inbound?.[key], 'hold')
+    const policyRead = await writer.call('goal/read', { goal }) as GoalView
+    assert.equal(policyRead.board.inbound?.[key], 'hold')
+    assert.ok(board.captured && staffed.board.captured && policyRead.board.captured)
+    assert.ok(staffed.board.captured.sequence < board.captured.sequence && board.captured.sequence < policyRead.board.captured.sequence)
+    const second = await writer.call('team/add', { room: goal, title: 'Second' }) as { id: number }
+    await writer.call('team/intent', { room: goal, id: second.id, action: 'done' })
+    const [newest] = await writer.call('goal/list', { root: work }) as GoalView[]
+    release()
+    const held = await delayed
+    assert.equal(held.goal.revision, one.goal.revision)
+    assert.deepEqual(held.members, [])
+    assert.deepEqual(held.board.intents.map(card => card.title), ['First'])
+    assert.deepEqual(newest?.board.intents.map(card => card.title), ['First', 'Second'])
+    assert.equal(held.uncheckedDone, 0)
+    assert.equal(newest?.uncheckedDone, 1)
+    assert.equal(held.board.inbound?.[key], undefined)
+    assert.ok(held.captured && held.board.captured && staffed.captured && newest?.captured && newest.board.captured)
+    assert.ok(held.captured.sequence < staffed.captured.sequence && staffed.captured.sequence < newest.captured.sequence)
+    assert.ok(held.board.captured.sequence < board.captured.sequence && board.captured.sequence < newest.board.captured.sequence)
+    assert.equal(held.board.captured.epoch, newest.captured.epoch)
+    const documents = new GoalStore(rig.stateDir)
+    await documents.load()
+    assert.doesNotMatch(JSON.stringify(documents.read(goal)), /"captured":/)
+  } finally {
+    release()
+    await delayed
   }
 })
 
@@ -777,15 +980,16 @@ test('a card assigned while the save that adds it waits behind another is claime
   await inFlight
   const added = client.call('team/add', { room: goal, title: 'Added behind it' }) as Promise<{ id: number }>
   const card = 2
-  for (let tries = 0; ((await client.call('team/state', { room: goal })) as TeamState).intents.length < 2; tries += 1) {
-    if (tries > 200) throw new Error('the second card never reached the board')
-    await new Promise((resolve) => setTimeout(resolve, 10))
+  let assign: Promise<unknown>
+  try {
+    await client.until(() => harness.host.teamPlane.stateFor(goal).intents.length === 2, 2_000, 'both cards to reach the writer')
+    assert.deepEqual(((await client.call('team/state', { room: goal })) as TeamState).intents, [])
+    const before = queued
+    assign = client.call('goal/assign', { goal, card, session: { runtime: 'fake', sessionId: session.id } })
+    await client.until(() => queued > before, 2_000, 'the assignment to queue behind the save in flight')
+  } finally {
+    letGo()
   }
-  const before = queued
-  const assign = client.call('goal/assign', { goal, card, session: { runtime: 'fake', sessionId: session.id } })
-  // The assignment is queued behind the save in flight before that save is let go.
-  await client.until(() => queued > before, 2_000, 'the assignment to queue behind the save in flight')
-  letGo()
   const outcomes = await Promise.allSettled([first, added, assign])
   assert.deepEqual(outcomes.map((one) => one.status === 'rejected' ? String(one.reason) : 'ok'), ['ok', 'ok', 'ok'])
   assert.equal((await added).id, card)

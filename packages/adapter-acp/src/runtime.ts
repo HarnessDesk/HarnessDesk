@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import {
   approvalId,
   itemId,
@@ -43,12 +44,14 @@ import {
   type RuntimeInfo,
   type RuntimeLoadout,
   type RuntimeObservations,
+  type RuntimeResumeRelease,
   type CeilingLevel,
   NO_CAPABILITIES,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
   type Session,
   type SessionId,
+  type SessionReopenFolder,
   type SessionGoal,
   type SessionAttachments,
   type SessionAttachmentReceipt,
@@ -128,7 +131,7 @@ import {
 import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAuthRefusal, isRejectedApiKey, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -136,7 +139,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { projectToolItem, type ToolItemState } from './tool-items.js'
+import { permissionEditPaths, projectToolItem, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -227,6 +230,7 @@ export type AcpLaunchDecision =
   | {
       readonly command: string
       readonly args: readonly string[]
+      readonly cwd?: string
       readonly env?: Readonly<Record<string, string>>
       /** The version of what will run, when the host read one. */
       readonly version: string | null
@@ -261,6 +265,8 @@ export interface AcpAgentConfig {
   readonly command: string
   readonly args?: readonly string[]
   readonly env?: Readonly<Record<string, string>>
+  /** Host environment without the initial registry release's variables, when a managed launch supplies its own. */
+  readonly launchBaseEnv?: Readonly<Record<string, string>>
   /** Keep a no-close peer shared; its retained state is reaped after the last handle closes. */
   readonly sharedSessionProcess?: boolean
   /**
@@ -356,9 +362,9 @@ export interface AcpAgentConfig {
    * host, which knows where each agent keeps that record — never by the
    * registry.
    */
-  readonly resolveIdentity?: () => Account | null
-  /** Record-backed status: undefined means the record could not be read, null proves nobody is recorded. */
-  readonly resolveIdentityStatus?: () => Account | null | undefined
+  readonly resolveIdentity?: () => Account | null | Promise<Account | null>
+  /** Account reads may name a provider from partial evidence. Logout requires a complete record. */
+  readonly resolveIdentityStatus?: (purpose?: 'account' | 'logout', background?: boolean) => IdentityStatusRead
   /** The identity record is also the sign-in status: null means signed out. */
   readonly identityIsStatus?: boolean
   /**
@@ -928,6 +934,12 @@ const acpCategory = (id: string, category: string | null | undefined): OptionCat
 
 export class AcpRuntime implements AgentRuntime {
   readonly #config: AcpAgentConfig
+  #reopenFolder?: (id: SessionId) => SessionReopenFolder | undefined
+
+  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined): void {
+    this.#reopenFolder = resolve
+  }
+
   #searchListing: { readonly rows: readonly AcpSessionRow[]; readonly expiresAt: number } | null = null
   #searchListingGeneration = 0
   /**
@@ -978,14 +990,17 @@ export class AcpRuntime implements AgentRuntime {
   readonly #resuming = new Map<SessionId, Promise<AgentSession>>()
   readonly #resumeEventFence = new ResumeEventFence()
   readonly #resumeOwners = new Map<SessionId, ResumeOwner>()
-  readonly #resumeOwnerListeners = new Set<(owner: object) => void>()
-  #forgetResumeOwners(connection?: AcpConnection, owners = [...this.#resumeOwners.entries()]): void {
+  readonly #resumeOwnerListeners = new Set<(owner: object, release?: RuntimeResumeRelease) => void>()
+  #forgetResumeOwners(connection?: AcpConnection, owners = [...this.#resumeOwners.entries()], released?: AgentSession | 'idle'): void {
     for (const [id, owner] of owners) {
       if (this.#resumeOwners.get(id) !== owner || connection && owner.track?.connection !== connection) continue
       this.#resumeOwners.delete(id)
       this.#resumeEventFence.forget(id, owner.token)
       owner.died()
-      for (const listener of this.#resumeOwnerListeners) listener(owner.token)
+      // Closing the last handle on a shared process also retires its siblings' owners.
+      const release = released === 'idle' ? { sessionId: id }
+        : released ? { sessionId: id, handle: released } : undefined
+      for (const listener of this.#resumeOwnerListeners) listener(owner.token, release)
     }
   }
   #trackOwnedReplay(track?: ReopenTrack): void {
@@ -1003,7 +1018,7 @@ export class AcpRuntime implements AgentRuntime {
     }
     return owner.token
   }
-  onResumeOwnerDied(listener: (owner: object) => void): Unsubscribe {
+  onResumeOwnerDied(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe {
     this.#resumeOwnerListeners.add(listener)
     return () => { this.#resumeOwnerListeners.delete(listener) }
   }
@@ -1012,8 +1027,8 @@ export class AcpRuntime implements AgentRuntime {
     if (!owner || owner.token !== token || owner.track?.abandoned) throw new Error('wrong or retired resume owner')
     const track: ReopenTrack = { owner: token, id }
     owner.track = track
-    this.#cancelReadRest(id); this.#transientReads.delete(id)
-    const result = this.#resumeSession(id, options, track)
+    this.#cancelReadRest(id)
+    const result = this.#resumeSession(id, options, track, true)
     return { result, ownsHandle: handle => this.#resumeOwners.get(id) === owner && owner.track === track && track.replay === handle && this.#sessions.get(id) === handle, retire: async state => {
       track.abandoned = true
       track.published = state.published
@@ -1107,6 +1122,7 @@ export class AcpRuntime implements AgentRuntime {
 
   constructor(config: AcpAgentConfig) {
     this.#config = config
+    if (config.identityIsStatus) this.getAccountForPolling = () => this.#accountStatus(true)
     if (config.probeSessionsFile) {
       try {
         for (const line of readFileSync(config.probeSessionsFile, 'utf8').split('\n').filter(Boolean)) {
@@ -1138,7 +1154,6 @@ export class AcpRuntime implements AgentRuntime {
     const connection = new AcpConnection({
       command: config.command,
       args: config.args ?? [],
-      ...(config.env ? { env: config.env } : {}),
       ...(config.cwd ? { cwd: config.cwd } : {}),
       // Secrets are read at spawn, not at registration: a key stored after
       // the app started must reach the next process without a restart.
@@ -1149,7 +1164,10 @@ export class AcpRuntime implements AgentRuntime {
             .filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
         )
         if (!worker) this.#handedKeys = new Set(Object.keys(keys))
-        return { ...config.env, ...keys }
+        return {
+          ...this.#programEnvironment(this.#launch, keys),
+          ...(config.executable ? executableEnvironment(config.executable, this.#executable) : undefined),
+        }
       },
       onNotification: (method, params) => this.#onNotification(connection, method, params),
       onRequest: (method, params) => this.#onAgentRequest(connection, method, params),
@@ -1163,6 +1181,17 @@ export class AcpRuntime implements AgentRuntime {
       onExit: (code) => worker ? this.#workerExited(connection, code) : this.#onExit(code),
     })
     return connection
+  }
+
+  /** The environment a resolved launch inherits from this runtime's registration. */
+  get launchBaseEnv(): AcpAgentConfig['env'] {
+    return this.#config.launchBaseEnv ?? this.#config.env
+  }
+
+  #programEnvironment(decision: AcpLaunchDecision | null | undefined, secrets?: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+    const launch = decision && 'command' in decision ? decision : null
+    const base = launch ? this.launchBaseEnv : this.#config.env
+    return { ...base, ...launch?.env, ...secrets }
   }
 
   readonly #workers = new Set<AcpConnection>()
@@ -1219,8 +1248,8 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  async #restSharedIfUnused(): Promise<void> {
-    if (this.#sharedReleasePending && await this.stopForIdle()) this.#sharedReleasePending = false
+  async #restSharedIfUnused(released?: AgentSession): Promise<void> {
+    if (this.#sharedReleasePending && await this.stopForIdle(released)) this.#sharedReleasePending = false
   }
 
   #workerExited(connection: AcpConnection, _code: number | null): void {
@@ -1241,12 +1270,20 @@ export class AcpRuntime implements AgentRuntime {
     void this.#stopWorker(connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
   }
 
+  readonly #releasingWorkers = new WeakMap<AcpConnection, AgentSession>()
+
   /** Retire only the owners held by this exact dedicated worker after it stops. */
-  async #stopWorker(connection: AcpConnection): Promise<void> {
+  async #stopWorker(connection: AcpConnection, released?: AgentSession): Promise<void> {
     const owners = [...this.#resumeOwners.entries()].filter(([, owner]) => owner.track?.connection === connection)
-    await connection.stop()
-    this.#workers.delete(connection)
-    this.#forgetResumeOwners(connection, owners)
+    // The worker exit callback and the requested close can join the same stop.
+    if (released) this.#releasingWorkers.set(connection, released)
+    try {
+      await connection.stop()
+      this.#workers.delete(connection)
+      this.#forgetResumeOwners(connection, owners, this.#releasingWorkers.get(connection))
+    } finally {
+      if (released) this.#releasingWorkers.delete(connection)
+    }
   }
 
   #stoppingConnections: Promise<void> | null = null
@@ -1419,8 +1456,8 @@ export class AcpRuntime implements AgentRuntime {
     return this.#provider === null || this.#provider === undefined ? this.#provider : this.#readProvider(cwd)
   }
 
-  #initializeConnection(connection: AcpConnection): Promise<AcpInitializeResult> {
-    return connection.request<AcpInitializeResult>('initialize', {
+  async #initializeConnection(connection: AcpConnection): Promise<AcpInitializeResult> {
+    const result = await connection.request<AcpInitializeResult>('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {
         // Declined, deliberately and forever. See the class comment.
@@ -1444,6 +1481,11 @@ export class AcpRuntime implements AgentRuntime {
         },
       },
     })
+    if (result?.protocolVersion !== PROTOCOL_VERSION) {
+      await connection.stop()
+      throw new AcpError(`HarnessDesk requires ACP protocol version ${PROTOCOL_VERSION}. Check that the configured command starts ${this.#config.name} in ACP mode.`)
+    }
+    return result
   }
 
   async start(): Promise<void> {
@@ -1636,7 +1678,6 @@ export class AcpRuntime implements AgentRuntime {
     const spec = this.#config.executable
     if (!spec) return
     this.#executable = await this.#resolveExecutable(spec)
-    this.#connection.withEnv(executableEnvironment(spec, this.#executable))
     if (this.#executable) {
       this.#config.logger?.info?.('driving the installed agent CLI', {
         agent: this.#config.id,
@@ -1664,12 +1705,13 @@ export class AcpRuntime implements AgentRuntime {
    * own process is handed them, at spawn.
    */
   #accountCommands(): AcpAccountCommands {
-    const { account = {}, env } = this.#config
+    const { account = {} } = this.#config
     const launch = this.#launch && !('blocked' in this.#launch) ? this.#launch : null
+    const env = this.#programEnvironment(launch)
     const place = <T extends AcpCommandSpec>(spec: T): T => ({
       ...spec,
       command: this.#chosenCopyOf(spec.command, launch),
-      env: { ...env, ...launch?.env, ...spec.env },
+      env: { ...env, ...spec.env },
     })
     return {
       ...(account.status ? { status: place(account.status) } : {}),
@@ -1724,9 +1766,9 @@ export class AcpRuntime implements AgentRuntime {
       })
       return false
     }
+    const launch = decision ?? this.#config
+    this.#connection.withCommand(launch.command, launch.args ?? [], launch.cwd)
     if (decision) {
-      this.#connection.withCommand(decision.command, decision.args)
-      if (decision.env) this.#connection.withEnv(decision.env)
       this.#config.logger?.info?.('running the chosen install', {
         agent: this.#config.id,
         command: decision.command,
@@ -1765,7 +1807,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /** Stop only the helper process; the host keeps the session and catalogue records. */
-  async stopForIdle(): Promise<boolean> {
+  async stopForIdle(released?: AgentSession): Promise<boolean> {
     if (this.#health.state !== 'ready' || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
     const live = [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id) && !this.#transientReads.has(session.id))
     if (live.length > 0 || live.some((session) => session.busy)) return false
@@ -1777,7 +1819,7 @@ export class AcpRuntime implements AgentRuntime {
     const owners = [...this.#resumeOwners.entries()]
     const stopping = Promise.resolve().then(async () => {
       await this.#stopConnections()
-      this.#forgetResumeOwners(undefined, owners)
+      this.#forgetResumeOwners(undefined, owners, released ?? 'idle')
       for (const session of this.#sessions.values()) session.released()
       this.#sessions.clear()
       this.#transientReads.clear()
@@ -1827,9 +1869,7 @@ export class AcpRuntime implements AgentRuntime {
     const before = this.#launch
     const runnable = decision && !('blocked' in decision) ? decision : null
     const was = before && !('blocked' in before) ? before : null
-    const same =
-      (runnable === null && was === null) ||
-      (runnable !== null && was !== null && runnable.command === was.command && runnable.version === was.version)
+    const same = isDeepStrictEqual(runnable, was)
     if (same || (decision && 'blocked' in decision)) return null
     const report = { changed: true as const, from: was?.version ?? null, to: runnable?.version ?? null }
     const { restarted } = await this.#restartIfIdle('a different install of the agent should answer')
@@ -2009,7 +2049,7 @@ export class AcpRuntime implements AgentRuntime {
         const decision = await this.#config.resolveLaunch?.('recheck')
         if (decision && 'blocked' in decision) return { state: 'unavailable', ...decision.blocked }
         const command = decision?.command ?? this.#config.command
-        const env = { ...process.env, ...this.#config.env, ...decision?.env }
+        const env = { ...process.env, ...this.#programEnvironment(decision) }
         // ACP has no general version command. The shared PATH walk checks
         // file type and executability without launching an ACP session.
         if (!whichOnPath(command, { env })) {
@@ -2238,16 +2278,17 @@ export class AcpRuntime implements AgentRuntime {
     }))
   }
 
-  async getAccount(): Promise<AccountStatus> {
-    // ACP cannot say who is signed in; the agent's CLI can, when the
-    // registry says how to ask it. Without that, the surface stays empty
-    // rather than guessing wrong in either direction.
-    const keyMethods = this.#keyMethods()
-    const saved = this.#restored?.account ?? this.#lastAccount
+  readonly getAccountForPolling?: () => Promise<AccountStatus>
+
+  getAccount(): Promise<AccountStatus> { return this.#accountStatus(false) }
+
+  async #accountStatus(background: boolean): Promise<AccountStatus> {
+    const request = ++this.#accountRead
+    const world = this.#authGeneration
     // A stored key is an account: it is what "signed in" means for an agent
     // that authenticates with one, and the label never carries the value.
     const keyAccounts: Account[] = (this.#config.secrets ?? []).flatMap((secret) => {
-      const where = whereSecretLives(secret, this.#config.resolveSecret, this.#config.env, this.launchedVersion)
+      const where = whereSecretLives(secret, this.#config.resolveSecret, this.#programEnvironment(this.#launch), this.launchedVersion)
       return where
         ? [{
             kind: where.kind,
@@ -2258,21 +2299,38 @@ export class AcpRuntime implements AgentRuntime {
           }]
         : []
     })
-    // The desk's own sign-out gives way to the agent's record at rest too:
-    // the saved answer below still says "Signed out." and is no longer true,
-    // so a read that lifted it answers from the record instead.
-    const lifted = this.#liftSignOut(keyAccounts.length > 0)
+    // Reconcile an external sign-in before choosing the account to publish.
+    const canLift = this.#config.identityIsStatus && keyAccounts.length === 0 && this.#signingOut === 0 &&
+      this.#signIn.state === 'required' && this.#signIn.signedOut
+    if (canLift) await this.#liftSignOut(background)
+    let seen = this.#signIn
+    const refusal = this.#refusalGeneration
+    const status = await this.#readAccount(keyAccounts, background, () => {
+      // This probe confirmed the sign-in itself. Keep its answer unless
+      // another observation supersedes it, including during notification.
+      seen = { state: 'observed' }
+      this.#noteSignIn(seen, undefined, 'account-read')
+    })
+    if (!status || !this.#currentAuthWorld(world) || this.#signIn !== seen || this.#refusalGeneration !== refusal) return this.#accountStatus(background)
+    if (request < this.#publishedAccountRead && this.#lastAccount) return this.#lastAccount
+    this.#publishedAccountRead = request
+    return this.#lastAccount = status
+  }
+
+  async #readAccount(keyAccounts: Account[], background: boolean, confirmSignIn: () => void): Promise<AccountStatus | null> {
+    const keyMethods = this.#keyMethods()
+    const saved = this.#lastAccount ?? this.#restored?.account
     // Key presence and precedence are local reads, even while the agent is
     // idle. Refresh them before returning observations from an older cache;
     // only the agent-owned identities still need their saved answer.
-    // A successful desk sign-in can arrive while the runtime rests. Its
-    // newer observation owns the answer, rather than the saved sign-out.
-    const signedInAfterSignOut = this.#config.identityIsStatus && this.#signIn.state === 'observed' && saved?.refusal === 'Signed out.'
-    if (this.#health.state !== 'ready' && saved && !lifted && !signedInAfterSignOut && !(this.#signIn.state === 'required' && this.#signIn.signedOut)) {
+    // A provider record is current even before the first session. A saved
+    // refusal still outranks it until the runtime observes another sign-in.
+    const recordAnswers = this.#config.identityIsStatus && (this.#signIn.state !== 'unknown' || !saved?.refusal)
+    if (this.#health.state !== 'ready' && saved && !recordAnswers && !(this.#signIn.state === 'required' && this.#signIn.signedOut)) {
       const { unchecked: _was, ...rest } = saved
       const accounts = [...saved.accounts.filter(account => account.kind !== 'apiKey' && account.kind !== 'externalKey'), ...keyAccounts]
-      const observed = this.#observedAccount(keyAccounts.length > 0)
-      return this.#lastAccount = {
+      const observed = await this.#observedAccount(keyAccounts.length > 0, background)
+      return {
         ...rest,
         accounts,
         signInMethods: [
@@ -2298,28 +2356,28 @@ export class AcpRuntime implements AgentRuntime {
       const status = freshRefusal
         ? { accounts: [], signInMethods: this.#config.account?.login ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }] : [] }
         : await this.#account.status()
-      if (!this.#currentAuthWorld(authGeneration)) return this.getAccount()
+      if (!this.#currentAuthWorld(authGeneration)) return null
       if (!pendingSignOut) this.#statusObservation = refusalGeneration
       if (!freshRefusal && this.#config.account?.status && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
-        this.#noteSignIn({ state: 'observed' })
+        confirmSignIn()
       }
       // An interactive-only CLI has no safe status probe. In that case the
       // ACP session observation is the sign-in proof, while the CLI commands
       // remain the source of the driveable sign-in/sign-out methods.
       const observed = this.#config.account?.status && this.#signIn.state !== 'required'
         ? { accounts: [], signInMethods: [] }
-        : this.#observedAccount(keyAccounts.length > 0)
+        : await this.#observedAccount(keyAccounts.length > 0, background)
       const accounts = observed.refusal ? [] : [...status.accounts, ...keyAccounts, ...observed.accounts]
-      return this.#lastAccount = {
+      return {
         accounts,
         signInMethods: [...status.signInMethods, ...keyMethods, ...observed.signInMethods],
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
         ...(accounts.length === 0 && observed.unchecked ? { unchecked: true } : {}),
       }
     }
-    const observed = this.#observedAccount(keyAccounts.length > 0)
+    const observed = await this.#observedAccount(keyAccounts.length > 0, background)
     const accounts = [...keyAccounts, ...observed.accounts]
-    return this.#lastAccount = {
+    return {
       accounts,
       signInMethods: [
         ...(this.#config.account?.login ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }] : []),
@@ -2532,7 +2590,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#authGeneration = signedOutAuthGeneration
     const beforeAccount = this.#lastAccount
     const beforeSignedOutIdentity = this.#signedOutIdentity
-    this.#signedOutIdentity = this.#config.identityIsStatus ? this.#identityStatus() : null
+    const baseline = this.#config.identityIsStatus ? this.#identityStatus() : null
+    this.#signedOutIdentity = baseline
     const beforeGeneration = this.#refusalGeneration
     const beforeObservation = this.#statusObservation
     // Make the state transition visible to the account/changed event emitted
@@ -2544,11 +2603,13 @@ export class AcpRuntime implements AgentRuntime {
     // signed in.
     const signedOut: SignInObservation = { state: 'required', message: 'Signed out.', signedOut: true }
     this.#signIn = signedOut
+    this.#rememberRecordIdentity(null, signedOut.message)
     const signedOutGeneration = ++this.#refusalGeneration
     const rollback: LogoutRollback = { before, beforeAccount, beforeSignedOutIdentity, beforeGeneration, beforeObservation }
     this.#logoutRollbacks.add(rollback)
     this.#signingOut++
     try {
+      if (baseline instanceof Promise) await baseline
       if (overAcp) {
         await this.#connection.request(ACP_LOGOUT, {})
         if (process !== this.#controlProcessGeneration) throw new Error('The agent connection retired during sign-out.')
@@ -2935,13 +2996,14 @@ export class AcpRuntime implements AgentRuntime {
       this.#retireBridge(session)
       const environment = this.#environments.get(id)
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? { harnessdesk: { ceiling: 'read' } } : null
+      const folder = this.#reopenFolder?.(id)
       return await this.#openWithTools<AcpNewSessionResult>(verb, {
         sessionId: id,
-        cwd: session.settings().cwd,
+        cwd: folder?.path ?? session.settings().cwd,
         ...(environment
           ? { _meta: environmentMeta(ceiling ?? {}, environment, this.info.capabilities.sessionEnvironment) }
           : ceiling ? { _meta: ceiling } : {}),
-      }, this.#attachmentInputs.get(id), false, opening)
+      }, this.#attachmentInputs.get(id), false, opening, folder)
     })()
     const deadlineMs = this.#config.stopReopenTimings?.reopenMs ?? REOPEN_DEADLINE_MS
     let timer: NodeJS.Timeout | undefined
@@ -3048,7 +3110,7 @@ export class AcpRuntime implements AgentRuntime {
             if (connection === this.#connection && !this.#isProbe(session.id) && !this.#transientReads.has(session.id)) this.#sharedReleasePending = true
           }
         } else {
-          await this.#stopWorker(connection)
+          await this.#stopWorker(connection, session)
         }
       } catch (error) {
         this.#config.logger?.warn?.('the agent refused to close a session', {
@@ -3063,7 +3125,7 @@ export class AcpRuntime implements AgentRuntime {
       // Two siblings can close concurrently, each initially seeing the other.
       // The last released mapping also owns reaping their shared worker.
       if (connection !== this.#connection && !this.#pendingForks.has(connection) && ![...this.#sessionConnections.values()].includes(connection)) {
-        await this.#stopWorker(connection)
+        await this.#stopWorker(connection, session)
       }
       this.#tasks?.forget(session.id)
       if (this.#tasks && !this.#isProbe(session.id)) {
@@ -3078,7 +3140,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#closing.set(session.id, closing)
     try { await closing } finally {
       if (this.#closing.get(session.id) === closing) this.#closing.delete(session.id)
-      await this.#restSharedIfUnused()
+      await this.#restSharedIfUnused(session)
     }
   }
 
@@ -3458,6 +3520,8 @@ export class AcpRuntime implements AgentRuntime {
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
   #lastAccount: AccountStatus | null = null
+  #accountRead = 0
+  #publishedAccountRead = 0
   /** Invalidates observations begun before a desk sign-out. */
   #authGeneration: AuthWorld = {}
   #authObservationClock = 0
@@ -3497,7 +3561,7 @@ export class AcpRuntime implements AgentRuntime {
     // An open alone cannot lift a signed-out identity record, even when the
     // reply was held behind a logout that subsequently failed.
     if (receipt.kind === 'open' && this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut) return
-    this.#noteSignIn(receipt.observation, receipt.sequence, silent)
+    this.#noteSignIn(receipt.observation, receipt.sequence, silent ? 'silent' : undefined)
   }
 
   // Admission and deferred settlement both require the same live control
@@ -3605,7 +3669,7 @@ export class AcpRuntime implements AgentRuntime {
   /** Sign-outs whose command is still running: until it ends, the agent's record still names who is being signed out. */
   #signingOut = 0
   /** Identity at sign-out; null is proven absent, undefined means the read failed. */
-  #signedOutIdentity: Account | null | undefined = null
+  #signedOutIdentity: IdentityStatusRead = null
   /** Every refusal counts, even when its unchanged message needs no notification. */
   #refusalGeneration = 0
   #statusObservation = -1
@@ -3673,6 +3737,7 @@ export class AcpRuntime implements AgentRuntime {
     attachments?: SessionAttachments,
     probe = false,
     track?: ReopenTrack,
+    folder?: SessionReopenFolder,
   ): Promise<T> {
     const authGeneration = this.#authGeneration
     if (!probe) this.#sessionOpens++
@@ -3686,7 +3751,7 @@ export class AcpRuntime implements AgentRuntime {
           throw new Error('The agent stopped or restarted before the conversation could open.')
         }
       }
-      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track)
+      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track, folder)
     } finally {
       if (!probe) this.#sessionOpens--
     }
@@ -3698,6 +3763,7 @@ export class AcpRuntime implements AgentRuntime {
     attachments?: SessionAttachments,
     authGeneration = this.#authGeneration,
     track?: ReopenTrack,
+    folder?: SessionReopenFolder,
   ): Promise<T> {
     const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true)
     if (!canOpen()) throw new Error('The reopen was given up.')
@@ -3706,7 +3772,7 @@ export class AcpRuntime implements AgentRuntime {
     // A fork refers to live state in its source's process. It inherits that
     // process environment; another worker need not know the source id.
     const forking = method === 'session/fork'
-    const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, (this.#launch && !('blocked' in this.#launch) ? this.#launch.env?.['PATH'] : undefined) ?? this.#config.env?.['PATH']) : undefined
+    const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
     if (!canOpen()) throw new Error('The reopen was given up.')
     let connection = forking ? this.connectionFor(makeSessionId(params['sessionId'] as string)) : this.#connection
     let ownsWorker = false
@@ -3716,11 +3782,8 @@ export class AcpRuntime implements AgentRuntime {
       connection = this.#makeConnection(true)
       if (track) track.connection = connection
       if (this.#launch && !('blocked' in this.#launch)) {
-        connection.withCommand(this.#launch.command, this.#launch.args)
-        if (this.#launch.env) connection.withEnv(this.#launch.env)
+        connection.withCommand(this.#launch.command, this.#launch.args, this.#launch.cwd)
       }
-      const executable = this.#config.executable
-      if (executable) connection.withEnv(executableEnvironment(executable, this.#executable))
       if (steering) connection.withEnv(steering)
       this.#workers.add(connection)
       try {
@@ -3765,13 +3828,28 @@ export class AcpRuntime implements AgentRuntime {
       const briefed = { ...p, ...this.#briefed(p) }
       return { ...briefed, ...attachmentsMeta(briefed, attachments) }
     }
+    const request = async (mcpServers: typeof servers): Promise<T> => {
+      // A worker can take time to initialize, and a peer may ask us to retry without tools.
+      if (folder) {
+        await folder.verify()
+        if (!canOpen()) throw new Error('The reopen was given up.')
+      }
+      if (track) track.effectStarted = true
+      try {
+        return await connection.request<T>(method, extend({ ...params, mcpServers }))
+      } catch (error) {
+        if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
+          throw new AcpError(`${this.#config.name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
+        }
+        throw error
+      }
+    }
     // The peer can persist a fork before answering; its worker must outlive
     // the source handle until claim registers the new branch (or open fails).
     if (forking) this.#pendingForks.set(connection, (this.#pendingForks.get(connection) ?? 0) + 1)
     try {
       if (!canOpen()) throw new Error('The reopen was given up.')
-      if (track) track.effectStarted = true
-      const result = await connection.request<T>(method, extend({ ...params, mcpServers: servers }))
+      const result = await request(servers)
       return claim(result)
     } catch (error) {
       // A retired open no longer owns capability or authentication observations,
@@ -3803,7 +3881,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       try {
         if (!canOpen()) throw new Error('The reopen was given up.')
-        const result = await connection.request<T>(method, extend({ ...params, mcpServers: [] }))
+        const result = await request([])
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
@@ -3822,6 +3900,12 @@ export class AcpRuntime implements AgentRuntime {
       if (!opened && ownsWorker) {
         if (method !== 'session/fork' && typeof existingId === 'string' && this.#sessionConnections.get(makeSessionId(existingId)) === connection) {
           this.#sessionConnections.delete(makeSessionId(existingId))
+        }
+        // A worker whose folder failed verification never owned the session.
+        // Stopping it must not retire the caller or replace its folder refusal.
+        if (track?.connection === connection && !track.effectStarted) {
+          delete track.connection
+          if (track.id && track.owner) this.#resumeEventFence.forget(track.id, track.owner)
         }
         await this.#stopWorker(connection)
       }
@@ -3845,18 +3929,22 @@ export class AcpRuntime implements AgentRuntime {
     return true
   }
 
-  #noteSignIn(next: SignInObservation, sequence = ++this.#authObservationClock, silent = false): void {
+  #noteSignIn(next: SignInObservation, sequence = ++this.#authObservationClock, notification?: 'silent' | 'account-read'): void {
     this.#acceptedAuthObservation = sequence
     if (next.state === 'required') this.#refusalGeneration++
     const before = this.#signIn
     if (before.state === next.state && (next.state !== 'required' || before.state !== 'required' || before.message === next.message)) return
     this.#signIn = next
+    if (next.state === 'required') this.#rememberRecordIdentity(null, firstSentence(next.message))
     // `account` was false until the first observation, and a window may
     // already be drawn from that; and whoever holds the account surface
     // open should hear that the answer changed.
-    if (!silent) {
+    if (notification !== 'silent') {
       if (before.state === 'unknown') for (const listener of this.#infoListeners) listener()
-      this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+      this.emit({
+        type: 'account/changed', runtime: runtimeId(this.#config.id),
+        ...(notification === 'account-read' ? { pendingReadsCurrent: true } : {}),
+      })
     }
   }
 
@@ -3866,24 +3954,34 @@ export class AcpRuntime implements AgentRuntime {
    * the desk shows nowhere but there, and nothing else would say so until a
    * session opened. Only once the sign-out command has ended and the record
    * has changed from the account going out, and never a refusal, which is
-   * the agent's own and outranks the record. Answers whether it lifted one.
+   * the agent's own and outranks the record.
    */
-  #liftSignOut(hasKey: boolean): boolean {
+  async #liftSignOut(background: boolean): Promise<void> {
     const seen = this.#signIn
-    if (seen.state !== 'required' || !seen.signedOut || this.#signingOut > 0) return false
-    if (!this.#config.identityIsStatus || hasKey) return false
-    const identity = this.#identityStatus()
-    if (identity === undefined) return false
+    const baseline = this.#signedOutIdentity
+    const world = this.#authGeneration
+    const [identity, old] = await Promise.all([this.#identityStatus('logout', background), baseline])
+    if (this.#signIn !== seen || !this.#currentAuthWorld(world) || this.#signedOutIdentity !== baseline || this.#signingOut > 0) return
+    if (identity === undefined) return
     if (identity === null) {
       this.#signedOutIdentity = null
-      return false
+      return
     }
-    const old = this.#signedOutIdentity
-    if (old === undefined) return false
-    if (old && old.kind === identity.kind && (old.email ?? old.label) === (identity.email ?? identity.label)) return false
+    if (old === undefined) return
+    if (old && old.kind === identity.kind && (old.recordKey ?? old.email ?? old.label) === (identity.recordKey ?? identity.email ?? identity.label)) return
     this.#signedOutIdentity = null
+    this.#rememberRecordIdentity(accountFromRecord(identity))
     this.#noteSignIn({ state: 'observed' })
-    return true
+  }
+
+  /** A sign-in boundary changes the fallback before its listeners can read an indeterminate record. */
+  #rememberRecordIdentity(identity: Account | null, refusal?: string): void {
+    if (!this.#config.identityIsStatus) return
+    this.#lastAccount = {
+      accounts: identity ? [identity] : [],
+      signInMethods: this.#lastAccount?.signInMethods ?? [],
+      ...(refusal ? { refusal } : {}),
+    }
   }
 
   /** Keep an interactive CLI's observation in step with its account events. */
@@ -3915,17 +4013,23 @@ export class AcpRuntime implements AgentRuntime {
    * and nothing to press — which for Antigravity left no way in at all, its
    * CLI being a different program (#749).
    */
-  #observedAccount(hasKey: boolean): AccountStatus {
+  async #observedAccount(hasKey: boolean, background: boolean): Promise<AccountStatus> {
     const seen = this.#signIn
     if (seen.state !== 'required' && this.#config.identityIsStatus && !hasKey) {
-      const identity = this.#identity()
-      if (identity) return { accounts: [identity], signInMethods: [] }
+      const record = await this.#identityStatus('account', background)
+      // A temporarily unreadable file cannot erase a previously verified
+      // provider. A successful read of an empty record can.
+      const identity = record === undefined
+        ? (this.#lastAccount ?? this.#restored?.account)?.accounts.find(account => account.kind !== 'apiKey' && account.kind !== 'externalKey')
+        : record
+      if (identity) return { accounts: [accountFromRecord(identity)], signInMethods: [] }
       const declared = this.#declaredMethods()
       // This record answers signed out, even after a session opened. No
       // declared ACP method means the sign-in happens outside the desk,
       // rather than that the agent runs without an account.
       return {
         accounts: [],
+        ...(record === undefined ? { unchecked: true } : {}),
         signInMethods: declared.length > 0 ? declared : [{
           id: 'external', label: 'Sign in outside HarnessDesk', flow: 'external',
           description: "Sign in using the agent's own application or command line.",
@@ -3936,7 +4040,7 @@ export class AcpRuntime implements AgentRuntime {
       // A session may open before a required key is checked on the first prompt.
       if (hasKey || this.#config.secrets?.some(secret => !secret.optional)) return { accounts: [], signInMethods: [] }
       return {
-        accounts: [this.#identity() ?? { kind: 'agent', label: 'Signed in', anonymous: true }],
+        accounts: [(await this.#identity()) ?? { kind: 'agent', label: 'Signed in', anonymous: true }],
         signInMethods: [],
       }
     }
@@ -3970,9 +4074,9 @@ export class AcpRuntime implements AgentRuntime {
    * that throws is a record the desk could not read, which says nothing
    * about the sign-in — so it is logged, and the observation stands.
    */
-  #identity(): Account | null {
+  async #identity(): Promise<Account | null> {
     try {
-      return this.#config.resolveIdentity?.() ?? null
+      return (await this.#config.resolveIdentity?.()) ?? null
     } catch (error) {
       this.#config.logger?.warn?.('could not read who the agent is signed in as', {
         agent: this.#config.id,
@@ -3983,15 +4087,20 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /** Unlike a display identity, an unreadable status cannot prove absence. */
-  #identityStatus(): Account | null | undefined {
-    try {
-      if (this.#config.resolveIdentityStatus) return this.#config.resolveIdentityStatus()
-      return this.#config.resolveIdentity ? this.#config.resolveIdentity() : undefined
-    } catch (error) {
+  #identityStatus(purpose: 'account' | 'logout' = 'logout', background = false): IdentityStatusRead {
+    const unreadable = (error: unknown): undefined => {
       this.#config.logger?.warn?.('could not read who the agent is signed in as', {
         agent: this.#config.id, error: String(error),
       })
       return undefined
+    }
+    try {
+      const value = this.#config.resolveIdentityStatus
+        ? this.#config.resolveIdentityStatus(purpose, background)
+        : this.#config.resolveIdentity?.()
+      return value instanceof Promise ? value.catch(unreadable) : value
+    } catch (error) {
+      return unreadable(error)
     }
   }
 
@@ -4132,11 +4241,10 @@ export class AcpRuntime implements AgentRuntime {
 
   async resumeSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
     this.#cancelReadRest(id)
-    this.#transientReads.delete(id)
-    return this.#resumeSession(id, options)
+    return this.#resumeSession(id, options, undefined, true)
   }
 
-  async #resumeSession(id: SessionId, options: Partial<SessionOptions> = {}, track?: ReopenTrack): Promise<AcpSession> {
+  async #resumeSession(id: SessionId, options: Partial<SessionOptions> = {}, track?: ReopenTrack, takePreview = false): Promise<AcpSession> {
     const check = () => { if (track?.abandoned || !track && this.#resumeOwners.get(id)?.track?.abandoned) throw new Error('The reopen was given up.') }
     check()
     await this.#closing.get(id)
@@ -4158,9 +4266,26 @@ export class AcpRuntime implements AgentRuntime {
     if (inFlight) {
       await inFlight
       check()
-      return this.#resumeSession(id, options, track)
+      return this.#resumeSession(id, options, track, takePreview)
     }
     const live = this.#sessions.get(id)
+    if (takePreview && this.#transientReads.has(id)) {
+      if (live) {
+        // A silent history read can have loaded this handle before the person
+        // opened it for work. Keep a refused preview under its usual idle lease.
+        try {
+          const folder = this.#reopenFolder?.(id)
+          if (folder) await folder.verify()
+          check()
+        } catch (error) {
+          if (this.#sessions.get(id) === live && this.#transientReads.has(id)) this.#restReadLater(live)
+          throw error
+        }
+        if (this.#sessions.get(id) !== live || this.#closing.has(id)) return this.#resumeSession(id, options, track, takePreview)
+      }
+      this.#cancelReadRest(id)
+      this.#transientReads.delete(id)
+    }
     // An open handle can acquire host refusal immediately; a native guard
     // has to be supplied at open. Never return a busy unguarded handle.
     const unguarded = live !== undefined && heldCeiling === 'read' && !this.#readGuardedSessions.has(live)
@@ -4198,29 +4323,34 @@ export class AcpRuntime implements AgentRuntime {
       // folding updates into history turns without emitting live events — from
       // the moment the request is sent.
       //
-      // The host's own record of the folder — a flow Seat's checkout, passed
-      // as the host-only `knownCwd` the wire refuses — is trusted over asking
-      // the agent. A Seat's conversation is not always in the listing yet:
-      // an agent was measured not answering `session/list` for a just-opened
-      // Seat still inside its first turn. `cwd` is never read here: a resume's
-      // `cwd` can come from whoever called, and a folder a caller names is
-      // exactly the open-root risk `#cwdOf`'s listing-only rule refuses.
-      const cwd = options.knownCwd ?? (await this.#cwdOf(id))
+      // A recorded local folder supplies the physical cwd for a read or a resume.
+      // A Seat can also have a host-recorded checkout before the agent lists it.
+      // Older conversations keep the agent's listing or its original session/new cwd.
+      const folder = this.#reopenFolder?.(id)
+      // When someone names a different folder, keep the agent's own refusal for a
+      // stale listing. Only a confirmed host checkout can change that location.
+      const differentRequest = folder && options.cwd && options.cwd !== folder.historyCwd && options.cwd !== folder.path
+      const source = options.knownCwd ?? (folder && !differentRequest ? folder.path : await this.#cwdOf(id))
+      const differentSource = folder && source !== folder.path && source !== folder.historyCwd
       check()
       // A stored session names the folder it ran in, and loading it starts the
       // agent there. Once that folder is deleted the spawn fails deep inside the
       // agent and comes back as a bare "Internal error" that names nothing —
       // so it is checked here, while the folder's name is still in hand.
-      if (!isDirectory(cwd)) {
+      if ((!folder || differentSource) && !isDirectory(source)) {
         // Named on the wire as well as in the sentence: this is the one refusal
         // with somewhere to go afterwards, and the interface offers that by the
         // code rather than by recognising the words. See `SessionFolderGoneError`.
         throw new SessionFolderGoneError(
-          `${this.#config.name} cannot open this conversation: its folder no longer exists (${cwd}).`,
-          cwd,
+          `${this.#config.name} cannot open this conversation: its folder no longer exists (${source}).`,
+          source,
         )
       }
-      const session = AcpSession.forReplay(this, id, cwd)
+      if (differentSource) throw new Error('The folder listed for this conversation differs from its saved folder.')
+      if (folder) await folder.verify()
+      check()
+      const cwd = folder?.path ?? source
+      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd)
       this.#sessions.set(id, session)
       if (track) { track.replay = session; this.#trackOwnedReplay(track) }
       // An agent that keeps its conversations but cannot replay one offers
@@ -4229,6 +4359,7 @@ export class AcpRuntime implements AgentRuntime {
       // (`partialHistory`), and the host keeps the turns it holds from before
       // ahead of the ones the agent reports from here on.
       const verb = capabilities.loadSession ? 'session/load' : 'session/resume'
+      const opening = track ?? {}
       try {
         const loaded = await this.#openWithTools<AcpNewSessionResult>(verb, {
           sessionId: id,
@@ -4236,7 +4367,7 @@ export class AcpRuntime implements AgentRuntime {
           ...(environment
             ? { _meta: environmentMeta(heldCeiling && this.#readCeiling ? { harnessdesk: { ceiling: heldCeiling } } : {}, environment, this.info.capabilities.sessionEnvironment) }
             : heldCeiling && this.#readCeiling ? { _meta: { harnessdesk: { ceiling: heldCeiling } } } : {}),
-        }, attachments, false, track)
+        }, attachments, false, opening, folder)
         check()
         // Reapplied, never re-resolved: the caller (the host) is the one that
         // decides whether a resume repeats a Seat's frozen input, exactly as
@@ -4257,7 +4388,7 @@ export class AcpRuntime implements AgentRuntime {
           throw error
         }
         this.#environments.delete(id)
-        await session.close().catch(() => {})
+        if (opening.effectStarted) await session.close().catch(() => {})
         if (this.#sessions.get(id) === session) this.#sessions.delete(id)
         this.#sessionConnections.delete(id)
         throw error
@@ -4509,7 +4640,7 @@ export class AcpRuntime implements AgentRuntime {
   #spawnedFailure(message: string): RuntimeHealth {
     const launch = this.#launch && !('blocked' in this.#launch) ? this.#launch : null
     const command = launch?.command ?? this.#config.command
-    const env = { ...process.env, ...this.#config.env, ...launch?.env }
+    const env = { ...process.env, ...this.#programEnvironment(launch) }
     return whichOnPath(command, { env }) ? this.#programFailure(message) : this.#missingProgramFailure(command, message)
   }
 
@@ -4826,6 +4957,7 @@ const subagentItemOf = (
   id: ItemId,
   delegation: AcpDelegation,
   previous: AgentItem | null,
+  observedAt?: number,
 ): Extract<AgentItem, { type: 'subagent' }> => {
   // What actually answered, falling back to what was asked for. A child may
   // fall back to another model, and a helper model may run inside it.
@@ -4837,6 +4969,7 @@ const subagentItemOf = (
       ? `asked for ${delegation.requestedModel}`
       : null
   const usage = delegation.usage ? delegationTokensOf(delegation.usage) : null
+  const startedAt = previous?.startedAt ?? delegation.startedAt ?? observedAt
   return {
     id,
     type: 'subagent',
@@ -4857,7 +4990,7 @@ const subagentItemOf = (
       },
     ],
     ...(usage ? { usage } : {}),
-    ...(previous?.startedAt !== undefined ? { startedAt: previous.startedAt } : { startedAt: delegation.startedAt ?? Date.now() }),
+    ...(startedAt !== undefined ? { startedAt } : {}),
     ...(delegation.endedAt !== undefined ? { completedAt: delegation.endedAt } : {}),
   }
 }
@@ -4902,6 +5035,7 @@ const contextBreakdownOf = (meta: AcpUpdateMeta | null | undefined): ContextBrea
 }
 
 const describeAcp = (error: unknown): string => {
+  if (isRejectedApiKey(error)) return 'The provider rejected the configured API key.'
   if (error instanceof AcpError && error.details) {
     return `${error.message}: ${error.details}`
   }
@@ -4916,10 +5050,21 @@ type AuthReceipt = { observation: SignInObservation; kind: 'login' | 'cli' | 'op
 type AuthModeReceipt = { mode: 'key' | 'other'; ordinal: number; process?: number | undefined }
 type AuthReceipts = { open?: AuthReceipt; strong?: AuthReceipt; strongAcp?: AuthReceipt; mode?: AuthModeReceipt; hostMode?: AuthModeReceipt }
 
+/** The record's complete identity can differ even when its user-facing label is unchanged. */
+export interface AcpAccountRecord extends Account {
+  readonly recordKey?: string
+}
+
+type IdentityStatusRead = AcpAccountRecord | null | undefined | Promise<AcpAccountRecord | null | undefined>
+
+function accountFromRecord({ recordKey: _key, ...account }: AcpAccountRecord): Account {
+  return account
+}
+
 type LogoutRollback = {
   before: SignInObservation
   beforeAccount: AccountStatus | null
-  beforeSignedOutIdentity: Account | null | undefined
+  beforeSignedOutIdentity: IdentityStatusRead
   beforeGeneration: number
   beforeObservation: number
 }
@@ -5369,7 +5514,7 @@ class AcpSession implements AgentSession {
    */
   #reopenPhase: 'closing' | 'opening' | null = null
 
-  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string) {
+  constructor(host: AcpRuntime, opened: AcpNewSessionResult, cwd: string, private readonly historyCwd = cwd) {
     this.#host = host
     this.id = makeSessionId(opened.sessionId)
     this.runtime = host.info.id
@@ -5384,8 +5529,8 @@ class AcpSession implements AgentSession {
    * updates that arrive are history being re-read, not work being done:
    * they fold into turns silently, and nothing is emitted to the window.
    */
-  static forReplay(host: AcpRuntime, id: SessionId, cwd: string): AcpSession {
-    const session = new AcpSession(host, { sessionId: String(id) }, cwd)
+  static forReplay(host: AcpRuntime, id: SessionId, cwd: string, historyCwd?: string): AcpSession {
+    const session = new AcpSession(host, { sessionId: String(id) }, cwd, historyCwd)
     session.#replaying = true
     return session
   }
@@ -6033,7 +6178,7 @@ class AcpSession implements AgentSession {
         // Loaded, not replayed: the agent's own record of how this
         // conversation opened stands in for turns this process never saw.
         this.#host.previewOf(this.id),
-      cwd: this.#cwd,
+      cwd: this.historyCwd,
       status: this.#openingProblem ? { type: 'error' as const, message: this.#openingProblem } : this.#currentTurn ? { type: 'active' as const } : { type: 'idle' as const },
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -6188,7 +6333,7 @@ class AcpSession implements AgentSession {
               source: { kind: 'builtin' },
               status: update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'inProgress',
               args: update.rawInput ?? null,
-              startedAt: Date.now(),
+              ...this.#observedItemStart(),
             }
         const item = this.#projectTool(turn, update, call)
         if (index !== -1) turn.items[index] = item
@@ -6212,7 +6357,7 @@ class AcpSession implements AgentSession {
             source: { kind: 'builtin' },
             status: 'inProgress',
             args: null,
-            startedAt: Date.now(),
+            ...this.#observedItemStart(),
           }
         const status =
           update.status === undefined ? previous.status :
@@ -6262,7 +6407,7 @@ class AcpSession implements AgentSession {
                 ],
               }
             : {}),
-          ...(status !== 'inProgress' ? { completedAt: Date.now() } : {}),
+          ...(status !== 'inProgress' && !this.#replaying ? { completedAt: Date.now() } : {}),
         }
         const next = this.#projectTool(turn, update, call)
         if (index === -1) {
@@ -6373,6 +6518,11 @@ class AcpSession implements AgentSession {
       default:
         return
     }
+  }
+
+  /** The time a stored item was replayed cannot date the original activity. */
+  #observedItemStart(): Pick<AgentItem, 'startedAt'> {
+    return this.#replaying ? {} : { startedAt: Date.now() }
   }
 
   #projectTool(turn: MutableTurn, update: AcpToolCallUpdate, call: Extract<AgentItem, { type: 'toolCall' }>): ToolItemState['item'] {
@@ -6513,7 +6663,7 @@ class AcpSession implements AgentSession {
       const turnId = owner.turn === OPEN_TURN ? open?.id : this.#turns[owner.turn]?.id
       if (turnId === undefined) continue
       const items = itemsAt(owner.turn)
-      const item = subagentItemOf(id, delegation, owner.at === -1 ? null : (items[owner.at] ?? null))
+      const item = subagentItemOf(id, delegation, owner.at === -1 ? null : (items[owner.at] ?? null), this.#observedItemStart().startedAt)
       if (owner.at === -1) items.push(item)
       else items[owner.at] = item
       this.#emit({
@@ -6700,6 +6850,8 @@ class AcpSession implements AgentSession {
     }
     const flowBoardTool = this.#host.trustsBridgeProvenance ? flowBoardToolOf(request) : null
     const skillShell = this.#host.trustsBridgeProvenance ? skillShellOf(request) : null
+    const files = flowBoardTool || skillShell ? []
+      : permissionEditPaths(request.toolCall, this.#currentTurn?.tools?.get(request.toolCall.toolCallId), this.#cwd)
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -6714,6 +6866,7 @@ class AcpSession implements AgentSession {
       // A skill's shell line, asked by the bridge's own hook before the skill
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
+      ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })) } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the
@@ -6868,10 +7021,11 @@ class AcpSession implements AgentSession {
       turn.items[turn.items.length - 1] = updated
       return updated
     }
+    const timing = this.#observedItemStart()
     const item: AgentItem =
       type === 'assistantMessage'
-        ? { id: itemId(`${turn.id}-a${turn.items.length}`), type, text, startedAt: Date.now() }
-        : { id: itemId(`${turn.id}-r${turn.items.length}`), type, summary: [], content: [text], startedAt: Date.now() }
+        ? { id: itemId(`${turn.id}-a${turn.items.length}`), type, text, ...timing }
+        : { id: itemId(`${turn.id}-r${turn.items.length}`), type, summary: [], content: [text], ...timing }
     turn.items.push(item)
     turn.textMessage = named === null ? undefined : { itemId: item.id, messageId: named }
     // The started item goes out empty: the chunk that created it follows as

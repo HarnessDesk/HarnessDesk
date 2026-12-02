@@ -16,6 +16,7 @@ import {
   type UsageLane,
   type UsageReport,
 } from '@harnessdesk/protocol'
+import { readRuntimeAccount } from '../account-reads.js'
 
 import { MeterAuthError, type MeterReading, type UsageMeter } from './meter.js'
 import { UsageHistory, type HistoricalUsage } from './history.js'
@@ -59,6 +60,8 @@ export interface SpendSource {
 
 export interface UsageServiceOptions {
   readonly runtimes: () => readonly AgentRuntime[]
+  /** Protect a live reading across its history check without waking the runtime or extending its idle deadline. */
+  readonly withRuntimeRead?: (runtime: AgentRuntime, read: () => Promise<UsageReport | null>) => Promise<UsageReport | null>
   /** Meters bound to a runtime id by the registry, or inferred at bootstrap. */
   readonly meters: ReadonlyMap<RuntimeId, UsageMeter>
   readonly spend?: SpendSource | null
@@ -118,7 +121,7 @@ export const lanesFrom = (limits: RateLimits): readonly UsageLane[] =>
 export class UsageService {
   readonly #options: UsageServiceOptions
   readonly #cache = new Map<RuntimeId, UsageReport>()
-  readonly #inFlight = new Map<RuntimeId, Promise<UsageReport | null>>()
+  readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean }>()
   readonly #history: UsageHistory | null
   readonly #historical = new Map<RuntimeId, HistoricalUsage>()
   readonly #historicalShell = new Map<RuntimeId, UsageReport>()
@@ -155,7 +158,7 @@ export class UsageService {
    */
   async reports(): Promise<readonly UsageReport[]> {
     const runtimes = this.#options.runtimes()
-    const settled = await Promise.all(runtimes.map((runtime) => this.#reportFor(runtime, false)))
+    const settled = await Promise.all(runtimes.map((runtime) => this.#reportFor(runtime)))
     return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
   }
 
@@ -164,7 +167,7 @@ export class UsageService {
     const runtimes = this.#options
       .runtimes()
       .filter((entry) => runtime === undefined || entry.info.id === runtime)
-    const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, true)))
+    const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, 'refresh')))
     return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
   }
 
@@ -198,7 +201,7 @@ export class UsageService {
       (own.account ?? '') === (cached.account ?? '') && !cached.error && usageIsFresh(cached, this.#now()) &&
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
     if (!newer && own && (own.lanes?.length || own.windows?.length)) return own
-    const report = newer ?? await this.#reportFor(runtime, false)
+    const report = newer ?? await this.#reportFor(runtime)
     if (!report || report.lanes.length === 0) return own
     return {
       planType: report.plan,
@@ -302,7 +305,7 @@ export class UsageService {
       const spend = this.#options.spend?.spendFor(id) ?? null
       const cached = this.#cache.get(id)
       if (!cached) {
-        if (spend) await this.#reportFor(runtime, true).catch(() => null)
+        if (spend) await this.#reportFor(runtime, 'ledger').catch(() => null)
         continue
       }
       const turns = this.#turnsFor(id, cached.billing, cached.lanes)
@@ -356,18 +359,26 @@ export class UsageService {
       const runtime = this.#options.runtimes().find(entry => entry.info.id === id)
       const fromFile = this.#dirty.get(id) === true
       if (!fromFile && this.#now() < this.#permittedRead(id)) { this.#scheduleInvalidation(id); return }
-      if (runtime && !this.#disposed) void this.#reportFor(runtime, false, true, fromFile).catch(() => undefined)
+      if (runtime && !this.#disposed) void this.#reportFor(runtime, 'poll', true, fromFile).catch(() => undefined)
       else this.#dirty.delete(id)
     }, delay)
     timer.unref()
     this.#invalidations.set(id, timer)
   }
 
-  async #reportFor(runtime: AgentRuntime, force: boolean, invalidated = false, fileOnly = false): Promise<UsageReport | null> {
+  async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
     const id = runtime.info.id
+    const force = reason !== 'poll'
+    const explicit = reason === 'refresh'
     const cached = this.#cache.get(id)
     const running = this.#inFlight.get(id)
-    if (running) return running
+    if (running) {
+      if (explicit && !running.explicit && runtime.getAccountForPolling) {
+        await running.report
+        return this.#disposed ? null : this.#reportFor(runtime, 'refresh')
+      }
+      return running.report
+    }
     if (!force && !fileOnly && this.#now() < this.#permittedRead(id)) return cached ?? this.#historicalShell.get(id) ?? null
     if (!force && !invalidated && cached && !cached.error && usageIsFresh(cached, this.#now())) return cached
     this.#dirty.delete(id)
@@ -382,9 +393,11 @@ export class UsageService {
     const historyAllowed = () => this.#options.historyAllowed?.(id) !== false && !this.#disposed
     let historyToken: string | null = null
     const first = !this.#asked.has(id)
-    const building = this.#history && this.#options.historyAllowed?.(id) !== false
-      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly) : null })
-      : this.#build(runtime, fileOnly)
+    const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
+      ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit) : null })
+      : this.#build(runtime, fileOnly, explicit)
+    const needsRuntime = !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)
+    const building = needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
     const work = building
       .catch((cause: unknown) => this.#failed(id, cause))
       .then(async (report) => {
@@ -423,7 +436,7 @@ export class UsageService {
         this.#inFlight.delete(id)
         if (this.#dirty.has(id)) this.#scheduleInvalidation(id)
       })
-    this.#inFlight.set(id, work)
+    this.#inFlight.set(id, { report: work, explicit })
     return work
   }
 
@@ -453,7 +466,7 @@ export class UsageService {
     return report
   }
 
-  async #build(runtime: AgentRuntime, fileOnly = false): Promise<UsageReport | null> {
+  async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean): Promise<UsageReport | null> {
     const id = runtime.info.id
     const meter = this.#options.meters.get(id) ?? null
     const spend = this.#options.spend?.spendFor(id) ?? null
@@ -639,7 +652,7 @@ export class UsageService {
     }
 
     if (account === null) {
-      account = await this.#accountLabel(runtime)
+      account = await this.#accountLabel(runtime, !explicit)
     }
     // The ledger's own label only when the ledger is genuinely all we have.
     if (lanes.length === 0 && !answered && spend) source = LEDGER_SOURCE
@@ -747,9 +760,9 @@ export class UsageService {
     return this.#now() - FALLBACK_TURNS_WINDOW_DAYS * DAY_MS
   }
 
-  async #accountLabel(runtime: AgentRuntime): Promise<string | null> {
+  async #accountLabel(runtime: AgentRuntime, background: boolean): Promise<string | null> {
     try {
-      const status = await runtime.getAccount()
+      const status = await readRuntimeAccount(runtime, background)
       const first = status.accounts[0]
       return first?.email ?? first?.label ?? null
     } catch {

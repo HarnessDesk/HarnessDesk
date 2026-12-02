@@ -504,7 +504,7 @@ const BottomPanel = ({ drawn }: { drawn: boolean }) => {
         value={active?.id ?? null}
         newShellTitle={`New shell in ${terminalPathTitle(activeTerminal.cwd, snapshot.home)}`}
         onValueChange={id => store.activateView('bottom', id)}
-        onNewShell={() => void store.openTerminal({ cwd: activeTerminal.cwd })}
+        onNewShell={() => void store.openTerminal({ cwd: activeTerminal.cwd, session: activeTerminal.session })}
         onCloseTerminal={() => store.closeTerminalDock(subject ?? undefined)}
       />}
       <DockPanelBody className={styles.layers}>

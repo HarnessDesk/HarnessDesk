@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'r
 
 import type { AgentEntry, SeatPlan } from '@harnessdesk/protocol'
 
-import { agentName, firstReason, inForce, seatTaken } from '../lib/agents'
+import { agentName, firstReason, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import {
   Button,
   ChoiceList,
@@ -21,7 +21,8 @@ import { FrontDoor } from './FrontDoor'
 /** What this dialog can start. Order is the order a person reads them in. */
 export type NewSessionKind = 'session' | 'goal' | 'flow' | 'team'
 
-const PLAIN = 'plain'
+const CHOOSE_AGAIN = 'choose-again:'
+type RunAs = { readonly entry: AgentEntry; readonly project: string | null } | typeof CHOOSE_AGAIN | null
 
 /**
  * What an Agent says in the "Run as" list and under it: its name and mark
@@ -51,8 +52,8 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
   const snapshot = useSnapshot()
   const root = projectRootOf(snapshot.workspace)
   const [kind, setKind] = useState<NewSessionKind>(initialKind)
-  const [runAs, setRunAs] = useState<string>(PLAIN)
-  const [startingFrontDoor, setStartingFrontDoor] = useState(false)
+  const [runAs, setRunAs] = useState<RunAs>(null)
+  const [teamRoot, setTeamRoot] = useState<string | null>(null)
 
   useEffect(() => { void store.loadAgents() }, [store])
   const shell = useShell()
@@ -60,14 +61,24 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
   /* Keep the requested kind visible if the folder disappears. The action is
      disabled below until its requirement is available again. */
   const shownKind = kind
-  const showRunAs = shownKind === 'session' && agents.length > 0
-  const chosenAgent = runAs === PLAIN ? null : agents.find((one) => one.id === runAs) ?? null
+  const showRunAs = shownKind === 'session' && (agents.length > 0 || runAs !== null)
+  const project = snapshot.workspace?.path ?? null
+  const cataloguePending = snapshot.agentsStale || snapshot.agentsProject !== project
+  const chosenAgent = runAs && runAs !== CHOOSE_AGAIN && runAs.project === project
+    ? agents.find(entry => entry.id === runAs.entry.id && matchesAgentDefinition(entry, runAs.entry)) ?? null : null
   const chosenInfo = chosenAgent ? runAsInfo(chosenAgent, snapshot.agentPlans) : null
+  const selectionProblem = shownKind === 'session' && runAs !== null
+    ? cataloguePending ? 'Waiting for the current folder’s Agents.'
+      : !chosenAgent ? 'The selected Agent changed or is no longer available. Choose again to start a session.' : null
+    : null
+  useEffect(() => {
+    if (runAs && runAs !== CHOOSE_AGAIN && !cataloguePending && !chosenAgent) setRunAs(CHOOSE_AGAIN)
+  }, [runAs, cataloguePending, chosenAgent])
 
-  if (startingFrontDoor && root) {
+  if (teamRoot) {
     return (
       <FrontDoor
-        context={{ kind: 'project', root }}
+        context={{ kind: 'project', root: teamRoot }}
         initialPlain={kind === 'goal'}
         onClose={onClose}
         onStarted={(execution) => {
@@ -80,13 +91,14 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
 
 
   const activate = (): void => {
+    if (selectionProblem) return
     if (shownKind === 'session') {
       onClose()
-      if (chosenAgent) void store.startAsAgent(chosenAgent.id)
+      if (chosenAgent) void store.startAsAgent(chosenAgent)
       else store.newDraft()
       return
     }
-    setStartingFrontDoor(true)
+    setTeamRoot(root)
   }
 
   const openAgents = (): void => {
@@ -117,7 +129,8 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
       onClose={onClose}
       footer={(
         <>
-          <Button variant="default" disabled={shownKind !== 'session' && !root} onClick={activate}>
+          <Button variant="default" disabled={Boolean(selectionProblem) || (shownKind !== 'session' && !root)}
+            title={selectionProblem ?? undefined} onClick={activate}>
             {shownKind === 'session' ? 'Start' : 'Continue'}
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -169,7 +182,7 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
             label="Run as"
             /* Plain says nothing the Session row above has not; an Agent says what
                it does and where it would sit, or once, why it cannot. */
-            {...(chosenInfo ? { hint: chosenInfo.refused
+            {...(selectionProblem ? { hint: selectionProblem } : chosenInfo ? { hint: chosenInfo.refused
                 ? `${chosenInfo.reason ? `Can’t start here: ${chosenInfo.reason}.` : 'Can’t start here.'} Start shows every seat it would take.`
                 : [chosenAgent?.definition?.description, chosenInfo.seat ? `It would sit on ${chosenInfo.seat.label}.` : null].filter(Boolean).join(' ') || undefined } : {})}
           >
@@ -177,14 +190,22 @@ export const NewSessionChoice = ({ onClose, initialKind = 'session' }: { readonl
                 <NativeSelect
                   id={control.id}
                   aria-describedby={control['aria-describedby']}
-                  value={chosenAgent ? chosenAgent.id : PLAIN}
-                  onChange={(event) => setRunAs(event.target.value)}
+                  value={runAs === null ? '' : chosenAgent?.id ?? CHOOSE_AGAIN}
+                  onChange={(event) => {
+                    const id = event.target.value
+                    if (!id) setRunAs(null)
+                    else {
+                      const entry = agents.find(one => one.id === id)
+                      if (entry) setRunAs({ entry, project: snapshot.agentsProject })
+                    }
+                  }}
                 >
-                  <option value={PLAIN}>Default runtime</option>
+                  {runAs !== null && !chosenAgent && <option value={CHOOSE_AGAIN} disabled>Choose again…</option>}
+                  <option value="">Default runtime</option>
                   {agents.map((entry) => {
                     const info = runAsInfo(entry, snapshot.agentPlans)
                     return (
-                      <option key={entry.id} value={entry.id}>
+                      <option key={entry.id} value={entry.id} disabled={!entry.digest}>
                         {info.refused ? `${info.name} (can’t start here)` : info.name}
                       </option>
                     )

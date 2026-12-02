@@ -1,0 +1,56 @@
+diff --git a/dist/lib.d.ts b/dist/lib.d.ts
+--- a/dist/lib.d.ts
++++ b/dist/lib.d.ts
+@@ -1,4 +1,6 @@
+ export { serveAcp, type AcpProtocols } from "./serve.js";
+ export type { Logger } from "./logger.js";
++export { ClaudeAcpAgent, v1AgentApp } from "./v1/acp-agent.js";
++export { nodeToWebReadable, nodeToWebWritable } from "./utils.js";
+ export { AUTH_STATUS_UPDATE_METHOD, type AuthStatus, type AuthStatusAccount, type AuthStatusKind, type AuthStatusUpdateNotification, } from "./auth-status.js";
+ //# sourceMappingURL=lib.d.ts.map
+\ No newline at end of file
+diff --git a/dist/lib.js b/dist/lib.js
+--- a/dist/lib.js
++++ b/dist/lib.js
+@@ -1,4 +1,6 @@
+ // The package's public API: serve ACP (v1 and v2) on stdio, and the wire
+ // names of the `authStatus` extension that a client needs to read its traffic.
+ export { serveAcp } from "./serve.js";
++export { ClaudeAcpAgent, v1AgentApp } from "./v1/acp-agent.js";
++export { nodeToWebReadable, nodeToWebWritable } from "./utils.js";
+ export { AUTH_STATUS_UPDATE_METHOD, } from "./auth-status.js";
+diff --git a/dist/v1/acp-agent.d.ts b/dist/v1/acp-agent.d.ts
+--- a/dist/v1/acp-agent.d.ts
++++ b/dist/v1/acp-agent.d.ts
+@@ -1757,6 +1757,6 @@
+  * any inbound message, so every handler below sees the agent. `onAgent`
+  * receives it for the owner of the process (shutdown).
+  */
+-export declare function v1AgentApp(logger: Logger | undefined, onAgent: (agent: ClaudeAcpAgent) => void): AgentApp;
++export declare function v1AgentApp(logger: Logger | undefined, onAgent: ((agent: ClaudeAcpAgent) => void) | undefined, createAgent?: (client: AcpClient, mcp: McpOverAcp) => ClaudeAcpAgent): AgentApp;
+ export {};
+ //# sourceMappingURL=acp-agent.d.ts.map
+\ No newline at end of file
+diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
+@@ -9168,7 +9168,7 @@
+  * any inbound message, so every handler below sees the agent. `onAgent`
+  * receives it for the owner of the process (shutdown).
+  */
+-export function v1AgentApp(logger, onAgent) {
++export function v1AgentApp(logger, onAgent, createAgent = (client, mcp) => new ClaudeAcpAgent(client, logger, mcp)) {
+     let agent;
+     const mcp = new McpOverAcp();
+     /**
+@@ -9192,8 +9192,8 @@
+     };
+     const app = acpAgent({ name: "claude-code-acp" })
+         .onConnect((connection) => {
+-        agent = new ClaudeAcpAgent(new ClientConnection(connection.client, mcp), logger, mcp);
+-        onAgent(agent);
++        agent = createAgent(new ClientConnection(connection.client, mcp), mcp);
++        onAgent?.(agent);
+     })
+         .onNotification(methods.agent.mcp.message, mcp.handleNotification)
+         .onRequest(methods.agent.initialize, (ctx) => agent.initialize(ctx.params))

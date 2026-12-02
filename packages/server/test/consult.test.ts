@@ -10,6 +10,7 @@ import { executionOf } from '../src/flow-recovery.js'
 import { GoalStore } from '../src/goals/store.js'
 import type { QuestionTimers } from '../src/host.js'
 import type { UsageSample } from '../src/ledger/insight.js'
+import { SessionIndex } from '../src/session-index.js'
 import { InsightCacheUnavailableError } from '../src/ledger/insight-cache.js'
 import { claimed, desk, E2E, execution, start, TASK, whenChanged, type Desk } from './fixtures/flow-host-evidence.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
@@ -146,6 +147,13 @@ test('a seat whose role may ask gets one answer from a hidden, read-only, epheme
   assert.equal(a.d.host.registry.get('holdfake' as never, consult.id), undefined, 'discarded once it answered')
   assert.deepEqual(mentions(a.seen, 'holdfake', String(consult.id)), [], 'no window heard anything of the consult')
   assert.equal(listed.some((row) => row.id === consult.id), false, 'session/list never lists it')
+  const index = new SessionIndex(join(a.d.stateDir, 'sessions.sqlite'))
+  try {
+    assert.equal(index.folder(a.holds.info.id, consult.id), null, 'the private checkout is absent from the conversation index')
+    assert.ok(index.folder(callerRecord.runtime, callerRecord.session.id), 'the ordinary Seat keeps its checkout')
+  } finally {
+    index.close()
+  }
 
   // Whose the consult was is written beside the caller's Seat, so Insight folds what it spent into that Seat.
   const lines = await seatLines(a.d.stateDir)

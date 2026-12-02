@@ -391,6 +391,10 @@ export const sweepViews = async (stateDir: string): Promise<readonly string[]> =
   return removed.sort()
 }
 
+export class MissingGitMetadataError extends Error {
+  constructor() { super('Commit capture needs a Git repository.') }
+}
+
 export const admitProject = async (
   root: string,
   stateDir: string,
@@ -408,8 +412,11 @@ export const admitProject = async (
   const markers = new Set<string>()
   for (const path of roots) {
     const marker = join(path, '.git')
-    const info = await lstat(marker).catch((error: unknown) => {
-      if (missing(error) && path !== opened) return null
+    const info = await lstat(marker).catch(async (error: unknown) => {
+      if (missing(error)) {
+        if (path !== opened) return null
+        if ((await lstat(opened)).isDirectory()) throw new MissingGitMetadataError()
+      }
       throw error
     })
     if (!info) continue

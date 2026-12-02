@@ -242,6 +242,90 @@ describe('answers that arrive after the default has moved on', () => {
 })
 
 describe('picking the agent already picked', () => {
+  it('keeps the idle catalog and reads saved routes when discovery reports idle again', async () => {
+    await seat()
+    const idle = { state: 'idle' } as const
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: idle } })
+    const model = { id: 'cached', displayName: 'Cached', reasoningLevels: [], supportsImages: false }
+    const option = { id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }
+    const account = { accounts: [{ kind: 'apiKey', label: 'dev@example.com' }], signInMethods: [] }
+    const limits = { balance: 4 }
+    const route = { id: 'saved', name: 'Saved', endpoint: 'https://example.invalid', wireProtocol: 'openai', credentialRef: 'ref' }
+    let finish!: (models: typeof model[]) => void
+    answers['runtime/health'] = idle
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    answers['runtime/options'] = [option]
+    answers['runtime/account'] = account
+    answers['runtime/limits'] = limits
+    answers['routes/list'] = [route]
+    calls.length = 0
+    const selection = store.selectRuntime(CLAUDE)
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: 'runtime/models', params: { runtime: CLAUDE } }))
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    finish([model])
+    await selection
+    expect(store.getSnapshot()).toMatchObject({
+      health: idle, models: [model], runtimeOptions: [option], account, limits, routes: [route],
+    })
+    expect(calls.filter(call => call.method === 'routes/list')).toEqual([{ method: 'routes/list', params: { runtime: CLAUDE } }])
+    expect(calls.some(call => call.method === 'runtime/sessionDefaults' || call.method === 'runtime/skills')).toBe(false)
+  })
+
+  it('keeps a pushed failure and lets the person reselect after a slower catalog read completes', async () => {
+    await seat()
+    let finish!: (models: never[]) => void
+    answers['runtime/health'] = { state: 'starting' }
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    const selection = store.selectRuntime(CLAUDE)
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: 'runtime/models', params: { runtime: CLAUDE } }))
+    const failure = { state: 'unavailable', reason: 'crashed', message: 'Startup timed out.' } as const
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: failure } })
+    finish([])
+    await selection
+    expect(store.getSnapshot().health).toEqual(failure)
+    expect(store.getSnapshot().healthByRuntime[CLAUDE]).toEqual(failure)
+    calls.length = 0
+    await store.selectRuntime(CLAUDE)
+    expect(calls.map(call => call.method)).toEqual(['runtime/refreshCatalog'])
+  })
+
+  it('keeps a retained account unverified when its earlier read lands with the catalog', async () => {
+    await seat()
+    const slot = { agent: CLAUDE, home: null, removable: true, canAdd: true, forgetUnknown: true } as const
+    push({ method: 'runtime/infoChanged', params: { runtime: CLAUDE, info: { ...info(CLAUDE, 'Agent'), slot } } })
+    await store.selectRuntime(CLAUDE)
+    expect(store.getSnapshot().account?.accounts).toHaveLength(1)
+    let finish!: () => void
+    const model = { id: 'cached', displayName: 'Cached', reasoningLevels: [], supportsImages: false }
+    answers['runtime/models'] = new Promise(resolve => { finish = () => resolve([model]) })
+    const refresh = store.refreshRuntime()
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    const unverified = { accounts: [], signInMethods: [], unchecked: true }
+    expect(store.getSnapshot().account).toEqual(unverified)
+    finish()
+    await refresh
+    expect(store.getSnapshot()).toMatchObject({
+      health: { state: 'idle' }, account: unverified, accountsByRuntime: { [CLAUDE]: unverified }, models: [model],
+    })
+  })
+
+  it('a later refresh owns the catalog and routes when an older refresh finishes last', async () => {
+    await seat()
+    let finish!: () => void
+    const stale = { id: 'older', displayName: 'Older', reasoningLevels: [], supportsImages: false }
+    const fresh = { ...stale, id: 'newer', displayName: 'Newer' }
+    answers['runtime/models'] = new Promise(resolve => { finish = () => resolve([stale]) })
+    const older = store.refreshRuntime()
+    calls.length = 0
+    answers['runtime/models'] = [fresh]
+    answers['runtime/health'] = { state: 'idle' }
+    await store.refreshRuntime()
+    finish()
+    await older
+    expect(store.getSnapshot()).toMatchObject({ models: [fresh], health: { state: 'idle' } })
+    expect(calls.filter(call => call.method === 'routes/list')).toHaveLength(1)
+  })
+
   it('is a no-op for an agent that is up', async () => {
     await seat()
     calls.length = 0
@@ -392,6 +476,74 @@ describe('what round one of the review found', () => {
     await codexRoutes
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.getSnapshot().routes).toEqual([claudeRoute])
+  })
+
+  it.each([
+    ['returning to an agent', 'success'],
+    ['returning to an agent', 'failure'],
+    ['staying on the same agent', 'success'],
+    ['staying on the same agent', 'failure'],
+  ])('keeps the newest route list and draft choice when %s and an older %s arrives', async (scope, outcome) => {
+    await seat()
+    const current = { id: 'current', name: 'Current endpoint', endpoint: 'https://example.com/v1', wireProtocol: 'responses', credentialRef: 'ref', usable: true }
+    const blocked = { ...current, id: 'other', name: 'Other endpoint', usable: false, reason: 'Protocol unavailable' }
+    let settle!: () => void
+    answers['routes/list'] = () => new Promise((resolve, reject) => {
+      settle = () => outcome === 'success' ? resolve([{ ...blocked, usable: true }]) : reject(new Error('Earlier read failed'))
+    })
+    const older = store.loadRoutes()
+    answers['routes/list'] = [current, blocked]
+    if (scope === 'returning to an agent') {
+      await store.selectRuntime(CLAUDE)
+      await store.selectRuntime(CODEX)
+    } else {
+      await store.saveRoute(current)
+    }
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([current, blocked]))
+    store.setDraftRoute(current.id)
+    settle()
+    await older
+    expect(store.getSnapshot()).toMatchObject({ routes: [current, blocked], draftRouteId: current.id })
+
+    answers['routes/list'] = [blocked]
+    await store.deleteRoute(current.id)
+    expect(store.getSnapshot()).toMatchObject({ routes: [blocked], draftRouteId: null })
+  })
+
+  it('invalidates a route reply as soon as the agent is switched, before the next route read starts', async () => {
+    await seat()
+    let releaseRoutes!: (rows: unknown[]) => void
+    answers['routes/list'] = () => new Promise(resolve => { releaseRoutes = resolve })
+    const older = store.loadRoutes()
+    let releaseModels!: (models: unknown[]) => void
+    answers['runtime/models'] = () => new Promise(resolve => { releaseModels = resolve })
+    const b = store.selectRuntime(CLAUDE)
+    const releaseB = releaseModels
+    const a = store.selectRuntime(CODEX)
+    const releaseA = releaseModels
+
+    releaseRoutes([{ id: 'departed' }])
+    await older
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CODEX, routes: [], draftRouteId: null })
+    answers['routes/list'] = [{ id: 'returned' }]
+    releaseB([])
+    releaseA([])
+    await Promise.all([a, b])
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([{ id: 'returned' }]))
+  })
+
+  it('releases the current agent’s routes when the host removes it and preserves them when a different agent leaves', async () => {
+    await seat()
+    answers['routes/list'] = [{ id: 'current' }]
+    await store.loadRoutes()
+    store.setDraftRoute('current')
+    push({ method: 'runtime/removed', params: { runtime: CLAUDE } })
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CODEX, routes: [{ id: 'current' }], draftRouteId: 'current' })
+    push({ method: 'runtime/added', params: { info: info(CLAUDE, 'Claude Code') } })
+    answers['routes/list'] = [{ id: 'replacement', usable: false }]
+    push({ method: 'runtime/removed', params: { runtime: CODEX } })
+    expect(store.getSnapshot()).toMatchObject({ activeRuntime: CLAUDE, routes: [], draftRouteId: null })
+    await vi.waitFor(() => expect(store.getSnapshot().routes).toEqual([{ id: 'replacement', usable: false }]))
   })
 
   it('a refresh’s health and account land in the per-runtime maps, not only the singular slots', async () => {

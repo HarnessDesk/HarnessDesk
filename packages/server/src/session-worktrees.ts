@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { access, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
 import { SessionFolderGoneError } from '@harnessdesk/protocol'
-import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
+import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
 import { SessionIndex, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { diskBytes } from './storage-walk.js'
+import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
 
 /** Conversation-owned inventory survives removal of the conversation's body or row. */
@@ -249,6 +250,21 @@ export class SessionWorktrees {
     })
   }
 
+  /** An ordinary conversation keeps the physical folder captured at creation; Recreate updates that same binding. */
+  reopenFolder(runtime: RuntimeId, id: SessionId): SessionReopenFolder | undefined {
+    const saved = this.index.folder(runtime, id)
+    if (!saved) return undefined
+    const { binding } = saved
+    return { historyCwd: saved.cwd, path: binding.path, verify: async () => {
+      const observed = await measureWorkspaceFolder(binding.path)
+      if (observed.settled === 'value' && sameWorkspaceFolder(observed.value, binding)) return
+      if (observed.settled === 'late' || (observed.settled === 'error' && !isMissingWorkspaceFileError(observed.error))) {
+        throw new Error(`The conversation folder could not be checked. Try again when ${binding.path} is available.`)
+      }
+      throw new SessionFolderGoneError(`This conversation's original folder is no longer available (${binding.path}).`, binding.path)
+    } }
+  }
+
   prepare(runtime: RuntimeId, id: SessionId, check: () => void = () => {}, reopen?: { cwd?: string }): Promise<{ cwd?: string; warning?: string }> {
     return this.#serial(async () => {
       check()
@@ -275,19 +291,20 @@ export class SessionWorktrees {
       const safe = await this.#usableCwd(record.path, cwd)
       check()
       if (!safe) throw new Error('The managed worktree directory changed. Review it before reopening.')
-      if (cwd !== saved) this.index.setCwd(runtime, id, cwd)
+      if (cwd !== saved) await this.#locate(runtime, id, cwd, check)
       return { cwd }
     })
   }
 
   async #hasManagedCheckout(record: SessionWorktreeRecord, expectedBranch?: string | null): Promise<boolean> {
+    const target = await worktreeEntryPath(record.path)
     const registered = (await list(record.root, this.stateDir)).some(tree =>
-      tree.managed && !tree.isMain && samePath(tree.path, record.path) &&
+      tree.managed && !tree.isMain && samePath(tree.path, target) &&
       (expectedBranch === undefined || tree.branch === expectedBranch))
     if (!registered) return false
     // Git can retain a registration even after the checkout's files are gone.
     const [checkout, project] = await Promise.all([shellCheckoutIdentity(record.path), shellCheckoutIdentity(record.root)])
-    return !!checkout && !!project && samePath(checkout.checkoutRoot, record.path) &&
+    return !!checkout && !!project && samePath(checkout.checkoutRoot, target) &&
       samePath(checkout.gitCommonDir, project.gitCommonDir) && !samePath(checkout.gitDir, checkout.gitCommonDir)
   }
 
@@ -329,7 +346,7 @@ export class SessionWorktrees {
       if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
-      this.index.setCwd(runtime, id, record.root)
+      await this.#locate(runtime, id, record.root, check)
       return { cwd: record.root, warning: 'The worktree branch is gone; this conversation opens in the main checkout.' }
     } else {
       check()
@@ -341,14 +358,20 @@ export class SessionWorktrees {
     const cwd = await this.#usableCwd(record.path, old) ? old : record.path
     check()
     this.index.worktreeState(record.path, 'present')
-    this.index.setCwd(runtime, id, cwd)
+    await this.#locate(runtime, id, cwd, check)
     return { cwd }
+  }
+
+  async #locate(runtime: RuntimeId, id: SessionId, cwd: string, check: () => void): Promise<void> {
+    const folder = await readWorkspaceFolder(cwd)
+    check()
+    this.index.setCwd(runtime, id, cwd, folder)
   }
 
   async #usableCwd(path: string, cwd: string): Promise<boolean> {
     if (!pathWithin(path, cwd)) return false
-    const saved = await realpath(cwd).catch(() => null)
-    return saved !== null && pathWithin(path, saved) && await stat(saved).then(info => info.isDirectory(), () => false)
+    const [target, saved] = await Promise.all([worktreeEntryPath(path), realpath(cwd).catch(() => null)])
+    return saved !== null && pathWithin(target, saved) && await stat(saved).then(info => info.isDirectory(), () => false)
   }
 
   preview(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/worktreePreview'>> {

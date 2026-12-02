@@ -64,6 +64,22 @@ describeAdapterConformance('cursor-acp', {
   sessionOptions: { cwd: WORKDIR },
 })
 
+test('a failed create-chat reports authentication only when Cursor confirms it is signed out', async (t) => {
+  for (const [status, code, message] of [
+    ['Not logged in', -32000, /cursor-agent login/],
+    ['Logged in', -32603, /chat unavailable/],
+    ['Status unavailable', -32603, /chat unavailable/],
+  ] as const) {
+    const runtime = isolatedRuntime({
+      id: 'cursor', name: 'Cursor', command: process.execPath, args: [BRIDGE],
+      env: { CURSOR_ACP_COMMAND: FAKE, CURSOR_ACP_STATE_DIR: STATE, FAKE_CURSOR_AUTH_STATUS: status },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    await assert.rejects(runtime.createSession({ cwd: WORKDIR }), { code, message })
+  }
+})
+
 /**
  * HarnessDesk offers every agent an MCP server carrying its plugin tools.
  * `cursor-agent` takes it through a generated plugin directory — the
