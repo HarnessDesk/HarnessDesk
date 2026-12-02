@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { open, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { TRIGGER_COMMENT_FROM, TRIGGER_EVENTS, TRIGGER_NAMED_LIMIT, TRIGGER_SOURCES, type TriggerDefinition, type TriggerFact, type TriggerSource, type TriggerStopReason } from '@harnessdesk/protocol'
+import { TRIGGER_COMMENT_FROM, TRIGGER_EVENTS, TRIGGER_NAMED_LIMIT, TRIGGER_SOURCES, validFailedCheckNames, type TriggerDefinition, type TriggerFact, type TriggerSource, type TriggerStopReason } from '@harnessdesk/protocol'
 
 import { syncDirectory } from '../goals/store.js'
 import type { ArmBinding } from './consent.js'
@@ -231,6 +231,8 @@ export const factOf = (value: unknown): TriggerFact | null => {
       !Number.isSafeInteger(check['total']) || (check['total'] as number) < 0 || (check['total'] as number) > 2000 ||
       (check['state'] === 'absent' ? check['total'] !== 0 : check['total'] === 0)) return null
   }
+  if (value['failedCheckNames'] !== undefined && (value['action'] !== 'checks-failed' || !isMap(value['check']) ||
+    !validFailedCheckNames(value['failedCheckNames'], value['check']['total'] as number))) return null
   if (value['review'] !== undefined) {
     const review = value['review']
     if (!isMap(review) || review['head'] !== value['head'] || !SHA.test(String(review['head'])) ||

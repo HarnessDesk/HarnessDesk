@@ -1,11 +1,12 @@
 import { LeadSlots } from '../src/lead/slots.js'
+import { pacingPort } from '../src/lead/pacing.js'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget, summarizeLeadArguments, type LeadState, type LeadPermissionContext } from '@harnessdesk/lead'
-import { leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary } from '@harnessdesk/protocol'
+import { leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
 import { LEAD_CHAT_HELD, type LeadChatsPorts } from '../src/lead/chats.js'
 import { SessionIndex } from '../src/session-index.js'
 import { LeadPresenceStore } from '../src/lead/presence.js'
@@ -327,6 +328,38 @@ test('an automatic start the cap refuses creates nothing and is handed back as a
   live = 2
   r.authorize('lead/chat/start', { text: 'Then lint.' })
   assert.ok((await r.service.start({ text: 'Then lint.', cause: 'automatic' })).id, 'and automatic work goes ahead when a run ends')
+})
+
+test('an automatic named start meters the resolved runtime at admission and again before creating the chat', async t => {
+  const r = await rig(t, true)
+  let defaultUsed = 100, targetUsed = 20
+  const now = 100_000
+  const pacing = pacingPort({
+    startableAgents: () => ['desk-default', 'target'], infoOf: id => ({ presentation: { name: id } }),
+    preferences: () => ({}), defaultRuntime: () => 'desk-default', now: () => now,
+    usage: id => ({ runtime: runtimeId(id), account: null, plan: null,
+      lanes: [{ id: 'week', label: 'Week', usedPercent: id === 'target' ? targetUsed : defaultUsed, windowMinutes: 10080, resetsAt: now + 5000 }],
+      credits: null, spend: null, reached: null, source: { kind: 'api', label: 'fixture' },
+      fetchedAt: now - 100, staleAfterMs: 60_000, error: null }) as UsageReport,
+  })
+  Object.assign(r.ports, { slots: new LeadSlots({ automaticLive: () => 2, mark: async () => {}, headroom: pacing.headroom }) })
+  const candidate = { key: 'opaque', name: 'Other account', agent: 'target' }
+  r.onCandidates(() => [candidate])
+  const params = { text: 'Review the patch', agent: candidate.key }
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start(params)).id, 'the default is exhausted and the chosen runtime has room')
+  assert.equal(r.calls.at(-1)?.params.agent, 'target')
+  defaultUsed = 20; targetUsed = 95
+  r.authorize('lead/chat/start', params)
+  assert.match((await r.service.start(params)).problem ?? '', /close to its limit/)
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start({ ...params, cause: 'person' })).id, 'the person can use the reserve')
+  targetUsed = 20
+  let reads = 0
+  r.onCandidates(() => { if (++reads === 2) targetUsed = 95; return [candidate] })
+  r.authorize('lead/chat/start', params)
+  await assert.rejects(r.service.start(params), /close to its limit/)
+  assert.equal(r.calls.filter(call => call.method === 'start').length, 2)
 })
 
 test('a Lead stop tells the ledger it is the Lead’s right as it is sent; a refused stop tells it nothing, and the ledger never holds it up', async t => {

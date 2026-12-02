@@ -17,7 +17,14 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
   } else if (scene === 'pending-plan') await expect(frame.locator('[data-slot="lead-plan-flow"]')).toBeVisible()
   else if (scene === 'result-person-gate' || scene === 'push-card') await expect(frame.getByRole('button', { name: 'Accept and open PR', exact: true })).toBeVisible()
   else if (scene.startsWith('branch-')) await expect(frame.getByRole('button', { name: 'Take the branch back', exact: true })).toBeVisible()
-  else if (scene === 'handback-running') await expect(frame.locator('[data-slot="lead-live-line"]')).toHaveText('Repairing checks · round 2')
+  else if (scene === 'handback-running') {
+    const card = frame.getByRole('region', { name: 'Tracked pull request' })
+    await expect(card).toContainText('Browser tests')
+    await expect(card).toContainText('Keyboard navigation')
+    await expect(card.getByRole('button', { name: 'View checks' })).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Open repair Team' })).toBeVisible()
+    await expect(card.locator('[data-slot="lead-live-line"]')).toHaveText('Repairing checks · round 2')
+  }
   else if (scene === 'handback-limit') await expect(frame.locator('[data-lead-card="handback-limit"]')).toContainText('Automatic repairs reached their limit')
   else if (scene === 'autonomy-proposal') {
     const cards = frame.locator('[data-slot="lead-settings-proposals"]')

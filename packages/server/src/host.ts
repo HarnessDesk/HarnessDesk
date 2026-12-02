@@ -14122,7 +14122,7 @@ export class Host {
       },
       ready: () => (this.#leadAutonomy?.loaded ?? false) && this.#leadChatsRestored,
       mark: async id => { await this.#leadAutonomy?.markAutomatic(id) },
-      headroom: async () => await this.#leadPacing?.headroom() ?? null,
+      headroom: async runtime => await this.#leadPacing?.headroom(runtime) ?? null,
     })
   }
 

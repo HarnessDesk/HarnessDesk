@@ -2,6 +2,7 @@ import { LEAD_STAGES, type LeadStage } from './lead-stage.js'
 import { LEAD_APPROVAL_DETAIL_CHARS, parseLeadApprovalEntries, type LeadSavedApproval } from './goal-worker-approval.js'
 import { CLIENT_ACTION_TIERS, CLIENT_METHODS, type ClientMethodName } from './client-surface.js'
 import type { CeilingLevel } from './evidence.js'
+import { validFailedCheckNames, type ObservedPullCheck, type TriggerCheck } from './intake.js'
 import type { FlowSeat } from './flow.js'
 import { flowSeatValidator } from './flow-seat.js'
 import { parseLeadDeviceRef } from './lead-presence.js'
@@ -415,7 +416,7 @@ export interface LeadPullRequest {
   readonly releaseReason?: string
   readonly observedHead?: string
   readonly review?: import('./intake.js').TriggerReview | null
-  readonly state: 'open' | 'merged' | 'closed'; readonly check: import('./intake.js').TriggerCheck | null; readonly at: number
+  readonly state: 'open' | 'merged' | 'closed'; readonly check: ObservedPullCheck | null; readonly at: number
 }
 export interface LeadSettingsProjection {
   readonly unavailable?: 'runtime'
@@ -932,17 +933,26 @@ const cardPositions: Validator<Readonly<Record<string, number>>> = (value, path 
   return Object.fromEntries(entries.map(([key, value]) => [id(key, path), integer(1)(value, path)]))
 }
 export const parseLeadOrigin: Validator<LeadOrigin> = object({ source: literalUnion('pull-request', 'issue', 'schedule'), event: id, subject: opaque, url: nullable(content) })
+export const LEAD_HANDBACK_DETAIL_CHARS = 8000
 const handbackParser: Validator<LeadHandback> = object({ key: id, event: id, kind: literalUnion('checks', 'reviews'), head: opaque,
-  runId: id, teamId: id, round: integer(1), at: integer(), stage: literalUnion('prepared', 'running', 'awaiting-ci', 'completed', 'failed', 'abandoned', 'withdrawn'), publishedHead: nullable(opaque), detail: optional(boundedText(8000, false, proseControls)) })
+  runId: id, teamId: id, round: integer(1), at: integer(), stage: literalUnion('prepared', 'running', 'awaiting-ci', 'completed', 'failed', 'abandoned', 'withdrawn'), publishedHead: nullable(opaque), detail: optional(boundedText(LEAD_HANDBACK_DETAIL_CHARS, false, proseControls)) })
 export const parseLeadHandback: Validator<LeadHandback> = (value, path = '') => Object.fromEntries(Object.entries(handbackParser(value, path)).filter(([, item]) => item !== undefined)) as unknown as LeadHandback
 export const parseLeadFollowPreferences: Validator<LeadFollowPreferences> = object({ checks: isBoolean, reviews: isBoolean })
+const checkAggregate: Validator<TriggerCheck> = object({ head: opaque, state: literalUnion('absent', 'pending', 'passed', 'failed'), total: integer() })
+const pullRequestCheck: Validator<ObservedPullCheck> = (value, path = '') => {
+  const { failedCheckNames, ...aggregate } = isObject(value, path)
+  const check = checkAggregate(aggregate, path)
+  if (failedCheckNames === undefined) return check
+  if (check.state !== 'failed' || !validFailedCheckNames(failedCheckNames, check.total)) return fail(path, 'invalid failed check names')
+  return { ...check, failedCheckNames: [...failedCheckNames] }
+}
 const pullRequestParser: Validator<LeadPullRequest> = object({
   review: optional(nullable(object({ id: integer(1), head: opaque, state: literalUnion('commented', 'changes-requested', 'approved') }))),
   branchOwner: optional(literalUnion('lead', 'person')), branchChange: optional(literalUnion('fast-forward', 'rewrite')), releaseReason: optional(content),
   observedHead: optional(opaque),
   repository: (value, path = '') => typeof value === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) ? value : fail(path, 'expected repository'),
   number: integer(1), branch: opaque, head: (value, path = '') => typeof value === 'string' && /^[a-f0-9]{40,64}$/.test(value) ? value : fail(path, 'expected commit'),
-  state: literalUnion('open', 'merged', 'closed'), at: integer(), check: nullable(object({ head: opaque, state: literalUnion('absent', 'pending', 'passed', 'failed'), total: integer() })),
+  state: literalUnion('open', 'merged', 'closed'), at: integer(), check: nullable(pullRequestCheck),
 })
 export const parseLeadPullRequest: Validator<LeadPullRequest> = (value, path = '') => {
   const parsed = pullRequestParser(value, path)

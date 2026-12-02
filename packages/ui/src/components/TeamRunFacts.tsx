@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { RunComparison } from './RunComparison'
 import { Button, SummaryList, SummaryItem, ChangeStats, ToolGroup, ToolProse, ToolFold } from '../design'
 import { reviewRound, teamRunFacts } from '../lib/team-run-facts'
 import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-timeline'
@@ -66,7 +67,7 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
       {facts.changes && <SummaryItem label="Changes" icon={<DiffIcon />}><ChangeStats added={facts.changes.added} removed={facts.changes.removed} /></SummaryItem>}
       {model.header.answer && !request && <SummaryItem label="Answer at" icon={<CommitIcon />} title={sanitizeText(model.header.answer.revision)}>{sanitizeText(shortRevision(model.header.answer.revision))}</SummaryItem>}
       {cost && <SummaryItem label="Seat cost" icon={<CostIcon />}>{cost}</SummaryItem>}
-      {execution.continues && <SummaryItem label="Continues" icon={<RouteIcon />}>{continuesNumber ? `Run ${continuesNumber}` : 'an earlier Run'}</SummaryItem>}
+      {execution.continues && <SummaryItem label="Continues" icon={<RouteIcon />} action={<RunComparison key={execution.id} execution={execution} />}>{continuesNumber ? `Run ${continuesNumber}` : 'an earlier Run'}</SummaryItem>}
       {model.header.publication?.label && <SummaryItem label="Publication" icon={<CommentIcon />}>{model.header.publication.label}</SummaryItem>}
     </SummaryList>
     <ToolFold label="Record details">

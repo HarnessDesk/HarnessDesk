@@ -935,6 +935,35 @@ it('shows pending history with its retained answer and one quiet saving note', (
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('Retained answer')
 })
 
+it('uses the source header’s title for a review when only the first typed request names the chat', async () => {
+  const one = session({ title: null, preview: null, git: { sha: 'a'.repeat(40) }, turns: [{ id: turnId('source'), status: 'completed', items: [
+    { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Avoid duplicate orders' }] },
+  ] }] })
+  const { store } = rig(one)
+  vi.mocked(store.transport.request).mockResolvedValue({ headSha: 'b'.repeat(40), branch: 'feature', files: [] } as never)
+  store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
+  expect(document.querySelector('[role="dialog"] [data-slot="row-title"]')?.textContent).toBe('Avoid duplicate orders')
+})
+
+it('opens a separate review from this pane and explains when its checkout has no commit', async () => {
+  const one = session({ cwd: '/review/source', turns: [{ id: turnId('source'), status: 'completed', items: [
+    { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Fix the retry' }] },
+  ] }] })
+  const { store } = rig(one, new Map(), { activeSessionKey: null })
+  vi.mocked(store.transport.request).mockResolvedValue(null as never)
+  render(store)
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')
+  expect(item).toBeDefined()
+  await act(async () => item!.click())
+  expect(store.transport.request).toHaveBeenCalledWith('git/status', { root: '/review/source' })
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('A committed change is needed')
+  expect(store.openFrontDoor).not.toHaveBeenCalled()
+})
+
 it('Undo leaves the menu before asking, and Keep never rolls back', async () => {
   const store = harness.previewStore()
   const fixture = vi.spyOn(harness, 'previewStore').mockReturnValue(store)

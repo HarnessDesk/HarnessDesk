@@ -173,6 +173,12 @@ it.each([
     expect(button.parentElement?.closest('button')).toBeNull()
     act(() => button.click())
     expect(scene === 'complete' ? onWrap : scene === 'stalled' ? onReviewCheck : onRunAgain).toHaveBeenCalledOnce()
+    if (scene === 'complete') {
+      const rerun = [...actions.querySelectorAll('button')].find(one => one.textContent === 'Run again…')
+      expect(rerun).toBeDefined()
+      act(() => rerun!.click())
+      expect(onRunAgain).toHaveBeenCalledOnce()
+    }
     if (scene === 'settled') {
       act(() => [...actions.querySelectorAll('button')].find(one => one.textContent === 'Board')!.click())
       expect(onBoard).toHaveBeenCalledOnce()

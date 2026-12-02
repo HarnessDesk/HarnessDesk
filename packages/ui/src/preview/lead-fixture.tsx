@@ -93,7 +93,7 @@ export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
     thread.state = scene === 'handback-running' ? 'running' : scene === 'branch-rewritten' ? 'waiting-for-user' : 'following'
     thread.contract = leadContract
     thread.pr = { repository: 'acme/widgets', number: 12, branch: 'repair-focus', head, state: 'open', at: 1,
-      branchOwner: scene.startsWith('branch-') ? 'person' : 'lead', check: { head, state: scene === 'handback-running' ? 'failed' : 'pending', total: 3 }, review: { id: 1, head, state: 'approved' },
+      branchOwner: scene.startsWith('branch-') ? 'person' : 'lead', check: { head, state: scene === 'handback-running' ? 'failed' : 'pending', total: 3, ...(scene === 'handback-running' && { failedCheckNames: ['Browser tests', 'Keyboard navigation'] }) }, review: { id: 1, head, state: 'approved' },
       ...(scene.startsWith('branch-') ? { observedHead: 'c'.repeat(40), branchChange: scene === 'branch-rewritten' ? 'rewrite' : 'fast-forward', releaseReason: 'Another writer updated the branch.' } : {}) }
     if (scene === 'handback-running') thread.handback = { key: 'repair-2', event: 'checks-failed', kind: 'checks', head, runId: 'run-demo', teamId: 'team-demo', round: 2, at: 1, stage: 'running', publishedHead: null }
     if (scene.startsWith('branch-')) thread.cards = [{ version: 1, id: 'branch', type: 'branch-ownership', revision: 1, contractDigest: leadContract.digest, repository: 'acme/widgets', number: 12, observedHead: 'c'.repeat(40), summary: scene === 'branch-rewritten' ? 'The branch was rewritten outside this goal. Automatic repairs are paused.' : 'Someone else pushed to this branch. Automatic repairs are paused.' }]

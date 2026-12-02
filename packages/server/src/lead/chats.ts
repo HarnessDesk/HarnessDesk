@@ -15,6 +15,7 @@ import { boundLeadChatRead } from './chat-read.js'
 import { leadAskOption } from './presence.js'
 import type { LeadWorkClaim, LeadWorkLedger, LeadWorkLinkState } from './work.js'
 import type { LeadChatHandlesPort } from './chat-handles.js'
+import type { LeadSlots } from './slots.js'
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -53,7 +54,7 @@ export interface LeadChatsPorts {
   /** The chats' handles for the Lead (`chat-handles.ts`): what it is shown names a chat by its handle as well as its id. */
   readonly handles?: LeadChatHandlesPort
   /** The reserved run: a start the Lead makes for automatic work is refused while only the person's slot is left. */
-  readonly slots?: { admit(cause: LeadStartCause): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>; hold(cause: LeadStartCause): { release(): void } | null; mark(id: string, cause: LeadStartCause): Promise<void>; readonly reasons: { readonly cap: string } }
+  readonly slots?: Pick<LeadSlots, 'admit' | 'checkHeadroom' | 'hold' | 'mark' | 'reasons'>
   /**
    * The goal's time: true once the open goal's deadline has passed (read after the file has loaded). A start or a send
    * the Lead makes on its own for that goal is refused then; the person's own are not.
@@ -512,6 +513,7 @@ export class LeadChats {
       const candidates = params.agent === undefined ? [] : await this.ports.recovery?.candidates(params.moveFrom) ?? []
       const matches = candidates.filter(one => one.key === params.agent || one.name === params.agent)
       if (params.agent !== undefined && matches.length !== 1) refuse('That agent is not in the available candidate list.')
+      const namedAgent = matches[0]?.agent ?? matches[0]?.key
       // Whatever woke the turn: the presence store frees the question once the person says anything new, so an open one
       // here means the person only repeated the request it is about (or nobody spoke). Letting a person-caused start
       // through would start exactly the work the question was asked to decide.
@@ -531,7 +533,7 @@ export class LeadChats {
       // run out, and it waits at the cap, for a reason the Lead is handed back as the tool result.
       if (cause === 'automatic') {
         const refusal = await this.ports.deadlinePassed?.() ? 'The time for this goal has run out, so no new work starts for it. Tell the person, and ask whether to extend it.'
-          : await this.ports.slots?.admit('automatic').then(verdict => verdict.ok ? null : verdict.reason)
+          : await this.ports.slots?.admit('automatic', namedAgent).then(verdict => verdict.ok ? null : verdict.reason)
         if (refusal) { this.ports.noteDispatchNotStarted(attemptId); return { id: '', problem: refusal } }
       }
       const text = params.moveFrom ? await this.#moveText(params) : this.#startText(params)
@@ -553,13 +555,13 @@ export class LeadChats {
         // Claim first, then pace, then create: a refused duplicate never reads usage, and the fallback retry inside
         // #create runs under this one claim.
         const paced = params.agent === undefined && !params.moveFrom ? await this.ports.pacing?.choose().catch(() => null) ?? null : null
-        const agent = matches[0]?.agent ?? matches[0]?.key ?? paced?.agent
+        const agent = namedAgent ?? paced?.agent
         // The slot is taken at once before the chat is made, so two starts at the same moment cannot both pass the cap.
         const hold = this.ports.slots ? this.ports.slots.hold(cause) : { release: () => {} }
         if (hold === null) { this.ports.noteDispatchNotStarted(attemptId); return { id: '', problem: this.ports.slots!.reasons.cap } }
         let result: Awaited<ReturnType<LeadChats['start']>>
         try {
-          result = await this.#create(params, call, text, agent, paced, admit, () => { creationDispatched = true; effectStarted() }, attemptId, claim)
+          result = await this.#create(params, call, text, agent, paced, cause, admit, () => { creationDispatched = true; effectStarted() }, attemptId, claim)
           if (result.id && !result.problem) await this.ports.slots?.mark(result.id, cause).catch(() => {})
         } finally { hold.release() }
         // A started chat is named at once, so the Lead's receipt already carries the name it will use.
@@ -576,7 +578,7 @@ export class LeadChats {
     })
   }
   async #create(params: Omit<HostParams<'lead/chat/start'>, 'effectId'>, call: { readonly method: 'lead/chat/start'; readonly params: Omit<HostParams<'lead/chat/start'>, 'effectId'> },
-    text: string, agent: string | undefined, paced: { readonly agent: string; readonly label: string } | null, admit: (id?: string) => Promise<void>, effectStarted: () => void, attemptId: string, claim?: LeadWorkClaim): Promise<HostResult<'lead/chat/start'>> {
+    text: string, agent: string | undefined, paced: { readonly agent: string; readonly label: string } | null, cause: LeadStartCause, admit: (id?: string) => Promise<void>, effectStarted: () => void, attemptId: string, claim?: LeadWorkClaim): Promise<HostResult<'lead/chat/start'>> {
     {
       const envelope = this.#envelope(text)
       await this.ports.control?.assertCanStart?.(this.ports.project.path)
@@ -592,7 +594,11 @@ export class LeadChats {
             if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
-          if (!id && agent && params.agent !== undefined && !(await this.ports.recovery!.candidates(params.moveFrom)).some(one => (one.agent ?? one.key) === agent)) refuse('That agent is no longer available.')
+          if (!id && agent && params.agent !== undefined) {
+            if (!(await this.ports.recovery!.candidates(params.moveFrom)).some(one => (one.agent ?? one.key) === agent)) refuse('That agent is no longer available.')
+            const quota = cause === 'automatic' ? await this.ports.slots?.checkHeadroom(agent) : undefined
+            if (quota && !quota.ok) refuse(quota.reason)
+          }
           if (params.moveFrom && !moveClaimed) { await this.incidents!.claimMove(params.moveFrom); moveClaimed = true }
           // Recorded before the first message leaves, so the transcript can vouch for it on first render.
           if (id) { await this.#watch(id); await this.#record(id, envelope); await admit(id); await this.#notHeld(id) }

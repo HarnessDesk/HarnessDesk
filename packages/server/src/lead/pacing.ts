@@ -1,4 +1,4 @@
-import { bindingLane, isBlocked, pacedOrder, paceRankOf, remainingOf, type UsageReport } from '@harnessdesk/protocol'
+import { bindingLane, isBlocked, pacedOrder, paceRankOf, reachedLaneOf, remainingOf, usageIsFresh, type UsageReport } from '@harnessdesk/protocol'
 import { scrub } from '../phone-redact.js'
 
 export interface PacingRuntime {
@@ -61,18 +61,22 @@ export interface PacingSources {
 }
 
 /** How much of its window an account has left, 0 to 100: 0 when it is blocked, null when its reading says nothing. */
-export const headroomOf = (report: UsageReport | null): number | null => {
+export const headroomOf = (report: UsageReport | null, now: number): number | null => {
   if (!report || report.error) return null
-  if (isBlocked(report)) return 0
-  const lane = bindingLane(report.lanes)
+  // An expired window cannot spend the next one. Independent windows on the same fresh observation still count.
+  const lanes = report.lanes.filter(lane => lane.resetsAt === null || lane.resetsAt > now)
+  if (!usageIsFresh({ ...report, lanes }, now)) return null
+  const reached = reachedLaneOf(report)
+  if (isBlocked({ lanes, reached: reached && !lanes.includes(reached) ? null : report.reached })) return 0
+  const lane = bindingLane(lanes)
   return lane ? remainingOf(lane) : null
 }
 
 /** The port `LeadChats` asks: the pool of the default runtime's agent, read from preferences, over what can start. */
 export interface PacingPort {
   readonly choose: () => Promise<{ readonly agent: string; readonly label: string } | null>
-  /** What is left of the window on the account a start without a named agent would land on; null when nobody can say. */
-  readonly headroom: () => Promise<number | null>
+  /** What is left on the named runtime, or on the paced desk default when none was named. */
+  readonly headroom: (runtime?: string) => Promise<number | null>
 }
 export const pacingPort = (sources: PacingSources): PacingPort => {
   const input = () => ({
@@ -87,10 +91,11 @@ export const pacingPort = (sources: PacingSources): PacingPort => {
   })
   return {
     choose: async () => choosePacedAccount(input()),
-    headroom: async () => {
+    headroom: async target => {
+      if (target !== undefined) return headroomOf(sources.usage(target), sources.now())
       const ask = input(), chosen = choosePacedAccount(ask)
       const runtime = chosen?.agent ?? ask.defaultRuntime
-      return runtime ? headroomOf(sources.usage(runtime)) : null
+      return runtime ? headroomOf(sources.usage(runtime), ask.now) : null
     },
   }
 }

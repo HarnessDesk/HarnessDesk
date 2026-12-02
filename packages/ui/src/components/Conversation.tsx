@@ -99,6 +99,7 @@ import { BringHome } from './BringHome'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
+import { ConversationReview } from './ConversationReview'
 import { SetupDesk } from './SetupDesk'
 import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
@@ -341,7 +342,7 @@ const ConversationEmpty = ({
  * disabled row — and no item is keyed to a runtime id.
  */
 const ConversationMenuBody = ({
-  close, store, runtime, sessionKey, refusal, memoryOn, several, pane, folderActions, setConfirmUndo, setSaving,
+  close, store, runtime, sessionKey, refusal, memoryOn, several, pane, folderActions, setConfirmUndo, setSaving, onReview,
 }: {
   close: () => void
   store: ReturnType<typeof useStore>
@@ -353,6 +354,7 @@ const ConversationMenuBody = ({
   pane: ReturnType<typeof usePane>
   folderActions?: (close: () => void) => ReactNode
   setConfirmUndo: React.Dispatch<React.SetStateAction<boolean>>
+  onReview?: () => void
   setSaving: React.Dispatch<React.SetStateAction<boolean>>
 }) => {
   const snapshot = useSnapshot()
@@ -366,6 +368,8 @@ const ConversationMenuBody = ({
       onSelect={() => void store.compact(sessionKey)} />}
     {capabilities.undo && <MenuItem icon={<UndoIcon size={16} />} label="Undo the last turn"
       hint="Files are left as they are." disabled={refusal ?? false} onSelect={() => setConfirmUndo(true)} />}
+    {onReview && <MenuItem icon={<ReviewIcon size={16} />} label="Request independent review…"
+      title="Preview a read-only Team review of the committed changes." onSelect={onReview} />}
     <MenuItem icon={<AgentIcon size={16} />} label="Save as an Agent…"
       title="This seat, a brief and a ceiling, under a name to start again." onSelect={() => setSaving(true)} />
     {folderActions?.(close)}
@@ -384,7 +388,8 @@ const ConversationMenuBody = ({
 const ConversationMenu = ({ owner, folderActions }: { owner?: string; folderActions?: (close: () => void) => ReactNode }) => {
   const store = useStore()
   const runtime = useRuntime()
-  const { goals, runtimes, healthByRuntime, activeRuntime, health, layout } = useSnapshot()
+  const snapshot = useSnapshot()
+  const { goals, runtimes, healthByRuntime, activeRuntime, health, layout, chatsFolderRoots } = snapshot
   const session = useActiveSession()
   // This menu's own conversation, which is also the one its verbs act on: a
   // wrapped Team's record is refused by the host, so the row says so up front.
@@ -392,6 +397,7 @@ const ConversationMenu = ({ owner, folderActions }: { owner?: string; folderActi
   const record = isRecordConversation(goals.values(), key)
   const [confirmUndo, setConfirmUndo] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [reviewing, setReviewing] = useState<Session | null>(null)
   const pane = usePane()
   const unavailable = sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session)
   const refusal = record ? RECORD_REASON : unavailable
@@ -399,6 +405,8 @@ const ConversationMenu = ({ owner, folderActions }: { owner?: string; folderActi
   const several = layout.root.kind === 'split'
   const menuBody = (close: () => void) => <ConversationMenuBody
     close={close} store={store} runtime={runtime} sessionKey={key} refusal={refusal} memoryOn={memoryOn}
+    onReview={!owner && !record && session && session.turns.length > 0 && !isChatFolder(measuredSessionFolder(sessionFolderRecord(snapshot, session)), chatsFolderRoots)
+      ? () => setReviewing(session) : undefined}
     several={several} pane={pane} folderActions={folderActions} setConfirmUndo={setConfirmUndo} setSaving={setSaving} />
   useTopBarMore(owner ?? pane?.paneId ?? '', menuBody, Boolean(session && pane))
   return <>
@@ -406,6 +414,7 @@ const ConversationMenu = ({ owner, folderActions }: { owner?: string; folderActi
       onConfirm={() => { void store.rollback(1, key); setConfirmUndo(false) }}>
       Drops it from history. Files it changed on disk are not reverted.
     </ConfirmDialog>}
+    {reviewing && <ConversationReview session={reviewing} title={titleOf(reviewing)} author={runtime.presentation.name} onClose={() => setReviewing(null)} />}
     {saving && session && <SaveAsAgentDialog session={session} onClose={() => setSaving(false)} />}
   </>
 }
@@ -717,7 +726,7 @@ export const Conversation = ({
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>
         {renameError && <ActionError>{renameError}</ActionError>}
       </Dialog>}
-      {(header || teamMenuOwner) && session && <ConversationMenu owner={teamMenuOwner} folderActions={teamMenuOwner
+      {(header || teamMenuOwner) && session && <ConversationMenu key={key} owner={teamMenuOwner} folderActions={teamMenuOwner
         ? close => pane && <PaneProvider scope={pane}><GitControl menu menuClose={close} onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} /></PaneProvider> : undefined} />}
 
       {mainContent ?? <>

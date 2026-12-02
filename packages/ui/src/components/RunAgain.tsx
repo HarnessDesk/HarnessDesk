@@ -49,7 +49,7 @@ export const RunAgain = ({ execution, root, sentence, onClose, onStarted }: {
     <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
   </>}>
     <FormStack>
-      <Note>This starts a new Run on this Team. The earlier Run’s cards, findings and output are kept.</Note>
+      <Note>The new Run starts from the first step on this Team’s current checkout. You can compare its inputs and checks with the earlier Run in Details.</Note>
       {initial ? <FlowStart root={root} continues={execution.id} initial={initial} disabled={busy} onChange={setChoice} onStatus={setProgress} /> : null}
       {problem && <ActionError>{problem}</ActionError>}
     </FormStack>

@@ -87,16 +87,28 @@ for (const accepted of [false, true]) test(`host repairs validate and recover pu
   })
   const watch = () => following.watches()[0]!
   await rig.service.close() // Passive following needs no management child for a host repair.
+  const failedCheck = { head: h1, state: 'failed', total: 1, failedCheckNames: ['compile fixture'] }
+  await following.deliver(watch(), { facts: [], observations: [{ repository: 'acme/widgets', number: 7, head: h1, state: 'open', check: failedCheck, at: Date.now() }] } as any)
+  const passive = (await rig.host.call('lead/thread/read', {})).thread
+  assert.deepEqual(passive.pr?.check, failedCheck)
+  assert.equal(passive.handback, undefined)
   await following.deliver(watch(), { observations: [], facts: [{ source: 'pull-request', project: rig.project.path, repository: 'acme/widgets', subject: '7', event: 'failure-1', action: 'checks-failed',
-    at: Date.now(), head: h1, fork: false, title: 'Fixture check failed', body: '', url: 'https://github.com/acme/widgets/pull/7', trigger: null, check: { head: h1, state: 'failed', total: 1 } }] } as any)
+    at: Date.now(), head: h1, fork: false, title: 'Fixture check failed', body: '', url: 'https://github.com/acme/widgets/pull/7', trigger: null,
+    check: { head: h1, state: 'failed', total: 1 }, failedCheckNames: ['compile fixture'] }] } as any)
   try { await rig.waitFor(() => crashed, 'gateway push followed by journal crash') }
   catch (error) { throw new Error(`${error}; recovery=${JSON.stringify(recoveryErrors)}; acceptance=${JSON.stringify(rig.latestEvidence && evaluateLeadAcceptance(rig.journal.state.contract!, rig.latestEvidence, { now: Date.now(), freshnessMs: 60000, revision: rig.journal.state.seq }))}; budget=${JSON.stringify(leadBudgetProjection(rig.journal.state.budget!, Date.now()))}`) }
   assert.equal(validated, true)
   assert.equal(rig.journal.state.ownedPush?.stage, 'push-started')
   assert.equal(rig.journal.state.handbacks[0]!.stage, 'running')
+  const repairCard = rig.host.teamPlane.stateFor(run.goal).intents.find(card => card.title === 'Repair the followed pull request')
+  assert.equal(repairCard?.detail?.match(/\["compile fixture"\]/g)?.length, 1)
   const h2 = git(remote, 'rev-parse', `refs/heads/${branch}`); assert.notEqual(h2, h1)
   crash = false
   await rig.waitFor(() => rig.journal.state.handbacks[0]?.stage === 'awaiting-ci', 'crash adoption through host refreshRepairs')
+  const repaired = (await rig.host.call('lead/thread/read', {})).thread
+  assert.equal(repaired.pr?.check, null, 'a repair push clears the previous head’s checks')
+  assert.equal(repaired.handback?.teamId, run.goal)
+  assert.equal(repaired.handback?.publishedHead, h2)
   assert.ok(adopted > 0, 'gateway hasSucceededPush proves recovery')
   const pushes = async () => (await gateway.record({ repository: 'acme/widgets', limit: 1000 })).filter(row => row.op === 'push' && row.outcome === 'ok')
   assert.equal((await pushes()).length, 2, 'one initial push and exactly one repair push')

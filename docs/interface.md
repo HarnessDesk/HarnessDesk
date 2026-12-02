@@ -939,6 +939,11 @@ stays beside the model in the composer, with its own usage card.
   laptop for the main checkout, a branch for a worktree, which also wears a
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
+- **Request independent review** opens the built-in review Flow for the conversation's
+  committed change. The preview identifies the checkout and revisions, shows how
+  many uncommitted files are excluded, and lets the person edit the shared brief
+  and inspect the proposed seats and limits before starting a Team.
+
 - **Plan meters** sit ambiently in the header, showing remaining quota and
   window reset times across connected providers.
 - Under **⋮** sit conversation actions (remember conversation, compact context,
@@ -2724,6 +2729,12 @@ there cannot restart the earlier work. Preview and Start refuse another
 successor from that earlier Run, even when its successor has ended. Continue
 from the newer Run instead.
 
+**Compare runs** opens from a continuation in Team Details or the Run inspector.
+The two columns show the earlier Run and its successor. Changed inputs or seat
+overrides are marked, and recorded check results retain the command and checkout
+revision when available. Missing evidence is shown explicitly. Comparing two
+existing Runs starts no work.
+
 Standalone Run surfaces retain **Timeline** and **Flow** views. Their Flow
 view draws the frozen policy on the same canvas as the shape editor's graph.
 Unified Work uses that canvas in a finite-height viewport above its pending
@@ -2807,6 +2818,10 @@ this chat.** with `Hand back to <name>`. Failed button actions show their reason
 button does. While the person holds the chat, the host refuses Lead sends,
 stops and queued delivery there, and removes the Lead's waiting messages.
 Hand back sends no message and releases every project copy of that chat’s hold; a newer take-over still wins.
+
+When the Lead automatically opens a chat on a named account, it checks that
+account's remaining allowance before creating the chat. A cached window that
+has already reset cannot by itself hold up the work.
 
 Lead is one ongoing conversation. Questions, explanations and clarifications receive ordinary replies; they do not require a plan. A simple task can run in one ordinary chat, using the desk's selected agent and saved session permissions. Lead can find, read, message and stop ordinary chats in its selected project. Their approvals remain with the person. Ordinary chats have their own session spend; the Lead allowance covers its replies and reviewed Flow runs. The limits popover explains that distinction.
 
@@ -2974,6 +2989,13 @@ Reclaim branch. An explicit push card uses the reviewed result machinery. A
 hand-back limit is a Needs-you wait with a reason in the conversation. Only an
 active repair round says it is repairing; passive following says Following.
 An automatic goal retains its linked From origin line.
+
+The tracked PR shows its repository, branch and observed commit. Its check and
+review rows show evidence for that commit. Up to eight failed checks are named
+as soon as the host observes them, even if automatic repair is paused. View
+checks opens the PR’s checks. A matching repair shows its round and opens the
+responsible Team. A later outside push retires the old head’s evidence from
+this view. The repair brief also carries the failed names for the worker.
 
 An ended repair is judged against the current owned branch head. Green CI and
 matching reviewed evidence can offer its result again; otherwise one Needs-you
