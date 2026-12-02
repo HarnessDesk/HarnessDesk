@@ -906,6 +906,13 @@ test.describe('preview coverage', () => {
       const runCommandCoverage = await collectCoverage(page)
       expect(runCommandCoverage.covered).toContain('components/ProjectCommands.tsx#ConversationRunCommand')
       for (const component of runCommandCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=settings&frame-detail=project&frame-run-command=1')
+      const runCommand = page.getByRole('textbox', { name: 'Run command', exact: true })
+      await expect(runCommand).toHaveValue('pnpm dev')
+      await runCommand.scrollIntoViewIfNeeded()
+      const projectCommandsCoverage = await collectCoverage(page)
+      expect(projectCommandsCoverage.covered).toContain('components/ProjectCommands.tsx#ProjectCommands')
+      for (const component of projectCommandsCoverage.covered) covered.add(component)
       // A new desk's welcome has its own entry, so the shared frame never shows it (first-run.spec.ts).
       const firstRun = async (route: Route) => {
         const response = await route.fetch()
