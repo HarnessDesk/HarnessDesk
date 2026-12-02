@@ -42,6 +42,22 @@ const thread = { cardPositions: undefined, contract: undefined, budget: undefine
   olderMessages: 0, messages: [{ version: 1, id: 'message-1', revision: 1, role: 'user', text: 'Repair the check' }], cards }
 const settings = { follow: { checks: true, reviews: true }, version: 1, name: 'dex', model: 'model-demo', key: { configured: true, protection: 'encrypted' }, policy, caps }
 
+test('a followed PR carries only bounded failed names for its observed head', () => {
+  const head = 'a'.repeat(40), observedHead = 'b'.repeat(40)
+  const check = { head: observedHead, state: 'failed', total: 8 }
+  const pr = { repository: 'acme/demo', number: 1, branch: 'work', head, branchOwner: 'person', observedHead, state: 'open', at: 10, check }
+  const names = ['compile', '🟢'.repeat(96)]
+  const withNames = { ...pr, check: { ...check, failedCheckNames: names } }
+  assert.deepEqual(protocol.parseLeadPullRequest(pr), pr)
+  assert.deepEqual(protocol.parseLeadPullRequest(withNames), withNames)
+  for (const failedCheckNames of [[], ['compile', 'compile'], ['build\njob'], ['🟢'.repeat(97)], Array.from({ length: 9 }, (_, i) => `job-${i}`), Array(1)]) {
+    assert.throws(() => protocol.parseLeadPullRequest({ ...pr, check: { ...check, failedCheckNames } }), protocol.ValidationError)
+  }
+  for (const change of [{ head }, { state: 'pending' }, { state: 'passed' }, { state: 'absent' }, { total: 1 }]) {
+    assert.throws(() => protocol.parseLeadPullRequest({ ...withNames, check: { ...withNames.check, ...change } }), protocol.ValidationError)
+  }
+})
+
 test('past informational cards carry positions without inventing person decisions', () => {
   const warning = { ...base, type: 'allowance-warning', logicalGoalId: 'goal-1', usdMicros: 4000000, caps }
   const look = { ...base, id: 'look-1', type: 'second-look', logicalGoalId: 'goal-1', runId: 'run-1', stopKey: 'stop-1', said: 'Blocked on #231', found: '#231 merged', did: 'Restarted' }

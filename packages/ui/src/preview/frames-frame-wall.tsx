@@ -44,6 +44,8 @@ import { useTheme } from '../state/theme'
 import { emptyWorkbench } from '../state/workbench'
 import { PREVIEW_SESSION_KEY, previewStore } from './harness'
 import { teamRecordStore } from './frames-team-record'
+import { teamStartStore } from './frames-team-start'
+import { TEAM_START_SOURCES } from './team-start-fixture'
 import { overviewTeamStore } from './team-overview-fixture'
 import { teamsPageStore } from './teams-page-fixture'
 import { usagePreviewStore } from './usage-fixture'
@@ -778,6 +780,35 @@ export const FrameWall = () => {
       void next.selectRuntime(snapshot.activeRuntime!)
     }
     const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
+    if (destination === 'conversation' && session && query.has('frame-chat-review')) {
+      const team = teamStartStore()
+      const base = 'a83d210f'.repeat(5)
+      const head = 'ef644e03'.repeat(5)
+      const cwd = '/work/storefront'
+      const title = 'Avoid retrying fulfilled orders'
+      const brief = 'A fulfilled order should never be charged twice.'
+      Object.assign(snapshot, { runtimes: team.getSnapshot().runtimes, sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
+        ...session, cwd, title, goal: null, git: { branch: 'fix/order-retry', sha: base }, status: { type: 'idle' },
+        turns: [{ id: turnId('order-retry'), status: 'completed', items: [
+          { id: itemId('task'), type: 'userMessage', content: [{ type: 'text', text: brief }] },
+          { id: itemId('tests'), type: 'command', command: 'pnpm test', status: 'completed', actions: [], cwd, origin: 'agent', exitCode: 0 },
+          { id: itemId('answer'), type: 'assistantMessage', text: 'The retry now checks the order status before charging.' },
+        ] }],
+      }) })
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        if (method === 'git/status') return { root: cwd, headSha: head, branch: 'fix/order-retry', files: [], ahead: 1, behind: 0 }
+        if (method === 'authoring/read') return { source: TEAM_START_SOURCES.review }
+        if (method === 'flow/catalog') return team.flowCatalog(cwd)
+        if (method === 'authoring/start/preview') {
+          const input = params as import('@harnessdesk/protocol').FrontDoorPreviewInput
+          const checked = await team.previewFrontDoor(input, { publish: false })
+          return { ...checked, vars: { head, base, pr: 'none', ...input.vars },
+            target: { label: 'Committed changes', head, base, dirty: false, independence: 'unknown' } }
+        }
+        return request(method, params as never)
+      }) as typeof next.transport.request
+    }
     if (destination === 'conversation' && session && query.get('frame-fix5-command-approval') === '1') {
       Object.assign(snapshot, {
         approvals: [{

@@ -630,6 +630,13 @@ test('pinned starts preserve allocated identity when admission changes before th
   assert.equal(creates, 1); assert.equal(sends, 0)
 })
 
+test('start admission receives the selected runtime before allocation and before its first message', async () => {
+  const { work } = rig()
+  const admissions: unknown[][] = []
+  await work.startInProject({ text: 'Work here' }, CWD, async (...args) => { admissions.push(args) })
+  assert.deepEqual(admissions, [[undefined, RT], [key, RT]])
+})
+
 test('admission changing during new-session defaults refuses before allocating a conversation', async () => {
   let creates = 0
   const { work } = rig({ create: async () => { creates++; return session([]) } })

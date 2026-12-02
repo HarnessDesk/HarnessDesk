@@ -1,11 +1,12 @@
 import { LeadSlots } from '../src/lead/slots.js'
+import { pacingPort } from '../src/lead/pacing.js'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget, summarizeLeadArguments, type LeadState, type LeadPermissionContext } from '@harnessdesk/lead'
-import { leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary } from '@harnessdesk/protocol'
+import { leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
 import { LEAD_CHAT_HELD, type LeadChatsPorts } from '../src/lead/chats.js'
 import { SessionIndex } from '../src/session-index.js'
 import { LeadPresenceStore } from '../src/lead/presence.js'
@@ -61,7 +62,18 @@ const rig = async (t: TestContext, recovery = false) => {
     live: () => live, publish: (event: any) => { published.push(event) },
     work: {
       threadRead: async (params: any) => { calls.push({ method: 'read', params }); return { id: params.id, title: 'Project chat', agent: { name: 'Agent' }, status: 'done', turns: transcript } },
-      startInProject: async (params: any, root: string, admit: (id?: string) => Promise<void>, _effect: unknown, _scope: unknown, input?: readonly UserContent[]) => { await admit(); if (startProblem === 'throw') throw new Error('Creation failed before dispatch'); if (startProblem) return { id: '', problem: 'Creation refused' }; row('created'); if (firstRefused) return { id: 'fixture:created', problem: 'The first message did not start.' }; await admit('fixture:created'); sentInput.push(input); calls.push({ method: 'start', params: { ...params, root } }); return { id: 'fixture:created' } },
+      startInProject: async (params, root, admit, _effect, _scope, input) => {
+        const resolved = runtimeId(params.agent ?? 'fixture')
+        await admit?.(undefined, resolved)
+        if (startProblem === 'throw') throw new Error('Creation failed before dispatch')
+        if (startProblem) return { id: '', problem: 'Creation refused' }
+        row('created')
+        if (firstRefused) return { id: 'fixture:created', problem: 'The first message did not start.' }
+        await admit?.('fixture:created', resolved)
+        sentInput.push(input)
+        calls.push({ method: 'start', params: { ...params, root } })
+        return { id: 'fixture:created' }
+      },
       sessionSend: async (params: any, admit: () => Promise<void>, _effect: unknown, scope: (cwd: string) => Promise<void>, input?: readonly UserContent[]) => { await admit(); sentInput.push(input); queuedScope = scope; calls.push({ method: 'send', params }); await onSend?.(_effect as () => void); return { queued: true } },
       stop: async (params: any, admit: () => Promise<void>, effectStarted?: () => void) => { await admit(); effectStarted?.(); calls.push({ method: 'stop', params }); return {} },
     },
@@ -327,6 +339,38 @@ test('an automatic start the cap refuses creates nothing and is handed back as a
   live = 2
   r.authorize('lead/chat/start', { text: 'Then lint.' })
   assert.ok((await r.service.start({ text: 'Then lint.', cause: 'automatic' })).id, 'and automatic work goes ahead when a run ends')
+})
+
+test('an automatic named start meters the resolved runtime at admission and again before creating the chat', async t => {
+  const r = await rig(t, true)
+  let defaultUsed = 100, targetUsed = 20
+  const now = 100_000
+  const pacing = pacingPort({
+    startableAgents: () => ['desk-default', 'target'], infoOf: id => ({ presentation: { name: id } }),
+    preferences: () => ({}), defaultRuntime: () => 'desk-default', now: () => now,
+    usage: id => ({ runtime: runtimeId(id), account: null, plan: null,
+      lanes: [{ id: 'week', label: 'Week', usedPercent: id === 'target' ? targetUsed : defaultUsed, windowMinutes: 10080, resetsAt: now + 5000 }],
+      credits: null, spend: null, reached: null, source: { kind: 'api', label: 'fixture' },
+      fetchedAt: now - 100, staleAfterMs: 60_000, error: null }) as UsageReport,
+  })
+  Object.assign(r.ports, { slots: new LeadSlots({ automaticLive: () => 2, mark: async () => {}, headroom: pacing.headroom }) })
+  const candidate = { key: 'opaque', name: 'Other account', agent: 'target' }
+  r.onCandidates(() => [candidate])
+  const params = { text: 'Review the patch', agent: candidate.key }
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start(params)).id, 'the default is exhausted and the chosen runtime has room')
+  assert.equal(r.calls.at(-1)?.params.agent, 'target')
+  defaultUsed = 20; targetUsed = 95
+  r.authorize('lead/chat/start', params)
+  assert.match((await r.service.start(params)).problem ?? '', /close to its limit/)
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start({ ...params, cause: 'person' })).id, 'the person can use the reserve')
+  targetUsed = 20
+  let reads = 0
+  r.onCandidates(() => { if (++reads === 2) targetUsed = 95; return [candidate] })
+  r.authorize('lead/chat/start', params)
+  await assert.rejects(r.service.start(params), /close to its limit/)
+  assert.equal(r.calls.filter(call => call.method === 'start').length, 2)
 })
 
 test('a Lead stop tells the ledger it is the Lead’s right as it is sent; a refused stop tells it nothing, and the ledger never holds it up', async t => {
@@ -1040,6 +1084,30 @@ test('a paced account that is gone by creation time gives way to the desk defaul
   assert.equal(result.id, 'fixture:created')
   assert.equal((result as any).account, undefined, 'the desk default ran, so no paced account is named')
   assert.deepEqual(tried, ['fixture-2', undefined])
+})
+
+test('the default fallback must have reserve when a paced runtime disappears before creation', async t => {
+  const r = await rig(t)
+  const metered: (string | undefined)[] = []
+  Object.assign(r.ports, {
+    pacing: { choose: async () => ({ agent: 'fixture-2', label: 'Account two' }) },
+    slots: new LeadSlots({ automaticLive: () => 0, mark: async () => {}, headroom: async runtime => {
+      metered.push(runtime)
+      return runtime === 'fixture' ? 1 : 80
+    } }),
+  })
+  const start = r.ports.work.startInProject.bind(r.ports.work)
+  r.ports.work.startInProject = (params, ...rest) => params.agent === 'fixture-2'
+    ? Promise.resolve({ id: '', problem: 'Agent unavailable' })
+    : start(params, ...rest)
+  const params = { text: 'Review the checkout' }
+  r.authorize('lead/chat/start', params)
+  await assert.rejects(r.service.start(params), /close to its limit/)
+  assert.equal(metered.at(-1), 'fixture')
+  assert.equal(r.calls.filter(call => call.method === 'start').length, 0)
+  assert.equal(r.sentInput.length, 0)
+  r.authorize('lead/chat/start', params)
+  assert.ok((await r.service.start({ ...params, cause: 'person' })).id)
 })
 
 test('pacing that fails does not stop the chat from starting on the desk default', async t => {

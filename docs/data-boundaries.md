@@ -303,6 +303,10 @@ free text from a PR or an issue treated as anything but information. Pausing
 or disarming stops the polling immediately; deleting the state folder deletes
 the consent and everything it recorded, the same as any other local file.
 
+For a failed check observation, the host can retain up to eight check names
+or status contexts from the existing forge response. The Lead quotes those
+labels as untrusted text in the repair brief for the matching PR head.
+
 A mention trigger also reads the repository's issue comments, the issue or
 pull request a comment is on, the account behind a named person or bot, and
 the comment author's permission, all as the same signed-in person. Its

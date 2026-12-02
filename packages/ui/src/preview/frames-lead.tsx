@@ -75,6 +75,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const emit = (next: LeadWindowProjection) => { current = next; store.lead.changed({ method: 'lead/changed', params: current }) }
   store.transport.request = (async (method: HostMethodName, input: unknown) => {
     const params = input as Record<string, any>
+    if (method === 'git/record/list') return { repository: current.thread.pr?.repository ?? null, counts: { all: 0, outside: 0, refused: 0 }, entries: [] }
     if (method === 'lead/settings/update') {
       const revision = current.revision + 1, cards = [...current.thread.cards]
       let settings = { ...current.settings }
