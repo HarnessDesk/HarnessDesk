@@ -1711,6 +1711,11 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: ConversationLineage | null
   }
+  /** Fetch one immutable context body only when the person inspects its marker. */
+  'session/handoffText': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: string | null
+  }
   'session/switchAgent': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly targetRuntime: RuntimeId; readonly attemptId: string }
     result: ConversationLineage

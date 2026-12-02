@@ -271,7 +271,7 @@ import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey } from './carry-on/incidents.js'
 import { switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
-import { carryOnPacket } from './carry-on/handoff.js'
+import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
   bindingLane as usageBindingLane,
@@ -7077,7 +7077,7 @@ export class Host {
     const picks = switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent)
     check()
     const store = this.#sessionIndex.conversations
-    const packet = store.pending(request) ?? carryOnPacket(source.session.turns, {
+    const packet = store.pending(request) ?? buildCarryOnPacket(source.session.turns, {
       fromName: from.info.presentation.name, title: source.session.title ?? 'Conversation', at: Date.now(), manualSwitch: true,
     })
     const known = this.#sessionIndex.knownIds(targetRuntime)
@@ -7118,6 +7118,7 @@ export class Host {
       archive: this.#archive,
       conversations: {
         read: at => this.#sessionIndex.conversations.read(at),
+        handoffText: at => this.#sessionIndex.conversations.handoffText(at),
         project: session => this.#conversationProjection(session),
         switchAgent: params => this.#switchAgent(params),
       },

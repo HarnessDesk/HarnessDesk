@@ -42,6 +42,8 @@ test('a switch links native sessions once, fences the previous writer, and gives
   live.send = input => { captured.push(input); return send(input) }
   await h.host.call('turn/send', { ...active, input: typed('Explain src now') })
   const next = splitContextContent(captured[0]!)
+  assert.deepEqual(active.handoff, { state: 'ready', characters: [...next.injections[0]!.text].length, recentTurns: 1 })
+  assert.equal(await h.host.call('session/handoffText', active), next.injections[0]!.text)
   assert.equal(next.text.trim(), 'Explain src now')
   assert.match(next.injections[0]!.text, /Describe the project layout/)
   assert.doesNotMatch(next.injections[0]!.text, /usage limit|did not finish/)
@@ -54,8 +56,10 @@ test('a switch links native sessions once, fences the previous writer, and gives
   assert.ok(historical.turns.some(turn => turn.items.some(item => item.type === 'userMessage' && splitContextContent(item.content).text.includes('project layout'))))
   await desk.host.call('session/setTitle', { ...source, title: 'Kept conversation' })
   assert.equal((await desk.host.call('session/read', source)).title, 'Kept conversation')
-  assert.deepEqual(await desk.host.call('session/conversation', source), first)
-  assert.deepEqual(await desk.host.call('session/switchAgent', request), first)
+  const reopened = await desk.host.call('session/conversation', source)
+  assert.deepEqual(reopened?.segments[1]?.handoff, { ...active.handoff, state: 'sent' })
+  assert.deepEqual(await desk.host.call('session/switchAgent', request), reopened)
+  assert.equal(await desk.host.call('session/handoffText', active), next.injections[0]!.text)
   await assert.rejects(desk.host.call('turn/send', { ...source, input: typed('stale again') }), /active segment|switched/i)
 })
 
@@ -101,6 +105,8 @@ test('switching twice before sending preserves the original brief on the third a
   const line = await h.host.call('session/switchAgent', { ...secondRef, targetRuntime: third.info.id, attemptId: 'second' })
   assert.equal(line.conversationId, first.conversationId)
   assert.equal(line.segments.length, 3)
+  assert.equal(line.segments[1]?.handoff?.state, 'skipped')
+  assert.deepEqual(line.segments[2]?.handoff, secondRef.handoff)
   for (const member of line.segments) {
     await assert.rejects(h.host.call('session/remove', { ...member, removed: true }), /history is kept/)
     await assert.rejects(h.host.call('session/archive', { ...member, archived: true }), /history is kept/)
@@ -132,6 +138,7 @@ test('a first send whose acceptance was lost is never automatically sent again',
   await assert.rejects(h.host.call('turn/send', { ...active, input: typed('Check the changelog') }), /No answer/)
   await assert.rejects(h.host.call('turn/send', { ...active, input: typed('Try another message') }), /has not confirmed/)
   assert.equal(calls, 1)
+  assert.equal((await h.host.call('session/conversation', active))?.segments[1]?.handoff?.state, 'unconfirmed')
 })
 
 test('a target returning an id from cold history cannot adopt an existing conversation', async t => {
@@ -182,7 +189,7 @@ test('native replay of a peeled context settles an uncertain send after restart 
     { id: itemId('ask'), type: 'userMessage', content: typed('Describe the renderer') },
   ] }], { fromName: 'First', title: 'Project', at: 0, manualSwitch: true })
   store.reserve(request)
-  const line = store.link(request, sessionId('middle'), packet, { permissions: {}, folder: { path: '/' } })
+  const line = store.link(request, sessionId('middle'), { text: packet }, { permissions: {}, folder: { path: '/' } })
   const active = line.segments[1]!
   assert.equal(store.beginSend(active, []), packet)
   db.close()

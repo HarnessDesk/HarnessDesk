@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
-import { deskContextContent, splitContextContent } from '@harnessdesk/protocol'
+import type { ConversationHandoff, ConversationLineage, ConversationSegment, HostParams, SessionId, RuntimeId, Turn, OptionValue, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { deskContextContent, splitContext, splitContextContent } from '@harnessdesk/protocol'
+import type { HandoffPacket } from './carry-on/handoff.js'
 import { transaction } from './session-database.js'
 
 type Address = HostParams<'session/conversation'>
@@ -17,15 +18,19 @@ export class ConversationSegments {
   constructor(private readonly db: DatabaseSync, private readonly changed: (runtime: RuntimeId, id: SessionId) => void) {
     this.#member = db.prepare('SELECT conversation_id FROM conversation_segments WHERE runtime=? AND id=?')
     this.#active = db.prepare('SELECT runtime,id FROM conversation_segments WHERE conversation_id=? ORDER BY position DESC LIMIT 1')
-    this.#packet = db.prepare('SELECT packet,scope,sending FROM conversation_segments WHERE runtime=? AND id=? AND packet IS NOT NULL')
+    this.#packet = db.prepare('SELECT packet,scope,sending,recent_turns FROM conversation_segments WHERE runtime=? AND id=? AND scope IS NOT NULL')
   }
 
   read(at: Address): ConversationLineage | null {
     const member = this.#member.get(at.runtime, at.sessionId)
     if (!member) return null
     const conversationId = String(member.conversation_id)
-    const segments = this.db.prepare('SELECT runtime,id AS sessionId,attempt_id FROM conversation_segments WHERE conversation_id=? ORDER BY position')
+    const segments = this.db.prepare('SELECT runtime,id AS sessionId,attempt_id,handoff_state,characters,recent_turns FROM conversation_segments WHERE conversation_id=? ORDER BY position')
       .all(conversationId).map(row => ({ runtime: row.runtime as RuntimeId, sessionId: row.sessionId as SessionId,
+        ...(row.handoff_state ? { handoff: {
+          state: row.handoff_state as ConversationHandoff['state'], characters: Number(row.characters),
+          ...(row.recent_turns == null ? {} : { recentTurns: Number(row.recent_turns) }),
+        } } : {}),
         ...(row.attempt_id ? { attemptId: String(row.attempt_id) } : {}) }))
     return { conversationId, segments }
   }
@@ -70,23 +75,35 @@ export class ConversationSegments {
     this.db.prepare('UPDATE conversation_switches SET allocated_id=? WHERE attempt_id=?').run(id, request.attemptId)
   }
 
-  link(request: Switch, sessionId: SessionId, packet: string, scope: HandoffScope): ConversationLineage {
+  link(request: Switch, sessionId: SessionId, packet: HandoffPacket, scope: HandoffScope): ConversationLineage {
     const line = transaction(this.db, () => {
       this.assertActive(request)
       const prior = this.read(request)
       const conversationId = prior?.conversationId ?? randomUUID()
-      const insert = this.db.prepare('INSERT INTO conversation_segments(conversation_id,position,runtime,id,attempt_id,packet,scope) VALUES(?,?,?,?,?,?,?)')
-      if (!prior) insert.run(conversationId, 0, request.runtime, request.sessionId, null, null, null)
-      insert.run(conversationId, prior?.segments.length ?? 1, request.targetRuntime, sessionId, request.attemptId, packet, JSON.stringify(scope))
-      if (prior) this.acceptSend(request)
+      const insert = this.db.prepare(`INSERT INTO conversation_segments(conversation_id,position,runtime,id,attempt_id,packet,scope,handoff_state,characters,recent_turns)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      const body = splitContext(packet.text).injections[0]?.text
+      if (body === undefined) throw new Error('The handoff context could not be read.')
+      if (!prior) insert.run(conversationId, 0, request.runtime, request.sessionId, null, null, null, null, null, null)
+      insert.run(conversationId, prior?.segments.length ?? 1, request.targetRuntime, sessionId, request.attemptId, packet.text,
+        JSON.stringify(scope), 'ready', [...body].length, packet.recentTurns ?? null)
+      if (prior) this.db.prepare(`UPDATE conversation_segments SET scope=NULL,
+        handoff_state=CASE WHEN sending=1 THEN 'unconfirmed' ELSE 'skipped' END
+        WHERE runtime=? AND id=? AND scope IS NOT NULL`).run(request.runtime, request.sessionId)
       return this.read(request)!
     })
     for (const part of line.segments) this.changed(part.runtime, part.sessionId)
     return line
   }
 
-  pending(at: Address): string | undefined {
-    return this.#packet.get(at.runtime, at.sessionId)?.packet as string | undefined
+  handoffText(at: Address): string | null {
+    const row = this.db.prepare('SELECT packet FROM conversation_segments WHERE runtime=? AND id=?').get(at.runtime, at.sessionId)
+    return row?.packet ? splitContext(String(row.packet)).injections[0]?.text ?? null : null
+  }
+
+  pending(at: Address): HandoffPacket | undefined {
+    const row = this.#packet.get(at.runtime, at.sessionId)
+    return row ? { text: String(row.packet), ...(row.recent_turns == null ? {} : { recentTurns: Number(row.recent_turns) }) } : undefined
   }
 
   scope(at: Address): HandoffScope | null {
@@ -108,11 +125,13 @@ export class ConversationSegments {
       this.acceptSend(at)
       return
     }
-    this.db.prepare('UPDATE conversation_segments SET sending=1 WHERE runtime=? AND id=?').run(at.runtime, at.sessionId)
+    this.db.prepare("UPDATE conversation_segments SET sending=1,handoff_state='unconfirmed' WHERE runtime=? AND id=?").run(at.runtime, at.sessionId)
+    this.changed(at.runtime, at.sessionId)
     return packet
   }
 
   acceptSend(at: ConversationSegment): void {
-    this.db.prepare('UPDATE conversation_segments SET sending=0,packet=NULL,scope=NULL WHERE runtime=? AND id=?').run(at.runtime, at.sessionId)
+    const result = this.db.prepare("UPDATE conversation_segments SET sending=0,scope=NULL,handoff_state='sent' WHERE runtime=? AND id=? AND scope IS NOT NULL").run(at.runtime, at.sessionId)
+    if (result.changes) this.changed(at.runtime, at.sessionId)
   }
 }

@@ -1246,6 +1246,10 @@ export class AppStore {
   }
 
   /** A historical segment is read without selecting or resuming its session. */
+  readHandoffText(runtime: RuntimeId, sessionId: SessionId): Promise<string | null> {
+    return this.transport.request('session/handoffText', { runtime, sessionId })
+  }
+
   async readConversationSegment(runtime: RuntimeId, id: SessionId, signal: AbortSignal): Promise<Session> {
     const key = sessionKey(runtime, id)
     return this.#withTranscriptOwner(key, () => this.transport.request('session/read', { runtime, sessionId: id }, { signal }))
@@ -4531,7 +4535,15 @@ export class AppStore {
       const root = conversation.segments[0]
       if (!root) continue
       const known = (next ?? previous).get(segmentKey(root))
-      if (known && known.segments.length >= conversation.segments.length) continue
+      if (known && known.segments.length > conversation.segments.length) continue
+      if (known && known.segments.length === conversation.segments.length) {
+        // Only the active handoff can advance without appending a segment. Late index
+        // or read replies must never turn an acknowledged delivery back into a pending one.
+        const order = { ready: 1, unconfirmed: 2, sent: 3, skipped: 3 }
+        const before = known.segments.at(-1)?.handoff?.state
+        const after: typeof before = conversation.segments.at(-1)?.handoff?.state
+        if (!after || before && order[before] >= order[after]) continue
+      }
       next ??= new Map(previous)
       for (const segment of conversation.segments) next.set(segmentKey(segment), conversation)
     }

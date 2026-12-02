@@ -142,6 +142,7 @@ export interface HostContext {
   readonly archive: SessionArchive
   /** Metadata only: the sidebar never consults an agent on this port. */
   readonly conversations: {
+    handoffText(params: HostParams<'session/handoffText'>): HostResult<'session/handoffText'>
     read(params: HostParams<'session/conversation'>): HostResult<'session/conversation'>
     project<T extends Session>(session: T): T
     switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>

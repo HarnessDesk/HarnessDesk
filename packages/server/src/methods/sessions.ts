@@ -221,6 +221,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
  */
 export const sessionMethods = {
   'session/conversation': (ctx, params) => ctx.conversations.read(params),
+  'session/handoffText': (ctx, params) => ctx.conversations.handoffText(params),
   'session/switchAgent': (ctx, params) => ctx.conversations.switchAgent(params),
   'session/loadout': (ctx, params) => ctx.loadouts.read(params.session, params.runtime),
   'session/index': (ctx, params) => ctx.sessionIndex.list(params),

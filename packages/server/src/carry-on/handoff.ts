@@ -79,7 +79,12 @@ const inherited = (turns: readonly Turn[]): { readonly request: string | null; r
 
 interface Section { readonly text: string }
 
-export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MOVE_TEXT_CHARS): string => {
+export interface HandoffPacket { readonly text: string; readonly recentTurns?: number }
+
+export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MOVE_TEXT_CHARS): string =>
+  buildCarryOnPacket(turns, meta, cap).text
+
+export const buildCarryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MOVE_TEXT_CHARS): HandoffPacket => {
   const said = turns.flatMap(turn => turn.items.flatMap(item => { const text = typed(item); return text !== null && text.trim() ? [text] : [] }))
   const origin = inherited(turns)
   let first = origin?.request ?? said[0] ?? ''
@@ -137,10 +142,10 @@ export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MO
   }
   if (meta.manualSwitch && packet.length > cap) {
     // A title, inherited attribution or a request with many escaped delimiters can itself exceed the budget.
-    return wrapContext(`${HANDOFF_PREFIX}${meta.fromName.slice(0, 120)}`, [
+    return { recentTurns: 0, text: wrapContext(`${HANDOFF_PREFIX}${meta.fromName.slice(0, 120)}`, [
       'The person switched agents in this conversation.', `The request:\n${quote(first.slice(0, Math.floor(cap / 8)))}`,
       TRUNCATED, instruction,
-    ].join('\n\n'))
+    ].join('\n\n')) }
   }
-  return packet
+  return { text: packet, recentTurns: turnSections.length }
 }

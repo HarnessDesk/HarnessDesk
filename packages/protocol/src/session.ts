@@ -12,12 +12,21 @@ import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage
  * Session, turn, and settings — the container model around items.
  */
 
+export interface ConversationHandoff {
+  readonly state: 'ready' | 'unconfirmed' | 'sent' | 'skipped'
+  /** Unicode code points in the context body, excluding its transport envelope. */
+  readonly characters: number
+  /** Recent dialogue excerpts surviving the packet budget. Older packets have no recorded count. */
+  readonly recentTurns?: number
+}
+
 /** A native session participating in one desktop conversation, oldest first. */
 export interface ConversationSegment {
   readonly runtime: RuntimeId
   readonly sessionId: SessionId
   /** The switch that created this segment. The original segment predates the first switch. */
   readonly attemptId?: string
+  readonly handoff?: ConversationHandoff
 }
 
 export interface ConversationLineage {

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
-import { sessionKey, type ConversationLineage, type ConversationSegment, type Session } from '@harnessdesk/protocol'
-import { Banner, Button, ReadingMeasure, Separator, Text } from '../design'
+import { sessionKey, type ConversationHandoff, type ConversationLineage, type ConversationSegment, type Session } from '@harnessdesk/protocol'
+import { Banner, Button, Dialog, PreservedText, ReadingMeasure, Separator, Text } from '../design'
 import { fileLink } from '../lib/file-link'
 import { loopbackUrl } from '../lib/loopback-url'
 import { sanitizeText } from '../lib/sanitize'
@@ -64,6 +64,56 @@ const EarlierMessages = ({ runtime, sessionId }: ConversationSegment) => {
   </PaneProvider>
 }
 
+const deliveryText: Record<ConversationHandoff['state'], string> = {
+  ready: 'With your next message',
+  unconfirmed: 'Delivery unconfirmed',
+  sent: 'Sent with your message',
+  skipped: 'Switched again before sending',
+}
+
+const HandoffPreview = ({ segment, agent, description, close }: {
+  segment: ConversationSegment; agent: string; description: string; close: () => void
+}) => {
+  const store = useStore()
+  const { runtime, sessionId } = segment
+  const [body, setBody] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    let current = true
+    void store.readHandoffText(runtime, sessionId).then(text => {
+      if (!current) return
+      if (typeof text === 'string') setBody(sanitizeText(text))
+      else setFailed(true)
+    }).catch(() => { if (current) setFailed(true) })
+    return () => { current = false }
+  }, [store, runtime, sessionId, attempt])
+
+  return <Dialog title={`Handoff context for ${agent}`} description={description} size="md" onClose={close}>
+    {failed ? <Banner title="Couldn’t load the handoff context" tone="warning"
+      actions={<Button variant="secondary" onClick={() => { setFailed(false); retry(n => n + 1) }}>Retry</Button>} />
+      : body === null ? <Text role="meta">Loading context…</Text> : <PreservedText value={body} />}
+  </Dialog>
+}
+
+const HandoffDetail = ({ segment, handoff, agent }: {
+  segment: ConversationSegment; handoff: ConversationHandoff; agent: string
+}) => {
+  const [open, setOpen] = useState(false)
+  const count = handoff.recentTurns
+  const detail = [
+    deliveryText[handoff.state],
+    ...(count === undefined ? [] : [`${count} recent ${count === 1 ? 'turn' : 'turns'}`]),
+    `${handoff.characters.toLocaleString()} ${handoff.characters === 1 ? 'character' : 'characters'}`,
+  ].join(' · ')
+  return <>
+    <ReadingMeasure><Text as="div" align="center" role="meta">{detail}{' · '}
+      <Button variant="link" size="inline-link" aria-haspopup="dialog" aria-label={`View context for ${agent}`} onClick={() => setOpen(true)}>View context</Button>
+    </Text></ReadingMeasure>
+    {open && <HandoffPreview segment={segment} agent={agent} description={detail} close={() => setOpen(false)} />}
+  </>
+}
+
 /** Read the preceding segment on open. Each request to go farther back mounts one more reader. */
 export const ConversationHistory = ({ lineage, onRevealEarlier }: {
   lineage: ConversationLineage
@@ -85,6 +135,7 @@ export const ConversationHistory = ({ lineage, onRevealEarlier }: {
       const label = previous ? `Switched from ${agent(previous)} to ${agent(segment)}` : `Started with ${agent(segment)}`
       return <Fragment key={sessionKey(segment.runtime, segment.sessionId)}>
         <ReadingMeasure role="heading" aria-level={3} tabIndex={-1} ref={offset === 0 ? firstHeading : undefined}><TranscriptMarker strong>{label}</TranscriptMarker></ReadingMeasure>
+        {previous && segment.handoff && <HandoffDetail segment={segment} handoff={segment.handoff} agent={agent(segment)} />}
         {index < lineage.segments.length - 1 && <EarlierMessages {...segment} />}
       </Fragment>
     })}

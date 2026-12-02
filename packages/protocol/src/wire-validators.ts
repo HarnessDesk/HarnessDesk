@@ -1411,6 +1411,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),
   'session/conversation': shape({ runtime: isFilled, sessionId: isFilled }),
+  'session/handoffText': shape({ runtime: isFilled, sessionId: isFilled }),
   'session/switchAgent': shape({ runtime: isFilled, sessionId: isFilled, targetRuntime: isFilled, attemptId: atMost(128, isFilled) }),
   'session/read': shape({ runtime: isString, sessionId: isString }),
   'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),

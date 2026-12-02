@@ -843,7 +843,10 @@ These only exist because no vendor owns the desk:
   keeps segment order in the session database. Opening an earlier reference
   leads the desktop to the active segment. Earlier turns keep their native
   attribution and rollback boundary. A bounded context packet accompanies the
-  first person message on the new segment.
+  first person message on the new segment. The host keeps that packet and its
+  delivery state in the local session database. Sidebar updates carry its
+  character and recent-turn counts. Opening the handoff preview reads the
+  stored text for that segment, including after a restart.
 - **Hand-off.** No vendor can adopt another's thread, so what travels is a
   packet — goal, where it stands, files changed, open plan, branch and commit —
   built at send from the source conversation and dropped as a chip on a draft
