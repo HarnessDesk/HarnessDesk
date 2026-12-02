@@ -32,9 +32,11 @@ const mount = ({
   sessions = [],
   history = [],
   recreated = null,
+  binding,
 }: {
   sessions?: readonly Session[]
   history?: readonly SessionSummary[]
+  binding?: SessionSummary['folderBinding']
   recreated?: string | null
 }) => {
   const snapshot: AppSnapshot = {
@@ -56,7 +58,7 @@ const mount = ({
     root.render(
       <StoreProvider store={store}>
         <PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: KEY as never }, sessionKey: KEY as never }}>
-          <FolderGone folder={FOLDER} said={`The folder ${FOLDER} no longer exists.`} />
+          <FolderGone folder={FOLDER} binding={binding} said={`The folder ${FOLDER} no longer exists.`} />
         </PaneProvider>
       </StoreProvider>,
     )
@@ -167,6 +169,17 @@ describe('FolderGone (#1771)', () => {
 describe('a conversation whose own worktree was removed (#2443)', () => {
   const own = (worktree: SessionSummary['worktree']): SessionSummary =>
     ({ id: sessionId('s-1'), runtime: RUNTIME, cwd: FOLDER, status: { type: 'idle' }, createdAt: 1000, updatedAt: 1000, folderGone: true, ...(worktree ? { worktree } : {}) })
+
+  it('offers recreation when the retained worktree path is an alias of its captured directory', () => {
+    const alias = '/synthetic/alias/worktree'
+    const binding = { path: FOLDER, identity: 'first' }
+    const row = { ...own({ path: alias, branch: 'harnessdesk/synthetic-task', state: 'removed' }), cwd: alias, folderBinding: binding }
+    const { store } = mount({ history: [row], binding })
+    const recreate = [...container.querySelectorAll('button')].find(button => button.textContent === 'Recreate worktree')
+    expect(recreate).toBeDefined()
+    act(() => recreate!.click())
+    expect(store.recreateWorktree).toHaveBeenCalledWith(KEY)
+  })
 
   it('offers to recreate the worktree from the branch still there, first', () => {
     const { store } = mount({ history: [own({ path: FOLDER, branch: 'harnessdesk/synthetic-task', state: 'present' })] })

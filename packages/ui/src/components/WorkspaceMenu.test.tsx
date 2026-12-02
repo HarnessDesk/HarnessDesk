@@ -1,12 +1,12 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import type { ProjectGroup } from '../lib/projects'
-import type { CaptureHealth, SessionSummary } from '@harnessdesk/protocol'
+import type { CaptureHealth, SessionSummary, WorkspaceEntry } from '@harnessdesk/protocol'
 import { captureHealth } from '../preview/provenance-fixture'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { ChevronIcon, MoveFolderIcon } from './Icons'
@@ -44,6 +44,7 @@ const mount = (pinned: string[], subject: ProjectGroup, overrides: Partial<AppSn
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
     askCommit: vi.fn(),
+    openWorkspace: vi.fn(),
     moveProject: vi.fn((root: string, to: number) => {
       const rest = snapshot.listPrefs.pinned.filter((entry) => entry !== root)
       const next = to < 0 || to > rest.length ? rest : [...rest.slice(0, to), root, ...rest.slice(to)]
@@ -79,6 +80,57 @@ const moveRow = async (label: string): Promise<HTMLElement> => {
   return row(label)
 }
 const said = (): string => container.querySelector('[data-slot="sortable-announcer"]')?.textContent ?? ''
+
+it('keeps folder actions unavailable on an unresolved recent even when an earlier Git read is cached', async () => {
+  const path = '/projects/shortcut'
+  const store = mount([], group(path, 'shortcut'), {
+    health: { state: 'ready' },
+    workspaces: [{ path, name: 'shortcut', lastOpenedAt: 1, requiresOpen: true }],
+    workspaceGitFacts: new Map([[path, { branch: 'old-branch', sha: '1234567' }]]),
+  })
+  expect(store.refreshWorkspaceGit).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="menu"]')?.textContent?.match(/Open the workspace to confirm/g)).toHaveLength(1)
+  for (const label of ['New session here', 'New worktree…', 'Open terminal here', 'Project settings']) {
+    expect(row(label).getAttribute('aria-disabled')).toBe('true')
+  }
+  expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('History')
+  expect(row('Copy path').getAttribute('aria-disabled')).not.toBe('true')
+  await act(async () => row('Open workspace').click())
+  expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(path)
+})
+
+describe('Open workspace on a recent project', () => {
+  const main = '/projects/alpha'
+  const ui = main + '/packages/ui'
+  const otherPackage = main + '/packages/core'
+  const checkout = '/checkouts/alpha-fix'
+  const recent = (path: string, realPath?: string, root = main, checkoutRoot = root): WorkspaceEntry => ({
+    path, realPath, name: 'workspace', lastOpenedAt: 1, checkoutRoot,
+    repo: { root, worktree: checkoutRoot !== root, origin: 'example.com/demo/alpha' },
+  })
+  const linked = recent('/shortcut/packages/ui', ui)
+  const direct = recent(otherPackage, otherPackage)
+  const tree = recent('/shortcut/fix', checkout, main, checkout)
+  const clone = recent('/clones/alpha', '/clones/alpha', '/clones/alpha')
+  const legacy = recent('/old-shortcut/ui')
+
+  it.each([
+    { scenario: 'a package reached through a link', workspaces: [clone, linked], target: ui },
+    { scenario: 'a directly opened package', workspaces: [direct], target: otherPackage },
+    { scenario: 'two spellings of one package', workspaces: [linked, recent(ui, ui)], target: ui },
+    { scenario: 'a single explicitly opened worktree', workspaces: [tree], target: checkout },
+    { scenario: 'different packages on the same row', workspaces: [linked, direct], target: main },
+    { scenario: 'the same packages in reverse order', workspaces: [direct, linked], target: main },
+    { scenario: 'a package and a worktree', workspaces: [linked, tree], target: main },
+    { scenario: 'a folder saved without a resolved path', workspaces: [legacy], target: main },
+    { scenario: 'a package and an unresolved older entry', workspaces: [linked, legacy], target: main },
+    { scenario: 'only another clone of the same origin', workspaces: [clone], target: main },
+  ])('opens the expected folder for $scenario', async ({ workspaces, target }) => {
+    const store = mount([], group(main, 'alpha'), { workspaces })
+    await act(async () => row('Open workspace').click())
+    expect(store.openWorkspace).toHaveBeenCalledExactlyOnceWith(target)
+  })
+})
 
 it('announces a move up as a place in the arranged run', async () => {
   const store = mount(['/a', '/b', '/c'], group('/b', 'billing'))

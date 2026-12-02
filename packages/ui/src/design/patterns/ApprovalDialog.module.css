@@ -31,17 +31,22 @@
    and viewport this same layer for the same reason, and the one written
    second wins the tie. */
 .viewport {
-  /* Keep the scrim full-pane while the decision clears a shared floating dock. */
+  /* The dock sets the viewport's lower edge. Its remaining height supplies
+     the two gutters, which shrink before a full answer and its footer do. */
+  --answer-row-height: calc(var(--hd-btn-h) + 2 * var(--approval-edge-inset));
+  --approval-block-inset: clamp(0px, (100% - var(--answer-row-height)) / 2, var(--hd-space-6));
   bottom: var(--shared-composer-h, 0px);
   z-index: var(--hd-z-dialog);
   display: grid;
+  grid-template-rows: var(--approval-block-inset) minmax(0, 1fr) var(--approval-block-inset);
   place-items: end center; /* desk: center → end center, the request sits at the pane's bottom edge and leaves the transcript readable (#2358) */
-  padding: var(--hd-space-6);
+  padding-inline: var(--hd-space-6);
   pointer-events: none;
   container: hd-approval / inline-size;
 }
 
 .dialog {
+  grid-row: 2;
   width: min(620px, 100%);
   /* A bottom grid tile is shorter than the window: scroll the request body
      within that pane and keep the footer above the shared composer. */
@@ -162,6 +167,13 @@
 
 .meta[data-kind='folder'] .metaValue {
   font-family: inherit;
+}
+
+.meta[data-wrap] .metaValue {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .meta[data-kind='person'] {

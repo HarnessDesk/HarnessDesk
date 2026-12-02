@@ -47,7 +47,8 @@ const ENTRY: AgentEntry = {
     brief: 'Review.',
   },
 }
-const PLAN: SeatPlan = { id: 'code-reviewer', from: 'prefer', winner: null, blocked: null, ceiling: null, candidates: [] }
+const identityOf = ({ path, origin, digest }: AgentEntry) => ({ path, origin, digest })
+const PLAN: SeatPlan = { id: 'code-reviewer', identity: identityOf(ENTRY), from: 'prefer', winner: null, blocked: null, ceiling: null, candidates: [] }
 const WORKSPACE = { path: '/work/storefront/pkg', name: 'pkg', lastOpenedAt: 1 }
 
 let store: AppStore
@@ -142,6 +143,42 @@ const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void; reje
   return { promise, resolve, reject }
 }
 
+it('lets a roster waiter return while ordinary loads still wait for their own plans', async () => {
+  const first = deferred<readonly SeatPlan[]>()
+  const second = deferred<readonly SeatPlan[]>()
+  const dry = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  answering({ 'agent/list': () => [ENTRY], 'agent/seat/dry': dry })
+  await store.loadAgents('roster')
+  expect(store.getSnapshot().agents).toEqual([ENTRY])
+  const complete = vi.fn()
+  const load = store.loadAgents().then(complete)
+  await vi.waitFor(() => expect(dry).toHaveBeenCalledTimes(2))
+  expect(complete).not.toHaveBeenCalled()
+  second.resolve([PLAN])
+  await load
+  first.reject(new Error('Superseded plan read failed.'))
+  await Promise.resolve()
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toEqual(PLAN)
+  expect(store.getSnapshot().agentPlansFailed).toBe(false)
+})
+
+it('keeps a refused choice stale when a newer roster read supersedes its refresh', async () => {
+  await store.loadAgents()
+  const old = deferred<readonly AgentEntry[]>()
+  const current = deferred<readonly AgentEntry[]>()
+  const list = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+  answering({ 'agent/list': list, 'agent/seat/dry': () => [] })
+  const refresh = store.loadAgents('roster')
+  const replacement = store.loadAgents()
+  old.resolve([ENTRY])
+  await refresh
+  expect(store.getSnapshot().agentsStale).toBe(true)
+  current.resolve([{ ...ENTRY, digest: 'replacement' }])
+  await replacement
+  expect(store.getSnapshot().agentsStale).toBe(false)
+  expect(store.getSnapshot().agents?.[0]?.digest).toBe('replacement')
+})
+
 it('never lets an older loadAgents answer draw its project over a newer one', async () => {
   const workspaceA: WorkspaceEntry = { path: '/work/a', name: 'a', lastOpenedAt: 1 }
   const workspaceB: WorkspaceEntry = { path: '/work/b', name: 'b', lastOpenedAt: 2 }
@@ -181,16 +218,95 @@ it('never lets an older loadAgents answer draw its project over a newer one', as
   expect(store.getSnapshot().agentsProject).toBe(workspaceB.path)
 })
 
-/**
- * A plan answered for a project this window no longer shows must not be
- * drawn, even when nothing newer has asked for plans since. `agentPlans`
- * carries no project of its own, so a generation counter alone cannot catch
- * this: `loadAgentPlans` reads the *currently open* folder at call time,
- * which can already be a new project while `agentsProject` — set only once
- * `loadAgents` finishes — still names the old one. The extra check compares
- * the request's own project against `agentsProject` when the answer lands.
- */
-it('drops a dry run answered for a project this window has already moved off of, even as the newest one asked', async () => {
+it.each(['same checkout', 'different checkout'])('shows only plans for the newly accepted definitions in the %s', async scope => {
+  const second = scope === 'same checkout' ? WORKSPACE : { ...WORKSPACE, path: '/work/second' }
+  const firstPlan = { ...PLAN, identity: { ...identityOf(ENTRY), digest: '1' }, blocked: 'First definition refused' }
+  const freshPlan = { ...PLAN, identity: { ...identityOf(ENTRY), digest: '2' }, blocked: 'Second definition refused' }
+  const pending = deferred<readonly SeatPlan[]>()
+  const retry = deferred<readonly SeatPlan[]>()
+  let reads = 0, dryRuns = 0
+  answering({
+    'workspace/open': raw => (raw as { path: string }).path === second.path ? second : WORKSPACE,
+    'agent/list': () => [{ ...ENTRY, digest: String(++reads) }],
+    'agent/seat/dry': () => (++dryRuns === 1 ? [firstPlan] : dryRuns === 2 ? pending.promise : retry.promise),
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toEqual(firstPlan)
+  await store.openWorkspace(second.path)
+  await vi.waitFor(() => expect(store.getSnapshot().agents?.[0]?.digest).toBe('2'))
+  expect(store.getSnapshot().agentPlans.size).toBe(0)
+  expect(store.getSnapshot().agentPlansFailed).toBe(false)
+  pending.reject(new Error('Seats unavailable'))
+  await vi.waitFor(() => expect(store.getSnapshot().agentPlansFailed).toBe(true))
+  expect(store.getSnapshot().agentPlans.size).toBe(0)
+  const retried = store.loadAgentPlans()
+  expect(store.getSnapshot().agentPlansFailed).toBe(false)
+  retry.resolve([freshPlan])
+  await retried
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toEqual(freshPlan)
+  expect([reads, dryRuns]).toEqual([2, 3])
+})
+
+it.each(['returns', 'fails'])('ignores an old checkout plan that %s before the new checkout list arrives', async result => {
+  const second = { ...WORKSPACE, path: '/work/second' }
+  const newerList = deferred<readonly AgentEntry[]>()
+  const late = deferred<readonly SeatPlan[]>()
+  const current = { ...PLAN, identity: { ...identityOf(ENTRY), digest: 'second' }, blocked: 'Current checkout' }
+  let first = true
+  answering({
+    'workspace/open': raw => (raw as { path: string }).path === second.path ? second : WORKSPACE,
+    'agent/list': raw => (raw as { project: string }).project === second.path ? newerList.promise : [ENTRY],
+    'agent/seat/dry': raw => {
+      if ((raw as { project: string }).project === second.path) return [current]
+      if (first) { first = false; return [PLAN] }
+      return late.promise
+    },
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  const delayed = store.loadAgentPlans()
+  await store.openWorkspace(second.path)
+  const retained = store.getSnapshot().agentPlans
+  if (result === 'returns') late.resolve([{ ...PLAN, blocked: 'Superseded' }])
+  else late.reject(new Error('Previous checkout failed'))
+  await delayed
+  expect(store.getSnapshot().agentPlans).toBe(retained)
+  expect(store.getSnapshot().agentPlansFailed).toBe(false)
+  newerList.resolve([{ ...ENTRY, digest: 'second' }])
+  await vi.waitFor(() => expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toEqual(current))
+})
+
+it('reloads a requested roster on native folder selection and No folder, and ignores a late folder read', async () => {
+  const picked: WorkspaceEntry = { path: '/work/linked/pkg', name: 'pkg', lastOpenedAt: 2,
+    checkoutRoot: '/work/linked', repo: { root: '/work/main', worktree: true } }
+  const delayed = deferred<readonly AgentEntry[]>()
+  const requests: Array<string | null> = []
+  const refreshed = { ...ENTRY, id: 'current-global' }
+  let nativeSelection: WorkspaceEntry | null = picked
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { project?: string }) => {
+    if (method === 'workspace/pick') return nativeSelection
+    if (method === 'workspace/recent') return [picked]
+    if (method === 'agent/list') {
+      requests.push(params.project ?? null)
+      return params.project ? delayed.promise : [requests.length === 1 ? ENTRY : refreshed]
+    }
+    return []
+  }) as never)
+  await store.loadAgents()
+  await store.pickWorkspace()
+  expect(requests).toEqual([null, picked.path])
+  nativeSelection = null
+  expect(await store.pickWorkspace()).toBe(false)
+  expect(requests).toEqual([null, picked.path])
+  store.clearDraftFolder()
+  expect(requests).toEqual([null, picked.path, null])
+  delayed.resolve([{ ...ENTRY, id: 'previous-folder' }])
+  await vi.waitFor(() => expect(store.getSnapshot().agents).toEqual([refreshed]))
+  expect(store.getSnapshot().agentsProject).toBeNull()
+})
+
+it('waits for the new roster before starting its dry run on a sign-in', async () => {
   const workspaceA: WorkspaceEntry = { path: '/work/a', name: 'a', lastOpenedAt: 1 }
   const workspaceB: WorkspaceEntry = { path: '/work/b', name: 'b', lastOpenedAt: 2 }
   const planA: SeatPlan = { ...PLAN, blocked: null }
@@ -203,8 +319,6 @@ it('drops a dry run answered for a project this window has already moved off of,
     }
     if (method === 'agent/list') {
       const project = (params as { project?: string }).project
-      // B's own listing is left pending, so `agentsProject` stays "A" for the
-      // rest of this test — the exact gap the project check exists to cover.
       return project === workspaceA.path ? [ENTRY] : listDeferredB.promise
     }
     if (method === 'agent/seat/dry') {
@@ -220,26 +334,20 @@ it('drops a dry run answered for a project this window has already moved off of,
   expect(store.getSnapshot().agentsProject).toBe(workspaceA.path)
   expect(store.getSnapshot().agentPlans.get(PLAN.id)).toEqual(planA)
 
-  // The window moves to project B. `workspace.path` is B from here on, but
-  // `agentsProject` will not become B until B's own `agent/list` answers —
-  // which this test deliberately never lets happen yet.
+  // B is open, with A's roster retained until B's own listing answers.
   await store.openWorkspace(workspaceB.path)
   expect(store.getSnapshot().agentsProject).toBe(workspaceA.path)
 
-  // A sign-in (or any other trigger) asks for a fresh dry run right now. It
-  // reads the folder that is open *now* — B — and answers promptly: nothing
-  // newer has asked for plans since, so a generation check alone would let
-  // this through.
+  // A sign-in asks for fresh plans while the displayed definitions still belong to A.
   await store.loadAgentPlans()
-
-  // Refused anyway: B is not the project this window's roster is showing yet.
   expect(store.getSnapshot().agentPlans.get(PLAN.id)).toEqual(planA)
-
-  // The move to B completes once its own listing answers, and only then does
-  // B's dry run apply.
+  expect(asked.filter(one => one.method === 'agent/seat/dry').map(one => one.params)).toEqual([{ project: workspaceA.path }])
   listDeferredB.resolve([ENTRY])
-  await vi.waitFor(() => expect(store.getSnapshot().agentsProject).toBe(workspaceB.path))
   await vi.waitFor(() => expect(store.getSnapshot().agentPlans.get(PLAN.id)).toEqual(planB))
+  expect(store.getSnapshot().agentsProject).toBe(workspaceB.path)
+  expect(asked.filter(one => one.method === 'agent/seat/dry').map(one => one.params)).toEqual([
+    { project: workspaceA.path }, { project: workspaceB.path },
+  ])
 })
 
 /**
@@ -312,7 +420,7 @@ it('a workspace switch during the still-pending first roster read starts its own
  */
 it('reloads on a notice naming a linked worktree\'s own top, opened at a subfolder of it — not the main checkout `repo.root` names', async () => {
   const worktree: WorkspaceEntry = {
-    path: '/work/tree/pkg',
+    path: '/work/link', realPath: '/work/tree/pkg',
     name: 'pkg',
     lastOpenedAt: 1,
     repo: { root: '/work/main', worktree: true },
@@ -336,6 +444,11 @@ it('reloads on a notice naming a linked worktree\'s own top, opened at a subfold
   await Promise.resolve()
   expect(asked.some((one) => one.method === 'agent/list')).toBe(false)
 
+  // A watch on the opened package itself reports its measured physical directory.
+  handlers().onNotification({ method: 'agent/changed', params: { project: '/work/tree/pkg' } })
+  await vi.waitFor(() => expect(asked.some(one => one.method === 'agent/list')).toBe(true))
+  asked.length = 0
+
   // The worktree's own top: exactly what this window's roster is for.
   handlers().onNotification({ method: 'agent/changed', params: { project: '/work/tree' } })
   await vi.waitFor(() => expect(asked.some((one) => one.method === 'agent/list')).toBe(true))
@@ -350,6 +463,7 @@ it('reloads on a notice naming a linked worktree\'s own top, opened at a subfold
  * both answers are for the one project this window shows).
  */
 it('never lets an older dry run for the same project overwrite a newer one that already answered', async () => {
+  await store.loadAgents()
   const older = deferred<readonly SeatPlan[]>()
   const newer = deferred<readonly SeatPlan[]>()
   let call = 0
@@ -362,10 +476,6 @@ it('never lets an older dry run for the same project overwrite a newer one that 
     return null
   }) as never)
 
-  // No workspace is open, so `project` is `null` on both calls — the same
-  // project this window's (never-loaded) roster is for, `null` too. Nothing
-  // about a project mismatch is exercised here on purpose: only the
-  // generation guard stands between the older answer and the screen.
   const olderCall = store.loadAgentPlans()
   const newerCall = store.loadAgentPlans()
 
@@ -402,6 +512,7 @@ const SEATED: Session = {
 
 const seatPlan = (winner: number | null): SeatPlan => ({
   id: 'code-reviewer',
+  identity: identityOf(ENTRY),
   from: 'prefer',
   winner,
   blocked: null,
@@ -421,10 +532,11 @@ const seatPlan = (winner: number | null): SeatPlan => ({
 const answering = (answers: Partial<Record<HostMethodName, (params: unknown) => unknown>>) =>
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
     asked.push({ method, params })
+    const answer = answers[method]
+    if (answer) return answer(params)
     if (method === 'workspace/open') return WORKSPACE
     if (method === 'workspace/recent') return [WORKSPACE]
-    const answer = answers[method]
-    return answer ? answer(params) : null
+    return null
   }) as never)
 
 it('a start the plan already refuses opens nothing, and raises the sheet with every candidate', async () => {
@@ -439,6 +551,113 @@ it('a start the plan already refuses opens nothing, and raises the sheet with ev
   expect(store.getSnapshot().seatRefusal).toBeNull()
 })
 
+it('starts an Agent in the verified project behind an old unavailable alias', async () => {
+  const alias = '/work/selected', physical = '/work/project'
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path: alias, realPath: physical, folderIdentity: 'current' }),
+    'session/index': () => ({ data: [{ ...SEATED, cwd: alias, folderBinding: null, folderGone: true }] }),
+    'agent/seat/dry': () => [seatPlan(0)],
+    'agent/seat': () => ({ ...SEATED, cwd: physical }),
+  })
+  await store.openWorkspace(alias)
+  await store.selectRuntime(SEATED.runtime)
+  await store.loadHistory({ reset: true })
+  expect(store.getSnapshot().foldersGone.has(alias)).toBe(true)
+  expect(await store.startAsAgent('code-reviewer')).toBe(sessionKey(SEATED.runtime, SEATED.id))
+  expect(asked.find(one => one.method === 'agent/seat')?.params).toMatchObject({ cwd: physical, project: physical })
+})
+
+it('refreshes the selected Agent and its seat in the captured folder after its alias moves', async () => {
+  const alias = '/work/selected', physical = '/work/alpha', other = '/work/beta'
+  const entry: AgentEntry = { ...ENTRY, origin: 'project', path: physical + '/.harnessdesk/agents/code-reviewer/AGENT.md' }
+  const plan = { ...seatPlan(0), identity: identityOf(entry) }
+  let moved = false
+  const projectRead = (params: unknown) => {
+    const { project } = params as { project: string }
+    if (project !== physical && (project !== alias || moved)) throw new Error('The selected folder changed.')
+  }
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path: alias, realPath: physical, folderIdentity: 'alpha' }),
+    'agent/list': params => { projectRead(params); return [entry] },
+    'agent/seat/dry': params => { projectRead(params); return [plan] },
+    'agent/seat': () => ({ ...SEATED, cwd: physical }),
+  })
+  await store.openWorkspace(alias)
+  await store.loadAgents()
+  const selected = store.getSnapshot().agents![0]!
+  moved = true
+  asked.length = 0
+  handlers().onNotification({ method: 'agent/changed', params: { project: other } })
+  expect(asked).toEqual([])
+  handlers().onNotification({ method: 'agent/changed', params: { project: physical } })
+  await vi.waitFor(() => expect(asked.map(one => one.method)).toContain('agent/list'))
+  await store.loadAgents()
+  expect(store.getSnapshot()).toMatchObject({ agentsProject: alias, agentsStale: false, agentsProblem: null, agentPlansFailed: false })
+  expect(store.getSnapshot().agentPlans.get(entry.id)).toEqual(plan)
+  expect(await store.startAsAgent(selected)).toBe(sessionKey(SEATED.runtime, SEATED.id))
+  const scope = { project: physical, expectedFolder: { path: physical, identity: 'alpha' } }
+  expect(asked.filter(one => one.method === 'agent/list').map(one => one.params)).toEqual([scope, scope])
+  const checks = asked.filter(one => one.method === 'agent/seat/dry').map(one => one.params)
+  expect(checks).toContainEqual(scope)
+  expect(checks.at(-1)).toEqual({ ...scope, ids: [entry.id], intent: 'start' })
+  expect(asked.find(one => one.method === 'agent/seat')?.params).toEqual({ id: entry.id, ...scope, cwd: physical, expected: identityOf(entry) })
+  expect(store.getSnapshot().notices).toEqual([])
+})
+
+it.each(['path', 'identity'])('drops earlier plans and a pending Start when the same alias opens a different folder %s', async change => {
+  const alias = '/work/selected', alpha = '/work/alpha', beta = '/work/beta'
+  const oldPlan = { ...seatPlan(0), from: 'machine' as const }, pendingPlan = deferred<readonly SeatPlan[]>()
+  const pendingRoster = deferred<readonly AgentEntry[]>()
+  let identity = 'first', physical = alpha, holdPlans = false, holdRoster = false
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path: alias, realPath: physical, folderIdentity: identity }),
+    'agent/list': () => holdRoster ? pendingRoster.promise : [ENTRY],
+    'agent/seat/dry': () => holdPlans ? pendingPlan.promise : [seatPlan(null)],
+    'agent/seat': () => SEATED,
+  })
+  await store.openWorkspace(alias)
+  await store.loadAgents()
+  holdPlans = true
+  const checking = store.loadAgentPlans(), starting = store.startAsAgent(ENTRY)
+  holdRoster = true
+  physical = change === 'path' ? beta : alpha
+  identity = 'second'
+  await store.openWorkspace(alias)
+  await vi.waitFor(() => expect(asked.filter(one => one.method === 'agent/list')).toHaveLength(2))
+  expect(store.getSnapshot().agentsStale).toBe(true)
+  pendingPlan.resolve([oldPlan])
+  await checking
+  expect(await starting).toBeNull()
+  expect(asked.some(one => one.method === 'agent/seat')).toBe(false)
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).not.toEqual(oldPlan)
+  holdPlans = false
+  pendingRoster.resolve([ENTRY])
+  await vi.waitFor(() => expect(store.getSnapshot().agentsStale).toBe(false))
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toEqual(seatPlan(null))
+})
+
+it('reloads a legacy selection when a matching recent supplies its verified physical folder', async () => {
+  const legacy: WorkspaceEntry = { ...WORKSPACE, path: '/work/selected' }
+  const bound = { ...legacy, realPath: '/work/alpha', folderIdentity: 'alpha' }
+  let recent: WorkspaceEntry = legacy
+  answering({
+    'workspace/open': () => legacy,
+    'workspace/recent': () => [recent],
+    'agent/list': () => [ENTRY],
+    'agent/seat/dry': () => [PLAN],
+  })
+  await store.openWorkspace(legacy.path)
+  await store.loadAgents()
+  asked.length = 0
+  recent = bound
+  await store.loadWorkspaces()
+  await vi.waitFor(() => expect(asked.filter(one => one.method.startsWith('agent/'))).toEqual([
+    { method: 'agent/list', params: { project: bound.realPath, expectedFolder: { path: bound.realPath, identity: bound.folderIdentity } } },
+    { method: 'agent/seat/dry', params: { project: bound.realPath, expectedFolder: { path: bound.realPath, identity: bound.folderIdentity } } },
+  ]))
+  expect(store.getSnapshot()).toMatchObject({ agentsStale: false, agentsProject: legacy.path })
+})
+
 it('a start the plan allows is seated in the open folder, and shown', async () => {
   answering({ 'agent/seat/dry': () => [seatPlan(0)], 'agent/seat': () => SEATED })
   await store.openWorkspace(WORKSPACE.path)
@@ -450,6 +669,119 @@ it('a start the plan allows is seated in the open folder, and shown', async () =
     project: WORKSPACE.path,
   })
   expect(store.getSnapshot().sessions.has(key!)).toBe(true)
+  expect(store.getSnapshot().seatRefusal).toBeNull()
+})
+
+it('refuses a selected definition from another checkout before and after its dry run', async () => {
+  const other = { ...WORKSPACE, path: '/work/other', name: 'other' }
+  const first = { ...ENTRY, path: '/work/first/AGENT.md', digest: 'first' }
+  const second = { ...ENTRY, path: '/work/other/AGENT.md', digest: 'other' }
+  const planned = deferred<readonly SeatPlan[]>()
+  answering({
+    'workspace/open': raw => (raw as { path: string }).path === other.path ? other : WORKSPACE,
+    'agent/list': raw => (raw as { project: string }).project === other.path ? [second] : [first],
+    'agent/seat/dry': raw => (raw as { ids?: string[] }).ids ? planned.promise : [],
+    'agent/seat': () => SEATED,
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  const starting = store.startAsAgent(first)
+  await store.openWorkspace(other.path)
+  await vi.waitFor(() => expect(store.getSnapshot().agentsProject).toBe(other.path))
+  planned.resolve([{ ...seatPlan(0), identity: identityOf(second) }])
+  expect(await starting).toBeNull()
+  const requests = asked.length
+  expect(await store.startAsAgent(first)).toBeNull()
+  expect(asked.slice(requests).some(item => item.method === 'agent/seat/dry')).toBe(false)
+  expect(asked.some(item => item.method === 'agent/seat')).toBe(false)
+  expect(await store.startAsAgent(second)).toBeTruthy()
+  expect(asked.find(item => item.method === 'agent/seat')?.params).toMatchObject({ id: ENTRY.id, project: other.path, expected: { path: second.path, origin: second.origin, digest: second.digest } })
+})
+
+it('keeps a failed catalogue read-only during a retry of the same folder', async () => {
+  const refresh = deferred<readonly AgentEntry[]>()
+  let reads = 0
+  answering({ 'agent/list': () => {
+    reads++
+    if (reads === 2) throw new Error('Read failed')
+    return reads === 1 ? [ENTRY] : refresh.promise
+  }, 'agent/seat/dry': () => [] })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  await store.loadAgents()
+  const retry = store.loadAgents()
+  expect(store.getSnapshot().agentsStale).toBe(true)
+  const count = asked.length
+  expect(await store.startAsAgent(ENTRY)).toBeNull()
+  expect(asked.slice(count).some(call => call.method === 'agent/seat/dry')).toBe(false)
+  refresh.resolve([ENTRY])
+  await retry
+  expect(store.getSnapshot().agentsStale).toBe(false)
+})
+
+it.each([
+  ['content', { ...identityOf(ENTRY), digest: 'replacement' }],
+  ['path', { ...identityOf(ENTRY), path: '/other/AGENT.md' }],
+  ['source', { ...identityOf(ENTRY), origin: 'user' }],
+  ['unreadable file', { ...identityOf(ENTRY), digest: null }],
+  ['missing file', null],
+  ['older host', undefined],
+] as const)('discards a dry run with a different or unverified %s while preserving other confirmed plans', async (_cause, identity) => {
+  const other = { ...ENTRY, id: 'another', path: '/app/agents/another/AGENT.md' }
+  const mismatch = { ...seatPlan(0), identity }
+  const matching = { ...PLAN, id: other.id, identity: identityOf(other) }
+  answering({ 'agent/list': () => [ENTRY, other], 'agent/seat/dry': params =>
+    (params as { ids?: readonly string[] }).ids ? [{ ...mismatch, winner: null }] : [mismatch, matching],
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  expect([...store.getSnapshot().agentPlans.keys()]).toEqual([other.id])
+  expect(store.getSnapshot().agentPlansFailed).toBe(true)
+  expect(await store.startAsAgent(ENTRY)).toBeNull()
+  expect(store.getSnapshot().seatRefusal).toBeNull()
+  expect(store.getSnapshot().agentPlans.has(ENTRY.id)).toBe(false)
+  expect(asked.filter(call => call.method === 'agent/list')).toHaveLength(1)
+  expect(asked.filter(call => call.method === 'agent/seat/dry')).toHaveLength(2)
+  expect(asked.some(call => call.method === 'agent/seat')).toBe(false)
+})
+
+it.each(['completes', 'fails'])('retains checked seats during an unchanged refresh and preserves a newer individual check when the older refresh %s', async outcome => {
+  const pending = deferred<readonly SeatPlan[]>()
+  let bulk = 0
+  const fresh = seatPlan(0)
+  answering({ 'agent/list': () => [{ ...ENTRY }], 'agent/seat': () => SEATED, 'agent/seat/dry': params =>
+    (params as { ids?: readonly string[] }).ids ? [fresh] : ++bulk === 1 ? [PLAN] : pending.promise,
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  const refresh = store.loadAgents()
+  await vi.waitFor(() => expect(bulk).toBe(2))
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toBe(PLAN)
+  expect(await store.startAsAgent(ENTRY)).toBeTruthy()
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toBe(fresh)
+  if (outcome === 'completes') pending.resolve([PLAN])
+  else pending.reject(new Error('Seats unavailable'))
+  await refresh
+  expect(store.getSnapshot().agentPlans.get(ENTRY.id)).toBe(fresh)
+})
+
+it('an older batch cannot restore a previously allowed plan after a newer Start discovers a replacement', async () => {
+  const pending = deferred<readonly SeatPlan[]>()
+  const old = seatPlan(0)
+  const replaced = { ...old, identity: { ...identityOf(ENTRY), digest: 'replacement' } }
+  let batches = 0
+  answering({ 'agent/list': () => [ENTRY], 'agent/seat/dry': params =>
+    (params as { ids?: readonly string[] }).ids ? [replaced] : ++batches === 1 ? [old] : pending.promise,
+  })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  const older = store.loadAgentPlans()
+  expect(await store.startAsAgent(ENTRY)).toBeNull()
+  expect(asked.some(call => call.method === 'agent/seat')).toBe(false)
+  pending.resolve([old])
+  await older
+  expect(store.getSnapshot().agentPlans.has(ENTRY.id)).toBe(false)
+  expect(store.getSnapshot().agentPlansFailed).toBe(true)
   expect(store.getSnapshot().seatRefusal).toBeNull()
 })
 
@@ -573,6 +905,16 @@ it('customizing and removing read the roster again, and say why when the host re
   })
   await vi.waitFor(() => expect(asked.some((one) => one.method === 'agent/list')).toBe(true))
   await expect(store.trashAgent('code-reviewer', 'user')).rejects.toThrow('needs the desktop app')
+})
+
+it('copies a new Agent into the selected checkout while the previous roster is still visible', async () => {
+  answering({ 'agent/list': () => [ENTRY], 'agent/seat/dry': () => [], 'agent/copy': () => ENTRY })
+  await store.openWorkspace(WORKSPACE.path)
+  await store.loadAgents()
+  await store.customizeAgent('code-reviewer', 'builtin', 'project', '/w/other-checkout')
+  expect(asked.find(one => one.method === 'agent/copy')?.params).toEqual({
+    id: 'code-reviewer', from: 'builtin', to: 'project', project: '/w/other-checkout',
+  })
 })
 
 it("reads this Mac's seats when asked, keeps what setting them answers, and reads them again when they change", async () => {
@@ -890,4 +1232,87 @@ it('a completed write in the previous project cannot replace this project’s ro
   pending.resolve(writtenA)
   await write
   expect(store.getSnapshot().agents).toEqual([entryB])
+})
+
+it('targets the open physical folder for Agent file actions after its selected spelling moves', async () => {
+  const alias = '/work/selected', physical = '/work/alpha'
+  const entry: AgentEntry = { ...ENTRY, origin: 'project', path: physical + '/.harnessdesk/agents/code-reviewer/AGENT.md' }
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path: alias, realPath: physical, folderIdentity: 'first' }),
+    'agent/list': () => [entry], 'agent/seat/dry': () => [],
+    'agent/ceiling/write': () => entry, 'attachment/edit/write': () => entry,
+    'agent/copy': () => entry, 'agent/create': () => entry,
+  })
+  await store.openWorkspace(alias)
+  await store.loadAgents()
+  asked.length = 0
+  await store.readAgentNotes(entry.id, entry.origin)
+  await store.readAgentAttachments(entry.id, entry.origin)
+  await store.previewCeiling(entry, 'read')
+  await store.writeCeiling(entry, 'read', 'digest')
+  await store.previewAttachmentEdit(entry, [], [])
+  await store.writeAttachmentEdit(entry, [], [], 'digest')
+  await store.clearAgentNotes(entry.id, 'project', 'digest')
+  await store.revealAgent(entry.id, entry.origin)
+  await store.customizeAgent(entry.id, entry.origin, 'user')
+  await store.saveAsAgent({ name: 'Reader', description: '', ceiling: 'read', seat: { runtime: 'cursor' }, to: 'project' })
+  await store.trashAgent(entry.id, 'project')
+  const files = asked.filter(one => one.method !== 'agent/list' && one.method !== 'agent/seat/dry')
+  expect(files).toHaveLength(11)
+  expect(files.map(one => (one.params as { project: string }).project)).toEqual(Array(11).fill(physical))
+})
+
+it.each(['ceiling', 'attachments'])('ignores a late %s write after another folder takes the same selected spelling', async kind => {
+  const alias = '/work/selected', physical = '/work/worktree'
+  const entry: AgentEntry = { ...ENTRY, origin: 'project', path: physical + '/.harnessdesk/agents/code-reviewer/AGENT.md' }
+  const later = { ...entry, digest: 'second-read' }, pending = deferred<AgentEntry>()
+  let identity = 'first'
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path: alias, realPath: physical, folderIdentity: identity }),
+    'agent/list': () => identity === 'first' ? [entry] : [later], 'agent/seat/dry': () => [],
+    'agent/ceiling/write': () => pending.promise, 'attachment/edit/write': () => pending.promise,
+  })
+  await store.openWorkspace(alias)
+  await store.loadAgents()
+  const write = kind === 'ceiling' ? store.writeCeiling(entry, 'read', 'digest') : store.writeAttachmentEdit(entry, [], [], 'digest')
+  identity = 'second'
+  await store.openWorkspace(alias)
+  await vi.waitFor(() => expect(store.getSnapshot().agents).toEqual([later]))
+  const earlier = { ...entry, digest: 'first-saved' }
+  pending.resolve(earlier)
+  expect(await write).toEqual(earlier)
+  expect(store.getSnapshot().agents).toEqual([later])
+})
+
+it('retains the selected package binding for Agent requests that address its checkout top', async () => {
+  const path = '/work/selected', physical = '/work/main/package', checkout = '/work/main'
+  const expectedFolder = { path: physical, identity: 'package-one' }
+  const entry: AgentEntry = { ...ENTRY, origin: 'project', path: checkout + '/.harnessdesk/agents/code-reviewer/AGENT.md' }
+  const target = { kind: 'agent' as const, origin: 'project' as const, root: checkout, id: entry.id }
+  answering({
+    'workspace/open': () => ({ ...WORKSPACE, path, realPath: physical, folderIdentity: expectedFolder.identity, checkoutRoot: checkout }),
+    'agent/list': () => [entry], 'agent/seat/dry': () => [{ ...seatPlan(0), identity: identityOf(entry) }],
+    'agent/seat': () => ({ ...SEATED, cwd: physical }), 'agent/copy': () => entry, 'agent/create': () => entry,
+  })
+  await store.openWorkspace(path)
+  asked.length = 0
+  await store.loadAgents()
+  await store.readAuthoring(target)
+  await store.previewAgentEdit(target, 'd', { key: 'ceiling', value: 'read' })
+  await store.previewAuthoringSave({ target, expected: null, source: 'new' })
+  await store.readAgent(entry.id, checkout)
+  await store.previewCeiling(entry, 'read')
+  await store.readAgentAttachments(entry.id, entry.origin)
+  await store.readAgentNotes(entry.id, entry.origin)
+  await store.reviewAttachments(entry.id, entry.origin, physical)
+  await store.revealAgent(entry.id, entry.origin)
+  await store.customizeAgent(entry.id, 'builtin', 'project', checkout)
+  await store.saveAsAgent({ name: 'Helper', description: '', seat: { runtime: 'cursor' }, ceiling: 'read', to: 'project' })
+  await store.startAsAgent(entry)
+  const scoped = asked.filter(one => /^(agent\/|attachment\/|authoring\/)/.test(one.method))
+  expect(scoped.map(one => one.method)).toContain('agent/seat')
+  for (const request of scoped) expect(request.params, request.method).toMatchObject({ expectedFolder })
+  asked.length = 0
+  await store.agentsIn('/elsewhere')
+  expect(asked).toEqual([{ method: 'agent/list', params: { project: '/elsewhere' } }])
 })

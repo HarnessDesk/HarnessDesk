@@ -41,6 +41,7 @@ import {
   type Tone,
 } from '../design'
 import { accountForUsage, accountKey, accountName, accountIdentity, agentKey, prefsForUsage, runtimeLabel, shownAccountLabel, shownDeskName, tintOf, type AccountPrefs } from '../lib/accounts'
+import { workspaceForActions } from '../lib/chats'
 import { folderName, projectRootOf } from '../lib/projects'
 import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
@@ -124,7 +125,7 @@ export const Sidebar = ({
   // the word or for a field you can read what you typed in, not both.
   const [filterFocused, setFilterFocused] = useState(false)
   /** The non-default start flow selected from the adjacent menu. */
-  const [starting, setStarting] = useState<boolean>(false)
+  const [teamRoot, setTeamRoot] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const now = Date.now()
   const hostTime = store.hostTime?.() ?? null
@@ -174,7 +175,7 @@ export const Sidebar = ({
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
         disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newDraft()}
         menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
-          content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={() => { store.returnToWork(); setStarting(true) }} /> }} />
+          content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={root => { store.returnToWork(); setTeamRoot(root) }} /> }} />
       <LeftColumnGroup label="Main sections" heading={false}>
         {snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} />}
         {pageDoors.map(door => <LeftColumnRow key={door.id} label={door.label} icon={door.icon}
@@ -208,7 +209,7 @@ export const Sidebar = ({
     </LeftColumnBody>
   )
   return <>
-    {starting && projectRootOf(snapshot.workspace) && <FrontDoor context={{ kind: 'project', root: projectRootOf(snapshot.workspace)! }} onClose={() => setStarting(false)} onStarted={execution => { store.openGoal(execution.goal); setStarting(false) }} />}
+    {teamRoot && <FrontDoor context={{ kind: 'project', root: teamRoot }} onClose={() => setTeamRoot(null)} onStarted={execution => { store.openGoal(execution.goal); setTeamRoot(null) }} />}
   <LeftColumn active={active} top={<>{top}{brand}</>} head={<LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
     footer={<><Slot name="sidebar.panel" />{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs}
@@ -241,13 +242,14 @@ export const Sidebar = ({
  * It stays visible in a folder that is not a repository, disabled and saying
  * why. A control that vanishes teaches nobody what it was.
  */
-const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose: () => void; readonly close: () => void; readonly onBrowseFolders: () => void }) => {
+const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose: (root: string) => void; readonly close: () => void; readonly onBrowseFolders: () => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const health = useRuntimeHealth()
   const ready = health?.state === 'ready' || health?.state === 'idle'
-  const hasFolder = Boolean(projectRootOf(snapshot.workspace))
-  const isRepo = Boolean(snapshot.workspace?.git?.branch)
+  const workspace = workspaceForActions(snapshot)
+  const teamRoot = projectRootOf(snapshot.workspace)
+  const isRepo = Boolean(workspace?.git?.branch)
   const active = snapshot.activeSessionKey ? snapshot.sessions.get(snapshot.activeSessionKey) : undefined
   const mine = snapshot.worktrees.filter((entry) => entry.managed)
 
@@ -255,10 +257,10 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
         <Menu close={close}>
           <MenuItem icon={<PlusIcon size={14} />} label="New session" shortcut="⌘N" onSelect={() => { close(); store.newDraft() }} />
           <MenuItem icon={<FolderOpenIcon size={14} />} label="Open folder…" onSelect={() => { close(); onBrowseFolders() }} />
-          <MenuItem icon={<TeamIcon size={14} />} label="New Team…" shortcut="⌘⇧N" {...(!hasFolder ? { disabled: 'Open a folder to start one.' } : {})} onSelect={() => { close(); onChoose() }} />
-          {isRepo && snapshot.workspace?.git?.sha === null ? (
+          <MenuItem icon={<TeamIcon size={14} />} label="New Team…" shortcut="⌘⇧N" {...(!teamRoot ? { disabled: 'Open a folder to start one.' } : {})} onSelect={() => { close(); if (teamRoot) onChoose(teamRoot) }} />
+          {isRepo && workspace?.git?.sha === null ? (
             <Row title="Make a first commit to work in a worktree" control={
-              <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(snapshot.workspace!.path) }}>Commit</Button>
+              <Button variant="quiet" size="sm" onClick={() => { close(); store.askCommit(workspace.path) }}>Commit</Button>
             } />
           ) : <MenuItem
             icon={<BranchIcon size={14} />}
@@ -267,7 +269,7 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
             {...(!isRepo || !ready ? { disabled: isRepo ? 'Connect a runtime to work in a worktree.' : 'Worktrees need a git repository.' } : {})}
             onSelect={() => {
               close()
-              store.askNewWorktree(snapshot.workspace?.path ?? null)
+              store.askNewWorktree(workspace?.path ?? null)
             }}
           />}
           {mine.length > 0 && (

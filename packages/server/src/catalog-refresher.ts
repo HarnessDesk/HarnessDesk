@@ -163,10 +163,15 @@ export class CatalogRefresher {
     } else if (health?.state !== 'ready' && health?.state !== 'idle' && !crashed) {
       reason = 'It is not running.'
     } else {
-      try {
-        installation = (await runtime.checkInstallation?.()) ?? null
-      } catch (error) {
-        this.options.log?.('installation check failed', { runtime: id, error: String(error) })
+      // Both managed methods start the runtime on demand. For a crash, let
+      // refresh own that attempt: a failed check followed by refresh would
+      // launch a second child for the same selection.
+      if (!crashed || !runtime.refreshCatalog) {
+        try {
+          installation = (await runtime.checkInstallation?.()) ?? null
+        } catch (error) {
+          this.options.log?.('installation check failed', { runtime: id, error: String(error) })
+        }
       }
       const restarted = installation?.changed === true && installation.restarted
       if (restarted) {

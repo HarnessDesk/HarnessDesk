@@ -65,7 +65,7 @@ export const FirstRunWelcome = ({
   // Sign-in state per runtime comes from the same read the settings page
   // uses; without it every account-bearing runtime would look unchecked.
   useEffect(() => {
-    void store.loadAccounts()
+    void store.loadAccounts({ background: true })
   }, [store])
 
   const states = new Map<RuntimeId, Readiness>(

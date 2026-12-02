@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { gitWritePreferences, lanePreferences } from '@harnessdesk/protocol'
 import { isManagedChatFolder } from './chats.js'
 
@@ -41,10 +41,12 @@ export interface WorkspaceRecord {
    * and the opened location bound to `shellIdentity`. Recorded here, rather than
    * resolved again whenever the recent list is read, so `workspace/recent`
    * never has to make a filesystem call per remembered entry: absent on a
-   * record from before this field existed, in which case that one entry
-   * simply carries no comparison key until it is opened again.
+   * record from before this field existed. Recovery can fill it for the most
+   * recent directly spelled directory; an old alias requires an explicit open.
    */
   readonly realPath?: string
+  /** Filesystem object identity observed at the same open or direct-directory recovery. */
+  readonly folderIdentity?: string
   /** Host-owned identity; old records need an explicit workspace open or Team start before granting shell access. */
   readonly shellIdentity?: ShellProjectIdentity
 }
@@ -52,6 +54,17 @@ export interface WorkspaceRecord {
 export interface AppState {
   workspaces: WorkspaceRecord[]
   preferences: Record<string, unknown>
+}
+
+/** The physical folder captured by a successful open, if this record has one. */
+export const savedWorkspaceFolder = (entry: WorkspaceRecord): string | undefined =>
+  typeof entry.realPath === 'string' && isAbsolute(entry.realPath) ? entry.realPath : undefined
+
+/** A saved physical pathname can locate a directory. Its filesystem identity distinguishes a replacement. */
+export const savedWorkspaceBinding = (entry: WorkspaceRecord) => {
+  const path = savedWorkspaceFolder(entry)
+  return path && typeof entry.folderIdentity === 'string' && entry.folderIdentity
+    ? { path, identity: entry.folderIdentity } : undefined
 }
 
 /** Bumped only when an older build could no longer read the file truthfully. */
@@ -161,6 +174,25 @@ export class StateStore {
     return this.#state
   }
 
+  /** Add the first measured directory identity without reopening a recent project or changing its recency. */
+  async rememberWorkspaceFolder(entry: WorkspaceRecord, path: string, identity: string): Promise<WorkspaceRecord | undefined> {
+    let saved: WorkspaceRecord | undefined
+    await this.#enqueue(async () => {
+      if (this.#state.workspaces[0] !== entry || entry.folderIdentity) return
+      const restored = { ...entry, realPath: path, folderIdentity: identity }
+      const withFolder = (): AppState => ({
+        ...this.#state, workspaces: this.#state.workspaces.map(row => row === entry ? restored : row),
+      })
+      await this.#write(withFolder())
+      // A different window may have explicitly reopened or forgotten this exact row during the write.
+      if (this.#state.workspaces[0] === entry) {
+        this.#state = withFolder()
+        saved = restored
+      }
+    })
+    return saved
+  }
+
   async setPreferences(patch: Record<string, unknown>): Promise<void> {
     const checked = Object.hasOwn(patch, 'lanes') ? { ...patch, lanes: lanePreferences(patch['lanes']) } : patch
     if (Object.hasOwn(checked, 'gitWrites')) {
@@ -189,8 +221,17 @@ export class StateStore {
    */
   async touchWorkspace(record: WorkspaceRecord): Promise<WorkspaceRecord[]> {
     const existing = this.#state.workspaces.find((entry) => entry.path === record.path)
-    const id = record.id ?? existing?.id ?? randomUUID()
-    const others = this.#state.workspaces.filter((entry) => entry.path !== record.path)
+    const previous = existing && savedWorkspaceFolder(existing)
+    const destination = savedWorkspaceFolder(record)
+    const rebound = previous !== undefined && destination !== undefined && relative(previous, destination) !== ''
+    const replaced = existing?.folderIdentity && record.folderIdentity && existing.folderIdentity !== record.folderIdentity
+    const id = record.id ?? (rebound || replaced ? undefined : existing?.id) ?? randomUUID()
+    // Other windows may still have the old target open. Keep its original admission, id and recency.
+    const retain = rebound && previous !== existing?.path && !this.#state.workspaces.some(entry => entry.path === previous)
+    const others = this.#state.workspaces.flatMap(entry => {
+      if (entry.path !== record.path) return [entry]
+      return entry === existing && retain ? [{ ...entry, path: previous, name: basename(previous) || previous }] : []
+    })
     let keptChat = false, projects = 0
     const workspaces = [{ ...record, id }, ...others].filter(entry => {
       if (!isManagedChatFolder(this, entry.path)) return ++projects <= 50
@@ -213,23 +254,27 @@ export class StateStore {
     return this.#state.workspaces
   }
 
-  async #persist(): Promise<void> {
+  #enqueue(write: () => Promise<void>): Promise<void> {
+    const next = this.#writes.then(write)
+    this.#writes = next.catch(() => {})
+    return next
+  }
+
+  #persist(): Promise<void> {
+    return this.#enqueue(() => this.#write(this.#state))
+  }
+
+  async #write(state: AppState): Promise<void> {
     if (this.#refused) throw new Error('The state file was refused at load and will not be written.')
     const snapshot = JSON.stringify(
-      { version: FORMAT, installId: this.#installId, ...this.#state },
+      { version: FORMAT, installId: this.#installId, ...state },
       null,
       2,
     )
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.file), { recursive: true })
-      // Write-then-rename so a crash mid-write cannot truncate the file.
-      const temp = `${this.file}.${process.pid}.tmp`
-      await writeFile(temp, `${snapshot}\n`)
-      await rename(temp, this.file)
-    })()
-    this.#writes = current.catch(() => {})
-    await current
+    await mkdir(dirname(this.file), { recursive: true })
+    // Write-then-rename so a crash mid-write cannot truncate the file.
+    const temp = `${this.file}.${process.pid}.tmp`
+    await writeFile(temp, `${snapshot}\n`)
+    await rename(temp, this.file)
   }
 }

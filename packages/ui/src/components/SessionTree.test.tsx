@@ -1306,16 +1306,16 @@ it('files a linked room under its resolved project when the folder is no longer 
   expect(tree.textContent).toContain('Fix the retry')
 })
 
-/**
- * The public report (#907), for a folder no git repository names: opened
- * through the same kind of alias, a non-git project also showed up as two
- * rows, and folding it needed the host's own `realPath` (`WorkspaceEntry`
- * now carries one for exactly this). But `realPath` is a comparison key,
- * never something to act on — reopening at it instead of the spelling the
- * person actually opened would have undone the fold this same row proves,
- * the moment its own "+" ran (review of #931, round 3).
- */
-it('starts a new session at the spelling the person opened, from a non-git alias row that folded to one (#907)', () => {
+it('keeps a Team visible without offering a new session at its unresolved recent folder', () => {
+  const shortcut = '/work/shortcut'
+  const view = treeWith([room({ id: 'saved', name: 'Review release notes', root: shortcut })])
+  view.update({ workspace: null, workspaces: [{ path: shortcut, name: 'shortcut', lastOpenedAt: 1, requiresOpen: true }] })
+  const folder = view.container.querySelector('[data-project-root="/work/shortcut"]')
+  expect(folder).toBeTruthy()
+  expect(folder?.querySelector('[aria-label^="New session in "]')).toBeNull()
+})
+
+it('shows one non-git project at its opened spelling and starts its session in the captured directory (#907)', () => {
   const real = '/private/var/folders/x/work/scratch'
   const link = '/var/folders/x/work/scratch'
   const startSessionIn = vi.fn()
@@ -1334,7 +1334,144 @@ it('starts a new session at the spelling the person opened, from a non-git alias
   const plus = tree.querySelector('[aria-label^="New session in "]')
   if (!plus) throw new Error('no "New session in" button on the folded row')
   act(() => (plus as HTMLElement).click())
-  expect(startSessionIn).toHaveBeenCalledWith(link)
+  expect(scratchRows[0]!.getAttribute('title')).toContain(link)
+  expect(startSessionIn).toHaveBeenCalledWith(real)
+})
+
+it('keeps the first live conversation at its opened alias in the existing non-git project row', () => {
+  const link = '/tmp/demo-notes'
+  const real = '/private/tmp/demo-notes'
+  const startSessionIn = vi.fn()
+  const opened = { path: link, realPath: real, name: 'demo-notes', lastOpenedAt: 1 }
+  const view = treeWith([], [], [], { othersOpen: true }, opened, null, new Map(), { startSessionIn })
+  const roots = () => [...view.container.querySelectorAll<HTMLElement>('[data-project-root]')].map(row => row.dataset.projectRoot)
+  expect(roots()).toEqual([real])
+
+  const conversation = summary({ id: 'notes', title: 'New conversation', cwd: link, repo: null })
+  const key = sessionKey(conversation.runtime, conversation.id)
+  view.update({ sessions: new Map([[key, conversation as Session]]), activeSessionKey: key })
+  expect(roots()).toEqual([real])
+  expect(view.container.textContent).not.toContain('No conversations yet')
+  const row = view.container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
+  expect(row.getAttribute('aria-current')).toBe('page')
+  act(() => row.click())
+  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime })
+
+  const saved = { ...conversation, title: 'Review the notes', cwd: real }
+  view.update({ history: [saved], historyIdentity: [saved] })
+  expect(roots()).toEqual([real])
+  expect(view.container.querySelector('[data-region="session-row"]')?.textContent).toContain(saved.title)
+  const plus = view.container.querySelector<HTMLButtonElement>('[aria-label="New session in demo-notes"]')!
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+
+  const other = { path: '/projects/other', name: 'other', lastOpenedAt: 2 }
+  view.update({ workspace: other, workspaces: [other, opened] })
+  act(() => view.container.querySelector<HTMLButtonElement>('[aria-label="New session in demo-notes"]')!.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+})
+
+it('keeps an open project menu when only the conversation’s original alias disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
+  const other = { path: '/other', name: 'other', lastOpenedAt: 2 }
+  const chat = summary({ id: 'notes', cwd: link })
+  const openTerminal = vi.fn(), archiveSessions = vi.fn(), forgetWorkspace = vi.fn()
+  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace })
+  view.update({ workspaces: [other, chosen], historyIdentity: [chat], health: { state: 'ready' } as AppSnapshot['health'] })
+  const selector = `[data-project-root="${real}"]`
+  const project = view.container.querySelector<HTMLElement>(selector)!
+  act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  expect(terminal).toBeTruthy()
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
+  expect(view.container.querySelector(selector)).toBe(project)
+  expect(project.querySelector('[data-region="session-row"]')).toBeNull()
+  expect(terminal.isConnected).toBe(true)
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Remove project…')!
+  act(() => remove.click())
+  const confirm = document.querySelector<HTMLElement>('[aria-label="Remove project"]')!
+  expect(confirm.textContent).toContain('1 session')
+  await act(async () => [...confirm.querySelectorAll('button')].find(button => button.textContent === 'Remove')!.click())
+  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing])
+  expect(forgetWorkspace).toHaveBeenCalledExactlyOnceWith(link)
+  // The history still identifies this project after the recent workspace rolls off.
+  view.update({ workspaces: [other] })
+  expect(view.container.querySelector(selector)).toBe(project)
+  const gone = { ...chat, folderGone: true }
+  view.update({ history: [gone], historyIdentity: [gone], workspaces: [other, chosen] })
+  expect(view.container.querySelector(selector)).toBeNull()
+})
+
+it('uses the verified package for current project actions before and after its opened link disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha/packages/desk'
+  const project = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1, repo: { root: project, worktree: false } }
+  const chat = summary({ id: 'notes', cwd: link, repo: chosen.repo })
+  const startSessionIn = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [chat], [], {}, chosen, null, new Map(), { startSessionIn, openTerminal })
+  view.update({ health: { state: 'ready' } as AppSnapshot['health'] })
+  const row = view.container.querySelector<HTMLElement>(`[data-project-root="${project}"]`)!
+  const plus = row.querySelector<HTMLButtonElement>('[aria-label^="New session in "]')!
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
+  act(() => plus.click())
+  expect(startSessionIn).toHaveBeenLastCalledWith(real)
+  act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+})
+
+it('keeps an empty project actionable after only its alias disappears and removes it when its physical directory disappears', async () => {
+  const link = '/shortcuts/desk', real = '/projects/alpha/packages/desk', repo = '/projects/alpha'
+  const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1, repo: { root: repo, worktree: false } }
+  const startSessionIn = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [], [], {}, chosen, null, new Map(), { startSessionIn, openTerminal })
+  view.update({ foldersGone: new Map([[link, 'Folder no longer exists.']]), health: { state: 'ready' } as AppSnapshot['health'] })
+  const selector = `[data-project-root="${repo}"]`
+  const row = view.container.querySelector<HTMLElement>(selector)!
+  act(() => row.querySelector<HTMLButtonElement>('[aria-label^="New session in "]')!.click())
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+  act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  await act(async () => terminal.click())
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  view.update({ unavailableWorkspaceFolder: real })
+  expect(view.container.querySelector(selector)).toBeNull()
+})
+
+it.each([
+  { link: '/shortcuts/desk', cwd: '/shortcuts/desk' },
+  { link: '/shortcuts/desk', cwd: '/projects/alpha' },
+  { link: '/projects/alpha/shortcut', cwd: '/projects/alpha/shortcut' },
+  { link: '/shortcuts/worktrees/desk', cwd: '/shortcuts/worktrees/desk' },
+])('targets the saved project when revisiting a link that may now lead elsewhere ($cwd)', async ({ link, cwd }) => {
+  const real = '/projects/alpha'
+  const opened = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
+  const other = { path: '/projects/other', name: 'other', lastOpenedAt: 2 }
+  const startSessionIn = vi.fn(), openWorkspace = vi.fn(), openTerminal = vi.fn()
+  const view = treeWith([], [summary({ id: 'notes', cwd, repo: null })], [], { othersOpen: true }, opened, null,
+    new Map(), { startSessionIn, openWorkspace, openTerminal })
+  view.update({ workspace: other, workspaces: [other, opened], health: { state: 'ready' } as AppSnapshot['health'] })
+  const project = view.container.querySelector<HTMLElement>(`[data-project-root="${real}"]`)!
+  expect(project?.textContent).toContain('notes')
+  act(() => project.querySelector<HTMLButtonElement>('[aria-label="New session in alpha"]')!.click())
+  const heading = project.querySelector<HTMLButtonElement>('button[data-draggable]')!
+  for (const label of ['Open terminal here', 'Open workspace']) {
+    act(() => heading.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.querySelector('[data-menu-label]')?.textContent === label)!
+    await act(async () => action.click())
+  }
+  expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
+  expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(real)
 })
 
 it('two rooms of one name in a project outside the tree are two rows', () => {

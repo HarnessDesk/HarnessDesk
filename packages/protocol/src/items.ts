@@ -104,6 +104,8 @@ export interface CommandItem extends ItemBase {
   /** stdout and stderr interleaved, as the runtime aggregated them. */
   readonly output?: string
   readonly exitCode?: number | null
+  /** The runtime confirmed a background launch without reporting the process’s eventual exit. */
+  readonly startedInBackground?: true
   /** Set when the runtime exposes a live PTY for this command. */
   readonly processId?: string | null
 }

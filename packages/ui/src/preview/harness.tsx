@@ -864,6 +864,11 @@ export const insightReportFor = (goal: string): import('@harnessdesk/protocol').
   }
 }
 
+const previewAgentIdentity = (id: string) => {
+  const { path, origin, digest } = PREVIEW_AGENTS.find(entry => entry.id === id)!
+  return { path, origin, digest }
+}
+
 const takenOn = (
   id: string,
   runtime: string,
@@ -871,6 +876,7 @@ const takenOn = (
   ceiling: SeatCeiling = { level: 'read', hold: 'asked' },
 ): SeatPlan => ({
   id,
+  identity: previewAgentIdentity(id),
   from: 'prefer',
   winner: 0,
   blocked: null,
@@ -883,6 +889,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
     'code-reviewer',
     {
       id: 'code-reviewer',
+      identity: previewAgentIdentity('code-reviewer'),
       from: 'machine',
       winner: 0,
       blocked: null,
@@ -920,6 +927,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
     'security-reviewer',
     {
       id: 'security-reviewer',
+      identity: previewAgentIdentity('security-reviewer'),
       from: 'machine',
       winner: null,
       blocked: null,
@@ -937,7 +945,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
       ],
     },
   ],
-  ['draft', { id: 'draft', from: 'prefer', winner: null, blocked: 'its file will not parse', ceiling: null, candidates: [] }],
+  ['draft', { id: 'draft', identity: previewAgentIdentity('draft'), from: 'prefer', winner: null, blocked: 'its file will not parse', ceiling: null, candidates: [] }],
 ])
 
 /** The smallest store the mounted screens call. */
@@ -968,6 +976,7 @@ class PreviewStore {
       ...emptySnapshot(),
       status: 'open',
       preferencesLoaded: true,
+      goalList: { status: 'ready' },
       // The fixture desk has worked: its drafts open on the plain pane, and
       // only the first-run entry (`first-run.tsx`) shows a new desk's welcome.
       deskWorked: true,

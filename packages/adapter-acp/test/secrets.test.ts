@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -235,6 +235,26 @@ describe('a source the agent reads ahead of its environment', () => {
 
 describe('an agent whose store outranks the key it was handed, through the runtime', () => {
   const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
+
+  it('both the control process and the session worker receive the stored key over a release variable', async (t) => {
+    const started = join(dir, 'key-spawns.jsonl')
+    const host = {
+      FAKE_ACP_NO_CLOSE: '1', FAKE_ACP_START_GATE: file('key-ready', 'ready'), FAKE_ACP_START_ENTERED: started,
+      FAKE_ACP_START_KEY_NAME: 'HD_FIXTURE_DECLARED_KEY', FAKE_ACP_EXPECT_KEY: 'fixture-broker-value',
+    }
+    const release = { command: process.execPath, args: [FAKE], env: { HD_FIXTURE_DECLARED_KEY: '' }, version: '1.0.0' }
+    const runtime = new AcpRuntime({
+      id: 'fixture-key', name: 'Fixture', command: release.command, args: release.args,
+      env: { ...host, ...release.env }, launchBaseEnv: host, resolveLaunch: async () => release,
+      secrets: [{ env: 'HD_FIXTURE_DECLARED_KEY', label: 'Fixture key' }], resolveSecret: () => 'fixture-broker-value',
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    await runtime.createSession({ cwd: dir })
+    const observations = readFileSync(started, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { pid: number; matchesExpected: boolean })
+    assert.ok(new Set(observations.map(entry => entry.pid)).size >= 2)
+    assert.ok(observations.every(entry => entry.matchesExpected))
+  })
 
   const build = (version: string | null, store: string | null, broker: string | null = 'sk-from-the-broker') => {
     const home = mkdtempSync(join(dir, 'runtime-home-'))

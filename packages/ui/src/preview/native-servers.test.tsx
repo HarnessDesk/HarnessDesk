@@ -18,6 +18,8 @@ it('the real native-server Agent preview retains its registered Start handler an
   const root = createRoot(host)
   try {
     await act(async () => root.render(<StoreProvider store={outer}><NativeServersPreview /></StoreProvider>))
+    // The live store publishes the refreshed roster on the next frame.
+    await act(async () => { await new Promise<void>(done => requestAnimationFrame(() => done())) })
     const entry = harness.PREVIEW_AGENTS[0]!
     const label = `Start a conversation as ${entry.definition!.name}`
     const button = [...host.querySelectorAll<HTMLButtonElement>('[data-slot="toolbar"] button')].find(button => button.textContent === label)
@@ -26,7 +28,7 @@ it('the real native-server Agent preview retains its registered Start handler an
     expect([...host.querySelectorAll('[data-slot="summary-item"]')].find(one => one.textContent?.startsWith('Native servers'))?.textContent).toBe('Native serversNone')
     expect(host.textContent).toContain(entry.definition!.description)
     await act(async () => button!.click())
-    expect(start).toHaveBeenCalledWith(entry.id)
+    expect(start).toHaveBeenCalledWith({ ...entry, definition: { ...entry.definition, runtimeServers: [] } })
     expect(host.querySelectorAll('[data-slot="top-bar"]')).toHaveLength(1)
     expect(host.querySelector('[data-topbar-title]')).toBeNull()
     expect(host.querySelector('h1[data-role="page"]')?.textContent).toBe(entry.definition!.name)

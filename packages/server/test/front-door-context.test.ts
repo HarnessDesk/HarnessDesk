@@ -71,7 +71,7 @@ const frontDoor = (gh: Gh = async () => ({ stdout: '', exitCode: 1 }), confine: 
   const previews = new FlowPreviews({
     confine,
     agents: async () => [reviewer],
-    previewAgent: async (_root, agent) => heldPlan(agent),
+    previewAgent: async ({ id: agent }) => heldPlan(agent),
     resolveTarget: async (start) => factsKey(await resolveContext(context, start)),
     now: () => Date.now(),
   })

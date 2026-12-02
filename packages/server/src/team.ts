@@ -37,17 +37,18 @@ import {
   type TeamNotice,
   type TeamNoticeCause,
   type TeamSignalKind,
+  type TeamSnapshotOrder,
   type TeamState,
   type PersonNotice,
   type PersonNoticeInput,
 } from '@harnessdesk/protocol'
 
-import { blockedByCaller, carryCardWork, retainedWorkExpired, RETAINED_WORK_MS } from './card-claims.js'
-import { claimCheckout } from './claim-checkouts.js'
+import { blockedByCaller, carryCardWork, changedClaims, checkoutRetirements, checkoutWorkKey, isNewClaim, retainedWorkExpired, RETAINED_WORK_MS, validCheckoutRetirements, type CheckoutRetirements } from './card-claims.js'
+import { compareClaimCheckouts } from './claim-checkouts.js'
 import { errnoOf, NOTHING_YET } from './errno.js'
 import { MemberWaits, type MemberStatus } from './goals/member-waits.js'
 import { memberNames } from './goals/members.js'
-import { folderGoneAt, sameCanonicalPath, withCanonicalPaths } from './path-identity.js'
+import { canonicalPath, folderGoneAt, sameCanonicalPath, withCanonicalPaths } from './path-identity.js'
 
 /**
  * The team plane: one board and one channel per workspace, host-owned.
@@ -212,6 +213,7 @@ export interface RememberedMember {
 }
 
 interface StoredBoard {
+  readonly retiredWork?: CheckoutRetirements
   readonly version: 1
   /** Absent on a board written before a project could hold more than one. */
   readonly id?: string
@@ -285,6 +287,9 @@ export interface TeamSender {
  * routing decision, the guards — is decided here and merely executed there.
  */
 export interface TeamPort {
+  capture?(): TeamSnapshotOrder
+  /** A Goal's committed board and membership, for reads and notifications sent to clients. */
+  committedBoard?(room: string): TeamState | null
   /** Synchronous identity from the host, never supplied by a room caller. */
   userActor?(): Extract<TeamActor, { kind: 'user' }>
 
@@ -336,6 +341,7 @@ export interface TeamPort {
     readonly branch?: string | null
     readonly upstream: string | null
     readonly checkoutMark?: string | null
+    readonly checkoutRoot?: string
     /** Paths already dirty in this checkout the moment a claim reads it — `IntentClaim.dirtyPaths`'s source. Null when that read failed. */
     readonly dirtyPaths?: readonly string[] | null
   } | null>
@@ -505,14 +511,41 @@ export interface TeamCallScope {
 interface QueuedSave {
   /** What to put back, newest last, should the save fail. */
   readonly undo: (() => void)[]
+  /** Acquisitions are acknowledged individually: a carry can omit one while saving the rest. */
+  readonly claims: Map<string, { receipt: CheckoutClaim; undo: CardUndo }>
   settled: boolean
   readonly outcome: Promise<Error | null>
   readonly resolve: (error: Error | null) => void
 }
 
+/** A release can write its checkout revision until another claim of this card succeeds. */
+interface PendingStop {
+  readonly card: number
+  superseded: boolean
+  readonly writes: Set<Promise<boolean>>
+}
+
+interface CheckoutClaim {
+  room: string
+  cwd: string
+  keys: Set<string>
+  at: number
+  saved: Promise<Error | null>
+  resolve: (error: Error | null) => void
+}
+
+interface CardUndo {
+  (): void
+  restore(board: Board): void
+  readonly changed: readonly Intent[]
+  mark(): void
+  saving(saved: Promise<void | Error | null> | undefined): void
+}
+
 interface Waiter {
   readonly key: string
   readonly board: string
+  readonly cardSaves: Set<Promise<Error | null>>
   /**
    * Which cycle this call was, so the wake can name the next one.
    *
@@ -523,7 +556,6 @@ interface Waiter {
    */
   readonly cycle: number
   readonly resolve: (answer: string | null) => void
-  timer: ReturnType<typeof setTimeout> | null
 }
 
 /**
@@ -587,8 +619,13 @@ export const STOP_HEAD_TIMEOUT_MS = 10_000
 
 const keyOf = (runtime: string, sessionId: string): SessionKey => sessionKey(runtime, sessionId)
 
-/** A card across boards, as `#answerSaves` keys it. */
-const answerKey = (room: string, id: number): string => `${room}\u0000${id}`
+function mailForDepartingSeat(message: TeamMessage, { runtime, sessionId }: SeatRecord['session']): boolean {
+  return (message.to?.runtime === runtime && message.to.sessionId === sessionId) ||
+    (message.state === 'held' && message.from.kind === 'agent' && message.from.runtime === runtime && message.from.sessionId === sessionId)
+}
+
+/** A card across boards, as `#cardSaves` keys it. */
+const cardSaveKey = (room: string, id: number): string => `${room}\u0000${id}`
 
 /**
  * The family a model belongs to, as a person would say it.
@@ -891,10 +928,17 @@ export class Team {
   readonly #owed = new Map<string, { asker: TeamActor; roots: readonly string[] }>()
   readonly #boards = new Map<string, Board>()
   /** Stop captures started but not yet landed, by room: `awaitStops` drains these before a round continues. */
-  readonly #stopping = new Map<string, Set<Promise<void>>>()
+  readonly #stopping = new Map<string, Map<Promise<void>, PendingStop>>()
   /** Per-conversation inbound control; sparse — absent means accept. */
   #inbound = new Map<string, TeamInbound>()
   readonly #pending = new Map<string, PendingDelivery[]>()
+  /** An admitted send can receive its durable disposition from a Seat release before its ordinary board write runs. */
+  readonly #sendingMail = new Map<string, {
+    pending: TeamMessage
+    follow: (release: Promise<Error | null>, disposition: TeamMessage) => void
+  }>()
+  /** Stopped recipients whose queued mail has been cleared and is being recorded as refused. */
+  readonly #mailRefusals = new Map<string, Promise<Error | null>>()
   /** Send timestamps per sender→receiver pair, for the rate limit. */
   readonly #recent = new Map<string, number[]>()
   /** Last text per pair, for repeat suppression. */
@@ -913,10 +957,18 @@ export class Team {
   readonly #deletedMembers = new Map<string, string>()
   #waiters = new Set<Waiter>()
   readonly #memberWaits = new Map<string, MemberWaits>()
+  readonly #departingSeats = new Map<string, Map<string, { seat: SeatRecord; saved: Promise<Error | null> }>>()
   readonly #waitingInvocations = new Set<string>()
   #writes: Promise<void> = Promise.resolve()
-  /** Busy Goals cannot be edited; persist their discarded baselines before another claim lands. */
+  /** A competing claim can land before the former board saves its discarded baseline. */
   #discardedWork = new Map<string, number>()
+  /** A contender's snapshot can carry these retirements only while it contains the matching claim. */
+  readonly #claimRetirements = new Map<string, CheckoutClaim>()
+  readonly #localRetirements = new Map<string, CheckoutRetirements>()
+  /** Live checkout holders a refused Team or Goal write could restore. */
+  readonly #pendingHolders = new Set<{ room: string; id: number; cwd: string }>()
+  /** Immutable copies that differ only by retirement of retained checkout ownership share a version. */
+  readonly #retainedVersions = new WeakMap<Intent, symbol>()
   /*
    * A Goal board's save that has not begun yet, by board. A Goal board has one
    * writer — this engine's copy — and its save is built when it runs, from
@@ -924,13 +976,10 @@ export class Team {
    * a burst is one write, and nothing is ever saved older than it is shown.
    */
   readonly #queuedSave = new Map<string, QueuedSave>()
-  /*
-   * The save a card's first answer rides in, from the moment it is made until
-   * that save has landed or been put back, by board and card. An answer is on
-   * the board before it is durable, so what the board says is not yet the
-   * answer that won: anything that would be decided by it waits here.
-   */
-  readonly #answerSaves = new Map<string, Promise<Error | null>>()
+  /** A pending card change, until its save lands or its card and channel signals are restored. */
+  readonly #cardSaves = new Map<string, { board: Board; before: Intent; saved: Promise<Error | null>; recheckTrim?: boolean }>()
+  /** Keep earlier activity available for rollback until a card's new signals are accepted. */
+  readonly #provisionalSignals = new WeakSet<TeamEntry>()
   /** Boards held against every change, by board, with why: see `holdBoard`. */
   readonly #holds = new Map<string, string>()
   /** Latest content per file; a burst of mutations becomes one write. */
@@ -1013,6 +1062,20 @@ export class Team {
     await this.#writes
   }
 
+  /** Recovery can replay staged assignments before it installs any working boards. */
+  async loadCheckoutJournal(): Promise<void> {
+    const discardedFile = join(this.#dir, 'discarded-work')
+    try {
+      const discarded: unknown = JSON.parse(await readFile(discardedFile, 'utf8'))
+      if (!validCheckoutRetirements(discarded)) throw new Error('Invalid discarded ownership records')
+      for (const [key, at] of discarded) this.#discardedWork.set(key, at)
+    } catch (error) {
+      if (!NOTHING_YET.has(errnoOf(error))) {
+        throw new Error(`The discarded ownership records could not be read (${discardedFile}): ${errorText(error)}. Fix that file before opening the desk again.`, { cause: error })
+      }
+    }
+  }
+
   /**
    * Reads every persisted board, so a fresh window can be handed them all.
    *
@@ -1022,7 +1085,8 @@ export class Team {
    * stops every running run whose room it cannot find, on disk. The host
    * lets this refuse the launch; see `Host.start`.
    */
-  async load(): Promise<void> {
+  async load({ journalLoaded = false } = {}): Promise<void> {
+    if (!journalLoaded) await this.loadCheckoutJournal()
     let names: string[]
     try {
       names = await readdir(this.#dir)
@@ -1037,17 +1101,6 @@ export class Team {
        migration pass below. Collected rather than resolved inline: the read
        loop stays pure file I/O, and the git the resolver runs happens once,
        concurrently and on a clock, rather than once per board in series. */
-    const discardedFile = join(this.#dir, 'discarded-work')
-    try {
-      const discarded: unknown = JSON.parse(await readFile(discardedFile, 'utf8'))
-      if (!Array.isArray(discarded) || discarded.some((one) => !Array.isArray(one) || one.length !== 2 ||
-        typeof one[0] !== 'string' || typeof one[1] !== 'number')) throw new Error('Invalid discarded ownership records')
-      this.#discardedWork = new Map(discarded as [string, number][])
-    } catch (error) {
-      if (!NOTHING_YET.has(errnoOf(error))) {
-        throw new Error(`The discarded ownership records could not be read (${discardedFile}): ${errorText(error)}. Fix that file before opening the desk again.`, { cause: error })
-      }
-    }
     const recordedRoots = new Map<string, string>()
     for (const name of names) {
       if (!name.endsWith('.json') || name === 'inbound.json') continue
@@ -1062,6 +1115,10 @@ export class Team {
         const stored = decodeURIComponent(name.slice(0, -'.json'.length))
         const recorded = raw.root ?? stored
         const id = raw.id ?? stored
+        if (raw.retiredWork !== undefined) {
+          if (!validCheckoutRetirements(raw.retiredWork)) throw new Error('Invalid discarded ownership records')
+          this.restoreCheckoutRetirements(id, raw.retiredWork)
+        }
         recordedRoots.set(id, recorded)
         this.#boards.set(id, {
           id,
@@ -1248,18 +1305,39 @@ export class Team {
    * the filter still here, a room created and not yet used was on disk and in
    * `roomsFor`, and simply vanished from the tree at the next launch.
    */
-  states(): TeamState[] {
-    return withCanonicalPaths(() => [...this.#boards.values()].map((board) => this.#wireStateOf(board)))
+  states(source: 'working' | 'committed' = 'working'): TeamState[] {
+    return withCanonicalPaths(() => [...this.#boards.values()].map((board) => this.#wireStateOf(board, source)))
   }
 
   hasRoom(id: string): boolean {
     return this.#boards.has(id)
   }
 
-  stateFor(id: string): TeamState {
+  /** Compatibility rooms also keep conversations without a Goal Seat in the session index. */
+  membersOf(room: string): readonly SessionKey[] | undefined {
+    return this.#boards.get(room)?.members
+  }
+
+  /** Only the Team owns live roles, display names, plans and inbound policy.
+   * The supplied Goal board carries the durable cards and channel, even while a save is pending. */
+  presentGoalBoard(committed: TeamState): TeamState {
+    const live = this.#boards.get(committed.id)
+    if (!live) return committed
+    const roles = Object.fromEntries(committed.members.flatMap(key => {
+      const role = committed.roles?.[key] ?? live.roles[key]
+      return role === undefined ? [] : [[key, role]]
+    }))
+    return this.#withPaths({
+      ...committed, roles, nicknames: { ...live.nicknames }, plans: [...live.plans],
+      inbound: Object.fromEntries(committed.members.map(key => [key, this.#inbound.get(key) ?? this.#settings.inboundDefault])),
+      problem: this.#problem ?? committed.problem,
+    })
+  }
+
+  stateFor(id: string, source: 'working' | 'committed' = 'working'): TeamState {
     const board = this.#boards.get(id)
     return board
-      ? this.#wireStateOf(board)
+      ? this.#wireStateOf(board, source)
       : {
           id,
           name: '',
@@ -1320,6 +1398,9 @@ export class Team {
     options: { readonly final?: boolean } = {},
   ): void {
     const previous = this.#boards.get(state.id)
+    if (options.final) {
+      for (const stop of this.#stopping.get(state.id)?.values() ?? []) stop.superseded = true
+    }
     if (previous && this.#port.mutate && !options.final) {
       state = { ...state, intents: previous.intents, channel: previous.channel }
     }
@@ -1506,8 +1587,8 @@ export class Team {
     outcome?: string,
     /** The person's own context package, for the round that depends on this. */
     context?: string,
-    /** Host-owned provenance from the client door; never accepted in wire params. */
-    client?: string,
+    /** The window or the named client that needs the outcome of this write. */
+    caller?: string | { readonly surface: 'window' },
     /** Automatic work carries the Flow's origin, never a person supplied field. */
     origin?: Extract<TeamActor, { kind: 'flow' | 'trigger' }>,
     /** Window Lead decisions recheck their live gate after pending answer saves. */
@@ -1515,15 +1596,12 @@ export class Team {
     /** Where a client said it was answering from, for the channel line: an MCP client, or the command line. */
     clientSurface?: 'mcp',
   ): Promise<void> {
+    const client = typeof caller === 'string' ? caller : undefined
     const by: TeamActor = origin ?? this.#userActor()
-    /* An answer is first only once it is saved. While one is still being
-       saved the board already reads as answered — the next change is built on
-       it — but a failed save puts it back, so nothing that this answer would
-       be decided by, its retry shortcut and the first-answer guard alike,
-       reads the board until that save has landed or been put back. */
-    if (action === 'done' || action === 'abandon') {
-      for (let saving = this.#answerSaves.get(answerKey(room, id)); saving; saving = this.#answerSaves.get(answerKey(room, id))) await saving
-    }
+    // A retry or a different action on this card must see the outcome of
+    // the previous write before inspecting its claim, state or answer.
+    const writing = () => this.#actionSave(room, id, action === 'done')
+    for (let saving = writing(); saving; saving = writing()) await saving
     verifyPersonDecision?.()
     const board = this.#mutableBoardById(room)
     const intent = board.intents.find((entry) => entry.id === id)
@@ -1550,6 +1628,14 @@ export class Team {
     if (client !== undefined && action === 'done' && !person!.outcomes.includes(outcome?.trim() ?? '')) {
       throw Object.assign(new Error('This outcome is not an answer the person role declares.'), { wireCode: 'refused' })
     }
+    const affected = action === 'done' ? board.intents.filter(one => one.id === id || one.state === 'blocked').map(one => one.id) : [id]
+    const undo = this.#undoFor(board, affected)
+    const save = async (): Promise<boolean> => {
+      undo.mark()
+      const failure = await this.#saveCard(board, intent, undo)
+      if (failure && caller !== undefined) throw Object.assign(new Error(`The card could not be saved: ${failure.message}`), { wireCode: 'refused' })
+      return !failure
+    }
     if (action === 'block') {
       /* `blockedBy: 'hand'`, the same as an agent's `release(blocked)`: a
          completed dependency must never silently restart work somebody
@@ -1574,19 +1660,10 @@ export class Team {
          and the board draws `blockedReason` ahead of the card's own note, so
          the Done column showed why the work had once been stopped instead of
          how it finished. */
-      const undo = this.#undoFor(board, [id])
       this.#patchIntent(board, id, { state: 'abandoned', claim: null, blockedReason: null, blockedBy: null, blockedByAgent: null, ...(reason?.trim() ? { note: reason.trim() } : {}) })
       this.#signal(board, by, 'abandoned', intent, reason?.trim() || null)
-      undo.mark()
-      const saved = this.#commit(board, true, undo)
-      if (client !== undefined || person !== null) this.#trackAnswer(room, id, saved)
-      // Never past a save that failed — `#afterSaved`'s own rule, kept here because what follows must also await the stop capture before it runs.
-      const failure = saved ? await saved : null
-      if (failure) {
-        if (client !== undefined) throw Object.assign(new Error(`The card could not be saved: ${failure.message}`), { wireCode: 'refused' })
-        return
-      }
-      // Where its checkout stood the moment it stopped is recorded by `#patchIntent`, above; its flow must not continue past that.
+      if (!await save()) return
+      // The flow waits for the checkout revision recorded by this card's save.
       await this.awaitStops(board.id)
       // Its flow hears of it once it is saved, and not at all when it is not.
       this.#flows?.completed(board.id, {
@@ -1602,7 +1679,6 @@ export class Team {
       const said = outcome?.trim() || null
       const refusal = this.#flows?.refuseOutcome(board.id, intent, said) ?? null
       if (refusal) throw Object.assign(new Error(refusal), client !== undefined ? { wireCode: 'refused' } : {})
-      const undo = this.#undoFor(board, board.intents.filter((one) => one.id === id || one.state === 'blocked').map((one) => one.id))
       this.#patchIntent(board, id, {
         state: 'done',
         claim: null,
@@ -1616,16 +1692,8 @@ export class Team {
       })
       this.#signal(board, by, 'completed', intent, origin ? `check answered ${said}` : client !== undefined ? `answered from ${clientSurface === 'mcp' ? 'an MCP client' : 'the command line'} (${client}): ${said}` : said ? `you answered ${said}` : 'marked done by you')
       this.#unblock(board, by)
-      undo.mark()
-      const saved = this.#commit(board, true, undo)
-      if (client !== undefined || person !== null) this.#trackAnswer(room, id, saved)
-      // Never past a save that failed — `#afterSaved`'s own rule, kept here because what follows must also await the stop capture before it runs.
-      const failure = saved ? await saved : null
-      if (failure) {
-        if (client !== undefined) throw Object.assign(new Error(`The card could not be saved: ${failure.message}`), { wireCode: 'refused' })
-        return
-      }
-      // Where its checkout stood the moment it stopped is recorded by `#patchIntent`, above; its flow must not continue past that.
+      if (!await save()) return
+      // The flow waits for the checkout revision recorded by this card's save.
       await this.awaitStops(board.id)
       // Its flow hears of it once it is saved, and not at all when it is not.
       this.#flows?.completed(board.id, {
@@ -1640,7 +1708,7 @@ export class Team {
       this.#patchIntent(board, id, { state: 'open', claim: null, blockedReason: null, blockedBy: null, blockedByAgent: null })
       this.#signal(board, by, 'reopened', intent, null)
     }
-    this.#commit(board)
+    await save()
   }
 
   /**
@@ -2071,6 +2139,8 @@ export class Team {
     scope: TeamCallScope,
     options: { blockMs?: number; cycle?: number } = {},
   ): Promise<string> {
+    const cancelled = 'stand down — the calling turn ended'
+    if (scope.signal?.aborted) return cancelled
     const caller = this.#caller(scope)
     const board = this.#roomOf(caller.runtime, caller.sessionId)
     if (!board) {
@@ -2083,32 +2153,8 @@ export class Team {
     const key = keyOf(caller.runtime, caller.sessionId)
     const done = this.#flows?.standDown(board.id, caller.runtime, caller.sessionId) ?? null
     if (done) return `stand down — ${done}`
-    const ready = (): Intent | null => {
-      const held = board.intents
-        .filter(
-          (intent) =>
-            intent.state === 'claimed' &&
-            intent.claim?.runtime === caller.runtime &&
-            intent.claim.sessionId === caller.sessionId,
-        )
-        .sort((a, b) => a.id - b.id)[0]
-      if (held) return held
-      return (
-        [...board.intents]
-          .filter(
-            (intent) =>
-              intent.state === 'open' &&
-              !intent.claim &&
-              this.#misaddressed(board, intent, caller) === null &&
-              (Array.isArray(intent.dependsOn) ? intent.dependsOn : []).every((dep) => {
-                const found = board.intents.find((entry) => entry.id === dep)
-                return found === undefined || found.state === 'done'
-              }) &&
-              this.#conflictsWith(board, intent.files, caller).length === 0,
-          )
-          .sort((a, b) => a.id - b.id)[0] ?? null
-      )
-    }
+    const cardSaves = new Set<Promise<Error | null>>()
+    const ready = (): Intent | null => this.#workFor(board, caller, cardSaves)
     const describe = (intent: Intent): string => {
       const action =
         intent.state === 'claimed'
@@ -2124,12 +2170,16 @@ export class Team {
       Math.max(1000, Math.trunc(options.blockMs ?? DEFAULT_WAIT_MS)),
     )
     const answer = await new Promise<string | null>((resolve) => {
-      const waiter: Waiter = { key, board: board.id, cycle, resolve, timer: null }
-      waiter.timer = setTimeout(() => {
-        this.#waiters.delete(waiter)
-        resolve(null)
-      }, blockMs)
+      const waiter: Waiter = { key, board: board.id, cycle, cardSaves, resolve: value => {
+        if (!this.#waiters.delete(waiter)) return
+        clearTimeout(timer)
+        scope.signal?.removeEventListener('abort', abort)
+        resolve(value)
+      } }
+      const abort = () => waiter.resolve(cancelled)
+      const timer = setTimeout(() => waiter.resolve(null), blockMs)
       this.#waiters.add(waiter)
+      scope.signal?.addEventListener('abort', abort, { once: true })
     })
     if (answer !== null) return answer
     /* Re-asked rather than remembered: the board may have changed while the
@@ -2143,48 +2193,25 @@ export class Team {
   }
 
   /**
-   * Wakes every waiter whose board just changed, with whatever it can now
-   * take. Called from `#commit`, which is the one place a card can become
-   * claimable.
+   * Recheck waiters on this board and any waiter whose own card was blocked
+   * by this exact save in a shared checkout.
    */
-  #wake(board: Board): void {
+  #wake(board: Board, saved?: Promise<Error | null>): void {
     if (this.#waiters.size === 0) return
     for (const waiter of [...this.#waiters]) {
-      if (waiter.board !== board.id) continue
+      if (waiter.board !== board.id && (!saved || !waiter.cardSaves.has(saved))) continue
+      const room = this.#boards.get(waiter.board)
+      if (!room) continue
       const { runtime, id } = splitSessionKey(waiter.key as SessionKey)
       const sessionId = String(id)
-      const peer = this.#membersOf(board, this.#port.peers()).find(
+      const peer = this.#membersOf(room, this.#port.peers()).find(
         (one) => one.runtime === runtime && one.sessionId === sessionId,
       )
       if (!peer) continue
-      const standDown = this.#flows?.standDown(board.id, runtime, sessionId) ?? null
-      const held = board.intents
-        .filter(
-          (intent) =>
-            intent.state === 'claimed' &&
-            intent.claim?.runtime === peer.runtime &&
-            intent.claim.sessionId === peer.sessionId,
-        )
-        .sort((a, b) => a.id - b.id)[0]
-      const found = standDown
-        ? null
-        : (held ??
-          [...board.intents]
-            .filter(
-              (intent) =>
-                intent.state === 'open' &&
-                !intent.claim &&
-                this.#misaddressed(board, intent, peer) === null &&
-                (Array.isArray(intent.dependsOn) ? intent.dependsOn : []).every((dep) => {
-                  const dependency = board.intents.find((entry) => entry.id === dep)
-                  return dependency === undefined || dependency.state === 'done'
-                }) &&
-                this.#conflictsWith(board, intent.files, peer).length === 0,
-            )
-            .sort((a, b) => a.id - b.id)[0])
+      const standDown = this.#flows?.standDown(room.id, runtime, sessionId) ?? null
+      waiter.cardSaves.clear()
+      const found = standDown ? null : this.#workFor(room, peer, waiter.cardSaves)
       if (!standDown && !found) continue
-      if (waiter.timer) clearTimeout(waiter.timer)
-      this.#waiters.delete(waiter)
       const action =
         found?.state === 'claimed'
           ? 'You are already holding this; finish it with complete_claim.'
@@ -2218,27 +2245,15 @@ export class Team {
        with the round stalled behind a claim nobody was working. Measured: a
        reviewer ended its turn mid-review and the run sat there until the
        lease ran out, three quarters of an hour later. */
-    if (
-      board.intents.some(
-        (intent) =>
-          intent.state === 'claimed' &&
-          intent.claim?.runtime === runtime &&
-          intent.claim.sessionId === sessionId,
-      )
-    ) {
-      return true
-    }
-    return board.intents.some(
-      (intent) =>
-        intent.state === 'open' &&
-        !intent.claim &&
-        this.#misaddressed(board, intent, peer) === null &&
-        (Array.isArray(intent.dependsOn) ? intent.dependsOn : []).every((dep) => {
-          const found = board.intents.find((entry) => entry.id === dep)
-          return found === undefined || found.state === 'done'
-        }) &&
-        this.#conflictsWith(board, intent.files, peer).length === 0,
-    )
+    return this.#workFor(board, peer) !== null
+  }
+
+  #workFor(board: Board, peer: TeamPeer, cardSaves?: Set<Promise<Error | null>>): Intent | null {
+    const held = board.intents.filter(intent =>
+      intent.state === 'claimed' && intent.claim?.runtime === peer.runtime && intent.claim.sessionId === peer.sessionId &&
+      !this.#cardSaves.has(cardSaveKey(board.id, intent.id)),
+    ).sort((a, b) => a.id - b.id)[0]
+    return held ?? this.#nextOpenCard(board, peer, cardSaves)
   }
 
   /**
@@ -2254,29 +2269,85 @@ export class Team {
     if (board) this.#wake(board)
   }
 
-  /** Refuse undelivered agent mail for a Seat that has left this Goal. */
-  refuseSeatMail(room: string, runtime: string, sessionId: string, seatId?: string): void {
-    this.#refusePending(
-      keyOf(runtime, sessionId),
-      (pending) => pending.roots.includes(room),
-      'The Seat was released before the message was read.',
-    )
+  /** The roster can lose the Seat before its mail is settled. A failed receipt stays addressable until retry. */
+  async trackSeatRelease(room: string, seat: SeatRecord, release: (closed: () => void) => Promise<void>): Promise<void> {
+    const id = String(seat.id)
+    let departures = this.#departingSeats.get(room)
+    if (!departures) this.#departingSeats.set(room, departures = new Map())
+    const closed = () => this.#memberWaits.get(room)?.gone(id, saved)
+    const saved: Promise<Error | null> = Promise.resolve().then(() => release(closed))
+      .then(() => null, (error: unknown) => error instanceof Error ? error : new Error(String(error)))
+    departures.set(id, { seat, saved })
+    const failure = await saved
+    const stillPresent = this.#goalMembership(room)?.seats.some(member => member.id === seat.id)
+    if (failure && !stillPresent) closed()
+    if ((!failure || stillPresent) && departures.get(id)?.saved === saved) {
+      departures.delete(id)
+      if (!departures.size && this.#departingSeats.get(room) === departures) this.#departingSeats.delete(room)
+    }
+    if (failure) throw failure
+  }
+
+  /** Refuse a departing Seat’s mail inside its release or wrap, including cold recovery before rooms load. */
+  async refuseSeatMail(
+    room: string, seat: Pick<SeatRecord, 'id' | 'session'>, committed: readonly TeamEntry[],
+    save: (channel: readonly TeamEntry[]) => Promise<void>,
+  ): Promise<void> {
+    const { runtime, sessionId } = seat.session
+    const key = keyOf(runtime, sessionId)
+    const queued = new Set((this.#pending.get(key) ?? [])
+      .filter(pending => !pending.byUser && pending.roots.includes(room)).map(pending => pending.entryId))
     const board = this.#boards.get(room)
+    const refuse = (entry: TeamMessage): TeamMessage => {
+      // A person's own posts and hand-released mail keep their delivery authority.
+      const queuedForSeat = entry.state === 'queued' && queued.has(entry.id)
+      if (!queuedForSeat && !(entry.state === 'held' && mailForDepartingSeat(entry, seat.session))) return entry
+      return { ...entry, state: 'refused', reason: 'The Seat was released before the message was read.' }
+    }
+    // A send admitted during staging can be queued behind this very operation. Carry its receipt here.
+    const release = this.#departingSeats.get(room)?.get(String(seat.id))?.saved
+    const include = (entry: TeamEntry): TeamMessage | undefined => {
+      if (entry.kind !== 'message') return
+      const admission = this.#sendingMail.get(entry.id)
+      const next = refuse(entry)
+      // A concurrent detach or delivery may already have settled the working row behind this release.
+      const settled = entry.state === 'refused' || entry.state === 'delivered'
+      if (next === entry && !(settled && admission && mailForDepartingSeat(admission.pending, seat.session))) return
+      if (release) admission?.follow(release, next)
+      return next
+    }
+    const working = new Map(board?.channel.map(entry => [entry.id, entry]))
+    const channel = committed.map(entry => {
+      const current = working.get(entry.id) ?? entry
+      working.delete(entry.id)
+      const next = include(current)
+      if (next) return entry.kind === 'message' && next.state === entry.state && next.reason === entry.reason ? entry : next
+      // A person may already have released a held row, or its receiver may already have read it.
+      if (entry.kind === 'message' && current.kind === 'message' && current.state !== entry.state && refuse(entry) !== entry) return current
+      return entry
+    })
+    for (const entry of working.values()) {
+      const next = include(entry)
+      if (next) channel.push(next)
+    }
+    if (channel.length !== committed.length || channel.some((entry, i) => entry !== committed[i])) {
+      const members = board?.members.length ?? this.#goalMembership(room)?.seats.length ?? 0
+      await save(this.#retainedChannel(channel, members))
+    }
+    // A queued Team write will build its snapshot later. Apply only matching rows to the current projection.
     if (board) {
-      for (const entry of board.channel) {
-        if (entry.kind !== 'message' || entry.state !== 'held') continue
-        const fromSeat = entry.from.kind === 'agent' && entry.from.runtime === runtime && entry.from.sessionId === sessionId
-        const toSeat = entry.to?.runtime === runtime && entry.to.sessionId === sessionId
-        if (fromSeat || toSeat) this.#updateEntry([room], entry.id, {
-          state: 'refused',
-          reason: 'The Seat was released before the message was read.',
-        })
+      const applied = board.channel.map(entry => entry.kind === 'message' ? refuse(entry) : entry)
+      if (applied.some((entry, i) => entry !== board.channel[i])) {
+        board.channel = applied
+        this.#notify(this.#stateOf(board))
       }
     }
-    const known = seatId ?? this.#goalMembership(room)?.seats.find((candidate) =>
-      candidate.session.runtime === runtime && candidate.session.sessionId === sessionId,
-    )?.id
-    if (known) this.#memberWaits.get(room)?.gone(String(known))
+    const pending = this.#pending.get(key)
+    if (pending && queued.size > 0) {
+      const keep = pending.filter(item => !queued.has(item.entryId))
+      if (keep.length) this.#pending.set(key, keep)
+      else this.#pending.delete(key)
+    }
   }
 
   /**
@@ -2286,12 +2357,11 @@ export class Team {
    */
   stopWaiting(reason: string): void {
     for (const waiter of [...this.#waiters]) {
-      if (waiter.timer) clearTimeout(waiter.timer)
-      this.#waiters.delete(waiter)
       waiter.resolve(`stand down — ${reason}`)
     }
     for (const waits of this.#memberWaits.values()) waits.close(reason)
     this.#memberWaits.clear()
+    this.#departingSeats.clear()
     this.#waitingInvocations.clear()
   }
 
@@ -2299,6 +2369,7 @@ export class Team {
   closeGoalWaits(goal: string, reason = 'the Goal wrapped'): void {
     this.#memberWaits.get(goal)?.close(reason)
     this.#memberWaits.delete(goal)
+    this.#departingSeats.delete(goal)
   }
 
   /** Waits for the turn that is running now; it never starts or messages one. */
@@ -2315,10 +2386,13 @@ export class Team {
       seat.session.runtime === caller.runtime && seat.session.sessionId === caller.sessionId,
     )
     if (!callerSeat) return `gone; cycle: ${(options.cycle ?? 0) + 1}`
-    const names = memberNames(membership.seats, membership.legacy)
+    const seats = this.#addressableSeats(board.id, membership.seats)
+    // Keep the original roster’s numbered names while the departure is outstanding. A Seat id always wins exactly.
+    const names = memberNames(seats, membership.legacy)
     const needle = options.member.trim().toLowerCase()
-    const exact = membership.seats.filter((seat) => names.get(String(seat.id))?.toLowerCase() === needle)
-    const matches = exact.length > 0 ? exact : membership.seats.filter((seat) =>
+    const byId = seats.find(seat => String(seat.id).toLowerCase() === needle)
+    const exact = seats.filter(seat => names.get(String(seat.id))?.toLowerCase() === needle)
+    const matches = byId ? [byId] : exact.length > 0 ? exact : seats.filter(seat =>
       names.get(String(seat.id))?.toLowerCase().includes(needle),
     )
     if (matches.length > 1) {
@@ -2329,20 +2403,24 @@ export class Team {
     if (!target) {
       return waits.wait(String(callerSeat.id), '__missing__', options.cycle, options.blockMs, scope.signal)
     }
-    const ready = this.#port.canDispatch?.(board.id)
+    const departure = !membership.seats.some(member => member.id === target.id) ? this.#departingSeats.get(board.id)?.get(String(target.id)) : undefined
+    const ready = departure ? undefined : this.#port.canDispatch?.(board.id)
     if (ready && !ready.ok) throw new Error(ready.reason)
     if (scope.invocation && this.#waitingInvocations.has(scope.invocation)) {
       throw new Error('This invocation is already waiting for a member')
     }
     // Immediate answers do not consume the per-invocation pending slot.
-    const status = this.#port.memberStatus(target)
-    if (status.turn === null || !status.exists || scope.signal?.aborted) {
-      return waits.wait(String(callerSeat.id), String(target.id), options.cycle, options.blockMs, scope.signal)
-    }
+    const status = departure ? { exists: false, turn: null, stopped: null } : this.#port.memberStatus(target)
+    const targetKey = keyOf(target.session.runtime, target.session.sessionId)
+    const refusingMail = () => this.#mailRefusals.get(targetKey)
+    const wait = () => waits.wait(String(callerSeat.id), String(target.id), options.cycle, options.blockMs, scope.signal, refusingMail, departure?.saved)
+    const finished = status.turn === null || !status.exists
+    const saving = Boolean(departure || ((!status.exists || status.stopped !== null) && refusingMail()))
+    if (scope.signal?.aborted || (finished && (!saving || !scope.invocation))) return wait()
     if (!scope.invocation) throw new Error('This member wait is not attached to a live host invocation.')
     this.#waitingInvocations.add(scope.invocation)
     try {
-      return await waits.wait(String(callerSeat.id), String(target.id), options.cycle, options.blockMs, scope.signal)
+      return await wait()
     } finally {
       this.#waitingInvocations.delete(scope.invocation)
     }
@@ -2391,7 +2469,9 @@ export class Team {
   }
 
   /** The host's current candidate refusal, visible in its flow card's instructions. */
-  reviewAvailability(room: string, id: number, why: string | null): void {
+  async reviewAvailability(room: string, id: number, why: string | null): Promise<void> {
+    const key = cardSaveKey(room, id)
+    for (let pending = this.#cardSaves.get(key); pending; pending = this.#cardSaves.get(key)) await pending.saved
     const board = this.#mutableBoardById(room)
     const card = board.intents.find((one) => one.id === id)
     const prefix = 'Review candidates unavailable: '
@@ -2399,15 +2479,22 @@ export class Team {
     const original = card.detail?.startsWith(prefix) ? '' : (card.detail ?? '').split(`\n\n${prefix}`)[0]!
     const detail = (why ? [original, `${prefix}${why}`].filter(Boolean).join('\n\n') : original) || null
     if ((card.detail ?? null) === detail) return
+    const undo = this.#undoFor(board, [id])
     this.#patchIntent(board, id, { detail })
-    this.#commit(board)
+    undo.mark()
+    await this.#saveCard(board, card, undo)
   }
 
-  async claimNext(scope: TeamCallScope, files?: readonly string[]): Promise<string> {
-    const caller = this.#caller(scope)
-    const board = await this.#boardOf(caller)
-    if (this.#inBlindRound(board, caller.runtime, caller.sessionId)) {
-      return 'Refused: your review round is still open and blind, so you cannot take other work until it closes. Finish your review card.'
+  claimNext(scope: TeamCallScope, files?: readonly string[]): Promise<string> {
+    return this.#takeCard(null, scope, files)
+  }
+
+  #nextOpenCard(board: Board, caller: TeamPeer, cardSaves?: Set<Promise<Error | null>>): Intent | null {
+    const sameCheckout = compareClaimCheckouts()
+    const settled = (id: number): boolean => {
+      const pending = this.#claimSave(board, caller, id, [], sameCheckout)
+      if (pending) cardSaves?.add(pending)
+      return !pending
     }
     const ready = (intent: Intent): boolean =>
       intent.state === 'open' &&
@@ -2421,14 +2508,16 @@ export class Team {
         const found = board.intents.find((entry) => entry.id === dep)
         return found === undefined || found.state === 'done'
       }) &&
-      this.#conflictsWith(board, intent.files, caller).length === 0
-    const candidates = [...board.intents].filter(ready).sort((a, b) => a.id - b.id)
-    for (const candidate of candidates) {
-      const answer = await this.claim(candidate.id, scope, files)
-      // Taken between the look and the claim: the next one is as good.
-      if (/^Refused: #\d+ is already claimed by/.test(answer)) continue
-      return answer
+      this.#conflictsWith(board, intent.files, caller, sameCheckout).length === 0 && settled(intent.id)
+    return board.intents.filter(ready).sort((a, b) => a.id - b.id)[0] ?? null
+  }
+
+  #nextCard(board: Board, caller: TeamPeer): number | string {
+    if (this.#inBlindRound(board, caller.runtime, caller.sessionId)) {
+      return 'Refused: your review round is still open and blind, so you cannot take other work until it closes. Finish your review card.'
     }
+    const candidate = this.#nextOpenCard(board, caller)
+    if (candidate) return candidate.id
     // Why not, counted the way the asker needs it: what is already theirs,
     // what others hold, what waits, what overlaps — so a member can decide
     // between finishing its own cards and asking somebody.
@@ -2450,11 +2539,35 @@ export class Team {
     return `Nothing to take right now. ${why} ${this.#renderBoard(board, caller)}`
   }
 
-  async claim(intentId: number, scope: TeamCallScope, files?: readonly string[]): Promise<string> {
-    const caller = this.#caller(scope)
-    // Where the caller's checkout stands as it takes the card: read before the board, so nothing moves under the check.
-    const start = (await this.#port.startOf?.(caller.cwd).catch(() => null)) ?? null
-    const board = await this.#boardOf(caller)
+  claim(intentId: number, scope: TeamCallScope, files?: readonly string[]): Promise<string> {
+    return this.#takeCard(intentId, scope, files)
+  }
+
+  async #takeCard(requested: number | null, scope: TeamCallScope, files?: readonly string[]): Promise<string> {
+    let caller = this.#caller(scope)
+    const board = this.#boardOf(caller)
+    for (;;) {
+      caller = this.#caller(scope)
+      if (this.#boardOf(caller) !== board) return 'Refused: you left this room before the claim could be made.'
+      const pending = this.#claimSave(board, caller, requested, files)
+      if (pending) { await pending; continue }
+      if (requested === null) {
+        const candidate = this.#nextCard(board, caller)
+        if (typeof candidate === 'string') return candidate
+      }
+      const start = (await this.#port.startOf?.(caller.cwd).catch(() => null)) ?? null
+      const current = this.#caller(scope)
+      if (this.#boardOf(current) !== board) return 'Refused: you left this room before the claim could be made.'
+      if (current.cwd !== caller.cwd || this.#claimSave(board, current, requested, files)) continue
+      // Reading the checkout gave another caller time to release or take
+      // any card. Choose from the board again and claim before yielding.
+      const id = requested ?? this.#nextCard(board, current)
+      return typeof id === 'string' ? id : this.#claimCard(board, current, id, files, start)
+    }
+  }
+
+  async #claimCard(board: Board, caller: TeamPeer, intentId: number, files: readonly string[] | undefined,
+    start: Awaited<ReturnType<NonNullable<TeamPort['startOf']>>>): Promise<string> {
     this.#assertMutable(board)
     const intent = board.intents.find((entry) => entry.id === intentId)
     if (!intent) return `There is no card #${intentId}. ${this.#renderBoard(board, caller)}`
@@ -2493,6 +2606,9 @@ export class Team {
     const misaddressed = this.#misaddressed(board, intent, caller)
     if (misaddressed) return misaddressed
 
+    // A new claim can retire a released sibling in this same board snapshot.
+    const affected = board.intents.filter(card => card.id === intentId || card.previousClaim)
+    const undo = this.#undoFor(board, affected.map(card => card.id))
     if (intent.state === 'claimed' && intent.claim) {
       if (
         intent.claim.runtime === caller.runtime &&
@@ -2519,7 +2635,9 @@ export class Team {
         this.#patchIntent(board, intentId, { files: widened })
         this.#renew(board, caller)
         this.#signal(board, this.#actorOf(board, caller), 'claimed', intent, widened.join(', '))
-        this.#commit(board)
+        undo.mark()
+        const failure = await this.#saveCard(board, intent, undo)
+        if (failure) return `Refused: #${intentId} could not save the additional paths — ${failure.message}.`
         return `You already hold #${intentId}, and now own ${added.join(', ')} as well.${this.#ownership(widened)}`
       }
       /* A stranded claim is taken over rather than refused. Its holder's lease
@@ -2573,7 +2691,7 @@ export class Team {
       claim: {
         runtime: caller.runtime,
         sessionId: caller.sessionId,
-        cwd: caller.cwd,
+        cwd: start?.checkoutRoot ?? canonicalPath(caller.cwd),
         at: Date.now(),
         leaseUntil: Date.now() + LEASE_MS,
         ...(start ? { head: start.head, upstream: start.upstream, dirtyPaths: start.dirtyPaths ?? null,
@@ -2584,7 +2702,14 @@ export class Team {
       blockedByAgent: null,
     })
     this.#signal(board, this.#actorOf(board, caller), 'claimed', intent, owned.join(', ') || null)
-    this.#commit(board)
+    undo.mark()
+    const acquisition = board.intents.find(card => card.id === intentId)!
+    const key = checkoutWorkKey(board.id, intentId, acquisition.claim)
+    const receipt = this.#claimRetirements.get(key)
+    const saved = this.#saveCard(board, intent, undo)
+    if (receipt) this.#queuedSave.get(board.id)?.claims.set(key, { receipt, undo })
+    const failure = (await saved) ?? await receipt?.saved
+    if (failure) return `Refused: #${intentId} could not be claimed — ${failure.message}`
     this.#port.audit({
       runtime: caller.runtime,
       sessionId: caller.sessionId,
@@ -2615,8 +2740,8 @@ export class Team {
   }
 
   async conflicts(paths: readonly string[], scope: TeamCallScope): Promise<string> {
-    const caller = this.#caller(scope)
-    const board = await this.#boardOf(caller)
+    let caller = this.#caller(scope)
+    const board = this.#boardOf(caller)
     // The same canonical form the claim was stored in: an answer of "clear
     // to work there" about a spelling nobody owns is worse than no answer.
     const cleaned = [
@@ -2629,6 +2754,11 @@ export class Team {
       return rejected.length > 0
         ? `No paths this board can referee were given: ${rejected.join(', ')} ${rejected.length === 1 ? 'is' : 'are'} outside the workspace.`
         : 'No paths were given, so there is nothing to check.'
+    }
+    for (let pending = this.#claimSave(board, caller, undefined, cleaned); pending; pending = this.#claimSave(board, caller, undefined, cleaned)) {
+      await pending
+      caller = this.#caller(scope)
+      if (this.#boardOf(caller) !== board) return 'Refused: you left this room before its files could be checked.'
     }
     const hits = this.#conflictsWith(board, cleaned, caller)
     if (hits.length === 0) return `No live claim overlaps ${cleaned.join(', ')}. Clear to work there.`
@@ -2743,7 +2873,10 @@ export class Team {
     scope: TeamCallScope,
   ): Promise<string> {
     const caller = this.#caller(scope)
-    const board = await this.#boardOf(caller)
+    const board = this.#boardOf(caller)
+    const writing = () => this.#actionSave(board.id, intentId, true)
+    for (let pending = writing(); pending; pending = writing()) await pending
+    if (this.#boardOf(this.#caller(scope)) !== board) return 'Refused: you left this room before the card could be completed.'
     this.#assertMutable(board)
     /* The card as it stands, held by this caller — or why not. Asked twice:
        here, and again after the review check below, which awaits facts and
@@ -2791,6 +2924,8 @@ export class Team {
        through `intentAction`, never here, so this never refuses them. */
     const dirty = (await this.#flows?.refuseDirty?.(board.id, first.intent)) ?? null
     if (dirty) return dirty
+    for (let pending = writing(); pending; pending = writing()) await pending
+    if (this.#boardOf(this.#caller(scope)) !== board) return 'Refused: you left this room before the card could be completed.'
     this.#assertMutable(board)
     const still = held(first.intent.claim!.at)
     if ('refused' in still) return still.refused
@@ -2812,7 +2947,7 @@ export class Team {
     this.#signal(board, this.#actorOf(board, caller), 'completed', intent, args.note?.trim() || null)
     const opened = this.#unblock(board, this.#actorOf(board, caller))
     undo.mark()
-    const unsaved = await this.#commit(board, true, undo)
+    const unsaved = await this.#saveCard(board, intent, undo)
     if (unsaved) {
       return `Refused: #${intentId} could not be saved, so it is not finished — ${unsaved.message}. Call complete_claim again once the board can be saved.`
     }
@@ -2826,8 +2961,8 @@ export class Team {
     /* After the board is written, never before: a rule that opens the next
        round adds cards through this same engine, and a run advanced against a
        board that had not yet recorded the completion would read its own round
-       as unfinished. Also after this card's own stop is recorded (`#patchIntent`,
-       above) — the round must not open the next card on a diff that has not
+       as unfinished. Also after this card's own stop is recorded — the
+       round must not open the next card on a diff that has not
        yet learned where this one stopped. */
     await this.awaitStops(board.id)
     this.#flows?.completed(board.id, { ...intent, state: 'done', outcome })
@@ -2851,7 +2986,10 @@ export class Team {
     scope: TeamCallScope,
   ): Promise<string> {
     const caller = this.#caller(scope)
-    const board = await this.#boardOf(caller)
+    const board = this.#boardOf(caller)
+    const key = cardSaveKey(board.id, intentId)
+    for (let pending = this.#cardSaves.get(key); pending; pending = this.#cardSaves.get(key)) await pending.saved
+    if (this.#boardOf(this.#caller(scope)) !== board) return 'Refused: you left this room before the release could be made.'
     this.#assertMutable(board)
     const intent = board.intents.find((entry) => entry.id === intentId)
     if (!intent) return `There is no card #${intentId}.`
@@ -2864,6 +3002,7 @@ export class Team {
       return `Refused: you do not hold #${intentId}.`
     }
     const reason = args.reason?.trim() || null
+    const undo = this.#undoFor(board, [intentId])
     if (args.blocked) {
       this.#patchIntent(board, intentId, {
         state: 'blocked',
@@ -2875,12 +3014,13 @@ export class Team {
         blockedByAgent: { runtime: caller.runtime, sessionId: caller.sessionId },
       })
       this.#signal(board, this.#actorOf(board, caller), 'blocked', intent, reason)
-      this.#commit(board)
     } else {
       this.#patchIntent(board, intentId, { state: 'open', claim: null, blockedBy: null })
       this.#signal(board, this.#actorOf(board, caller), 'released', intent, reason)
-      this.#commit(board)
     }
+    undo.mark()
+    const failure = await this.#saveCard(board, intent, undo)
+    if (failure) return `Refused: #${intentId} could not be saved, so it was not released — ${failure.message}. Call release_claim again once the board can be saved.`
     this.#port.audit({
       runtime: caller.runtime,
       sessionId: caller.sessionId,
@@ -3040,10 +3180,20 @@ export class Team {
         decision,
       })
     }
+    const recorded = async (answer: string, unsaved = answer, pending?: TeamMessage): Promise<string> => {
+      const write = this.#commit(board)
+      if (pending && write) return this.#pendingMailReceipt(board, pending, write, answer, unsaved)
+      const failure = await write
+      // Delivery and the room's record are separate facts. A receiver that
+      // already got the message must not be sent it a second time.
+      return failure ? `${unsaved} The room could not save the message record: ${failure.message}` : answer
+    }
     if (!board.messaging) {
       // The sender learns it was muted either way. Whether the *user* learns
       // it is the setting: without a row, the one thing this surface implies
       // rather than shows is that nobody tried to talk.
+      audit('refused-board-only')
+      const answer = 'Refused: this board is in board-only mode — claims and signals, no messages. The user can turn messaging on in Chat’s Send to menu.'
       if (this.#settings.recordMutedAttempts) {
         const attempted = (args.text ?? '').trim()
         if (attempted !== '') {
@@ -3054,11 +3204,10 @@ export class Team {
             state: 'refused',
             reason: 'board-only is on, so this was not sent. Claims and signals continue.',
           })
-          this.#commit(board)
+          return recorded(answer)
         }
       }
-      audit('refused-board-only')
-      return 'Refused: this board is in board-only mode — claims and signals, no messages. The user can turn messaging on in Chat’s Send to menu.'
+      return answer
     }
     const text = (args.text ?? '').trim()
     if (text === '') {
@@ -3088,9 +3237,8 @@ export class Team {
         state: 'refused',
         reason: resolved.refusal,
       })
-      this.#commit(board)
       audit('refused-unknown-recipient')
-      return `Refused: ${resolved.refusal}`
+      return recorded(`Refused: ${resolved.refusal}`)
     }
     const peer = resolved.peer
     if (this.#inBlindRound(board, peer.runtime, peer.sessionId)) {
@@ -3101,9 +3249,8 @@ export class Team {
         state: 'refused',
         reason: 'the recipient is reviewing in a blind round that is still open',
       })
-      this.#commit(board)
       audit('refused-blind-round')
-      return `Refused: ${args.to} is reviewing in a blind round that is still open. Messages reach it once the round closes.`
+      return recorded(`Refused: ${args.to} is reviewing in a blind round that is still open. Messages reach it once the round closes.`)
     }
     const address = {
       runtime: peer.runtime,
@@ -3141,7 +3288,7 @@ export class Team {
     )
     const from: TeamSender = { runtime: caller.runtime, sessionId: caller.sessionId, name: this.#nameOn(board, caller) }
     const record = (state: TeamMessage['state'], reason: string | null = null): TeamMessage => {
-      const entry = this.#message(board, {
+      return this.#message(board, {
         from: this.#actorOf(board, caller),
         to: address,
         text,
@@ -3149,8 +3296,6 @@ export class Team {
         reason,
         envelope,
       })
-      this.#commit(board)
-      return entry
     }
 
     // Safety rule 2, at the grain the host can see: a sender denied an
@@ -3159,8 +3304,8 @@ export class Team {
     if (this.#deniedInTurn.has(keyOf(caller.runtime, caller.sessionId))) {
       accept()
       audit('held-after-denial')
-      record('held', 'Held automatically: the sender was denied an approval this turn. Release it if relaying is fine.')
-      return 'Held: you were denied an approval this turn, so this message waits for the user to release it. Permission does not travel through a teammate.'
+      const entry = record('held', 'Held automatically: the sender was denied an approval this turn. Release it if relaying is fine.')
+      return recorded('Held: you were denied an approval this turn, so this message waits for the user to release it. Permission does not travel through a teammate.', 'Held in memory after the approval was denied.', entry)
     }
 
     const inbound = this.#inbound.get(keyOf(peer.runtime, peer.sessionId)) ??
@@ -3168,13 +3313,13 @@ export class Team {
     if (inbound === 'refuse') {
       audit('refused-inbound')
       record('refused', 'That conversation refuses inter-agent messages.')
-      return 'Refused: that conversation refuses inter-agent messages. Leave what matters on the board.'
+      return recorded('Refused: that conversation refuses inter-agent messages. Leave what matters on the board.')
     }
     if (inbound === 'hold') {
       accept()
       audit('held')
-      record('held', 'The user releases held messages from the Team panel.')
-      return 'Held: that conversation holds inter-agent messages for the user to release. It is visible in their Team panel now.'
+      const entry = record('held', 'The user releases held messages from the Team panel.')
+      return recorded('Held: that conversation holds inter-agent messages for the user to release. It is visible in their Team panel now.', 'Held in memory for the user to release.', entry)
     }
 
     if (!peer.busy) {
@@ -3189,7 +3334,7 @@ export class Team {
       } catch (error) {
         audit('send-failed')
         record('refused', `Sending failed: ${errorText(error)}`)
-        return `Refused: sending failed — ${errorText(error)}. The guards were not charged; you may retry.`
+        return recorded(`Refused: sending failed — ${errorText(error)}. The guards were not charged; you may retry.`)
       }
       accept()
       audit('delivered')
@@ -3203,7 +3348,7 @@ export class Team {
          the half a titled conversation is known by. */
       const room = this.#nameOn(board, peer)
       const also = peer.title && peer.title !== room ? ` (“${peer.title}”)` : ''
-      return `Delivered to ${room}${also}. It starts their next turn.`
+      return recorded(`Delivered to ${room}${also}. It starts their next turn.`)
     }
 
     if (args.wake && peer.canSteer) {
@@ -3218,19 +3363,19 @@ export class Team {
       } catch (error) {
         audit('steer-failed')
         record('refused', `Steering failed: ${errorText(error)}`)
-        return `Refused: steering failed — ${errorText(error)}. The guards were not charged; you may retry.`
+        return recorded(`Refused: steering failed — ${errorText(error)}. The guards were not charged; you may retry.`)
       }
       accept()
       audit('steered')
       record('delivered', 'steered into the running turn')
-      return `Delivered into “${peer.title ?? peer.agent}”'s running turn.`
+      return recorded(`Delivered into “${peer.title ?? peer.agent}”'s running turn.`)
     }
 
     const waiting = this.#pending.get(keyOf(peer.runtime, peer.sessionId)) ?? []
     if (waiting.length >= PENDING_LIMIT) {
       audit('refused-backlog')
       record('refused', `${PENDING_LIMIT} messages are already waiting on that conversation.`)
-      return `Refused: ${PENDING_LIMIT} messages are already waiting on that conversation. The board is the place for state; messages are for surprises.`
+      return recorded(`Refused: ${PENDING_LIMIT} messages are already waiting on that conversation. The board is the place for state; messages are for surprises.`)
     }
     accept()
     audit('queued')
@@ -3239,7 +3384,46 @@ export class Team {
     const why = args.wake
       ? `${peer.agent} cannot take input mid-turn, so it is queued instead`
       : 'it is queued'
-    return `Queued: “${peer.title ?? peer.agent}” is mid-turn, so ${why} — read when the turn ends.`
+    return recorded(`Queued: “${peer.title ?? peer.agent}” is mid-turn, so ${why} — read when the turn ends.`, 'Queued for delivery in memory.', entry)
+  }
+
+  /** A held or queued send answers from the write that actually recorded its disposition. */
+  async #pendingMailReceipt(
+    board: Board, pending: TeamMessage, write: Promise<Error | null>, answer: string, unsaved: string,
+  ): Promise<string> {
+    let adopted: Promise<Error | null> | undefined
+    let disposition: TeamMessage | undefined
+    const refusal = new Promise<Error | null>(resolve => {
+      this.#sendingMail.set(pending.id, { pending, follow(release, result) {
+        if (adopted) return
+        adopted = release
+        disposition = result
+        resolve(release)
+      } })
+    })
+    try {
+      const failure = await Promise.race([write, refusal])
+      // An earlier claim write may have carried this send before the same operation reached its mail.
+      const departure = [...this.#departingSeats.get(board.id)?.values() ?? []].find(({ seat }) => mailForDepartingSeat(pending, seat.session))
+      const releaseError = await (adopted ?? departure?.saved)
+      const saved = this.#port.committedBoard?.(board.id)?.channel.find(row => row.id === pending.id)
+      // A settled row can age out of a full channel in the very write that acknowledged it.
+      const actual = saved?.kind === 'message' ? saved : !releaseError ? disposition : undefined
+      if (actual?.state === 'refused') return `Refused: ${actual.reason ?? 'The message was not delivered.'}`
+      if (actual?.state === 'delivered') return `Delivered to ${pending.to?.nickname ?? 'the conversation'}.`
+      if (releaseError && (adopted || !this.#goalMembership(board.id)?.seats.some(member => member.id === departure?.seat.id))) {
+        return `Refused: the Seat was released, but the room could not save the message refusal: ${releaseError.message}`
+      }
+      if (actual) {
+        if (actual.state === pending.state) return answer
+        return actual.state === 'held'
+          ? `Held: ${actual.reason ?? 'The message is waiting for the user to release it.'}`
+          : `Queued for ${pending.to?.nickname ?? 'the conversation'}.`
+      }
+      return failure ? `${unsaved} The room could not save the message record: ${failure.message}` : answer
+    } finally {
+      this.#sendingMail.delete(pending.id)
+    }
   }
 
   /**
@@ -3576,8 +3760,18 @@ export class Team {
     const waiting = this.#pending.get(key)
     if (!waiting) return
     this.#pending.delete(key)
+    const writes = new Set<Promise<Error | null>>()
     for (const pending of waiting) {
-      this.#updateEntry(pending.roots, pending.entryId, { state: 'refused', reason })
+      for (const save of this.#updateEntry(pending.roots, pending.entryId, { state: 'refused', reason })) writes.add(save)
+    }
+    if (writes.size) {
+      const prior = this.#mailRefusals.get(key)
+      if (prior) writes.add(prior)
+      const saved = Promise.all(writes).then(results => results.find(error => error !== null) ?? null)
+      this.#mailRefusals.set(key, saved)
+      void saved.then(() => {
+        if (this.#mailRefusals.get(key) === saved) this.#mailRefusals.delete(key)
+      })
     }
   }
 
@@ -3601,6 +3795,7 @@ export class Team {
    */
   #stateOf(board: Board): TeamState {
     return {
+      ...(this.#port.capture ? { captured: this.#port.capture() } : {}),
       id: board.id,
       name: board.name,
       updatedAt: board.updatedAt,
@@ -3608,7 +3803,7 @@ export class Team {
       root: board.root,
       ...(board.cwd && board.cwd !== board.root ? { cwd: board.cwd } : {}),
       intents: [...board.intents],
-      channel: [...board.channel],
+      channel: [...this.#retainedChannel(board.channel, board.members.length)],
       messaging: board.messaging,
       nicknames: { ...board.nicknames },
       roles: { ...board.roles },
@@ -3622,20 +3817,33 @@ export class Team {
   }
 
   /** `#stateOf`, wire-safe: every claim's `dirtyPaths` gone (`cardsForWire`). */
-  #wireStateOf(board: Board): TeamState {
+  #wireStateOf(board: Board, source: 'working' | 'committed' = 'committed'): TeamState {
     this.#expireWork(board)
-    const state = this.#stateOf(board)
-    return this.#wireState(state)
+    if (source === 'committed') {
+      const saved = this.#committedWireState(board.id)
+      if (saved) return saved
+    }
+    return this.#wireState(this.#stateOf(board))
+  }
+
+  #committedWireState(room: string): TeamState | null {
+    const saved = this.#port.committedBoard?.(room)
+    if (!saved) return null
+    const captured = this.#port.capture?.()
+    return { ...this.presentGoalBoard(saved), ...(captured ? { captured } : {}), intents: cardsForWire(saved.intents) }
   }
 
   #wireState(state: TeamState): TeamState {
+    return { ...this.#withPaths(state), intents: cardsForWire(state.intents) }
+  }
+
+  #withPaths(state: TeamState): TeamState {
     const folderGone = folderGoneAt(state.root)
     const realRoot = folderGone ? undefined : this.#realRootOf(state.root)
     return {
       ...state,
       folderGone,
       ...(realRoot ? { realRoot } : {}),
-      intents: cardsForWire(state.intents),
     }
   }
 
@@ -3659,7 +3867,7 @@ export class Team {
    * made wire-safe before a renderer ever sees it.
    */
   #notify(state: TeamState): void {
-    this.#port.changed(this.#wireState(state))
+    this.#port.changed(this.#committedWireState(state.id) ?? this.#wireState(state))
   }
 
   /** A room by its id, or nothing. Rooms are made on purpose, never on sight. */
@@ -3993,8 +4201,6 @@ export class Team {
     }
     for (const waiter of [...this.#waiters]) {
       if (waiter.board === id) {
-        if (waiter.timer) clearTimeout(waiter.timer)
-        this.#waiters.delete(waiter)
         const reason = this.#deletedMembers.get(waiter.key) ?? 'the room was deleted'
         waiter.resolve(`stand down — ${reason}`)
       }
@@ -4033,6 +4239,14 @@ export class Team {
 
   #goalMembership(goal: string): ReturnType<NonNullable<TeamPort['goalMembers']>> | null {
     return this.#port.goalMembers?.(goal) ?? null
+  }
+
+  /** Preserve the advertised names of every remaining Seat while a departed name still has an outstanding receipt. */
+  #addressableSeats(room: string, members: readonly SeatRecord[]): readonly SeatRecord[] {
+    const departures = this.#departingSeats.get(room)
+    if (!departures) return members
+    const closed = [...departures.values()].map(row => row.seat).filter(seat => !members.some(member => member.id === seat.id))
+    return [...members, ...closed]
   }
 
   #seatForSession(goal: string, runtime: string, sessionId: string): SeatRecord | null {
@@ -4107,7 +4321,7 @@ export class Team {
    * membership is the only thing that can answer this — and a conversation in
    * none has no board, which is the ordinary case for a session working alone.
    */
-  async #boardOf(caller: TeamPeer): Promise<Board> {
+  #boardOf(caller: TeamPeer): Board {
     const board = this.#roomOf(caller.runtime, caller.sessionId)
     if (!board) throw new Error(NOT_IN_ROOM)
     return board
@@ -4275,7 +4489,7 @@ export class Team {
     let moved = false
     for (const intent of board.intents) {
       if (
-        intent.state === 'claimed' &&
+        intent.state === 'claimed' && !this.#cardSaves.has(cardSaveKey(board.id, intent.id)) &&
         intent.claim?.runtime === caller.runtime &&
         intent.claim.sessionId === caller.sessionId
       ) {
@@ -4449,8 +4663,47 @@ export class Team {
   }
 
   /** Live claims whose files overlap these paths, excluding the caller's own. */
-  #conflictsWith(board: Board, paths: readonly string[], caller: TeamPeer): string[] {
-    return this.#overlapping(board, board.intents, paths, caller)
+  #conflictsWith(board: Board, paths: readonly string[], caller: TeamPeer, sameCheckout = compareClaimCheckouts()): string[] {
+    return this.#overlapping(board, board.intents, paths, caller, sameCheckout)
+  }
+
+  /** Ownership can still roll back until its card save settles. */
+  #claimSave(board: Board, caller: TeamPeer, id: number | null | undefined, paths: readonly string[] = [],
+    sameCheckout = compareClaimCheckouts()): Promise<Error | null> | undefined {
+    if (id !== undefined && caller.cwd) for (const pending of this.#claimRetirements.values()) {
+      if (pending.keys.size && sameCheckout(caller.cwd, pending.cwd)) return pending.saved
+    }
+    if (!this.#cardSaves.size) return
+    const target = board.intents.find(card => card.id === id)
+    const files = [...(target?.files ?? []), ...paths.map(normalisePattern).filter((path): path is string => path !== null)]
+    for (const pending of this.#cardSaves.values()) {
+      const current = pending.board.intents.find(card => card.id === pending.before.id)
+      if (pending.board === board && (id === null || id === pending.before.id || target?.dependsOn?.includes(pending.before.id) ||
+        this.#overlapping(board, current ? [pending.before, current] : [pending.before], files, caller, sameCheckout).length)) return pending.saved
+      // Taking different work in the same checkout can discard the old
+      // holder's retained work, even across rooms with disjoint file lists.
+      if (id !== undefined && [pending.before, current].some(card =>
+        card?.previousClaim?.cwd && sameCheckout(card.previousClaim.cwd, caller.cwd))) return pending.saved
+    }
+    return undefined
+  }
+
+  /** Completion can open a dependent only after writes to it and its prerequisites settle. */
+  #actionSave(room: string, id: number, completing: boolean): Promise<Error | null> | undefined {
+    const own = this.#cardSaves.get(cardSaveKey(room, id))
+    if (own || !completing || !this.#cardSaves.size) return own?.saved
+    for (const card of this.#boards.get(room)?.intents ?? []) {
+      const changing = this.#cardSaves.get(cardSaveKey(room, card.id))
+      const dependent = [card, changing?.before].find((candidate): candidate is Intent =>
+        candidate?.state === 'blocked' && candidate.blockedBy !== 'hand' && candidate.dependsOn?.includes(id))
+      if (!dependent) continue
+      if (changing) return changing.saved
+      for (const prerequisite of dependent.dependsOn) {
+        const pending = this.#cardSaves.get(cardSaveKey(room, prerequisite))
+        if (pending) return pending.saved
+      }
+    }
+    return undefined
   }
 
   #overlapping(
@@ -4458,15 +4711,11 @@ export class Team {
     intents: readonly Intent[],
     paths: readonly string[],
     caller: { readonly runtime: string; readonly sessionId: string; readonly cwd?: string | null },
+    sameCheckout = compareClaimCheckouts(),
   ): string[] {
     const hits: string[] = []
     const cleanPaths = Array.isArray(paths) ? paths : []
     if (cleanPaths.length === 0) return hits
-    const checkouts = new Map<string, string | null>()
-    const checkoutOf = (cwd: string): string | null => {
-      if (!checkouts.has(cwd)) checkouts.set(cwd, claimCheckout(cwd))
-      return checkouts.get(cwd) ?? null
-    }
     for (const intent of intents) {
       if (intent.state !== 'claimed' || !intent.claim) continue
       if (intent.claim.runtime === caller.runtime && intent.claim.sessionId === caller.sessionId) {
@@ -4487,10 +4736,7 @@ export class Team {
         // from the host's claim, and only for the same card and claim owner.
         const stored = board?.intents.find(one => one.id === intent.id)?.claim
         const cwd = intent.claim.cwd ?? (stored?.runtime === intent.claim.runtime && stored?.sessionId === intent.claim.sessionId ? stored.cwd : undefined)
-        if (caller.cwd && cwd && !sameCanonicalPath(caller.cwd, cwd)) {
-          const callerCheckout = checkoutOf(caller.cwd), heldCheckout = checkoutOf(cwd)
-          if (callerCheckout && heldCheckout && callerCheckout !== heldCheckout) continue
-        }
+        if (caller.cwd && cwd && sameCheckout(caller.cwd, cwd) === false) continue
         hits.push(`${ownedFiles.join(', ')} is held by #${intent.id}${board ? ` (${this.#holderName(board, intent)})` : ''}`)
       }
     }
@@ -4559,52 +4805,158 @@ export class Team {
   }
 
   /** Another card claiming this checkout ends any released card's exclusive ownership. */
-  #carryWork(board: Board, changed: readonly Intent[]): Intent[] {
-    const before = board.intents.map((card) => this.#discardedWork.has(this.#workKey(board.id, card))
-      ? { ...card, previousClaim: null } : card)
-    const next = [...carryCardWork(before, changed)]
-    const claimed = next.filter((card) => {
-      const old = board.intents.find((one) => one.id === card.id)?.claim
-      return card.claim && (!old || card.claim.at !== old.at || card.claim.runtime !== old.runtime || card.claim.sessionId !== old.sessionId)
+  #carryWork(board: Board, changed: readonly Intent[], prior: readonly Intent[] = board.intents): Intent[] {
+    const sameCheckout = compareClaimCheckouts()
+    const before = this.ownedCheckouts(board.id, prior)
+    const confirmed = (room: string, card: Intent) => !this.#claimRetirements.has(checkoutWorkKey(room, card.id, card.claim))
+    const next = carryCardWork(before, changed, sameCheckout, card => confirmed(board.id, card)).map((card, index) => {
+      const input = changed[index]!
+      // For unclaimed cards carryCardWork can also retire the baseline while
+      // processing a different card. Preserve the version of its input only.
+      return input.previousClaim && card.previousClaim === null && !input.claim && !card.claim
+        ? this.#retireOwnership(input, card) : card
     })
+    const claimed = changedClaims(prior, next)
     if (claimed.length === 0 && !next.some((card) => card.previousClaim)) return next
-    const overlaps = (card: Intent): boolean => Boolean(card.previousClaim?.cwd && claimed.some((one) =>
-      one.claim?.cwd && sameCanonicalPath(one.claim.cwd, card.previousClaim!.cwd!),
+    const overlaps = (card: Intent, owner: Board): boolean => Boolean(card.previousClaim?.cwd && claimed.some((one) =>
+      (owner !== board || one.id !== card.id) && one.claim?.cwd && sameCheckout(one.claim.cwd, card.previousClaim!.cwd!),
     ))
-    // A wrap's held snapshot cannot be changed, and no claim is installed on a refusal.
-    for (const other of this.#boards.values()) {
-      if (other.id !== board.id && this.#holds.has(other.id) && other.intents.some(overlaps)) this.#assertMutable(other)
+    // A pending completion or abandonment can hide the very checkout its refusal would restore.
+    const pending = claimed.length ? [...this.#cardSaves.values()].filter(change => {
+      if (!overlaps(change.before, change.board)) return false
+      const allowed = this.#port.canMutateBoard?.(change.board.id)
+      return allowed?.ok !== false || !allowed.readOnly
+    }) : []
+    const targets = new Map<string, string>()
+    const remember = (owner: Board, card: Intent): void => {
+      if (card.previousClaim?.cwd && !retainedWorkExpired(card.previousClaim)) {
+        targets.set(this.#workKey(owner.id, card), card.previousClaim.cwd)
+      }
     }
+    for (const change of pending) remember(change.board, change.before)
+    for (const card of prior) if (overlaps(card, board)) remember(board, card)
     for (const other of this.#boards.values()) {
-      if (other.id === board.id) continue
-      // Wrapped and restored boards cannot reclaim work and must stay read-only.
+      if (other === board) continue
+      const superseded = claimed.length ? other.intents.filter(card => overlaps(card, other)) : []
+      if (this.#holds.has(other.id) && (superseded.length || pending.some(change => change.board === other))) this.#assertMutable(other)
       const allowed = this.#port.canMutateBoard?.(other.id)
       if (allowed?.ok === false && allowed.readOnly) continue
-      if (allowed?.ok === false) {
-        // The busy board stays untouched. Its next resume checks this durable discard.
-        const discarded = other.intents.filter(overlaps)
-        if (discarded.length > 0) this.#discardWork(other.id, discarded)
-      }
-      let invalidated = false
-      other.intents = other.intents.map((card) => {
-        if (allowed?.ok === false || !overlaps(card)) return card
-        invalidated = true
-        return { ...card, previousClaim: null }
-      })
-      // Conservatively keep ownership discarded even if this claim's own save fails.
-      if (invalidated) this.#commit(other, false)
+      for (const card of superseded) remember(other, card)
       for (const [index, card] of next.entries()) {
-        if (card.previousClaim?.cwd && other.intents.some((one) => one.claim?.cwd && sameCanonicalPath(one.claim.cwd, card.previousClaim!.cwd!))) {
-          next[index] = { ...card, previousClaim: null }
+        if (card.previousClaim?.cwd && other.intents.some(one => one.claim?.cwd &&
+          confirmed(other.id, one) && sameCheckout(one.claim.cwd, card.previousClaim!.cwd!))) {
+          next[index] = this.#retireOwnership(card)
         }
+      }
+    }
+    const pendingHolders = [...this.#pendingHolders]
+    for (const [index, card] of next.entries()) {
+      const cwd = card.previousClaim?.cwd
+      if (cwd && pendingHolders.some(holder =>
+        (holder.room !== board.id || holder.id !== card.id) && sameCheckout(holder.cwd, cwd))) next[index] = this.#retireOwnership(card)
+    }
+    // The old holder keeps ownership until the contender actually saves. Other
+    // claimants wait for that decision; the winning snapshot itself records it.
+    for (const card of claimed) {
+      const cwd = card.claim?.cwd
+      if (!cwd) continue
+      const keys = new Set([...targets].filter(([, path]) => sameCheckout(path, cwd)).map(([key]) => key))
+      let resolve!: (error: Error | null) => void
+      const saved = new Promise<Error | null>(done => { resolve = done })
+      this.#claimRetirements.set(checkoutWorkKey(board.id, card.id, card.claim), { room: board.id, cwd, keys, at: Date.now(), saved, resolve })
+    }
+    // A release can be staged while another board's first claim is waiting for disk.
+    // Its new baseline survives a refusal and joins that contender's retirement if accepted.
+    for (const card of next) {
+      const cwd = card.previousClaim?.cwd
+      if (!cwd) continue
+      const key = this.#workKey(board.id, card)
+      for (const [winner, pending] of this.#claimRetirements) {
+        if (winner !== key && sameCheckout(cwd, pending.cwd)) pending.keys.add(key)
       }
     }
     return next
   }
 
+  #retireOwnership(card: Intent, retired: Intent = { ...card, previousClaim: null }): Intent {
+    const version = this.#retainedVersions.get(card) ?? Symbol()
+    this.#retainedVersions.set(card, version)
+    this.#retainedVersions.set(retired, version)
+    return retired
+  }
+
   #workKey(board: string, card: Intent): string {
-    const previous = card.previousClaim
-    return JSON.stringify([board, card.id, previous?.runtime, previous?.sessionId, previous?.at, previous?.cwd])
+    return checkoutWorkKey(board, card.id, card.previousClaim)
+  }
+
+  /** Startup can recover a staged claim before the Team's working board is installed. */
+  ownedCheckouts(room: string, cards: readonly Intent[]): readonly Intent[] {
+    if (!this.#discardedWork.size) return cards
+    const discarded = (card: Intent) => card.previousClaim && this.#discardedWork.has(this.#workKey(room, card))
+    return cards.some(discarded) ? cards.map(card => discarded(card) ? this.#retireOwnership(card) : card) : cards
+  }
+
+  /** A legacy board or Goal can carry a winning receipt before the old board has saved its cleanup. */
+  restoreCheckoutRetirements(room: string, receipts: CheckoutRetirements): void {
+    if (!receipts.length) return
+    const current = checkoutRetirements(this.#localRetirements.get(room) ?? [], receipts)
+    this.#localRetirements.set(room, current)
+    for (const [key, at] of current) this.#discardedWork.set(key, at)
+  }
+
+  /** Only contenders actually included in this board write can retire work. */
+  #contenders(state: Pick<TeamState, 'id' | 'intents'>) {
+    if (!this.#claimRetirements.size) return []
+    return state.intents.flatMap(card => {
+      if (!card.claim) return []
+      const key = checkoutWorkKey(state.id, card.id, card.claim)
+      const contender = this.#claimRetirements.get(key)
+      return contender ? [{ key, contender }] : []
+    })
+  }
+
+  checkoutRetirementsFor(state: TeamState): CheckoutRetirements {
+    const added = this.#contenders(state).flatMap(({ contender }) => [...contender.keys].map(key => [key, contender.at] as const))
+    return checkoutRetirements(this.#localRetirements.get(state.id) ?? [], added)
+  }
+
+  #settleCheckout(state: TeamState, error: Error | null): void {
+    const contenders = this.#contenders(state)
+    if (!contenders.length) return
+    const retired = new Set<string>()
+    if (!error) {
+      this.restoreCheckoutRetirements(state.id, this.checkoutRetirementsFor(state))
+      for (const { contender } of contenders) for (const key of contender.keys) retired.add(key)
+      if (retired.size) {
+        // Old desks read this mirror. The winner already carries the authoritative receipt.
+        try { this.#discardWork([...retired]) } catch (problem) {
+          this.#port.log?.('The winning board kept its checkout retirement; its journal copy could not be written.', { error: errorText(problem) })
+        }
+      }
+    }
+    for (const { key, contender } of contenders) this.#finishClaim(key, contender, error)
+    if (!retired.size) return
+    for (const board of this.#boards.values()) {
+      if (this.#holds.has(board.id) || this.#port.canMutateBoard?.(board.id).ok === false) continue
+      let changed = false
+      board.intents = board.intents.map(card => {
+        if (!card.previousClaim || !retired.has(this.#workKey(board.id, card))) return card
+        changed = true
+        return this.#retireOwnership(card)
+      })
+      if (changed) this.#commit(board, false)
+    }
+  }
+
+  #supersededClaim(): Error {
+    return new Error('the board changed before this claim could be saved.')
+  }
+
+  #finishClaim(key: string, contender: CheckoutClaim, error: Error | null): void {
+    this.#claimRetirements.delete(key)
+    contender.resolve(error)
+    const board = this.#boards.get(contender.room)
+    if (board) this.#wake(board, contender.saved)
   }
 
   /** A routine read retires expired ownership, while held and final boards stay untouched. */
@@ -4612,16 +4964,15 @@ export class Team {
     if (!board.intents.some((card) => card.previousClaim && retainedWorkExpired(card.previousClaim)) ||
       this.#holds.has(board.id) || this.#port.canMutateBoard?.(board.id).ok === false) return
     board.intents = board.intents.map((card) => card.previousClaim && retainedWorkExpired(card.previousClaim)
-      ? { ...card, previousClaim: null } : card)
+      ? this.#retireOwnership(card) : card)
     this.#commit(board, false)
   }
 
-  #discardWork(board: string, cards: readonly Intent[]): void {
+  #discardWork(keys: readonly string[]): void {
     const now = Date.now()
     const next = new Map([...this.#discardedWork].filter(([, at]) => now - at < RETAINED_WORK_MS))
-    for (const card of cards) next.set(this.#workKey(board, card), now)
-    // Rare, small writes at a cross-board claim boundary. A failed journal write
-    // refuses the claim rather than letting a restart recover somebody else's work.
+    for (const key of keys) next.set(key, now)
+    // Keep the existing journal format for boards written by a previous version.
     mkdirSync(this.#dir, { recursive: true })
     const file = join(this.#dir, 'discarded-work')
     writeFileSync(`${file}.tmp`, JSON.stringify([...next]), { mode: 0o600 })
@@ -4631,18 +4982,40 @@ export class Team {
 
   #patchIntent(board: Board, id: number, patch: Partial<Intent>): void {
     this.#assertMutable(board)
-    const before = board.intents.find((entry) => entry.id === id)
     board.intents = this.#carryWork(board, board.intents.map((intent) =>
       intent.id === id ? { ...intent, ...patch, updatedAt: Date.now() } : intent,
     ))
-    if (before?.claim && 'claim' in patch && patch.claim === null) void this.#captureStop(board.id, id, before.claim)
+  }
+
+  /** A stop must never replace a card that a pending save may still have to restore. */
+  #protectStops(room: string, before: ReadonlyMap<number, Intent>, after: ReadonlyMap<number, Intent>,
+    saved: Promise<void | Error | null> | undefined): void {
+    const pending = this.#stopping.get(room)
+    if (!pending) return
+    for (const stop of pending.values()) {
+      const previous = before.get(stop.card), current = after.get(stop.card)
+      if (!previous || !current || previous === current || stop.superseded) continue
+      const reclaimed = isNewClaim(current, previous)
+      // A Goal can carry the board save while displacing this particular reclaim.
+      // Only that acquisition’s receipt can supersede the previous release.
+      const receipt = reclaimed ? this.#claimRetirements.get(checkoutWorkKey(room, current.id, current.claim)) : undefined
+      const accepted = (receipt?.saved ?? saved)?.then(error => error == null, () => false)
+      if (!accepted) {
+        if (reclaimed) stop.superseded = true
+        continue
+      }
+      stop.writes.add(accepted)
+      void accepted.then(ok => {
+        if (ok && reclaimed) stop.superseded = true
+        stop.writes.delete(accepted)
+      })
+    }
   }
 
   /**
    * The one place a card's claim going from held to nothing, on a board this
    * engine holds directly, is ever asked to record where its checkout stood
-   * — whatever verb cleared it through `#patchIntent`, above: block, release,
-   * abandon, done, or a stale claim taken over. A Goal Seat's own release
+   * when a saved card releases its claim. A Goal Seat's own release
    * clears a claim through `goalPlaneWrite` instead, which already holds the
    * Goal's own queue to make its write and cannot call back into this
    * without deadlocking it (review round 2 on #1042); that path reads and
@@ -4657,16 +5030,17 @@ export class Team {
    * showed (`EvidencePlane#lookAround`). Written back through this same
    * engine's own board, so it lands beside the card in the one store that
    * already persists it — a Goal's document, through the Team projection, or
-   * a legacy room's own file — and only while the card is still exactly as
-   * released as it was the moment this capture began: reclaimed since, its
-   * new claim is live and must not be bounded by a stale read.
+   * a legacy room's own file — and only while this release is current.
+   * Once a new claim succeeds, even if it has already
+   * finished, its own checkout supplies the next revision.
    *
    * Tracked per room so `awaitStops` can wait for it before a round
    * continues past the moment this card stopped.
    */
-  #captureStop(room: string, id: number, claim: IntentClaim): Promise<void> {
+  #captureStop(room: string, id: number, claim: IntentClaim, saved: Promise<Error | null> | undefined): Promise<void> {
     const cwd = this.#port.cwdOf?.(claim.runtime, claim.sessionId) ?? null
     if (!cwd || !this.#port.startOf) return Promise.resolve()
+    const stop: PendingStop = { card: id, superseded: false, writes: new Set() }
     const work = (async () => {
       const timedOut = Symbol('stop-capture-timeout')
       let timer: ReturnType<typeof setTimeout>
@@ -4676,28 +5050,60 @@ export class Team {
       const read = await Promise.race([this.#port.startOf!(cwd).catch(() => null), timeout])
       clearTimeout(timer!)
       if (read === timedOut || !read?.head) return
-      const board = this.#boards.get(room)
-      const now = board?.intents.find((entry) => entry.id === id)
-      // Reclaimed since this began: a live claim measures to HEAD, not to this stale read.
-      if (!board || !now || now.claim !== null) return
+      // Read HEAD at the moment the claim ends. Only this release's own
+      // successful save may attach that revision, even after a later retry.
+      if (saved && await saved) return
       const warning = claim.checkoutMark === undefined ? null
         : claim.checkoutMark === null || read.checkoutMark == null
           ? 'Branch history unavailable; review the final revision.'
           : claim.checkoutMark !== read.checkoutMark
             ? 'Work may span branches; review the final revision.'
             : null
-      this.#patchIntent(board, id, { until: read.head,
-        ...(read.branch !== undefined ? { untilBranch: read.branch } : {}),
-        ...(warning ? { note: [warning, now.note].filter(Boolean).join(' ') } : {}),
-      })
-      await this.#commit(board)
+      let priorRevision: Intent['until']
+      for (let attempt = 0; attempt < 2; attempt++) {
+        // Let each edit of this card commit or roll back before touching its evidence.
+        while (!stop.superseded) {
+          if (stop.writes.size) {
+            await Promise.all(stop.writes)
+            continue
+          }
+          const allowed = this.#port.canMutateBoard?.(room)
+          if (allowed?.ok !== false) break
+          if (allowed.readOnly !== false || !this.#port.mutate) return
+          // A Seat release can already have displaced a reclaim while its journal
+          // still owns the Goal writer. Keep this revision until that operation settles.
+          // Check inside the queue so an operation left stuck cannot cause a retry loop.
+          let writable = false
+          await this.#port.mutate(() => {
+            writable = this.#port.canMutateBoard?.(room).ok === true
+            return null
+          })
+          if (!writable) return
+        }
+        const board = this.#boards.get(room)
+        const now = board?.intents.find((entry) => entry.id === id)
+        if (stop.superseded || !board || !now || now.claim !== null || this.#holds.has(room)) return
+        if (attempt > 0 && now.until !== priorRevision) return
+        priorRevision = now.until
+        const undo = this.#undoFor(board, [id])
+        this.#patchIntent(board, id, { until: read.head,
+          ...(read.branch !== undefined ? { untilBranch: read.branch } : {}),
+          ...(warning ? { note: [warning, now.note].filter(Boolean).join(' ') } : {}),
+        })
+        undo.mark()
+        const writing = this.#commit(board, attempt === 0, undo)
+        const batch = this.#queuedSave.get(room)
+        // An edit can join the queued evidence save after this call. If that
+        // batch is refused, persist the restored board once with its accepted revision.
+        if (!await writing || !batch?.undo.some(other => other !== undo)) return
+      }
     })()
     let pending = this.#stopping.get(room)
     if (!pending) {
-      pending = new Set()
+      pending = new Map()
       this.#stopping.set(room, pending)
     }
-    pending.add(work)
+    pending.set(work, stop)
     void work.finally(() => {
       pending!.delete(work)
       if (pending!.size === 0) this.#stopping.delete(room)
@@ -4718,7 +5124,7 @@ export class Team {
    * has not yet learned where the one before it stopped.
    */
   async awaitStops(room: string): Promise<void> {
-    await Promise.all([...(this.#stopping.get(room) ?? [])])
+    await Promise.all(this.#stopping.get(room)?.keys() ?? [])
   }
 
   /**
@@ -4726,23 +5132,72 @@ export class Team {
    * be made to them not be saved: each only while it is still the copy that
    * change made — a card anything else has written since is left as it is.
    */
-  #undoFor(board: Board, ids: readonly number[]): (() => void) & { mark(): void } {
+  #undoFor(board: Board, ids: readonly number[]): CardUndo {
     const before = new Map(board.intents.filter((one) => ids.includes(one.id)).map((one) => [one.id, one]))
+    const changed: Intent[] = []
     const earlier = new Set(board.channel.map((entry) => entry.id))
     let after: Map<number, Intent> | null = null
     // The channel lines the change wrote — its "completed", the "unblocked" it caused — go with it.
     let said: ReadonlySet<string> = new Set()
+    let signals: TeamEntry[] = []
+    const settleSignals = (): void => {
+      if (!signals.length) return
+      for (const entry of signals) this.#provisionalSignals.delete(entry)
+      signals = []
+      this.#trim(board)
+    }
+    const restore = (now: Board): void => {
+      if (!after) return
+      now.intents = now.intents.map(one => {
+        const marked = after!.get(one.id), original = before.get(one.id)
+        if (!marked || !original) return one
+        if (marked !== one) {
+          const version = this.#retainedVersions.get(marked)
+          if (!version || this.#retainedVersions.get(one) !== version) return one
+        }
+        const retained = original.previousClaim
+        if (!retained) return original
+        // Restore the disposition, respecting expiry and any intervening checkout owner.
+        const retired = marked !== one && retained === marked.previousClaim
+        return retired || this.#discardedWork.has(this.#workKey(board.id, original))
+          ? this.#retireOwnership(original) : original
+      })
+      if (said.size > 0) now.channel = now.channel.filter((entry) => !said.has(entry.id))
+    }
     const undo = (): void => {
       const now = this.#boards.get(board.id)
-      if (!now || !after) return
-      now.intents = now.intents.map((one) => (after!.get(one.id) === one ? before.get(one.id) ?? one : one))
-      if (said.size > 0) now.channel = now.channel.filter((entry) => !said.has(entry.id))
+      if (now) restore(now)
+      settleSignals()
     }
     // Called once the change is made: what it made is what undo recognises.
     return Object.assign(undo, {
+      changed, restore,
       mark: () => {
         after = new Map(board.intents.filter((one) => ids.includes(one.id)).map((one) => [one.id, one]))
-        said = new Set(board.channel.filter((entry) => !earlier.has(entry.id)).map((entry) => entry.id))
+        for (const [id, original] of before) if (after.get(id) !== original) changed.push(original)
+        const added = board.channel.filter(entry => !earlier.has(entry.id))
+        said = new Set(added.map(entry => entry.id))
+        if (this.#port.mutate) {
+          signals = added.filter(entry => entry.kind === 'signal')
+          for (const entry of signals) this.#provisionalSignals.add(entry)
+        }
+      },
+      saving: (saved: Promise<void | Error | null> | undefined) => {
+        if (after) this.#protectStops(board.id, before, after, saved)
+        // Until storage answers, both the working holder and the holder rollback
+        // could restore count when another card decides whether its checkout was exclusive.
+        if (saved && after) {
+          for (const original of changed) {
+            const claim = original.claim
+            if (!claim?.cwd || after.get(original.id)?.claim === claim ||
+              this.#claimRetirements.has(checkoutWorkKey(board.id, original.id, claim))) continue
+            const holder = { room: board.id, id: original.id, cwd: claim.cwd }
+            this.#pendingHolders.add(holder)
+            const settled = () => { this.#pendingHolders.delete(holder) }
+            void saved.then(settled, settled)
+          }
+        }
+        if (signals.length && saved) void saved.then(error => { if (error == null) settleSignals() }, () => {})
       },
     })
   }
@@ -4796,7 +5251,6 @@ export class Team {
       title: intent.title,
       detail,
     })
-    this.#trim(board)
   }
 
   #message(
@@ -4850,28 +5304,42 @@ export class Team {
 
   /** Drops the oldest rows over the limit — but never a pending delivery. */
   #trim(board: Board): void {
-    let over = board.channel.length - roomCap(board.members.length, CHANNEL_LIMIT, CHANNEL_PER_MEMBER, CHANNEL_CEILING)
-    if (over <= 0) return
-    board.channel = board.channel.filter((entry) => {
+    board.channel = this.#retainedChannel(board.channel, board.members.length, this.#provisionalSignals)
+  }
+
+  /** Snapshots use the normal cap. Only the working copy keeps older rows a refusal may restore. */
+  #retainedChannel(channel: TeamEntry[], members: number, provisional?: WeakSet<TeamEntry>): TeamEntry[] {
+    let over = channel.length - roomCap(members, CHANNEL_LIMIT, CHANNEL_PER_MEMBER, CHANNEL_CEILING)
+    if (over <= 0) return channel
+    if (provisional) for (const entry of channel) if (provisional.has(entry)) over--
+    if (over <= 0) return channel
+    return channel.filter((entry) => {
       if (over <= 0) return true
       const pinned =
         entry.kind === 'message' && (entry.state === 'queued' || entry.state === 'held')
-      if (pinned) return true
+      if (pinned || provisional?.has(entry)) return true
       over -= 1
       return false
     })
   }
 
   /** Drops the oldest settled intents over the limit; live work is never dropped. */
-  #trimIntents(board: Board): void {
+  #trimIntents(board: Board): boolean {
     let over = board.intents.length - roomCap(board.members.length, INTENT_LIMIT, INTENTS_PER_MEMBER, INTENT_CEILING)
-    if (over <= 0) return
+    if (over <= 0) return false
+    const count = board.intents.length
     board.intents = board.intents.filter((intent) => {
       if (over <= 0) return true
       if (intent.state !== 'done' && intent.state !== 'abandoned') return true
+      const pending = this.#cardSaves.get(cardSaveKey(board.id, intent.id))
+      if (pending) {
+        pending.recheckTrim = true
+        return true
+      }
       over -= 1
       return false
     })
+    return board.intents.length < count
   }
 
   #enqueue(
@@ -4918,15 +5386,18 @@ export class Team {
     }
   }
 
-  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>): void {
+  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>): Promise<Error | null>[] {
+    const writes: Promise<Error | null>[] = []
     for (const root of roots) {
       const board = this.#boards.get(root)
       if (!board) continue
       board.channel = board.channel.map((entry) =>
         entry.id === entryId && entry.kind === 'message' ? { ...entry, ...patch } : entry,
       )
-      this.#commit(board)
+      const saved = this.#commit(board)
+      if (saved) writes.push(saved)
     }
+    return writes
   }
 
   /** Every board holding a copy of this entry — old cross-workspace rows included. */
@@ -5019,7 +5490,7 @@ export class Team {
       const seat = membership.seats.find((candidate) =>
         candidate.session.runtime === peer.runtime && candidate.session.sessionId === peer.sessionId,
       )
-      const name = seat ? memberNames(membership.seats, membership.legacy).get(String(seat.id)) : undefined
+      const name = seat ? memberNames(this.#addressableSeats(board.id, membership.seats), membership.legacy).get(String(seat.id)) : undefined
       if (name) return name
     }
     /* Names are unique among the members of *this room*, not among every
@@ -5177,6 +5648,7 @@ export class Team {
    */
   #commit(board: Board, touchActivity = true, undo?: () => void): Promise<Error | null> | undefined {
     if (touchActivity) board.updatedAt = Date.now()
+    this.#trim(board)
     const state = this.#stateOf(board)
     if (this.#port.mutate) {
       const queued = this.#queuedSave.get(board.id)
@@ -5187,6 +5659,7 @@ export class Team {
       let resolve!: (error: Error | null) => void
       const entry: QueuedSave = {
         undo: undo ? [undo] : [],
+        claims: new Map(),
         settled: false,
         outcome: new Promise<Error | null>((done) => { resolve = done }),
         resolve: (error) => resolve(error),
@@ -5207,6 +5680,7 @@ export class Team {
       const refused = (error: Error): void => {
         if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
         if (!this.#settleSave(entry, error)) return
+        this.#settleCheckout(saved ?? state, error)
         this.#problem = error.message
         this.#notify(this.#stateOf(this.#boards.get(board.id) ?? board))
       }
@@ -5215,6 +5689,7 @@ export class Team {
         .then(
           () => {
             if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
+            if (saved) this.#settleCheckout(saved, null)
             this.#settleSave(entry, null)
             this.#problem = null
             const now = this.#boards.get(board.id) ?? board
@@ -5253,7 +5728,13 @@ export class Team {
        the first. The old files are still read: their name is the folder, and
        `load` takes it as the room's id. */
     const file = join(this.#dir, `${encodeURIComponent(board.id)}.json`)
-    this.#write(board.id, file, JSON.stringify(stored))
+    const retirements = this.checkoutRetirementsFor(state)
+    const written = this.#write(board.id, file, JSON.stringify(retirements.length ? { ...stored, retiredWork: retirements } : stored))
+    if (this.#contenders(state).length) return written.then(error => {
+      if (error) undo?.()
+      this.#settleCheckout(state, error)
+      return error
+    })
   }
 
   /** Runs `then` once a save is durable — at once on a board with no Goal behind it — and never after one that failed. */
@@ -5265,20 +5746,32 @@ export class Team {
     void saved.then((error) => { if (!error) then() })
   }
 
-  /**
-   * Notes that a card's answer rides in `saved`, until that save is settled,
-   * for `intentAction`'s answers to wait on. The note is gone before the
-   * promise it holds resolves, so whoever waited reads the board with no
-   * answer in flight. A board with no Goal behind it has no save to wait for.
-   */
-  #trackAnswer(room: string, id: number, saved: Promise<Error | null> | undefined): void {
+  /** Queue the card change and measure the checkout if it released a claim. */
+  #saveCard(board: Board, previous: Intent, undo: CardUndo): Promise<Error | null> | undefined {
+    const saved = this.#commit(board, true, undo)
+    undo.saving(saved)
+    if (previous.claim && board.intents.find(card => card.id === previous.id)?.claim === null) {
+      void this.#captureStop(board.id, previous.id, previous.claim, saved)
+    }
     if (!saved) return
-    const key = answerKey(room, id)
+    const changes = undo.changed.map(before => ({ key: cardSaveKey(board.id, before.id), before }))
     const tracked: Promise<Error | null> = saved.then((error) => {
-      if (this.#answerSaves.get(key) === tracked) this.#answerSaves.delete(key)
+      let cleared = false, recheckTrim = false
+      for (const { key } of changes) {
+        const pending = this.#cardSaves.get(key)
+        if (pending?.saved === tracked) {
+          this.#cardSaves.delete(key)
+          cleared = true
+          if (pending.recheckTrim) recheckTrim = true
+        }
+      }
+      if (recheckTrim && this.#boards.get(board.id) === board && !this.#holds.has(board.id) &&
+        this.#port.canMutateBoard?.(board.id).ok !== false && this.#trimIntents(board)) this.#commit(board, false)
+      if (cleared) this.#wake(board, tracked)
       return error
     })
-    this.#answerSaves.set(key, tracked)
+    for (const { key, before } of changes) this.#cardSaves.set(key, { board, before, saved: tracked })
+    return tracked
   }
 
   /**
@@ -5290,6 +5783,11 @@ export class Team {
     if (entry.settled) return false
     entry.settled = true
     if (error) for (const undo of [...entry.undo].reverse()) undo()
+    // Included claims already received their durable decision. A successful board write
+    // that left an acquisition out must refuse that claimant and release its checkout waiters.
+    for (const [key, { receipt }] of entry.claims) {
+      if (this.#claimRetirements.get(key) === receipt) this.#finishClaim(key, receipt, error ?? this.#supersededClaim())
+    }
     entry.resolve(error)
     return true
   }
@@ -5315,7 +5813,19 @@ export class Team {
     const board = this.#boards.get(goal)
     if (!board || !this.#port.mutate) return false
     const before = new Map(board.intents.map((one) => [one.id, one]))
-    const next = this.#carryWork(board, patch(board.intents))
+    const queued = this.#queuedSave.get(goal)
+    let proposed = patch(board.intents)
+    const removed = queued?.claims.size ? [...queued.claims].filter(([key, { receipt }]) =>
+      this.#claimRetirements.get(key) === receipt &&
+      !proposed.some(card => card.claim && checkoutWorkKey(goal, card.id, card.claim) === key)) : []
+    const projected = { ...board }
+    if (removed.length) {
+      // The carrying write never owned these claims. Undo only their cards and activity before
+      // applying the Goal's change, leaving every other participant in the same save intact.
+      for (const [, { undo }] of removed.toReversed()) undo.restore(projected)
+      proposed = patch(projected.intents)
+    }
+    const next = this.#carryWork(board, proposed, projected.intents)
     const ids = next.filter((one) => before.get(one.id) !== one).map((one) => one.id)
     // Nothing moved: nothing to save, and nothing of this engine's rides along.
     if (ids.length === 0 && next.length === board.intents.length) return true
@@ -5332,17 +5842,25 @@ export class Team {
        an operation of its own (`carry: false`) — a wrap, say, whose receipt
        was read from the board before those changes — when the caller saves
        its own change alone and this engine's wait their turn. */
-    const carried = options.carry === false ? undefined : this.#queuedSave.get(goal)
+    const carried = options.carry === false ? undefined : queued
     if (carried) this.#queuedSave.delete(goal)
-    const state = this.#stateOf(board)
+    const removedSignals = new Set(removed.length ? board.channel.filter(entry => !projected.channel.includes(entry)) : [])
+    const state = this.#stateOf(removedSignals.size ? { ...board, channel: projected.channel } : board)
+    const ownClaims = changedClaims([...before.values()], next)
     try {
-      await save(state)
+      const saving = save(state)
+      undo.saving(saving)
+      await saving
     } catch (error) {
       undo()
+      this.#settleCheckout({ ...state, intents: ownClaims }, error instanceof Error ? error : new Error(String(error)))
       if (carried && !carried.settled && !this.#queuedSave.has(goal)) this.#queuedSave.set(goal, carried)
       this.#notify(this.#stateOf(this.#boards.get(goal) ?? board))
       throw error
     }
+    if (removedSignals.size) board.channel = board.channel.filter(entry => !removedSignals.has(entry))
+    if (!carried) for (const [key, { receipt }] of removed) this.#finishClaim(key, receipt, this.#supersededClaim())
+    this.#settleCheckout(options.carry === false ? { ...state, intents: ownClaims } : state, null)
     if (carried) this.#settleSave(carried, null)
     this.#problem = null
     /* Whatever claim this write just cleared to nothing — a Goal Seat's own

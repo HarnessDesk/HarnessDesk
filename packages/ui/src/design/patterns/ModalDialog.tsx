@@ -179,6 +179,8 @@ export const DialogFooter = ({
   </div>
 )
 
+type DialogHeight = boolean | 'available'
+
 /**
  * The application dialog pattern: Base UI owns focus, dismissal, stacking,
  * the portal and accessibility; this layer owns HarnessDesk's header, body,
@@ -196,10 +198,11 @@ export const DialogFooter = ({
  * needs what `Dialog` does not take (an embedded, non-modal specimen), so it
  * is drawn the same and moves with it.
  */
-export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall = false): string => cn(
+export const modalSurfaceClass = (size: keyof typeof DIALOG_WIDTH = 'sm', tall: DialogHeight = false): string => cn(
   DIALOG_WIDTH[size],
   'flex max-h-[min(80vh,720px)] flex-col gap-0 overflow-hidden rounded-(--hd-surface-radius) bg-(--hd-surface-fill) p-0 text-(--hd-popover-foreground) shadow-(--hd-surface-shadow)',
-  tall && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
+  tall === true && 'h-[min(62vh,560px)] max-h-[min(62vh,560px)]',
+  tall === 'available' && 'h-full',
 )
 
 export const Dialog = ({
@@ -227,7 +230,8 @@ export const Dialog = ({
   scrollDescription?: boolean
   tone?: 'default' | 'destructive'
   size?: keyof typeof DIALOG_WIDTH
-  tall?: boolean
+  /** Reserve the full dialog height while asynchronous choices populate. */
+  tall?: DialogHeight
   flush?: boolean
   onClose: () => void
   /** Optional first item inside the padded body, such as a path breadcrumb. */

@@ -30,13 +30,13 @@ afterEach(() => {
 })
 
 const STOREFRONT: WorkspaceEntry = {
-  path: '/home/dev/work/storefront',
+  path: '/home/dev/work/storefront', realPath: '/home/dev/work/storefront',
   name: 'storefront',
   lastOpenedAt: 3,
   repo: { root: '/home/dev/work/storefront', worktree: false },
 }
-const DOCS: WorkspaceEntry = { path: '/home/dev/work/docs', name: 'docs', lastOpenedAt: 2 }
-const SCRATCH: WorkspaceEntry = { path: '/home/dev/work/scratch', name: 'scratch', lastOpenedAt: 1 }
+const DOCS: WorkspaceEntry = { path: '/home/dev/work/docs', realPath: '/home/dev/work/docs', name: 'docs', lastOpenedAt: 2 }
+const SCRATCH: WorkspaceEntry = { path: '/home/dev/work/scratch', realPath: '/home/dev/work/scratch', name: 'scratch', lastOpenedAt: 1 }
 
 const agent = (id: string, name: string, origin: AgentEntry['origin'], folder: string): AgentEntry => ({
   id,
@@ -112,7 +112,7 @@ const TRIGGERS = (path: string): TriggerProjectView => ({
   problems: [],
 })
 
-const mount = (node: React.ReactNode, over: Partial<AppSnapshot> = {}) => {
+const mount = (node: React.ReactNode, over: Partial<AppSnapshot> = {}, folderAvailable = true) => {
   const snapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -122,7 +122,13 @@ const mount = (node: React.ReactNode, over: Partial<AppSnapshot> = {}) => {
     ...over,
   } as unknown as AppSnapshot
   const store = {
-    transport: { request: vi.fn(async (method: string) => method === 'git/record/list' ? { repository: null, entries: [], counts: { all: 0, outside: 0, refused: 0 } } : {}) },
+    transport: { request: vi.fn(async (method: string) => {
+      if (method === 'workspace/verifyFolder') return folderAvailable
+      if (method === 'goal/list') return []
+      if (method === 'git/log') return { commits: [] }
+      if (method === 'git/record/list') return { repository: null, entries: [], counts: { all: 0, outside: 0, refused: 0 } }
+      return {}
+    }) },
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
@@ -180,6 +186,38 @@ const rowFor = (name: string): HTMLButtonElement => {
   return found
 }
 const agentsText = (): string => container.querySelector('section[aria-label="Agents"]')?.textContent ?? ''
+
+it('an unverified recent folder offers an explicit open before reading project settings or memory', async () => {
+  const unresolved = { path: '/home/dev/work/saved', name: 'Saved', lastOpenedAt: 1, requiresOpen: true as const }
+  const { store } = mount(<WorkspacesSection focus={unresolved.path} />, { workspace: null, workspaces: [unresolved] })
+  await settle()
+  expect(store.agentsIn).not.toHaveBeenCalled()
+  expect(store.projectChecks).not.toHaveBeenCalled()
+  expect(store.transport.request).not.toHaveBeenCalledWith('goal/list', { root: unresolved.path })
+  expect(container.textContent).not.toContain('Committed notes')
+  await act(async () => button('Open folder').click())
+  expect(store.openWorkspace).toHaveBeenCalledWith(unresolved.path)
+})
+
+it('a recorded directory that no longer verifies offers Open before reading any project detail', async () => {
+  const { store } = mount(<WorkspacesSection focus={DOCS.path} />, {}, false)
+  await settle()
+  expect(store.agentsIn).not.toHaveBeenCalled()
+  expect(store.projectChecks).not.toHaveBeenCalled()
+  expect(container.textContent).not.toContain('Committed notes')
+  await act(async () => button('Open folder').click())
+  expect(store.openWorkspace).toHaveBeenCalledWith(DOCS.path)
+})
+
+it('a remembered project reads its settings and memory from the captured directory', async () => {
+  const alias = { ...DOCS, path: '/home/dev/work/link', folderIdentity: 'docs' }
+  const { store } = mount(<WorkspacesSection focus={alias.path} />, { workspace: null, workspaces: [alias] })
+  await settle()
+  expect(store.agentsIn).toHaveBeenCalledWith(DOCS.realPath)
+  expect(container.textContent).toContain('Docs editor')
+  await act(async () => rowFor('Committed notes').click())
+  expect(store.transport.request).toHaveBeenCalledWith('goal/list', { root: DOCS.realPath })
+})
 
 it('each folder opens its project’s page, which lists the project’s own Agents and the folder they are read from', async () => {
   const { store } = mount(<WorkspacesSection />)

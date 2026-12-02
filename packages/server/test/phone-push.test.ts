@@ -37,6 +37,13 @@ class FakeAccount {
     this.sent.push({ push })
     return this.answer(push)
   }
+  holdSend() {
+    let started!: () => void, release!: () => void
+    const sending = new Promise<void>(resolve => { started = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    this.answer = async () => { started(); await held; return 'sent' }
+    return { sending, release }
+  }
 }
 
 const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean } = {}) => {
@@ -185,23 +192,16 @@ test('a 403 leaves that phone alone until the account changes, and a 429 holds e
 test('a phone link that stops mid-round sends nothing more', async () => {
   const first = device('First phone')
   const second = device('Second phone')
-  const { account, sender } = rig([first, second], [first, second])
-  let inbox = inboxOf()
-  let release!: () => void
-  const held = new Promise<void>(resolve => { release = resolve })
-  account.answer = async () => { await held; return 'sent' }
-  const stopping = new PhonePushSender({
-    account, devices: () => [first, second], inbox: async () => inbox, leadName: async () => 'Dex', log: () => {}, delayMs: 1,
-  })
-  sender.dispose()
-  stopping.poke(); await new Promise(resolve => setTimeout(resolve, 10)); await stopping.settled()
-  inbox = inboxOf(waiting('team:g1', 'team', 'Ship the release'))
-  stopping.poke(); await new Promise(resolve => setTimeout(resolve, 10))
+  const { account, round, sender } = rig([first, second], [first, second])
+  await round(inboxOf())
+  const { sending, release } = account.holdSend()
+  const pending = round(inboxOf(waiting('team:g1', 'team', 'Ship the release')))
+  await sending
   // The first phone's send is under way; the link stops before the second phone's.
   assert.equal(account.sent.length, 1)
-  stopping.dispose()
+  sender.dispose()
   release()
-  await stopping.settled()
+  await pending
   assert.equal(account.sent.length, 1)
 })
 
@@ -211,11 +211,9 @@ test('a phone removed while another phone is being pushed to gets nothing', asyn
   const paired = [first, second]
   const { account, round } = rig(paired, [first, second])
   await round(inboxOf())
-  let release!: () => void
-  const held = new Promise<void>(resolve => { release = resolve })
-  account.answer = async () => { await held; return 'sent' }
+  const { sending, release } = account.holdSend()
   const pending = round(inboxOf(waiting('team:g1', 'team', 'Ship the release')))
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await sending
   assert.equal(account.sent.length, 1)
   // Removed here while the first phone's send waits; the account's unlink has not gone through yet.
   paired.splice(paired.findIndex(one => one.id !== account.sent[0]!.push.deviceId), 1)

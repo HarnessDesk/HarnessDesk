@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -50,6 +51,7 @@ import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
 import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
+import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
 import { deskContextContent, opensEnvelope, splitContext, wrapContext } from '../lib/context-envelope'
 import { CARRY_LABEL } from '../lib/handoff'
 import { brandOf } from '../lib/identity'
@@ -97,7 +99,7 @@ import {
 } from './Icons'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { ContextUsage } from './ContextUsage'
-import { TriggerMenu, type TriggerItem } from './TriggerMenu'
+import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
 import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import styles from './Composer.module.css'
 
@@ -334,6 +336,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const drafts = draftsOf(store)
   const draftKey = key ?? NEW_SESSION_DRAFT_KEY
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
+  const recalled = useRef<SentPrompt | null>(null)
+  const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
   const [imageReloadWarning, setImageReloadWarning] = useState(
     () => drafts.live(draftKey)?.imagesWillBeLostOnReload === true,
@@ -357,6 +361,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   useLayoutEffect(() => {
     const imagesWillBeLostOnReload =
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
+    if (draftOf.current !== key || attachments.length || recalled.current?.text !== text) recalled.current = null
     if (draftOf.current === key) {
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
     }
@@ -365,6 +370,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (draftOf.current === key) return
     draftOf.current = key
     const held = key ? drafts.live(key) : null
+    setTrigger({ kind: 'none' })
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
@@ -375,9 +381,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState<number | null>(null)
   const pastedImages = useRef(0)
-  const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [files, setFiles] = useState<FileMatch[]>([])
   const [active, setActive] = useState(0)
+  const triggerMenuId = useId()
 
   const busy = session ? isBusy(session) : false
   /* Stop outlives the turn when sub-agents it started are still working: the
@@ -605,7 +611,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         .then((found) => {
           if (!cancelled) setFiles([...found])
         })
-        .catch(() => setFiles([]))
+        .catch(() => { if (!cancelled) setFiles([]) })
     }, 90)
     return () => {
       cancelled = true
@@ -622,6 +628,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [trigger.kind, items.length])
 
   const onChange = useCallback((value: string) => {
+    recalled.current = null
     setText(value)
     setTrigger(detectTrigger(value))
   }, [])
@@ -746,6 +753,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning },
     })
     if (!restored) return
+    recalled.current = null
     setText(restored.text)
     setAttachments(restored.attachments.map((attachment) => ({ ...attachment, id: nextAttachmentId() })))
     setImageReloadWarning(
@@ -1094,6 +1102,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         setTrigger({ kind: 'none' })
         return
       }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        if (!menuOpen && canType && session && attachments.length === 0 && !event.nativeEvent.isComposing
+          && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          const step = stepPromptHistory(session.turns, event.currentTarget, recalled.current, event.key)
+          if (step) {
+            event.preventDefault()
+            recalled.current = step.prompt
+            setText(step.prompt?.text ?? '')
+          }
+        }
+        return
+      }
       // Escape stops what is running, the key the agents' own terminals
       // stop on, so a hand never has to leave the keyboard for the corner.
       // The draft stays where it is: stopping is not discarding.
@@ -1113,7 +1133,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, commands, endChord, items, key, menuOpen, pick, stop, stoppable, store, submit, text, trigger.kind],
+    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, stoppable, submit, trigger.kind],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1162,6 +1182,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       // handing over the keyboard — and must not disturb a typed draft.
       // "Edit" on a sent message replaces the draft: that message is the draft.
       if (detail.text.length > 0) {
+        recalled.current = null
         setText((current) =>
           detail.replace || current.length === 0 ? detail.text : `${current}\n${detail.text}`,
         )
@@ -1307,6 +1328,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         )}
         {menuOpen && (
           <TriggerMenu
+            listId={triggerMenuId}
             {...(menuTitle ? { title: menuTitle } : {})}
             items={items}
             activeIndex={active}
@@ -1413,6 +1435,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           value={text}
           rows={1}
           placeholder={placeholder}
+          aria-label={placeholder}
+          aria-autocomplete={menuOpen ? 'list' : undefined}
+          aria-controls={menuOpen ? triggerMenuId : undefined}
+          aria-activedescendant={menuOpen && items[active] ? triggerOptionId(triggerMenuId, active) : undefined}
+          title={canType && session?.turns.length && !text && !attachments.length ? 'Press ↑ to recall a message you sent in this conversation.' : undefined}
           disabled={!canType}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}

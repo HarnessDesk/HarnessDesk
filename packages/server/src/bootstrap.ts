@@ -17,7 +17,7 @@ import { builtinPlugins } from '@harnessdesk/plugins'
 
 import { AccountSlots, accountIdentity, codexPrimaryHome, writeGatewayConfig, type AccountSlot } from './accounts.js'
 import { AcpAccounts } from './acp-accounts.js'
-import { AcpRegistry } from './acp-registry.js'
+import { ACP_REGISTRY_URL, AcpRegistry } from './acp-registry.js'
 import { applyLoginShellPath } from './installs/shell-path.js'
 import { developerToolsEnvironment, type DeveloperToolsOptions } from './installs/developer-tools.js'
 import { knowledgeOverlay } from './installs/overlay.js'
@@ -638,8 +638,9 @@ export const createDefaultHost = (
   // manage software. `AgentDirectory` is the same file writable from the
   // interface: the templates it can register are the bridges this build
   // carries and the CLIs that speak ACP themselves.
-  const agentRegistry = new AgentRegistryStore(join(stateDir, 'agents.json'), (message, details) =>
-    logger.child('agents').warn(message, details),
+  const registryUrl = process.env['HARNESSDESK_ACP_REGISTRY_URL'] || ACP_REGISTRY_URL
+  const agentRegistry = new AgentRegistryStore(
+    join(stateDir, 'agents.json'), (message, details) => logger.child('agents').warn(message, details), registryUrl,
   )
   // Secrets an agent declares are read from the broker when its process
   // starts, so a key stored from the sign-in screen reaches the next run
@@ -650,9 +651,7 @@ export const createDefaultHost = (
   // their own.
   const acpRegistry = new AcpRegistry({
     stateDir,
-    ...(process.env['HARNESSDESK_ACP_REGISTRY_URL']
-      ? { url: process.env['HARNESSDESK_ACP_REGISTRY_URL'] }
-      : {}),
+    url: registryUrl,
     warn: (message, details) => logger.child('acp-registry').warn(message, details),
   })
   // Which copy of each agent answers: the newest on the machine that is new
@@ -706,6 +705,7 @@ export const createDefaultHost = (
         : {}),
       ...(executable ? { executable } : {}),
       env: agentEnvironment(socketPath, agent.env, agent.id, developerEnv),
+      ...(agentRegistry.managedLaunch(agent.id) ? { launchBaseEnv: agentEnvironment(socketPath, undefined, agent.id, developerEnv) } : {}),
       gitEnvironment: (cwd, caller, path) => host.gitSteering.environment(cwd, caller, path),
       onGitSession: (caller, session) => claimSteeringCaller(agent.id)(caller, session),
       ...(toolServer

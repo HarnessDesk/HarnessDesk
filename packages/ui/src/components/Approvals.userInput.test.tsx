@@ -80,7 +80,7 @@ const boardToolContribution = {
   id: 'team/list_intents', owner: 'team', revision: 1, scope: 'session', inputSchema: {},
 } as unknown as AppSnapshot['contributions'][number]
 
-const boardApproval = (summary: string, options: readonly ApprovalOption[]): Approval => ({
+const boardApproval = (summary: string, options: readonly ApprovalOption[]): Extract<Approval, { type: 'permission' }> => ({
   id: 'approval-board-tool' as never,
   sessionId: SESSION as never,
   requestedAt: Date.now(),
@@ -138,6 +138,18 @@ it('gives only the plain Allow action primary weight and separates its shortcuts
     '3', '2', '1',
   ])
   expect(buttonsOf().every((button) => button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') === 'true')).toBe(true)
+})
+
+it('shows complete permission details for every file and keeps the command verbatim', () => {
+  const files = ['rename-plan-old.md', 'rename-plan-approved.md'].map(file => `/sample/work/long-checkout-name/reviews/${file}`)
+  mount({ ...boardApproval('Move files', SESSION_SET), facts: [
+    ...files.map((value, index) => ({ label: `File ${index + 1}`, value })),
+    { label: 'Command', value: 'git status' },
+  ] })
+  const rows = [...container.querySelectorAll('[data-slot="approval-meta"][data-wrap]')]
+  expect(rows.map(row => row.getAttribute('title'))).toEqual(files)
+  expect(rows.map(row => row.lastElementChild?.textContent)).toEqual(files)
+  expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('git status')
 })
 
 it('keeps a server-wide grant under its own explicit label, so it never reads like the one-tool grant', () => {

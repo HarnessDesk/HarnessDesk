@@ -1328,8 +1328,8 @@ it('serially re-proves each candidate when pressure requires multiple unloads', 
   }) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   for (let i = 0; i < 130; i++) handlers.onEvent(runtime, { type: 'session/started', session: body(sessionId(`multi-${i}`)) })
-  store.enableTranscriptCache(); store.enableTranscriptCache()
-  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 98, pressureRunning: false }))
+  await Promise.all([store.enableTranscriptCache(), store.enableTranscriptCache()])
+  expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 98, pressureRunning: false })
   expect(maxInFlight).toBe(1)
   expect(receipts.get('multi-0')).toBeGreaterThanOrEqual(2)
   expect(receipts.get('multi-1')).toBeGreaterThanOrEqual(2)
@@ -1465,36 +1465,49 @@ it('disable waits for a held receipt, starts no unload, and re-enable performs a
   release({ ...watermark, identity })
   await disabling
   expect(store.transcriptCacheStats()).toMatchObject({ enabled: false, pressureRunning: false, releasedBodies: 0 })
-  store.enableTranscriptCache()
-  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false }))
+  await store.enableTranscriptCache()
+  expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false })
 })
 
 it('serializes re-enable behind an older held disable drain', async () => {
   const runtime = runtimeId('example'), watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
   const body = (id: ReturnType<typeof sessionId>): Session => ({ id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] })
   const identity = fixtureHash(canonicalTranscriptBody([]).canonical)
-  let release!: (value: unknown) => void, firstReceipt = false, pending = 0, maximum = 0
+  let release!: (value: unknown) => void, markFirst!: () => void, receipts = 0, pending = 0, maximum = 0
   const held = new Promise(resolve => { release = resolve })
+  const firstReceipt = new Promise<void>(resolve => { markFirst = resolve })
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId: ReturnType<typeof sessionId> }) => {
     if (method === 'session/cache-snapshot') return { session: body(params.sessionId), watermark, identity }
     if (method === 'session/prepare-eviction') {
       pending++; maximum = Math.max(maximum, pending)
-      try { if (!firstReceipt) { firstReceipt = true; return await held }; return { ...watermark, identity } }
-      finally { pending-- }
+      try {
+        if (++receipts === 1) {
+          markFirst()
+          return await held
+        }
+        return { ...watermark, identity }
+      } finally { pending-- }
     }
     return null
   }) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   for (let i = 0; i < 129; i++) handlers.onEvent(runtime, { type: 'session/started', session: body(sessionId(`reenable-${i}`)) })
-  await vi.waitFor(() => expect(firstReceipt).toBe(true))
+  await firstReceipt
   const disabling = store.disableTranscriptCache()
   store.enableTranscriptCache()
   await Promise.resolve()
   expect(pending).toBe(1)
+  const drained = new Promise<void>(resolve => {
+    const off = store.subscribe(() => {
+      if (store.transcriptCacheStats().releasedBodies < 97) return
+      off()
+      resolve()
+    })
+  })
   release({ ...watermark, identity })
-  await disabling
-  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false }))
+  await Promise.all([disabling, drained])
+  expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97, pressureRunning: false })
   expect(maximum).toBe(1)
 })
 

@@ -24,6 +24,9 @@ const fromErrorInfo = (info: CodexErrorInfo | null | undefined): AgentError['cod
   }
   switch (info) {
     case 'usageLimitExceeded':
+    case 'apiKeySpendLimitExceeded':
+    case 'projectSpendLimitExceeded':
+    case 'organizationSpendLimitExceeded':
       return 'credits'
     case 'unauthorized':
       return 'auth'
@@ -117,7 +120,7 @@ export const mapThrown = (error: unknown): AgentError => {
     const code: AgentError['code'] =
       error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'versionTooOld'
         ? 'runtimeUnavailable'
-        : error.code === 'crashed' || error.code === 'notRunning' || error.code === 'spawnFailed'
+        : error.code === 'crashed' || error.code === 'notRunning' || error.code === 'spawnFailed' || error.code === 'initializeTimeout'
           ? 'runtimeUnavailable'
           : error.code === 'cancelled'
             ? 'interrupted'

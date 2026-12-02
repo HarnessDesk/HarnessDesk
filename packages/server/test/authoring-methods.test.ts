@@ -81,8 +81,8 @@ test('wire refuses arbitrary paths and forged origins', async () => {
   const ctx = { authoring: port } as unknown as HostContext
   const good: [HostMethodName, unknown][] = [
     ['authoring/read', { target: { kind: 'agent', origin: 'builtin', id: 'reviewer' } }],
-    ['authoring/agent/patch', { target: agent, expected: DIGEST, edit: { key: 'prefer', value: [{ runtime: 'fixture' }] } }],
-    ['authoring/save/preview', { target: { kind: 'triggers', origin: 'project', root: ROOT }, expected: null, source: '' }],
+    ['authoring/agent/patch', { expectedFolder: { path: ROOT, identity: 'directory' }, target: agent, expected: DIGEST, edit: { key: 'prefer', value: [{ runtime: 'fixture' }] } }],
+    ['authoring/save/preview', { target: { kind: 'triggers', origin: 'project', root: ROOT }, expected: null, source: '', expectedFolder: { path: ROOT, identity: 'directory' } }],
     ['authoring/save/apply', { token: 'token-1' }],
     ['authoring/save/pending', {}],
     ['authoring/save/resume', { id: 'b'.repeat(32) }],
@@ -111,8 +111,8 @@ test('wire refuses arbitrary paths and forged origins', async () => {
     ['read', 'patch', 'preview', 'apply', 'pending', 'resume', 'discard', 'renderShape', 'triggerDraft', 'renderTriggers'],
   )
   // The seat validator names its optional fields as undefined; what was sent is what arrives.
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[1]![1])), [agent, DIGEST, { key: 'prefer', value: [{ runtime: 'fixture' }] }])
-  assert.deepEqual(calls[2]![1], [{ target: { kind: 'triggers', origin: 'project', root: ROOT }, expected: null, source: '' }])
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1]![1])), [agent, DIGEST, { key: 'prefer', value: [{ runtime: 'fixture' }] }, { path: ROOT, identity: 'directory' }])
+  assert.deepEqual(calls[2]![1], [{ target: { kind: 'triggers', origin: 'project', root: ROOT }, expected: null, source: '' }, { path: ROOT, identity: 'directory' }])
 })
 
 const setup = async () => {

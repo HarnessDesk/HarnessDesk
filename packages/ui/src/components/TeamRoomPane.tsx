@@ -456,7 +456,7 @@ export const TeamRoomPane = ({
    * and a failed Remove reported at either of those is a sentence about a
    * control the reader is not looking at.
    */
-  const [railTrouble, setRailTrouble] = useState<string | null>(null)
+  const [railTrouble, setRailTrouble] = useState<{ room: string; message: string } | null>(null)
 
   const show = (next: TeamFramePage | 'side-by-side' | SessionKey): void => {
     const tool = store.getSnapshot().workbench.frameTools[`team:${room}`]
@@ -492,7 +492,7 @@ export const TeamRoomPane = ({
        to give, and opening it unchanged would read as the member having
        gone up. The row's own Watch is greyed with the same reason. */
     if (!canPlace(grid, key)) {
-      setRailTrouble(`No tile is free: the others are pinned. Unpin one to make room for ${memberOf(key)?.nickname ?? 'this member'}.`)
+      setRailTrouble({ room, message: `No tile is free: the others are pinned. Unpin one to make room for ${memberOf(key)?.nickname ?? 'this member'}.` })
       return
     }
     setGrid((was) => placeTile(was, key))
@@ -538,9 +538,10 @@ export const TeamRoomPane = ({
               },
         )
       })
-      .catch(() =>
-        setRailTrouble('The host did not take that; the member is still in the room.'),
-      )
+      .catch((error: unknown) => {
+        if (seat && store.getSnapshot().goals.get(room)?.retryRelease?.seat === seat.id) return
+        setRailTrouble({ room, message: error instanceof Error && error.message ? sanitizeText(error.message) : 'The member could not be released.' })
+      })
   }
 
   /**
@@ -577,7 +578,7 @@ export const TeamRoomPane = ({
         ),
       )
       .catch(() =>
-        setRailTrouble('The host did not take that; the member is set as it was.'),
+        setRailTrouble({ room, message: 'The host did not take that; the member is set as it was.' }),
       )
   }
 
@@ -1259,7 +1260,7 @@ export const TeamRoomPane = ({
         return failure ? <StopRunFailure key={execution.id} number={index + 1} message={failure.message}
           refusal={record ? RECORD_REASON : null} onRetry={() => setStoppingRun(execution.id)} /> : null
       })}
-      {railTrouble && <ToolPaneNotice tone="danger"><span role="alert">{railTrouble}</span></ToolPaneNotice>}
+      {railTrouble?.room === room && <ToolPaneNotice tone="danger"><span role="alert">{railTrouble.message}</span></ToolPaneNotice>}
 
       {/* No inset reserved here, on purpose: a standing notice for the room
           lives inside `RoomComposer`'s own strip, below, over its composer —

@@ -1,15 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
-import type { AgentEntry, AgentOrigin, AuthoringPending } from '@harnessdesk/protocol'
+import type { AgentEntry, AgentOrigin, AuthoringPending, WorkspaceEntry } from '@harnessdesk/protocol'
 
 import {
+  agentCheckoutRoot,
   agentName,
   bySection,
   firstReason,
+  sameAgentsWorkspace,
   seatTaken,
 } from '../lib/agents'
 import { shortPath } from '../lib/paths'
-import { projectRootOf } from '../lib/projects'
 import { useSnapshot, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { useShell } from '../panels/views'
@@ -17,7 +18,7 @@ import { AgentFace } from './AgentFace'
 import { AgentNew } from './AgentNew'
 import { AgentPage } from './AgentPage'
 import { CeilingChip } from './CeilingChip'
-import { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, Button, Chip, EmptyState, MiddleTruncate, Note, PageExplanation, PageOptions, Row, RowButton, RowValue, Rows, Section } from '../design'
+import { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, Banner, Button, Chip, EmptyState, MiddleTruncate, Note, PageExplanation, PageOptions, Row, RowButton, RowValue, Rows, Section, SummaryItem, SummaryList } from '../design'
 
 /** Reusable roles in precedence order; source files and shadowed copies remain inspectable in one disclosure. */
 const ORDER: readonly AgentOrigin[] = ['project', 'user', 'builtin']
@@ -61,12 +62,19 @@ export const AgentsRosterSection = ({
   const { active } = useDestinationPage()
   const shell = useShell()
   const open = focus, setOpen = onFocus
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<{ readonly workspace: WorkspaceEntry | null } | null>(null)
   const [query, setQuery] = useState('')
   const [originFilter, setOriginFilter] = useState('all')
-  useEffect(() => { if (!active) setCreating(false) }, [active])
+  const checkout = agentCheckoutRoot(snapshot.workspace)
+  const currentDraft = creating !== null && sameAgentsWorkspace(creating.workspace, snapshot.workspace)
+  useEffect(() => { if (!active || !currentDraft) setCreating(null) }, [active, currentDraft])
 
-  const agents = snapshot.agents ?? []
+  const loaded = snapshot.agents ?? []
+  const agents = snapshot.workspace ? loaded : loaded.filter(entry => entry.origin !== 'project')
+  const previousFolder = snapshot.agents !== null && snapshot.agentsProject !== (snapshot.workspace?.path ?? null)
+  const retainedCatalogue = previousFolder || snapshot.agentsStale || snapshot.agentsProblem !== null
+  const showEmpty = snapshot.agents !== null && !retainedCatalogue
+  const hasCatalogue = showEmpty || agents.length > 0
   const needle = query.trim().toLocaleLowerCase()
   const scopedOrigin = snapshot.workspace || originFilter !== 'project' ? originFilter : 'all'
   const visible = agents.filter(entry => (scopedOrigin === 'all' || entry.origin === scopedOrigin) &&
@@ -74,15 +82,30 @@ export const AgentsRosterSection = ({
       snapshot.agentPlans.has(entry.id) ? firstReason(snapshot.agentPlans.get(entry.id)!, snapshot.runtimes) : null].filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)))
   const sections = bySection(visible)
   const opened = open ? agents.find((one) => one.id === open) : undefined
+  const retained = opened ? ' Showing the last loaded definition.' : visible.length === 0 ? ''
+    : previousFolder && snapshot.agentsProject !== null ? ' Showing Agents from the previous folder.' : ' Showing the last loaded Agents.'
+  const status = snapshot.agentsProblem !== null
+    ? <Banner tone="warning" title="Could not load Agents" actions={<Button variant="secondary" onClick={() => void store.loadAgents()}>Retry</Button>}>{snapshot.agentsProblem}{retained}</Banner>
+    : snapshot.agents === null || retainedCatalogue ? <Note role="status">Loading Agents…{retained}</Note> : null
   // The folder is named only for the roster on screen. While the one read for the workspace open before is still shown
   // (the new load in flight, or failed), the open workspace's folder would name files these rows were not read from.
-  const projectFolder = snapshot.workspace && snapshot.agentsProject === snapshot.workspace.path
-    ? `${snapshot.workspace.checkoutRoot ?? snapshot.workspace.path}/.harnessdesk`
+  const projectFolder = checkout && snapshot.agentsProject === snapshot.workspace?.path
+    ? `${checkout}/.harnessdesk`
     : null
   if (opened) {
+    if (retainedCatalogue) return <>
+      <DestinationBar place={agentName(opened)} />
+      <PageOptions title={agentName(opened)} action={{ label: 'Back to Agents', run: () => setOpen(null) }} />
+      {status}
+      {opened.definition?.description && <PageExplanation>{opened.definition.description}</PageExplanation>}
+      <SummaryList>
+        <SummaryItem label="File" kind="path" title={opened.path}>{shortPath(opened.path, snapshot.home)}</SummaryItem>
+        {opened.definition?.brief && <SummaryItem label="Brief">{opened.definition.brief}</SummaryItem>}
+      </SummaryList>
+    </>
     return (
       <AgentPage
-        key={opened.id}
+        key={JSON.stringify([snapshot.agentsProject, snapshot.workspace?.realPath, snapshot.workspace?.folderIdentity, checkout, opened.path])}
         entry={opened}
         onBack={() => {
           setOpen(null)
@@ -94,7 +117,7 @@ export const AgentsRosterSection = ({
   return (
     <>
       <DestinationBar place="Agents" />
-      <PageOptions title="Agents" action={{ label: 'New Agent…', run: () => setCreating(true) }}
+      <PageOptions title="Agents" action={{ label: 'New Agent…', run: () => setCreating({ workspace: snapshot.workspace }) }}
         choices={[{ id: 'origin', label: 'Agent origin', value: scopedOrigin,
           items: [{ value: 'all', label: 'All origins' }, ...(snapshot.workspace ? [{ value: 'project', label: 'Project' }] : []),
             { value: 'user', label: 'Yours' }, { value: 'builtin', label: 'Built in' }], change: setOriginFilter }]}
@@ -104,21 +127,22 @@ export const AgentsRosterSection = ({
         <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Add a runtime</Button> to run them on another program.
       </PageExplanation>
       <AuthoringPendingSection />
-      {visible.length === 0 && (needle || scopedOrigin !== 'all')
-        ? <EmptyState title="No matching Agents" description="Try another search or origin." />
+      {status}
+      {hasCatalogue && (visible.length === 0 && (needle || scopedOrigin !== 'all')
+        ? <EmptyState title={showEmpty ? 'No matching Agents' : 'No matches in the last loaded Agents'} description="Try another search or origin." />
         : ORDER.filter(origin => (origin !== 'project' || snapshot.workspace !== null) && (scopedOrigin === 'all' || scopedOrigin === origin))
-          .filter(origin => !needle || sections[origin].length > 0).map(origin => (
+          .filter(origin => (!needle && showEmpty) || sections[origin].length > 0).map(origin => (
             <Section level="heading" key={origin} title={SOURCE_LABEL[origin]}>
               {sections[origin].length === 0
                 ? <EmptyState variant="row" title={EMPTY[origin]} />
                 : <AgentCatalogue>{sections[origin].map(entry => <RosterCard key={entry.id} entry={entry} onOpen={() => setOpen(entry.id)} />)}</AgentCatalogue>}
             </Section>
-          ))}
-      {snapshot.agentPlansFailed && <Note tone="warn">Seats could not be checked. <Button variant="ghost" size="sm" onClick={() => void store.loadAgents()}>Retry</Button></Note>}
-      <AgentCatalogueSources>
-        <Note>Project Agents come first, then yours, then built in. Copies with the same ID use that order.</Note>
+          )))}
+      {!retainedCatalogue && snapshot.agentPlansFailed && <Note tone="warn">Seats could not be checked. <Button variant="ghost" size="sm" onClick={() => void store.loadAgents()}>Retry</Button></Note>}
+      {hasCatalogue && <AgentCatalogueSources>
+        <Note>{snapshot.workspace ? 'Project Agents come first, then yours, then built in. Copies with the same ID use that order.' : 'Your Agents come before built-in copies with the same ID.'}</Note>
         {ORDER.filter(origin => origin !== 'project' || snapshot.workspace !== null).map(origin => {
-          const shadowed = agents.flatMap(winner => winner.shadows.filter(one => one.origin === origin).map(one => ({ winner, path: one.path })))
+          const shadowed = retainedCatalogue ? [] : agents.flatMap(winner => winner.shadows.filter(one => one.origin === origin).map(one => ({ winner, path: one.path })))
           return <Section level="heading" key={origin} title={`Sources: ${SOURCE_LABEL[origin]}`}>
             <Note ink="muted" inset="row" {...((origin === 'project' && projectFolder) || (origin === 'user' && snapshot.stateDir) ? { layout: 'inline' as const } : {})}>
               {footnote(origin, origin === 'user' ? snapshot.stateDir : projectFolder, snapshot.home)}
@@ -129,13 +153,13 @@ export const AgentsRosterSection = ({
               control={<Chip tone="neutral">Shadowed</Chip>} />)}</Rows>}
           </Section>
         })}
-      </AgentCatalogueSources>
-      {active && creating && (
+      </AgentCatalogueSources>}
+      {active && currentDraft && (
         <AgentNew
-          root={projectRootOf(snapshot.workspace) ?? undefined}
-          onClose={() => setCreating(false)}
+          root={checkout ?? undefined}
+          onClose={() => setCreating(null)}
           onCreated={(entry) => {
-            setCreating(false)
+            setCreating(null)
             setOpen(entry.id)
           }}
         />

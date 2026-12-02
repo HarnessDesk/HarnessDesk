@@ -15,9 +15,12 @@ import type {
   FlowPolicy,
   TriggerDefinition,
   TriggerSource,
+  WorkspaceFolderBinding,
   WritableAuthoringTarget,
 } from '@harnessdesk/protocol'
 
+import { verifyAgentProject, verifyWorkspaceSelection } from '../workspace.js'
+import { topLevel } from '../git-ops.js'
 import { parseAgentDefinition } from '../agent-def.js'
 import { AGENT_FILE_LIMIT } from '../agents.js'
 import { ConfinedTree, type TreeIdentity } from '../confined-tree.js'
@@ -149,6 +152,7 @@ interface SaveJournal {
   readonly scope: 'project' | 'user'
   readonly root: string
   readonly project: string | null
+  readonly expectedFolder?: WorkspaceFolderBinding
   readonly rootIdentity: TreeIdentity
   readonly edits: readonly SaveEdit[]
   /** Files whose checkpoint was recorded. A file can land without one; resume reads disk for that. */
@@ -162,6 +166,7 @@ interface Held {
   readonly expires: number
   readonly scope: 'project' | 'user'
   readonly root: string
+  readonly expectedFolder?: WorkspaceFolderBinding
   readonly identity: TreeIdentity
   readonly project: string | null
   readonly layout: ConfinedLayout
@@ -188,6 +193,8 @@ const journalOf = (raw: unknown, id: string): SaveJournal | { readonly tombstone
     || typeof value.tx !== 'string' || !value.tx || !Number.isSafeInteger(value.created)
     || !(value.state === 'prepared' || value.state === 'done' || value.state === 'abandoned')
     || !value.rootIdentity || typeof value.rootIdentity.dev !== 'string' || typeof value.rootIdentity.ino !== 'string'
+    || (value.expectedFolder !== undefined && (!value.expectedFolder || typeof value.expectedFolder.path !== 'string' ||
+      !value.expectedFolder.path.startsWith('/') || (value.expectedFolder.identity !== undefined && typeof value.expectedFolder.identity !== 'string')))
     || (value.project !== null && typeof value.project !== 'string')
     || !Array.isArray(value.edits) || value.edits.length === 0 || value.edits.length > 32 || !Array.isArray(value.written)) {
     throw new Error('invalid')
@@ -240,7 +247,8 @@ export class AuthoringPlane {
     return listed.entries.map((entry) => entry.name)
   }
 
-  async #place(target: AuthoringTarget): Promise<Place> {
+  async #place(target: AuthoringTarget, expectedFolder?: WorkspaceFolderBinding): Promise<Place> {
+    await verifyAgentProject(target.root, expectedFolder, topLevel)
     const make = (scope: Scope, tree: ConfinedTree, project: string | null, layout: ConfinedLayout, rel: string): Place =>
       ({ scope, tree, project, layout, rel, writes: confinedWrites(tree, layout) })
     if (target.kind === 'triggers') {
@@ -306,8 +314,8 @@ export class AuthoringPlane {
     })
   }
 
-  async read(target: AuthoringTarget): Promise<AuthoringDocument> {
-    const place = await this.#place(target)
+  async read(target: AuthoringTarget, expectedFolder?: WorkspaceFolderBinding): Promise<AuthoringDocument> {
+    const place = await this.#place(target, expectedFolder)
     const limit = target.kind === 'agent' ? AGENT_FILE_LIMIT : target.kind === 'flow' ? FLOW_FILE_LIMIT : TRIGGER_FILE_LIMIT
     const source = await place.tree.read(place.rel, limit)
     if (source === null && target.kind !== 'triggers') {
@@ -317,6 +325,7 @@ export class AuthoringPlane {
     const text = source ?? ''
     const issues: AuthoringIssue[] = source === null ? [] : this.#documentIssues(target, place.scope, text, true)
     if (place.scope !== 'builtin') issues.push(...(await this.#unfinishedIssues(place.tree.root, [place.rel])))
+    await verifyWorkspaceSelection(expectedFolder)
     return {
       target,
       source: text,
@@ -455,13 +464,13 @@ export class AuthoringPlane {
     return token
   }
 
-  async patch(target: Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>, expected: string, edit: AgentFieldEdit): Promise<AuthoringSavePreview> {
+  async patch(target: Extract<WritableAuthoringTarget, { readonly kind: 'agent' }>, expected: string, edit: AgentFieldEdit, expectedFolder?: WorkspaceFolderBinding): Promise<AuthoringSavePreview> {
     const refuse = (issues: readonly AuthoringIssue[]): AuthoringSavePreview => ({ token: null, edits: [], issues, resuming: false })
     if ((target.origin as string) === 'builtin') return refuse([issue('file', 'A built-in Agent is never changed.', 'Copy it to your project or your own Agents first.')])
     let place: Place
     let current: string | null
     try {
-      place = await this.#place(target)
+      place = await this.#place(target, expectedFolder)
       current = await place.writes.read(place.rel)
     } catch (error) {
       return refuse([issue('file', sentenceOf(error), 'Open the file to check it.')])
@@ -470,17 +479,17 @@ export class AuthoringPlane {
     if (digestOf(current) !== expected) return refuse([issue('file', CHANGED, 'Reload the Agent, then make this change again.')])
     const edited = editAgentSource(current, target.id, edit)
     if (edited.issues.length > 0) return refuse(edited.issues)
-    return this.preview({ target, expected, source: edited.source })
+    return this.preview({ target, expected, source: edited.source }, expectedFolder)
   }
 
-  async preview(input: AuthoringSaveInput): Promise<AuthoringSavePreview> {
+  async preview(input: AuthoringSaveInput, expectedFolder?: WorkspaceFolderBinding): Promise<AuthoringSavePreview> {
     const target = input.target
     const refuse = (issues: readonly AuthoringIssue[], edits: readonly FlowFileEdit[] = []): AuthoringSavePreview => ({ token: null, edits, issues, resuming: false })
     if ((target.origin as string) === 'builtin') return refuse([issue('file', 'A built-in file is never changed.', 'Copy it to your project or your own files first.')])
     let place: Place
     let current: string | null
     try {
-      place = await this.#place(target)
+      place = await this.#place(target, expectedFolder)
       current = await place.writes.read(place.rel)
     } catch (error) {
       return refuse([issue('file', sentenceOf(error), 'Open the folder to check it, then save again.')])
@@ -537,6 +546,7 @@ export class AuthoringPlane {
       scope,
       root: place.tree.root,
       identity: place.tree.identity,
+      ...(expectedFolder ? { expectedFolder } : {}),
       project: place.project,
       layout: place.layout,
       id: this.#journalId(scope, place.tree.root, place.rel),
@@ -563,13 +573,15 @@ export class AuthoringPlane {
     target: { readonly origin: 'project' | 'user'; readonly id: string; readonly root?: string },
     change: (source: string) => string,
     stale: string,
+    expectedFolder?: WorkspaceFolderBinding,
   ): Promise<void> {
     if (this.#closed) throw new Error('HarnessDesk is closing, so nothing more is saved.')
-    const place = await this.#place({ kind: 'agent', ...target })
+    const place = await this.#place({ kind: 'agent', ...target }, expectedFolder)
     if (place.scope === 'builtin') throw new Error('A built-in Agent is never changed.')
     if (!place.tree.writable) throw new Error('HarnessDesk cannot change these files on this system, so nothing was written.')
     const hooks = this.#options.hooks ?? {}
     await this.#options.queue.run(place.tree.root, async () => {
+      await verifyWorkspaceSelection(expectedFolder)
       const blocking = await this.#unfinishedIssues(place.tree.root, [place.rel])
       if (blocking.length) throw new Error(`${blocking[0]!.text} ${blocking[0]!.fix}`)
       const current = await place.writes.read(place.rel)
@@ -577,6 +589,7 @@ export class AuthoringPlane {
       const next = change(current)
       if (next === current) return
       await hooks.beforeWrite?.(place.rel)
+      await verifyWorkspaceSelection(expectedFolder)
       try {
         await place.writes.replace(place.rel, current, next)
       } catch (error) {
@@ -611,6 +624,7 @@ export class AuthoringPlane {
   async #apply(held: Held): Promise<AuthoringSaveResult> {
     let tree: ConfinedTree
     try {
+      await verifyAgentProject(held.project ?? undefined, held.expectedFolder, topLevel)
       if (held.project) await this.#options.confine(held.project)
       tree = await this.#open(held.root, held.identity)
     } catch {
@@ -640,10 +654,12 @@ export class AuthoringPlane {
         if (problems.length) throw new Error(`${problems[0]!.text} ${problems[0]!.fix}`)
         if (!tree.writable) throw new Error('HarnessDesk cannot change these files on this system, so nothing was written.')
         await hooks.verified?.()
+        await verifyWorkspaceSelection(held.expectedFolder)
       },
       prepare: async (edits) => {
         journal = resumed ?? {
           version: 1, id: held.id, tx: randomUUID(), scope: held.scope, root: tree.root, project: held.project,
+          ...(held.expectedFolder ? { expectedFolder: held.expectedFolder } : {}),
           rootIdentity: tree.identity, edits, written: [], state: 'prepared', created: this.#now(),
         }
         if (!resumed) await this.#saveJournal(journal)
@@ -652,6 +668,7 @@ export class AuthoringPlane {
       write: async (edit) => {
         await hooks.beforeWrite?.(edit.path)
         const current = await writes.read(edit.path)
+        await verifyWorkspaceSelection(held.expectedFolder)
         if (current !== edit.after) {
           if (edit.before === null) await writes.create(edit.path, edit.after)
           else await writes.replace(edit.path, edit.before, edit.after)
@@ -741,6 +758,7 @@ export class AuthoringPlane {
     )
     let tree: ConfinedTree
     try {
+      await verifyAgentProject(journal.project ?? undefined, journal.expectedFolder, topLevel)
       if (journal.project) await this.#options.confine(journal.project)
       /* A record is only ever a save into the desk's own folder or into the
          project it names, never a folder it merely spells: a record edited
@@ -771,6 +789,7 @@ export class AuthoringPlane {
       scope: journal.scope,
       root: journal.root,
       identity: journal.rootIdentity,
+      ...(journal.expectedFolder ? { expectedFolder: journal.expectedFolder } : {}),
       project: journal.project,
       layout: journal.scope === 'project' ? PROJECT_LAYOUT : USER_LAYOUT,
       id,

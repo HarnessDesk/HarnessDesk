@@ -765,8 +765,8 @@ test('idle stop retires the exact abandoned Codex resume owner and a new process
   const d = await rig(t, 'hold', { FAKE_CODEX_HOLD_THREAD_OPEN: hold })
   const old = await d.runtime.createSession({ cwd: d.dir }), sibling = await d.runtime.createSession({ cwd: d.dir })
   await old.close(); await writeFile(hold, '')
-  const owner = d.runtime.resumeOwner(old.id), deaths: object[] = []
-  d.runtime.onResumeOwnerDied(value => deaths.push(value))
+  const owner = d.runtime.resumeOwner(old.id), deaths = new Map<object, unknown>()
+  d.runtime.onResumeOwnerDied((value, release) => { deaths.set(value, release) })
   const attempt = d.runtime.beginResumeAttempt(old.id, { cwd: d.dir }, owner)
   const refused = assert.rejects(attempt.result, /given up|retired/)
   await until(() => d.events.some(event => event.type === 'notice' && event.message === 'THREAD_OPEN_HELD'))
@@ -778,7 +778,7 @@ test('idle stop retires the exact abandoned Codex resume owner and a new process
   await until(() => d.runtime.canStopForIdle())
   const [oldPid] = await d.servers()
   assert.equal(await d.runtime.stopForIdle(), true)
-  assert.ok(deaths.includes(owner), 'successful idle stop reports the exact dead owner')
+  assert.deepEqual(deaths.get(owner), { sessionId: old.id }, 'confirmed idle release names the exact retired conversation')
   await retirement
   await d.runtime.start()
   const next = d.runtime.resumeOwner(old.id)

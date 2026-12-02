@@ -3,6 +3,7 @@ import * as gitOps from '../git-ops.js'
 import * as gitHistory from '../git-history.js'
 import * as gitActions from '../git-actions.js'
 import * as gitWorktree from '../git-worktree.js'
+import { confineWorkspaceAction } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
 
 /**
@@ -32,7 +33,7 @@ export const gitMethods = {
     return repository ? ctx.gitGateway.attribute(repository, params.branch, params.sha) : 'outside'
   },
   'git/status': async (ctx, params) => {
-    const resolvedRoot = await ctx.workspaces.confineGitRoot(params.root)
+    const resolvedRoot = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
     const status = await gitService.status(resolvedRoot)
     return status ? { ...status, resolvedRoot } : null
   },
@@ -45,7 +46,10 @@ export const gitMethods = {
     size: await gitService.conflictMarkerSize(await ctx.workspaces.confineGitRoot(params.root), params.path),
   }),
 
-  'git/branches': async (ctx, params) => gitOps.listBranches(await ctx.workspaces.confineGitRoot(params.root)),
+  'git/branches': async (ctx, params) => {
+    const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
+    return gitOps.listBranches(root)
+  },
 
   'git/checkout': async (ctx, params) => {
     const root = await ctx.workspaces.confineGitRoot(params.root)
@@ -199,7 +203,7 @@ export const gitMethods = {
   // land beside that repository.
   'git/worktrees': async (ctx, params) => {
     const listed = await gitWorktree.list(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory)
-    return gitWorktree.markOpen(listed, ctx.workspaces.openRoots(), (path) => ctx.workspaces.realPath(path))
+    return gitWorktree.markOpen(listed, await ctx.workspaces.openRoots(), (path) => ctx.workspaces.realPath(path))
   },
 
   'git/worktreeAdd': async (ctx, params) =>

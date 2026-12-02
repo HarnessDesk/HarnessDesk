@@ -49,6 +49,8 @@ export interface KnownAgent {
     readonly commands: readonly string[]
     /** Where installers put it when PATH does not say; `~` is the home. */
     readonly paths?: readonly string[]
+    /** Vendor release folders, each holding the canonical command. */
+    readonly versionDirectory?: string
     /** What makes it print its version; `--version` unless said otherwise. */
     readonly versionArgs?: readonly string[]
     /** The oldest release that speaks ACP the way `acp` below starts it. */
@@ -462,7 +464,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
       args: [],
       bridge: {
         command: 'npx',
-        args: ['-y', 'pi-acp@0.0.33'],
+        args: ['-y', 'pi-acp@0.0.35'],
         executableEnv: 'PI_ACP_PI_COMMAND',
       },
     },
@@ -694,7 +696,11 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     coAuthor: { name: 'Cursor Agent', email: 'cursoragent@cursor.com' }, // hd-secrets-ok: Cursor's public bot address.
     brand: 'cursor',
     tagline: "Cursor's CLI agent, through HarnessDesk's cursor-acp bridge.",
-    cli: { commands: ['cursor-agent'], paths: ['~/.local/bin/cursor-agent'] },
+    cli: {
+      commands: ['cursor-agent'],
+      paths: ['~/.local/bin/cursor-agent'],
+      versionDirectory: '~/.local/share/cursor-agent/versions',
+    },
     acp: { args: [], bridge: { command: 'cursor-acp', args: [], executableEnv: 'CURSOR_ACP_COMMAND' } },
     publish: {
       selfUpdate: 'cursor-agent update',

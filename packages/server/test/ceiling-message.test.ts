@@ -8,9 +8,11 @@ import {
   runtimeId,
   splitContextContent,
   type Approval,
+  type GoalView,
   type NoticeItem,
   type ScopeQuery,
   type SeatCeiling,
+  type SeatRecord,
   type Session,
   type TeamPeerInfo,
   type TeamState,
@@ -112,20 +114,17 @@ const room = async (t: TestContext, options: Partial<HostOptions> = {}) => {
   const work = tempDir('hd-message-work-'); await host.call('workspace/open', { path: work })
   await mkdir(join(stateDir, 'agents', 'reviewer'), { recursive: true })
   await writeFile(join(stateDir, 'agents', 'reviewer', 'AGENT.md'), '---\nname: Reviewer\nceiling: read\nprefer: [fake]\n---\nRead.\n', 'utf8')
-  const sender = (await host.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
+  const { board } = await host.call('goal/create', { root: work, sentence: 'Room', checkout: 'shared' }) as GoalView
+  const sender = await host.call('goal/seat', { goal: board.id, agent: 'reviewer' }) as SeatRecord
   const receiver = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } })) as Session
-  const board = await host.teamPlane.createRoom(work, 'Room')
-  for (const one of [sender, receiver]) {
-    await host.teamPlane.joinRoom(board.id, FAKE_RUNTIME_ID, String(one.id), {
-      title: one.id === sender.id ? 'Reviewer' : 'Receiver', agent: 'Fake Runtime', cwd: work, model: null, at: Date.now(),
-    })
-  }
+  const card = await host.call('team/add', { room: board.id, title: 'Receive the review' }) as { id: number }
+  await host.call('goal/assign', { goal: board.id, card: card.id, session: { runtime: FAKE_RUNTIME_ID, sessionId: receiver.id } })
   const peers = (await host.call('team/peers', { room: board.id })) as TeamPeerInfo[]
   const nameOf = (session: Session): string => { const found = peers.find((one) => one.sessionId === String(session.id))?.nickname; assert.ok(found); return found }
   const call = (name: string, session: Session): Promise<ToolResult> => { const tool = kernel.list('tool').find((one) => one.name === name); assert.ok(tool, name); return gated.invokeTool(tool.id, {}, { runtime: FAKE_RUNTIME_ID, sessionId: session.id }) }
   const waiting = (session: Session): Approval[] => [...(host.registry.get(FAKE_RUNTIME_ID, session.id)?.approvals.values() ?? [])]
   const said = (session: Session): string[] => (host.registry.get(FAKE_RUNTIME_ID, session.id)?.session.turns ?? []).flatMap((turn) => turn.items).filter((item): item is NoticeItem => item.type === 'notice').map((item) => item.text)
-  const message = (text: string, wake = false) => host.teamPlane.send({ to: nameOf(receiver), text, wake }, { runtime: FAKE_RUNTIME_ID, sessionId: String(sender.id) })
+  const message = (text: string, wake = false) => host.teamPlane.send({ to: nameOf(receiver), text, wake }, sender.session)
   const live = (session: Session): FakeSession => { const found = runtime.sessions.get(String(session.id)); assert.ok(found); return found }
   return { host, runtime, ran, call, waiting, said, message, receiver, nameOf, live }
 }
@@ -337,7 +336,7 @@ test("through the host: a message's label names what its sender may do, and asks
   assert.equal(part.deskContext?.prefixLength, part.text.length)
   assert.equal(splitContextContent(parts).text, '')
   const said = part.text
-  assert.match(said, /^<context source="Message from Fake Runtime \(read\) — /m)
+  assert.match(said, /^<context source="Message from Reviewer \(read\) — /m)
   assert.match(said, /Its sender may read and no more, so anything it asks that leaves your checkout — pushing, opening a pull request or merging — waits for the person\./)
 })
 
@@ -360,6 +359,6 @@ test('through the host: steering keeps another agent’s message recorded as con
   const folded = splitContextContent(received)
   assert.equal(folded.text, '')
   assert.equal(folded.injections.length, 1)
-  assert.match(folded.injections[0]?.label ?? '', /^Message from Fake Runtime \(read\)/)
+  assert.match(folded.injections[0]?.label ?? '', /^Message from Reviewer \(read\)/)
   assert.match(folded.injections[0]?.text ?? '', /Also check the queue\./)
 })

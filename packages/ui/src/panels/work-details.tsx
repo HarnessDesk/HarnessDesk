@@ -69,6 +69,6 @@ export const ConversationDetails = ({ session, placeAction }: { session: Session
     {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
     {session && <SeatRecordBlock besideConversation />}
     {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
-    {session && <><ConversationServers /><ConversationRunCommand cwd={session.cwd} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
+    {session && <><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

@@ -395,6 +395,39 @@ test('a replaced project root cannot widen the shell’s project fallback', asyn
   await assert.rejects(d.host.call('context/resolve', { id: d.where.id, workspaceRoot: d.other }), /project checkout changed/i)
 })
 
+test('a historical shell pathname cannot seat an agent in a different directory moved into its place', async t => {
+  const d = await rig(t)
+  const definition = join(d.base, 'agents', 'probe')
+  await mkdir(definition, { recursive: true })
+  await writeFile(join(definition, 'AGENT.md'), '---\nname: Probe\npermission: read\nprefer: [fake]\n---\nInspect the selected checkout.\n')
+  const current = join(d.base, 'current')
+  await mkdir(current)
+  await d.host.call('workspace/open', { path: current })
+  await d.dispose()
+  const file = join(d.stateDir, 'state.json')
+  const state = JSON.parse(await readFile(file, 'utf8'))
+  const historical = state.workspaces.find((entry: { path: string }) => entry.path === d.project)
+  delete historical.folderIdentity
+  await writeFile(file, JSON.stringify(state))
+  await rename(d.project, join(d.base, 'retained'))
+  await rename(d.other, d.project)
+  const host = new Host({ logger: silent, state: new StateStore(file), builtinAgents: join(d.base, 'agents'), libraryHome: join(d.base, 'library') })
+  host.register(new FakeRuntime())
+  t.after(() => host.dispose())
+  await host.start()
+  const seat = () => host.call('agent/seat', { id: 'probe', cwd: d.project, project: d.project })
+  await assert.rejects(seat(), /open.*first|open.*again|outside every/i)
+  await host.call('workspace/open', { path: d.project })
+  assert.ok((await seat()).id)
+})
+
+test('a shell grant keeps its physical directory identity when the checkout paths match a replacement', async t => {
+  const d = await rig(t)
+  await rename(d.project, join(d.base, 'retained'))
+  await rename(d.other, d.project)
+  await assert.rejects(d.host.call('context/resolve', { id: d.where.id }), /project checkout changed/i)
+})
+
 for (const kind of ['home', 'other repository', 'symlink into another repository', 'unopened linked checkout'] as const) {
   test(`agent/seat refuses cwd naming ${kind} before opening a runtime session`, async (t) => {
     const d = await rig(t)

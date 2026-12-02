@@ -118,6 +118,38 @@ it('shows the empty desk and keeps New Team in the body',async()=>{
  await act(async()=>button('New Team').click())
  expect(onNew).toHaveBeenCalledOnce()
 })
+it('keeps the empty state behind a successful desk-wide read and retries a failed first list',async()=>{
+ const store=new AppStore('ws://localhost:0/')
+ const request=vi.spyOn(store.transport,'request').mockRejectedValueOnce(new Error('Team storage is unavailable.'))
+ const nextFrame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+ await act(async()=>root.render(<StoreProvider store={store}><PageScope><TestPage/></PageScope></StoreProvider>))
+ expect(container.textContent).toContain('Loading Teams…')
+ expect(container.textContent).not.toContain('No Teams yet')
+ await act(async()=>{await store.loadGoals().catch(()=>{});await nextFrame()})
+ expect(container.textContent).toContain('Team storage is unavailable.')
+ expect(container.textContent).not.toContain('No Teams yet')
+ request.mockResolvedValueOnce([])
+ await act(async()=>{await store.loadGoals('/work/storefront');await nextFrame()})
+ expect(container.textContent).toContain('Team storage is unavailable.')
+ let finish!:()=>void
+ request.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve([])}))
+ await act(async()=>{button('Retry').click();await nextFrame()})
+ expect(request).toHaveBeenLastCalledWith('goal/list',{})
+ expect(container.textContent).toContain('Loading Teams…')
+ await act(async()=>{finish();await nextFrame()})
+ expect(container.textContent).toContain('No Teams yet')
+ expect(container.textContent).not.toContain('Team storage is unavailable.')
+})
+it('finds a Team by its displayed attention status and the names on its Seat avatars',async()=>{
+ await mount('needs-you')
+ const card=container.querySelector<HTMLButtonElement>('[data-team-row="overview-team"]')!
+ const seat=card.querySelector<HTMLElement>('[data-shape="face"][role="img"]')!.getAttribute('aria-label')!
+ const search=container.querySelector<HTMLInputElement>('input[aria-label="Search Teams"]')!
+ for(const query of ['Approval requested',seat]){
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,query);search.dispatchEvent(new Event('input',{bubbles:true}))})
+  expect(container.querySelector('[data-team-row="overview-team"]'),query).not.toBeNull()
+ }
+})
 it('keeps refresh failures visible',async()=>{
  const {teamsPageStore}=await import('../preview/teams-page-fixture')
  await act(async()=>root.render(<StoreProvider store={teamsPageStore('failed')}><PageScope><TestPage/></PageScope></StoreProvider>))

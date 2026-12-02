@@ -31,6 +31,18 @@ test('a many-Team Insight read is a bounded list of distinct Goals', () => {
   assert.throws(() => request('insight/goals', { goals: ['goal-1'], root: '/work/repo' }), ValidationError)
 })
 
+test('an Agent history and reviewed order can retain their selected workspace folder', () => {
+  const folder = { path: '/work/repo/package', identity: 'directory' }
+  const requests = [
+    ['insight/agent', { root: query.root, agent: 'reviewer', origin: 'project' }],
+    ['insight/order/preview', { ...query, goals: ['goal-1'], left: selector, right: selector, agent: 'reviewer', origin: 'project' }],
+  ] as const
+  for (const [method, params] of requests) {
+    assert.deepEqual((request(method, { ...params, expectedFolder: folder }) as { params: { expectedFolder: unknown } }).params.expectedFolder, folder)
+    assert.throws(() => request(method, { ...params, expectedFolder: { identity: 'directory' } }), ValidationError)
+  }
+})
+
 test('Insight order accepts a bounded host stamp, never a submitted order or cost', () => {
   assert.doesNotThrow(() => request('insight/order/apply', { stamp: 'a'.repeat(32) }))
   assert.throws(() => request('insight/order/apply', { stamp: 'a'.repeat(32), seats: [selector.seat] }), ValidationError)

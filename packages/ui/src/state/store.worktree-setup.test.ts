@@ -58,3 +58,25 @@ it('Run setup materializes the default isolated draft before any agent turn', as
   expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: '/project/default-tree', command: 'pnpm install' }))
   expect(request.mock.calls.some(([method]) => method === 'session/create' || method === 'turn/send')).toBe(false)
 })
+
+it('runs setup for an alias at the captured package and leaves its original workspace selected', async () => {
+  const store = new AppStore('ws://localhost:0/'), runtime = runtimeId('alpha')
+  const workspace = { path: '/shortcuts/project', realPath: '/work/alpha/pkg', folderIdentity: 'alpha', name: 'project', lastOpenedAt: 1 }
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'workspace/open') return workspace
+    if (method === 'workspace/verifyFolder') return true
+    if (method === 'workspace/recent') return [workspace]
+    if (method === 'runtime/sessionDefaults' || method === 'worktree/list') return []
+    if (method === 'worktree/create') return { path: '/trees/dev', branch: 'dev', isMain: false }
+    if (method === 'terminal/open') return { terminalId: 'setup', runtime }
+    return null
+  }) as never)
+  await store.selectRuntime(runtime)
+  await store.openWorkspace(workspace.path)
+  store.setWindowSize(1280, 800)
+  await store.armWorktree(workspace.realPath, 'dev')
+  expect(store.getSnapshot().workspace?.path).toBe(workspace.path)
+  expect(await store.runWorktreeSetup('pwd')).toBe(true)
+  expect(request).toHaveBeenCalledWith('worktree/create', { root: workspace.realPath, name: 'dev',
+    expectedFolder: { path: workspace.realPath, identity: workspace.folderIdentity } })
+})

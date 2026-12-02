@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { packagedPath } from '@harnessdesk/client/node'
 
 export { packagedPath } from '@harnessdesk/client/node'
@@ -20,7 +20,7 @@ import type {
   RuntimeId,
 } from '@harnessdesk/protocol'
 
-import type { AcpRegistry } from './acp-registry.js'
+import { ACP_REGISTRY_URL, compatibleRegistryArgs, managedRegistryLaunch, type AcpRegistry } from './acp-registry.js'
 import { channelLabel } from './installs/channels.js'
 import { CLAUDE_PASTE_PROMPT, CLAUDE_PASTE_REJECTED, currentNameOf, DSH_STORE_FIRST_FROM, knownAgent } from './installs/known-agents.js'
 import type { JudgedInstall } from './installs/locate.js'
@@ -334,6 +334,7 @@ export class AgentRegistryStore {
   constructor(
     private readonly path: string,
     private readonly warn: Log = () => {},
+    private readonly registryUrl = ACP_REGISTRY_URL,
   ) {}
 
   /** The raw entries as stored, unknown fields and all. */
@@ -399,6 +400,25 @@ export class AgentRegistryStore {
     return this.ids().includes(id)
   }
 
+  /** A running agent re-reads its managed fallback after an explicit registry update. */
+  managedLaunch(id: string): ReturnType<typeof managedRegistryLaunch> {
+    const entry = this.entry(id)
+    if (!entry) return null
+    let registry = entry['registry']
+    let cwd = entry['cwd']
+    if (!registry && typeof entry['accountOf'] === 'string') {
+      // An additional account shares the installation but never owns its
+      // download. Older account rows omitted the archive's working directory.
+      const owner = this.entry(entry['accountOf'])
+      if (owner && entry['command'] === owner['command'] && (cwd === undefined || cwd === owner['cwd']) &&
+        isDeepStrictEqual(entry['args'] ?? [], owner['args'] ?? [])) {
+        registry = owner['registry']
+        cwd ??= owner['cwd']
+      }
+    }
+    return managedRegistryLaunch({ ...entry, registry, cwd }, join(dirname(this.path), 'acp-agents'), this.registryUrl)
+  }
+
   /**
    * Every usable entry as a runnable config. Template entries are expanded
    * against this build's bridges; entries this build cannot serve — an
@@ -454,10 +474,11 @@ export class AgentRegistryStore {
         continue
       }
       seen.add(entry['id'] as string)
-      // Only a shipped template's expansion may vouch for its bridge's
-      // provenance claims; a hand-written row never can.
-      const { trustsBridgeProvenance: _vouched, ...own } = entry
-      out.push(own as unknown as AcpAgentConfig)
+      // Bridge provenance and the base environment of a live registration
+      // are supplied by the host when it builds that runtime.
+      const { trustsBridgeProvenance: _vouched, launchBaseEnv: _launchBaseEnv, ...own } = entry
+      const args = compatibleRegistryArgs(own, join(dirname(this.path), 'acp-agents'), this.registryUrl)
+      out.push((args ? { ...own, args } : own) as unknown as AcpAgentConfig)
     }
     return out
   }

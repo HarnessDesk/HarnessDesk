@@ -23,23 +23,28 @@ afterEach(() => {
 })
 
 const goal = { goal: { id: 'g1' } } as GoalView
-const agents = [
-  { id: 'builder', definition: { name: 'Builder' }, origin: 'project', path: '/repo/builder', digest: 'a' },
-  { id: 'reviewer', definition: { name: 'Reviewer' }, origin: 'project', path: '/repo/reviewer', digest: 'b' },
-] as unknown as AgentEntry[]
+const project = '/repo'
+const projectAgent = (id: string, name: string, digest: string): AgentEntry => ({
+  id, origin: 'project', path: `${project}/.harnessdesk/agents/${id}/AGENT.md`, digest, problems: [], shadows: [],
+  definition: { id, name, ceiling: 'read', ceilingFrom: 'ceiling', answers: [], produces: [], skills: [], mcp: [], prefer: [], brief: 'Review the work.' },
+})
+const builder = projectAgent('builder', 'Builder', 'a')
+const reviewer = projectAgent('reviewer', 'Reviewer', 'b')
+const seatRequest = ({ id, path, origin, digest }: AgentEntry) => ({ goal: 'g1', agent: id, expected: { path, origin, digest } })
 
-const mount = (seatGoal: AppStore['seatGoal'], props: Partial<GoalCreateProps> = {}) => {
+const mount = async (seatGoal: AppStore['seatGoal'], props: Partial<GoalCreateProps> = {}) => {
   const store = new AppStore('ws://localhost:0/')
-  Object.assign(store.getSnapshot(), { agents })
-  vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
-  vi.spyOn(store, 'flowCatalog').mockResolvedValue([])
-  vi.spyOn(store, 'agentsIn').mockResolvedValue(agents)
+  vi.spyOn(store.transport, 'request').mockImplementation(async (method, params) => {
+    if (method === 'flow/catalog') return []
+    if (method === 'agent/list' && 'project' in params && params.project === project) return [builder, reviewer]
+    throw new Error(`Unexpected fixture request: ${method}`)
+  })
   vi.spyOn(store, 'startTeam').mockResolvedValue(goal)
   vi.spyOn(store, 'seatGoal').mockImplementation(seatGoal)
   vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const onClose = vi.fn()
-  act(() => root.render(<StoreProvider store={store}><GoalCreate root="/repo" onClose={onClose} {...props} /></StoreProvider>))
+  await act(async () => root.render(<StoreProvider store={store}><GoalCreate root={project} onClose={onClose} {...props} /></StoreProvider>))
   return { store, onClose }
 }
 
@@ -52,8 +57,8 @@ const typeSentence = (value: string): void => {
 }
 
 it('uses the shared New Team dialog with Just a Team selected', async () => {
-  mount(vi.fn())
-  await act(async () => {})
+  const { store } = await mount(vi.fn())
+  expect(store.transport.request).toHaveBeenCalledWith('agent/list', { project })
   expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('New Team')
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Just a Team')
   expect(document.querySelector('[aria-label="Search Flows"]')).toBeNull()
@@ -63,9 +68,8 @@ it('uses the shared New Team dialog with Just a Team selected', async () => {
 it('keeps a caller-known project refusal and reports successful reopening', async () => {
   const refusal = '/repo is outside every folder and repository opened here. Open it first.'
   const onProjectOpened = vi.fn()
-  const { store } = mount(vi.fn(), { task: 'Investigate the cart', projectProblem: refusal, onProjectOpened })
+  const { store } = await mount(vi.fn(), { task: 'Investigate the cart', projectProblem: refusal, onProjectOpened })
   vi.spyOn(store, 'openWorkspace').mockResolvedValue(true)
-  await act(async () => {})
   expect(document.body.textContent).toContain(refusal)
   const recovery=document.querySelector('[role="alert"]')!.closest('[data-measure]')!
   expect(recovery.getAttribute('data-measure')).toBe('container')
@@ -84,20 +88,18 @@ const press = (words: string): void => {
 
 it('creates once and retries only unfinished staffing', async () => {
   const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
-  let reviewerAttempts = 0
-  const seatGoal = vi.fn(async ({ agent }: { agent: string }) => {
-    if (agent === 'reviewer' && reviewerAttempts++ === 0) throw new Error('Reviewer is already busy.')
-    return { id: `seat-${agent}` }
-  }) as unknown as AppStore['seatGoal']
-  const { store, onClose } = mount(seatGoal)
+  const seatGoal = vi.fn().mockResolvedValueOnce({ id: 'seat-builder' })
+    .mockRejectedValueOnce(new Error('Reviewer is already busy.')).mockResolvedValueOnce({ id: 'seat-reviewer' })
+  const { store, onClose } = await mount(seatGoal)
   typeSentence('Ship the checkout rewrite')
-  // Seating is several members at once, so each row is a checkbox rather than
-  // a switch, which acts the moment it flips.
-  for (const control of document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')) act(() => control.click())
+  for (const name of ['Builder', 'Reviewer']) {
+    const control = document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Seat ${name}"]`)!
+    act(() => control.click())
+  }
   press('Start')
   await act(async () => {})
   expect(store.startTeam).toHaveBeenCalledTimes(1)
-  expect(seatGoal).toHaveBeenCalledTimes(2)
+  expect(seatGoal.mock.calls).toEqual([[seatRequest(builder)], [seatRequest(reviewer)]])
   expect(document.body.textContent).toContain('Reviewer is already busy.')
   const failure = document.querySelector('[role="alert"]')!
   expect(document.activeElement?.contains(failure)).toBe(true)
@@ -108,14 +110,14 @@ it('creates once and retries only unfinished staffing', async () => {
   press('Retry unfinished')
   await act(async () => {})
   expect(store.startTeam).toHaveBeenCalledTimes(1)
-  expect(seatGoal).toHaveBeenCalledTimes(3)
+  expect(seatGoal.mock.calls).toEqual([[seatRequest(builder)], [seatRequest(reviewer)], [seatRequest(reviewer)]])
   expect(store.openGoal).toHaveBeenCalledWith('g1')
   expect(onClose).toHaveBeenCalled()
   scroll.mockRestore()
 })
 
 it('validates the one required sentence and creates an unstaffed Goal', async () => {
-  const { store } = mount(vi.fn() as unknown as AppStore['seatGoal'])
+  const { store } = await mount(vi.fn())
   expect([...document.querySelectorAll('button')].find(one => one.textContent?.includes('Start'))?.hasAttribute('disabled')).toBe(true)
   typeSentence('  A small goal  ')
   press('Start')
@@ -126,22 +128,24 @@ it('validates the one required sentence and creates an unstaffed Goal', async ()
 
 it('retains the task before seating and does not duplicate it when staffing is retried', async () => {
   const seatGoal = vi.fn().mockRejectedValueOnce(new Error('Builder is busy.')).mockResolvedValue({ id: 'seat-builder' })
-  const { store, onClose } = mount(seatGoal, { task: '  Investigate the cart  ', done: 'The cause is documented' })
+  const { store, onClose } = await mount(seatGoal, { task: '  Investigate the cart  ', done: 'The cause is documented' })
   act(() => document.querySelector<HTMLButtonElement>('[aria-label="Seat Builder"]')!.click())
   press('Start')
   await act(async () => {})
   expect(store.teamAdd).toHaveBeenCalledWith('g1', { title: 'Investigate the cart' })
+  expect(seatGoal).toHaveBeenCalledExactlyOnceWith(seatRequest(builder))
   expect(vi.mocked(store.teamAdd).mock.invocationCallOrder[0]!).toBeLessThan(seatGoal.mock.invocationCallOrder[0]!)
   expect(onClose).not.toHaveBeenCalled()
   press('Retry unfinished')
   await act(async () => {})
   expect(store.startTeam).toHaveBeenCalledOnce()
   expect(store.teamAdd).toHaveBeenCalledOnce()
+  expect(seatGoal.mock.calls).toEqual([[seatRequest(builder)], [seatRequest(builder)]])
   expect(onClose).toHaveBeenCalledOnce()
 })
 
 it('retries a refused initial task before seating or opening the same Team', async () => {
-  const { store, onClose } = mount(vi.fn(), { task: 'Investigate the cart', done: 'The cause is documented' })
+  const { store, onClose } = await mount(vi.fn(), { task: 'Investigate the cart', done: 'The cause is documented' })
   vi.mocked(store.teamAdd).mockRejectedValueOnce(new Error('The task could not be saved.'))
   press('Start')
   await act(async () => {})

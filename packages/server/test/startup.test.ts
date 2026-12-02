@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -68,6 +68,19 @@ const hostWith = async (
   for (const runtime of runtimes) host.register(runtime as never)
   return { host, stateDir }
 }
+
+test('overlapping and repeated quits wait for the same runtime shutdown', async (t) => {
+  const runtime = new FakeRuntime()
+  const { host, stateDir } = await hostWith([runtime], 1000)
+  t.after(() => rm(stateDir, { recursive: true, force: true }))
+  await host.start()
+  const dispose = runtime.dispose.bind(runtime)
+  let calls = 0
+  runtime.dispose = async () => { calls++; await dispose() }
+  await Promise.all([host.dispose(), host.dispose()])
+  await host.dispose()
+  assert.equal(calls, 1)
+})
 
 test('one runtime that never starts does not hold the app shut', { timeout: 5_000 }, async (t) => {
   const mute = new MuteRuntime({ id: 'mute' as RuntimeId, name: 'Mute' })
@@ -298,12 +311,11 @@ test('start() does not wait on a slow answer to whether a remembered folder is a
   // The background work start() was freed from waiting on still finishes,
   // once the slow answer finally arrives: an Agent written into the project
   // among them is eventually noticed.
-  const isProjectChanged = (one: unknown): boolean =>
-    typeof one === 'object' &&
-    one !== null &&
-    'method' in one &&
-    (one as { method: unknown }).method === 'agent/changed' &&
-    (one as { params?: { project?: unknown } }).params?.project === project
+  const watched = new Set([project, await realpath(project)])
+  const isProjectChanged = (one: unknown): boolean => {
+    const notice = one as { method?: string; params?: { project?: string } } | null
+    return notice?.method === 'agent/changed' && watched.has(notice.params?.project ?? '')
+  }
   let n = 0
   for (let attempt = 0; attempt < 10; attempt += 1) {
     await writeFile(join(project, '.harnessdesk', 'agents', 'scout', 'AGENT.md'), `---\nname: Scout\n---\nAgain ${n++}.\n`)

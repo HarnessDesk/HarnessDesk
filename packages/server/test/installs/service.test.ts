@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import type { AcpAgentConfig } from '@harnessdesk/adapter-acp'
+import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 
-import { AgentRegistryStore } from '../../src/agent-registry.js'
+import { AcpRegistry } from '../../src/acp-registry.js'
+import { AgentDirectory, AgentRegistryStore } from '../../src/agent-registry.js'
 import { InstallService as BaseInstallService, matchesCommand, type InstallServiceOptions } from '../../src/installs/service.js'
 
 class InstallService extends BaseInstallService {
@@ -198,6 +199,87 @@ test('a row that moves its home is offered a sign-in for that home, or told ther
   assert.equal((await service.describe(copilot!))?.signIn?.terminal, 'copilot login', 'a row that keeps the default home is unchanged')
 })
 
+test('a registered runtime describes sign-in at the current release home after it changes or is removed', async (t) => {
+  const id = 'codebuddy-code'
+  const store = await tempStore(t, [{ id, name: 'Fixture', command: 'npx', args: ['-y', 'fixture'],
+    registry: { id, version: '1.0.0' }, env: { CODEBUDDY_CONFIG_DIR: '/work/old' } }])
+  const config = store.configs()[0]!
+  const service = new InstallService({ stateDir: STATE, store, locate: machine({ '/opt/homebrew/bin/cbc': '1.0.0' }) })
+  assert.equal((await service.describe(config))?.signIn?.terminal, 'CODEBUDDY_CONFIG_DIR=/work/old codebuddy')
+  store.patch(id, { registry: { id, version: '2.0.0' }, env: { CODEBUDDY_CONFIG_DIR: '/work/new home' } })
+  await service.launchFor(config)
+  assert.equal(service.last(id)?.signIn?.terminal, "CODEBUDDY_CONFIG_DIR='/work/new home' codebuddy")
+  store.patch(id, { registry: { id, version: '3.0.0' }, env: undefined })
+  assert.equal((await service.describe(config))?.signIn?.terminal, 'codebuddy')
+})
+
+for (const kind of ['ACP runtime', 'custom registration']) {
+  test(`a deferred ${kind} keeps its registered sign-in home when an update adopts the managed release`, async (t) => {
+    const id = 'codebuddy-code', cli = '/opt/homebrew/bin/cbc'
+    const store = await tempStore(t, [{ id, name: 'Fixture', command: cli,
+      registry: { id, version: '1.0.0', deferred: true }, env: { CODEBUDDY_CONFIG_DIR: '/work/custom' },
+      launchBaseEnv: { CODEBUDDY_CONFIG_DIR: '/work/disk-only' } }])
+    const registry = new AcpRegistry({ stateDir: STATE, which: async () => '/bin/npx',
+      fetchJson: async () => ({ agents: [{ id, name: 'Fixture', version: '2.0.0', distribution: { npx: { package: 'fixture@2.0.0' } } }] }),
+    })
+    const directory = new AgentDirectory({ store, registry, build: () => { throw new Error('unexpected build') }, usageFor: () => null })
+    const service = new BaseInstallService({ stateDir: STATE, store, locate: machine({ [cli]: '1.0.0' }) })
+    const config = directory.configOf(id)!
+    const runtime = kind === 'ACP runtime' ? new AcpRuntime(config) : { launchBaseEnv: undefined }
+    service.register(id, runtime)
+    const terminal = async (row: AcpAgentConfig) => (await service.describe(row, undefined, runtime))?.signIn?.terminal
+    const customized = 'CODEBUDDY_CONFIG_DIR=/work/custom codebuddy'
+    assert.equal(await terminal(config), customized)
+    await directory.updateManaged(id)
+    const updated = directory.configOf(id)!
+    assert.equal(updated.env, undefined)
+    assert.equal(await terminal(updated), customized, 'Settings reads the new row for this running registration')
+    assert.equal(await terminal(config), customized, 'a launch refresh uses its original config')
+    assert.equal(config.launchBaseEnv, undefined, 'only a runtime registration can supply its base environment')
+    store.patch(id, { env: { CODEBUDDY_CONFIG_DIR: '/work/release' } })
+    assert.equal(await terminal(config), 'CODEBUDDY_CONFIG_DIR=/work/release codebuddy')
+    store.patch(id, { env: undefined })
+    assert.equal(await terminal(config), customized)
+    const replacement = kind === 'ACP runtime' ? new AcpRuntime(updated) : {}
+    service.register(id, replacement)
+    assert.equal((await service.describe(updated, undefined, replacement))?.signIn?.terminal, 'codebuddy')
+    assert.equal((await service.describe({ ...updated, launchBaseEnv: { CODEBUDDY_CONFIG_DIR: '/work/late' } }, undefined, replacement))?.signIn?.terminal, 'codebuddy')
+  })
+}
+
+test('the managed archive fallback identifies its scanned binary even when it takes arguments', async (t) => {
+  const id = 'codebuddy-code'
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-install-fallback-'))
+  t.after(() => rm(stateDir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(stateDir, 'agents.json'))
+  const binary = join(stateDir, 'acp-agents', id, '1.0.0', 'folder with spaces', 'codebuddy')
+  store.add({ id, name: 'Fixture', command: binary, args: ['--acp'], registry: { id, version: '1.0.0' } })
+  const config = store.configs()[0]!
+  const service = new InstallService({ stateDir, store, registryVersion: async () => '2.0.0', locate: machine({ [binary]: '1.0.0' }) })
+  const info = await service.describe(config)
+  assert.equal(info?.chosen?.path, binary)
+  assert.deepEqual(info?.fallback, { command: binary, version: '1.0.0', managed: true })
+  assert.deepEqual(info?.registryUpdate, { version: '2.0.0' })
+  assert.deepEqual(await service.launchFor(config), { command: binary, args: ['--acp'], version: '1.0.0' })
+})
+
+test('a PATH link to the managed archive has the same fallback identity and working directory', async (t) => {
+  const id = 'codebuddy-code'
+  const stateDir = await mkdtemp(join(tmpdir(), 'hd-install-link-'))
+  t.after(() => rm(stateDir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(stateDir, 'agents.json'))
+  const cwd = join(stateDir, 'acp-agents', id, '1.0.0')
+  const command = join(cwd, 'codebuddy')
+  const link = '/opt/homebrew/bin/cbc'
+  store.add({ id, name: 'Fixture', command, args: ['--acp'], cwd, registry: { id, version: '1.0.0' } })
+  const config = store.configs()[0]!
+  const service = new InstallService({ stateDir, store, locate: machine({ [command]: '1.0.0', [link]: '1.0.0' }, { [link]: command }) })
+  const info = await service.describe(config)
+  assert.deepEqual(info?.copies.map(copy => copy.path), [link])
+  assert.equal(info?.fallback?.command, link)
+  assert.deepEqual(await service.launchFor(config), { command: link, args: ['--acp'], cwd, version: '1.0.0' })
+})
+
 test('a pin is persisted in the row and honoured over the newest copy', async (t) => {
   const store = await tempStore(t, [{ id: 'opencode', name: 'OpenCode', command: 'npx', args: ['-y', 'opencode-ai@1.18.27', 'acp'] }])
   const service = new InstallService({
@@ -226,7 +308,9 @@ test('with nothing installed the row runs as written, and with nothing at all th
   ])
   const service = new InstallService({ stateDir: STATE, store, locate: machine({}) })
   const [gemini, cline] = store.configs()
-  assert.equal(await service.launchFor(gemini!), null, 'a runner fetches its own copy')
+  assert.deepEqual(await service.launchFor(gemini!), {
+    command: 'npx', args: ['-y', '@google/gemini-cli@0.58.0', '--acp'], version: '0.58.0',
+  }, 'the registry runner fetches its own copy')
   const blocked = await service.launchFor(cline!)
   assert.ok(blocked && 'blocked' in blocked)
   assert.equal(blocked.blocked.reason, 'notInstalled')
@@ -323,6 +407,105 @@ test('a bridge is pointed at the chosen CLI, and a registry adapter row is told 
   assert.deepEqual(service.executableSpecFor(pi), { command: 'pi', env: 'PI_ACP_PI_COMMAND' })
   const piCli = await service.executableFor(pi, service.executableSpecFor(pi)!)
   assert.equal(piCli?.path, '/opt/homebrew/bin/pi')
+})
+
+test('the Cursor add page, settings and bridge find vendor releases when PATH only offers an old copy', async (t) => {
+  const store = await tempStore(t, [{ id: 'cursor', template: 'cursor' }])
+  const home = await mkdtemp(join(tmpdir(), 'hd-cursor-installs-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const old = join(home, 'bin', 'cursor-agent')
+  const releases = join(home, '.local', 'share', 'cursor-agent', 'versions')
+  const current = join(releases, '2026.12.01-abc123', 'cursor-agent')
+  const files = [[old, '2026.02.13-old'], [current, '2026.12.01-abc123']] as const
+  for (const [path] of files) {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, '')
+  }
+  const versions = new Map<string, string>(files)
+  const service = new InstallService({ stateDir: home, store, locate: {
+    env: { PATH: dirname(old) }, home, probe: async (path) => versions.get(path) ?? null,
+  } })
+  const row = store.configs()[0]!
+  const executable = row.executable!
+  assert.equal((await service.installedCopyOf(service.knowledgeFor(row)!))?.path, current)
+  assert.equal((await service.describe(row))?.chosen?.path, current)
+  assert.equal((await service.executableFor(row, executable))?.path, current)
+  service.pin(row.id, old)
+  assert.equal((await service.executableFor(row, executable))?.path, old)
+})
+
+test('starting a newly registered managed bridge probes its driven CLI once', async (t) => {
+  const id = 'pi-acp'
+  const store = await tempStore(t, [{ id, name: 'Fixture', command: 'npx', args: ['-y', 'pi-acp@0.0.35'], registry: { id, version: '0.0.35' } }])
+  const config = store.configs()[0]!
+  const cli = '/opt/homebrew/bin/pi'
+  const locate = machine({ [cli]: '1.0.0' })
+  const probes: string[] = []
+  const service = new InstallService({ stateDir: STATE, store, locate: {
+    ...locate, probe: path => { probes.push(path); return locate.probe(path) },
+  } })
+  await service.launchFor(config)
+  await service.executableFor(config, service.executableSpecFor(config)!)
+  assert.deepEqual(probes, [cli])
+  assert.equal(service.last(id)?.chosen?.path, cli)
+  assert.equal(service.last(id)?.fallback?.command, 'npx -y pi-acp@0.0.35')
+})
+
+test('a changed bridge pin invalidates its cached CLI selection when only the wrapper is rechecked', async (t) => {
+  const id = 'pi-acp'
+  const store = await tempStore(t, [{ id, name: 'Fixture', command: 'npx', args: ['-y', 'pi-acp@1.0.0'], registry: { id, version: '1.0.0' } }])
+  const config = store.configs()[0]!
+  const latest = '/opt/homebrew/bin/pi', pinned = '/usr/bin/pi'
+  const service = new InstallService({ stateDir: STATE, store, locate: machine({ [latest]: '2.0.0', [pinned]: '1.0.0' }) })
+  assert.equal((await service.describe(config))?.chosen?.path, latest)
+  service.pin(id, pinned)
+  store.patch(id, { args: ['-y', 'pi-acp@2.0.0'], registry: { id, version: '2.0.0' } })
+  await service.launchFor(config, 'recheck')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(service.last(id)?.chosen?.path, pinned)
+  assert.equal(service.last(id)?.chosen?.standing, 'pinned')
+})
+
+test('an existing Pi or generic registry runner advertises and picks up a managed update', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'registry-update-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const pin = '/opt/homebrew/bin/pi'
+  store.add({ id: 'pi-acp', name: 'Pi', command: 'npx', args: ['-y', 'pi-acp@0.0.33'],
+    install: { pin }, registry: { id: 'pi-acp', version: '0.0.33' } })
+  store.add({ id: 'minion-code', name: 'Minion', command: 'uvx', args: ['minion-code@0.1.44', 'acp'],
+    registry: { id: 'minion-code', version: '0.1.44' } })
+  const registry = new AcpRegistry({
+    stateDir: dir, which: async name => `/bin/${name}`,
+    fetchJson: async () => ({ agents: [
+      { id: 'pi-acp', name: 'Pi', version: '0.0.35', distribution: { npx: { package: 'pi-acp@0.0.35' } } },
+      { id: 'minion-code', name: 'Minion', version: '0.1.45', distribution: { uvx: { package: 'minion-code@0.1.45', args: ['acp'] } } },
+    ] }),
+  })
+  const service = new InstallService({ stateDir: dir, store, registryVersion: id => registry.currentVersion(id), locate: machine({ [pin]: '1.7.0' }) })
+  const directory = new AgentDirectory({ store, registry, build: () => { throw new Error('unexpected build') }, usageFor: () => null })
+  const [pi, minion] = store.configs()
+  assert.ok(pi && minion)
+  assert.deepEqual((await service.describe(pi))?.registryUpdate, { version: '0.0.35' })
+  const original = await service.describe(minion)
+  assert.deepEqual(original?.registryUpdate, { version: '0.1.45' })
+  assert.equal(original?.fallback?.version, '0.1.44')
+  assert.equal(original?.fallback?.managed, true)
+  await directory.updateManaged(pi.id)
+  await directory.updateManaged(minion.id)
+  // Recheck the original runtime configs, just as the host does before restarting an idle peer.
+  const nextPi = await service.launchFor(pi, 'recheck')
+  const nextMinion = await service.launchFor(minion, 'recheck')
+  assert.deepEqual(nextPi, { command: 'npx', args: ['-y', 'pi-acp@0.0.35'], version: '0.0.35' })
+  assert.deepEqual(nextMinion, { command: 'uvx', args: ['--with', 'agent-client-protocol==0.12.1', 'minion-code@0.1.45', 'acp'], version: '0.1.45' })
+  assert.equal(service.last(pi.id)?.fallback?.version, '0.0.35')
+  assert.equal(service.last(pi.id)?.fallback?.command, 'npx -y pi-acp@0.0.35')
+  assert.equal(service.last(pi.id)?.registryUpdate, null)
+  assert.equal(service.last(minion.id)?.fallback?.version, '0.1.45')
+  assert.deepEqual(store.entry(pi.id)?.['install'], { pin })
+  const spec = service.executableSpecFor(pi)!
+  assert.equal(spec.env, 'PI_ACP_PI_COMMAND')
+  assert.equal((await service.executableFor(pi, spec))?.path, pin)
 })
 
 test('knowledge is found by row field, registry provenance, template key, or the command itself', async (t) => {

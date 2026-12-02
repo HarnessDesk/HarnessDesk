@@ -5,10 +5,11 @@ import { FolderOpenIcon, TrashIcon } from './Icons'
 import { DestinationBar } from '../panels/destination-page'
 import { useEffect, useState } from 'react'
 
-import type { AgentEntry, GoalId, GoalView } from '@harnessdesk/protocol'
+import type { AgentEntry, GoalId, GoalView, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { agentName, ceilingWords, projectName } from '../lib/agents'
 import { shortPath } from '../lib/paths'
+import { projectActionFolder } from '../lib/chats'
 import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
 
@@ -40,8 +41,53 @@ import {
  * pages, because the Agents window holds the open project's roster.
  */
 export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly onBack: () => void }) => {
-  const destinationActive = useDestinationActive()
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const listed = snapshot.workspaces.find((one) => one.path === root) ?? null
+  const name = listed ? (projectName(listed) ?? listed.name) : (root.split('/').filter(Boolean).at(-1) ?? root)
 
+  const bound = projectActionFolder(snapshot, root)
+  const path = bound?.path, identity = bound?.identity
+  const opened = snapshot.workspace
+  const current = Boolean(bound && opened?.realPath === path && (!identity || opened?.folderIdentity === identity))
+  const selected = current ? opened : listed
+  const repo = selected?.realPath === path ? selected?.repo : null
+  const active = useDestinationActive()
+  const [checked, setChecked] = useState<{ folder: WorkspaceFolderBinding; available: boolean } | null>(null)
+  useEffect(() => {
+    if (!active || !path) return
+    let live = true
+    const folder = { path, identity }
+    void store.transport.request('workspace/verifyFolder', { folder }).then(ok => {
+      if (live) setChecked({ folder, available: ok === true })
+    }, () => { if (live) setChecked({ folder, available: false }) })
+    return () => { live = false }
+  }, [active, store, path, identity, listed?.folderIdentity, snapshot.unavailableWorkspaceFolder])
+  const available = checked?.folder.path === path && checked?.folder.identity === identity ? checked?.available : undefined
+  const needsOpen = !bound || available === false
+  return (
+    <>
+      <DestinationBar place={name} more={close => <>
+        {!current && !needsOpen && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root); close() }} />}
+        {!current && listed && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title="Drop it from the list. The folder is untouched."
+          onSelect={() => { void store.forgetWorkspace(root); onBack(); close() }} />}
+      </>} />
+      <Toolbar>
+        <Button variant="ghost" size="sm" onClick={onBack}>Back to Workspaces</Button>
+        {needsOpen && <Button size="sm" onClick={() => { void store.openWorkspace(root) }}>Open folder</Button>}
+        {current && available && <Chip state="ready" label="Current" />}
+      </Toolbar>
+      <PageExplanation>{shortPath(root, snapshot.home)}</PageExplanation>
+      {needsOpen ? <Note>Open this folder to view its project settings.</Note>
+        : available && bound ? <ProjectDetails key={JSON.stringify([bound.path, bound.identity])} root={bound.path} current={current}
+            repoRoot={repo && !repo.worktree ? repo.root : undefined} />
+        : <Note>Verifying folder…</Note>}
+    </>
+  )
+}
+
+const ProjectDetails = ({ root, current, repoRoot }: { readonly root: string; readonly current: boolean; readonly repoRoot?: string }) => {
+  const destinationActive = useDestinationActive()
   const store = useStore()
   const shell = useShell()
   const snapshot = useSnapshot()
@@ -53,10 +99,6 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [openGoals, setOpenGoals] = useState<readonly GoalView[] | null>(null)
   const [citeInto, setCiteInto] = useState('')
-  const listed = snapshot.workspaces.find((one) => one.path === root) ?? null
-  const current = snapshot.workspace?.path === root
-  const name = listed ? (projectName(listed) ?? listed.name) : (root.split('/').filter(Boolean).at(-1) ?? root)
-
   useEffect(() => {
     if (!destinationActive) return
 
@@ -91,20 +133,10 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   // Where the host reads them: the top of the checkout, which the first one found names exactly.
   const folder = agents?.[0]
     ? agents[0].path.split('/').slice(0, -2).join('/')
-    : `${listed?.repo && !listed.repo.worktree ? listed.repo.root : root}/.harnessdesk/agents`
+    : `${repoRoot ?? root}/.harnessdesk/agents`
 
   return (
     <>
-      <DestinationBar place={name} more={close => <>
-        {!current && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root); close() }} />}
-        {!current && listed && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title="Drop it from the list. The folder is untouched."
-          onSelect={() => { void store.forgetWorkspace(root); onBack(); close() }} />}
-      </>} />
-      <Toolbar>
-        <Button variant="ghost" size="sm" onClick={onBack}>Back to Workspaces</Button>
-        {current && <Chip state="ready" label="Current" />}
-      </Toolbar>
-      <PageExplanation>{shortPath(root, snapshot.home)}</PageExplanation>
       <Section
         title="Agents"
         description={`Its own, read from ${shortPath(folder, snapshot.home)} and committed with its code; here they come first, over yours and the ones that ship.`}

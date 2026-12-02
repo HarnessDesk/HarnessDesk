@@ -553,12 +553,11 @@ export class TranscriptStore {
     }
     if (pending.generation !== generation || pending.authorityEpoch !== authorityEpoch || !isDeepStrictEqual(pending.session, session)) return false
     clearTimeout(pending.timer); this.#pending.delete(key); this.#retryHeld.set(key, pending)
-    const saved = await this.#persistEvolvedBody(session, base, pending.insight, current, pending, false, identity => {
+    const saved = await this.#persistEvolvedBody(session, base, pending.insight, current, pending, false, verified => {
       const next = this.#pending.get(key), authority = this.#authorities.get(key)
       if (!next || next.generation !== generation || next.authorityEpoch !== authorityEpoch || authority?.generation !== generation ||
           !isDeepStrictEqual(authority.base, base) || !this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, authorityEpoch) ||
           !this.#bodyExtends(session, next.session)) return false
-      const verified: DurableTranscriptBase = { kind: 'body', identity }
       authority.base = verified
       this.baseAdvanced(session.runtime, session.id, generation, verified)
       this.#retryHeld.delete(key); this.#protectedWrites.delete(key); this.#protectedNotified.delete(key)
@@ -703,7 +702,7 @@ export class TranscriptStore {
     })
   }
 
-  async #persistEvolvedBody(session: Session, expectedBase: DurableTranscriptBase, insight: readonly TurnInsightContext[] = [], current?: () => boolean, ownedHeld?: PendingWrite, preserveSource = false, acceptOvertaken?: (identity: string) => boolean): Promise<boolean> {
+  async #persistEvolvedBody(session: Session, expectedBase: DurableTranscriptBase, insight: readonly TurnInsightContext[] = [], current?: () => boolean, ownedHeld?: PendingWrite, preserveSource = false, acceptOvertaken?: (base: DurableTranscriptBase) => boolean): Promise<boolean> {
     if (!session.itemsLoaded || !session.turns.some(turn => turn.items.length > 0)) return false
     const key = keyOf(session.runtime, session.id)
     if (this.#pending.has(key) || this.#writes.has(key) || (this.#retryHeld.has(key) && this.#retryHeld.get(key) !== ownedHeld)) return false
@@ -718,7 +717,12 @@ export class TranscriptStore {
     const wrote = await this.#write(session, this.#insight.get(key) ?? [], { expectedBase, current, preserveSource, prepared: identity => { prepared = identity } })
     const verified = wrote && !!prepared && this.#matchesStoredRow(session, prepared)
     if (!verified || this.#pending.has(key) || (current && !current())) {
-      if (!(verified && prepared && acceptOvertaken?.(prepared))) this.#notifyProtected(session)
+      // A newer event may arrive before the queued write even starts. Its full body
+      // may take over only with the same verified base (or the exact row just written).
+      const untouched = !prepared && current && !current() && acceptOvertaken &&
+        this.#baseStillMatches(session, expectedBase)
+      const base = verified && prepared ? { kind: 'body' as const, identity: prepared } : untouched ? expectedBase : undefined
+      if (!(base && acceptOvertaken?.(base))) this.#notifyProtected(session)
       return false
     }
     this.#verifiedRows.set(key, prepared!)

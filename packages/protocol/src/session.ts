@@ -5,6 +5,7 @@ import type { FlowPermission } from './flow.js'
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
+import type { WorkspaceFolderBinding } from './wire.js'
 import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage.js'
 
 /**
@@ -485,6 +486,8 @@ export interface Session {
   /** First line of the opening user message, for list rendering. */
   readonly preview?: string | null
   readonly cwd: string
+  /** Physical working directory the host captured when this conversation was created. */
+  readonly folderBinding?: WorkspaceFolderBinding | null
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -535,6 +538,8 @@ export interface SessionSummary {
   readonly title?: string | null
   readonly preview?: string | null
   readonly cwd: string
+  /** Physical working directory captured at creation. Null marks an older alias whose destination is unproven. */
+  readonly folderBinding?: WorkspaceFolderBinding | null
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number
@@ -544,4 +549,6 @@ export interface SessionSummary {
   readonly archived?: boolean
   /** Whether the folder this session ran in no longer exists on disk. */
   readonly folderGone?: boolean
+  /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
+  readonly availableProjectFolder?: string
 }

@@ -144,6 +144,7 @@ import {
   type SessionId,
   type SessionKey,
   type RepoInfo,
+  type WorkspaceFolderBinding,
   type SessionSummary,
   type Intent,
   type TeamActor,
@@ -236,7 +237,7 @@ import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
-import { samePath, shellCheckoutIdentity, Worktrees, createDetached, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
+import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
@@ -245,7 +246,7 @@ import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
 import { SessionRegistry, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
-import { StateStore, type ShellProjectIdentity } from './state.js'
+import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -288,9 +289,9 @@ import { redactorFor, redactLog } from './diagnostics.js'
 import { waitFor } from './flow.js'
 import { Flows, runCheck } from './flows.js'
 import { CONSULT_CLEANUP_MS, CONSULT_CLOSED_REFUSAL, ConsultPlane, type OpenedConsult } from './consult.js'
-import { goalViewForWire } from './goals/wire.js'
 import { dispatchAfter, Serial } from './goals/assignments.js'
-import { goalMembers } from './goals/members.js'
+import { goalMembers, memberProjection } from './goals/members.js'
+import { goalViewForWire } from './goals/wire.js'
 import { GoalPlane, SeatMovedError, type GoalPlanePort } from './goals/plane.js'
 import { exportMemory, importMemory, type MemoryBackupPort } from './memory/backup.js'
 import { availablePorts, laneOf, LaneAllocator, LaneStore } from './goals/lanes.js'
@@ -319,7 +320,9 @@ import { leadProviderTransport } from './lead/provider-transport.js'
 import { NO_WAITS, actorWords, type HostWaits } from './intake/waits.js'
 import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
-import { LocalFiles, assertAbsolute, confine, describeWorkspace } from './workspace.js'
+import { within } from './seat-reads.js'
+import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { seatAgent } from './methods/agents.js'
@@ -329,6 +332,10 @@ import { ownedResumePreparation } from './session-resume.js'
 
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+
+/** Only the selected folder and its covering roots get the longer wait when starting a conversation. */
+const folderReadDeadline = (root: string, startFolder?: string): number =>
+  startFolder && pathWithin(root, startFolder) ? CONFINE_DEADLINE_MS : WORKSPACE_FOLDER_TIMEOUT_MS
 
 /**
  * The host.
@@ -820,7 +827,7 @@ const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'logout', 'refreshCatalog', 'checkInstallation', 'listHooks',
 ])
 const CACHED_RUNTIME_READ_METHODS = new Set<PropertyKey>([
-  'listModels', 'knownModels', 'listOptions', 'defaultSessionOptions', 'getAccount',
+  'listModels', 'knownModels', 'listOptions', 'defaultSessionOptions', 'getAccount', 'getAccountForPolling',
   'getRateLimits', 'getAccountActivity',
 ])
 
@@ -1184,6 +1191,7 @@ export class Host {
    * roster's watch, so a quit that lands first leaves none to leak.
    */
   #disposed = false
+  #shutdown: Promise<void> | undefined
   readonly #unsubscribeChatRoots: () => void
   #startCalled = false
   /** Which board a folder belongs to, cached; cleared when workspaces change. */
@@ -1210,7 +1218,8 @@ export class Host {
    */
   readonly #editor = new EditorPlane({
     files: () => this.#localFiles,
-    roots: () => this.#openRoots(),
+    roots: path => this.#openRoots(path),
+    openedAlias: path => this.#openedAlias(path),
     push: (notification) => this.#push(notification),
   })
   /**
@@ -1243,6 +1252,8 @@ export class Host {
   readonly #carryOnDeciding = new Set<string>()
   /** What the wire methods may reach; see `HostContext`. Built once the fields above exist. */
   readonly #clockEpoch = randomUUID()
+  #teamSnapshotSequence = 0
+  readonly #captureTeam = () => ({ epoch: this.#clockEpoch, sequence: ++this.#teamSnapshotSequence })
   readonly #context: HostContext
 
   /** Tells every client this runtime's sign-in state moved. */
@@ -1404,7 +1415,7 @@ export class Host {
     })
     this.#sessionIndex = new SessionIndex(join(this.#state.directory, 'sessions.sqlite'), (change) => {
       const firstPage = this.#listSessionIndex({})
-      if (change.resolveRepos !== false) for (const row of firstPage.data) this.#sessionIndexRepos.read(row.cwd)
+      if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
     this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
@@ -1415,7 +1426,10 @@ export class Host {
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
-    this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex)
+    this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
+      const entry = this.#state.state.workspaces.find(workspace => samePath(workspace.path, cwd))
+      return entry && savedWorkspaceBinding(entry)
+    } })
     this.#archive = new SessionArchive(join(this.#state.directory, 'archive.json'))
     this.#historyImport = new HistoryImport({
       index: this.#sessionIndex, archive: this.#archive,
@@ -1662,6 +1676,8 @@ export class Host {
       },
     })
     this.#team = new Team(join(this.#state.directory, 'team'), {
+      capture: this.#captureTeam,
+      committedBoard: room => this.#goalStore.standing(room) ? this.#currentGoalBoard(room) : null,
       userActor: () => this.#harnessDeskAccount.userActor(),
       peers: () => this.#teamPeers(),
       rootOf: (cwd) => this.#boardRootOf(cwd),
@@ -1754,8 +1770,12 @@ export class Host {
       notifyPerson: (notice) => this.#push({ method: 'person/notice', params: { notice } }),
       // Built inside the Goal's queue, from the Team's copy as it is when the save runs.
       startOf: async (cwd) => {
-        const [revision, upstream, checkoutMark] = await Promise.all([revisionOf(cwd), upstreamTipOf(cwd), checkoutMarkOf(cwd)])
-        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: revision.dirtyPaths, checkoutMark } : null
+        const physical = canonicalPath(cwd)
+        const [revision, upstream, checkoutMark, identity] = await Promise.all([
+          revisionOf(physical), upstreamTipOf(physical), checkoutMarkOf(physical), shellCheckoutIdentity(physical),
+        ])
+        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: revision.dirtyPaths, checkoutMark,
+          checkoutRoot: identity?.checkoutRoot ?? physical } : null
       },
       cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
       // A refused save is put back before the Goal's queue runs anything else.
@@ -1952,8 +1972,8 @@ export class Host {
       release: (goal, seat) => this.#goals.release(goal, seat as SeatId),
       canDispatch: (goal) => this.#goals.canDispatch(goal),
       createGoal: async (input) => {
-        const { at, ...goal } = input
-        return (await this.#goals.create(goal, at ? { at } : {})).goal
+        const { at, expectedFolder, ...goal } = input
+        return (await this.#goals.create(goal, { at, expectedFolder })).goal
       },
       // A front-door run's empty Goal, reserved in the Goal queue against the revision its preview saw.
       reserveGoal: async (input) => { await this.#goals.reserveEmptyFlowGoal(input) },
@@ -2284,7 +2304,7 @@ export class Host {
       agents: (root) => this.#agents.list(root),
       // `this.#context` is assigned once the whole constructor has run; every
       // wire call this preview port answers happens long after that.
-      previewAgent: (root, agent, seats, grant, options) => previewAgent(this.#context, root, agent, seats, grant, options),
+      previewAgent: (entry, seats, grant, options) => previewAgent(this.#context, entry, seats, grant, options),
       preflightAttachments: async (root, entry, seat, ceiling) => this.#context.attachments!.preflight({
         project: root,
         incarnation: await incarnationOf(root),
@@ -2384,11 +2404,14 @@ export class Host {
         all: () => this.#evidence.seats.all(),
         byId: (id: SeatId) => this.#evidence.seats.byId(id),
       },
-      confine: async (input) => {
+      confine: async (input, expectedFolder) => {
         const cwd = input.cwd ?? input.root
+        if (expectedFolder) await readWorkspaceFolder(input.root, expectedFolder)
         await this.#confineRoom(cwd)
         const root = await this.#boardRootOf(cwd)
         if (!root) throw new Error(`${cwd} is outside every project opened here.`)
+        // A Team can wait behind another Goal after its initial admission.
+        if (expectedFolder) await readWorkspaceFolder(input.root, expectedFolder)
         return { root, cwd }
       },
       known: async (runtime: string, session: string) => {
@@ -2451,7 +2474,14 @@ export class Host {
           openedAt: Date.now(),
         }
       },
-      board: (goal: string) => this.#goalState(goal),
+      board: (goal, document) => this.#goalState(goal, document),
+      capture: this.#captureTeam,
+      presentBoard: board => this.#team.presentGoalBoard(board),
+      installProjection: (id: string) => {
+        if (!this.#publishingTeamProjection) {
+          this.#team.installProjection(this.#currentGoalBoard(id), this.#goalStore.read(id).legacy?.roster, { final: this.#goalFinal(id) })
+        }
+      },
       evidence: (goal: string) => this.#evidence.board(goal),
       evidenceIds: (goal: string, project: string) => this.#evidence.factIdsOfGoal(goal, project),
       flow: (goal: string) => this.#flows.runsFor(goal).find((run) => run.state === 'running' || run.state === 'stalled'),
@@ -2474,8 +2504,8 @@ export class Host {
       // A Seat whose usage-limit card waits for the person's answer waits on the person, like any card that
       // needs one (#2317): its Team reads "Needs you" until it is answered.
       waits: (session) => this.#carryOn?.asked(session.runtime, session.sessionId) ?? false,
-      stranded: (goal: string, card: number) => this.#goalStranded(goal, card),
-      held: (goal: string) => this.#goalState(goal).channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
+      stranded: intent => this.#goalStranded(intent),
+      held: board => board.channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
       settledFor: async (goal: string) => {
         await this.#evidence.settledFor(goal)
         // A wrap waits for its findings' posting to end: posted, skipped, or a gap a person records.
@@ -2490,12 +2520,7 @@ export class Host {
         const changes = await this.#worktrees.changes(cwd)
         return changes.modified === 0 && changes.untracked === 0 && changes.ignoredCount === 0
       },
-      changed: (view, options) => {
-        if (options?.install !== false && !this.#publishingTeamProjection) {
-          this.#team.installProjection(view.board, this.#goalStore.read(view.goal.id).legacy?.roster, { final: this.#goalFinal(view.goal.id) })
-        }
-        this.#push({ method: 'goal/changed', params: { view: goalViewForWire(view) } })
-      },
+      changed: (view) => this.#push({ method: 'goal/changed', params: { view: goalViewForWire(view) } }),
       activity: (goal, previous, activity, sentence) => this.#push({
         method: 'goal/activity', params: { goal, previous, activity, sentence },
       }),
@@ -2505,6 +2530,7 @@ export class Host {
       seatAgent: async (input: GoalSeatRequest, goal, policy) => {
         const asked = {
           id: input.agent,
+          ...(input.expected ? { expected: input.expected } : {}),
           cwd: goal.cwd,
           project: goal.root,
           ...(input.seats === undefined ? {} : { seats: input.seats }),
@@ -2569,9 +2595,19 @@ export class Host {
       releaseClaim: async (goal: string, seat: SeatId, until: string | null) => {
         await this.#releaseGoalCard(goal, seat, until)
       },
+      trackRelease: (goal: string, seat: SeatId, release: (closed?: () => void) => Promise<void>) => {
+        const member = this.#evidence.seats.byId(seat)
+        return member ? this.#team.trackSeatRelease(goal, member, release) : release()
+      },
       refuseMail: async (goal: string, seat: SeatId) => {
         const record = this.#evidence.seats.byId(seat)
-        if (record) this.#team.refuseSeatMail(goal, record.session.runtime, record.session.sessionId, String(seat))
+        if (!record) return
+        const doc = this.#goalStore.read(goal)
+        await this.#team.refuseSeatMail(goal, record, doc.board.channel,
+          channel => this.#goalStore.save({
+            ...doc, board: { ...doc.board, channel },
+            goal: { ...doc.goal, revision: doc.goal.revision + 1, updatedAt: Date.now() },
+          }, doc.goal.revision))
       },
       retainLane: async (seat: SeatId) => {
         const lane = this.#lanes.forSeat(seat)
@@ -3003,6 +3039,7 @@ export class Host {
     if (this.#runtimes.has(id)) {
       throw new Error(`A runtime with id ${id} is already registered. Await unregister before registering it again.`)
     }
+    runtime.setReopenFolderResolver?.(session => this.#sessionWorktrees.reopenFolder(id, session))
     this.options.installs?.register?.(String(id), runtime)
     // These async surfaces belong to the same process as the runtime verbs.
     // Keep their receiver (including private fields) and share its lifecycle.
@@ -3057,6 +3094,7 @@ export class Host {
           return async (query?: ListSessionsQuery) => this.#withHostHistory(id, (await listHistory(query))!, query)
         }
         if (CACHED_RUNTIME_READ_METHODS.has(key) || key === 'listSkills' || key === 'listSkillProblems') {
+          const isAccount = key === 'getAccount' || key === 'getAccountForPolling'
           const read = (...args: unknown[]) => this.#withRuntimeRead(target, async () => {
             await this.#waitForRuntimeStop(target)
             const starting = this.#startingRuntimes.get(String(target.info.id)) ?? this.#directRuntimeStarts.get(String(target.info.id))?.promise
@@ -3069,12 +3107,16 @@ export class Host {
               await this.#ensureStarted(target)
             }
             const answer: unknown = await Reflect.apply(member, target, args)
-            if (target.health().state === 'ready') this.#rememberObservation(target, key, answer, args)
+            if (!isAccount && target.health().state === 'ready') this.#rememberObservation(target, key, answer, args)
             return answer
           })
-          return key === 'getAccount'
-            ? () => accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>)
-            : read
+          if (!isAccount) return read
+          return async () => {
+            const answer = await accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>, key === 'getAccountForPolling')
+            // Only the answer delivered after a handoff belongs in the next startup's cache.
+            if (target.health().state === 'ready') this.#rememberObservation(target, 'getAccount', answer, [])
+            return answer
+          }
         }
         if (key === 'accountIdentitySnapshot') {
           return () => this.#withRuntimeRead(target, () => Reflect.apply(member, target, []) as Promise<{ key: string; generation: number } | null>)
@@ -3088,6 +3130,13 @@ export class Host {
             const held = key === 'createSession' || key === 'forkSession'
               ? new Set(this.registry.all().filter(record => record.runtime === id).map(record => record.session.id))
               : null
+            const options = (key === 'forkSession' ? args[1] : args[0]) as { cwd?: string } | undefined
+            // A fork with no chosen folder inherits its parent's actual working directory.
+            const inherited = key === 'forkSession' && !options?.cwd ? this.#sessionIndex.folder(id, makeSessionId(String(args[0])))?.binding : undefined
+            if (inherited) args[1] = { ...options, cwd: (await readWorkspaceFolder(inherited.path, inherited)).path }
+            const requestedCwd = held ? inherited?.path ?? options?.cwd ?? (key === 'forkSession'
+              ? this.registry.get(id, makeSessionId(String(args[0])))?.session.cwd : undefined) : undefined
+            const initialFolder = requestedCwd ? await readWorkspaceFolder(requestedCwd).catch(() => undefined) : undefined
             if (held) this.#creatingTranscripts.set(id, (this.#creatingTranscripts.get(id) ?? 0) + 1)
             try {
               const result = await Reflect.apply(member, target, args)
@@ -3096,6 +3145,14 @@ export class Host {
                 if (!held.has(live.id)) {
                   // Registration here precedes the caller's Seat hold. The
                   // caller's explicit attach/keep starts its loadout observation.
+                  const cwd = live.settings().cwd
+                  const folder = initialFolder
+                    ? await readWorkspaceFolder(cwd, initialFolder).catch(() => undefined)
+                    : !requestedCwd && cwd ? await readWorkspaceFolder(cwd).catch(() => undefined) : undefined
+                  if (folder && !(options && this.#consultRequests.has(options))) {
+                    this.#sessionIndex.captureFolder(id, live.id, cwd, folder)
+                    this.#sessionIndexRepos.read(folder.path)
+                  }
                   const session = this.#attach(managed, live.id, live, false)
                   this.#noteCreatedTranscript(session)
                   this.#sessionIndex.promote(id, live.id)
@@ -3123,7 +3180,11 @@ export class Host {
     this.#runtimeSubscriptions.set(id, [
       runtime.subscribe((event) => { if (this.ownsRuntime(runtime)) this.#onEvent(id, event, runtime) }),
       runtime.onHealthChange((health) => { if (this.ownsRuntime(runtime)) this.#onHealthChange(id, health) }),
-      ...(runtime.onResumeOwnerDied ? [runtime.onResumeOwnerDied(owner => { if (this.ownsRuntime(runtime)) this.registry.coordinatedOwnerDied(id, owner) })] : []),
+      ...(runtime.onResumeOwnerDied ? [runtime.onResumeOwnerDied((owner, released) => {
+        if (!this.ownsRuntime(runtime)) return
+        const expected = released && (!released.handle || this.#restingHandles.get(sessionKey(id, released.handle.id)) === released.handle)
+        this.registry.coordinatedOwnerDied(id, owner, expected ? released.sessionId : undefined)
+      })] : []),
       // A capability the agent only reveals by refusing it. Optional, so a
       // runtime whose description is settled at construction says nothing.
       ...(runtime.onInfoChange
@@ -3273,6 +3334,7 @@ export class Host {
   get #usageService(): UsageService {
     this.#usage ??= new UsageService({
       runtimes: () => this.#meteredRuntimes(),
+      withRuntimeRead: (runtime, read) => this.#withRuntimeRead(runtime, read),
       meters: this.#meters,
       historyPath: join(this.#state.directory, 'usage-last-observation.json'),
       historyAllowed: id => this.#meteredRuntimes().some(runtime => runtime.info.id === id),
@@ -3408,6 +3470,8 @@ export class Host {
       throw error
     })
     await this.#goalStore.load()
+    await this.#team.loadCheckoutJournal()
+    for (const id of this.#goalStore.ids()) this.#team.restoreCheckoutRetirements(id, this.#goalStore.checkoutRetirements(id))
     await this.#recoverGoalMail()
     this.#goalsReady = true
     await this.#goals.recover()
@@ -3420,14 +3484,14 @@ export class Host {
        answers a start that rejects with "could not start" and the sentence
        `Team.load` wrote: the folder, the reason, and what to do. Recorded
        first, so a diagnostics bundle carries it too. */
-    await this.#team.load().catch((error: unknown) => {
+    await this.#team.load({ journalLoaded: true }).catch((error: unknown) => {
       this.#logger.error('the rooms could not be loaded', {
         error: error instanceof Error ? error.message : String(error),
       })
       throw error
     })
     for (const view of await this.#goals.list()) {
-      this.#team.installProjection(view.board, this.#goalStore.read(view.goal.id).legacy?.roster, { final: this.#goalFinal(view.goal.id) })
+      this.#team.installProjection(this.#currentGoalBoard(view.goal.id), this.#goalStore.read(view.goal.id).legacy?.roster, { final: this.#goalFinal(view.goal.id) })
     }
     /* After the rooms, because a run reconciles against the board it left
        behind: a quit between the last card of a round finishing and the next
@@ -3516,7 +3580,13 @@ export class Host {
          here, a window's first listing on a stalled volume or a checkout with
          many linked worktrees would wait behind every one of those probes
          before any runtime could start. */
-      void this.#watchProjects().catch((error: unknown) => {
+      // A desk restored without a window must also start observing its latest
+      // direct project. Successful recovery repoints the watch to the saved identity.
+      const latest = this.#state.state.workspaces[0]
+      const restoreDirect = latest && typeof latest.path === 'string' &&
+        samePath(directFolderPath(latest.path), expectedRecentFolderPath(latest))
+        ? this.#recoverActionFolder() : undefined
+      void Promise.all([this.#watchProjects(), restoreDirect]).catch((error: unknown) => {
         this.#logger.warn('could not point the roster watch at the open projects', {
           error: error instanceof Error ? error.message : String(error),
         })
@@ -3721,7 +3791,7 @@ export class Host {
   #hasObservation(id: string, method: PropertyKey, args: readonly unknown[]): boolean {
     const cache = this.#runtimeCache.get(id)
     if (method === 'listModels' || method === 'knownModels') return cache.models !== undefined
-    if (method === 'getAccount') return cache.account !== undefined
+    if (method === 'getAccount' || method === 'getAccountForPolling') return cache.account !== undefined
     if (method === 'listOptions') return cache.options !== undefined
     if (method === 'defaultSessionOptions') return !args[0] && !args[1] && !(args[2] as { fresh?: boolean } | undefined)?.fresh && cache.sessionOptions !== undefined
     if (method === 'listSkills') return !args[0] && cache.commands !== undefined
@@ -3761,7 +3831,7 @@ export class Host {
       if (models !== null) this.#recordObservations(runtime, { models })
       this.#recordObservations(runtime, runtime.observations!())
       this.#push({ method: 'event', params: { runtime: runtime.info.id, event: { type: 'catalog/changed', runtime: runtime.info.id } } })
-      this.#push({ method: 'event', params: { runtime: runtime.info.id, event: { type: 'account/changed', runtime: runtime.info.id } } })
+      this.#push({ method: 'event', params: { runtime: runtime.info.id, event: { type: 'account/changed', runtime: runtime.info.id, background: true } } })
     }).catch(error => {
       this.#logger.debug('runtime observations did not answer', { runtime: id, error: String(error) })
     }).finally(() => {
@@ -3893,25 +3963,19 @@ export class Host {
       const record = this.registry.get(runtime.info.id, makeSessionId(seat.session.sessionId))
       if (!record?.live || this.#restingSessions.has(key)) continue
       const live = record.live
-      // Publish before close yields: sends and opens wait, then resume the same id.
-      const resting = Promise.resolve().then(async () => {
-        if (!this.#seatIsResting(seat) || record.live !== live) return
-        await live.close()
-        if (record.live === live) {
-          record.live = null
-          record.detached = false
-          await this.#releaseSessionBody(record)
-        }
-      })
-      this.#restingSessions.set(key, resting)
-      this.#restingHandles.set(key, live)
       try {
-        await resting
+        await this.#trackHandleRelease(key, live, async () => {
+          if (!this.#seatIsResting(seat) || record.live !== live) return
+          await live.close()
+          if (record.live === live) {
+            record.live = null
+            record.detached = false
+            await this.#releaseSessionBody(record)
+          }
+        })
       } catch (error) {
         this.#seatQuietSince.delete(key)
         this.#logger.warn('a finished Seat could not release its conversation', { runtime: runtime.info.id, error: String(error) })
-      } finally {
-        if (this.#restingSessions.get(key) === resting) { this.#restingSessions.delete(key); this.#restingHandles.delete(key) }
       }
     }
   }
@@ -4010,28 +4074,58 @@ export class Host {
     const key = recordKey(record)
     if (this.#restingSessions.has(key) || !this.#personalConversationQuiet(record)) return
     const live = record.live!
-    // Publish before close yields: sends and opens wait, then resume the same id.
-    const resting = Promise.resolve().then(async () => {
-      if (!this.#personalConversationQuiet(record) || record.live !== live) return
-      this.#holdPicks(record, live)
-      try {
-        await live.close()
-      } finally {
-        if (record.live === live) {
-          record.live = null
-          record.detached = false
-          await this.#releaseSessionBody(record)
+    try {
+      await this.#trackHandleRelease(key, live, async () => {
+        if (!this.#personalConversationQuiet(record) || record.live !== live) return
+        this.#holdPicks(record, live)
+        try {
+          await live.close()
+        } finally {
+          if (record.live === live) {
+            record.live = null
+            record.detached = false
+            await this.#releaseSessionBody(record)
+          }
         }
-      }
-    })
-    this.#restingSessions.set(key, resting)
-    this.#restingHandles.set(key, live)
-    try { await resting } catch (error) {
+      })
+    } catch (error) {
       this.#conversationQuietSince.delete(key)
       this.#logger.warn('a quiet conversation could not release its handle', { runtime: record.runtime, error: String(error) })
-    } finally {
+    }
+  }
+
+  /** Publish the release before the handle yields so new sends and opens wait for it. */
+  async #trackHandleRelease(key: string, live: AgentSession, close: () => Promise<void>): Promise<void> {
+    const resting = Promise.resolve().then(close)
+    this.#restingSessions.set(key, resting)
+    this.#restingHandles.set(key, live)
+    try { await resting } finally {
       if (this.#restingSessions.get(key) === resting) { this.#restingSessions.delete(key); this.#restingHandles.delete(key) }
     }
+  }
+
+  async #closePane(record: SessionRecord): Promise<void> {
+    const key = recordKey(record), original = record.live
+    const prior = this.#restingSessions.get(key)
+    if (prior) await prior
+    const live = record.live
+    if (live && live !== original) return
+    const releaseBody = async () => {
+      // Closing its pane keeps the conversation's durable Team membership.
+      record.live = null
+      record.detached = false
+      record.cacheClosed = true
+      await this.#releaseSessionBody(record, true)
+    }
+    if (!live) return releaseBody()
+    let saving: Promise<void> | undefined
+    await this.#trackHandleRelease(key, live, async () => {
+      if (this.#runtimes.get(record.runtime)?.info.capabilities.resume) this.#holdPicks(record, live)
+      await live.close()
+      // The peer is retired. A new open may proceed while the old body's guarded save settles.
+      if (!record.live || record.live === live) saving = releaseBody()
+    })
+    await saving
   }
 
   /**
@@ -4108,9 +4202,14 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  async dispose(): Promise<void> {
-    // Set before anything below can yield: see the guard where `start()` makes the roster's watch.
+  dispose(): Promise<void> {
+    if (this.#shutdown) return this.#shutdown
     this.#disposed = true
+    this.#shutdown = this.#finishShutdown()
+    return this.#shutdown
+  }
+
+  async #finishShutdown(): Promise<void> {
     this.#computerTurns.clear()
     this.options.computer?.engine.dispose()
     const featuresClosed = this.#features.close()
@@ -5492,7 +5591,7 @@ export class Host {
    */
   teamNotifications(): WireNotification[] {
     return this.#team
-      .states()
+      .states('committed')
       .map((state): WireNotification => ({ method: 'team/changed', params: { state } }))
   }
 
@@ -5659,8 +5758,13 @@ export class Host {
     return agent ? reportedProvider(agent, cwd, Boolean(this.options.accounts?.slotOf(agent.info)?.gateway)) : null
   }
 
-  #goalState(id: string): TeamState {
+  /** A view may have waited on evidence while a newer document or Seat was installed. */
+  #currentGoalBoard(id: string): TeamState {
     const document = this.#goalStore.read(id)
+    return { ...this.#goalState(id, document), ...memberProjection(document, this.#evidence.seats.all()) }
+  }
+
+  #goalState(id: string, document = this.#goalStore.read(id)): TeamState {
     return {
       id,
       name: document.goal.sentence,
@@ -5720,6 +5824,7 @@ export class Host {
   /** The Team engine's copy of a board, saved into its Goal's document: the one writer of a Goal's cards and channel. */
   async #saveTeamProjection(state: TeamState): Promise<void> {
     const legacy = this.#team.legacyFor(state.id)
+    const retiredWork = this.#team.checkoutRetirementsFor(state)
     let document: GoalDocument
     try {
       document = this.#goalStore.read(state.id)
@@ -5727,6 +5832,7 @@ export class Host {
       const at = state.updatedAt || Date.now()
       await this.#seatHeldCards.observe(this.#evidence.seats.all(), state, (card) => this.#flows.bindingOf(state.id, card)?.session)
       await this.#goalStore.save({
+        ...(retiredWork.length ? { retiredWork } : {}),
         version: 1,
         goal: {
           id: state.id,
@@ -5760,6 +5866,7 @@ export class Host {
         receipt: null,
         operation: null,
       }, null)
+      this.#team.restoreCheckoutRetirements(state.id, this.#goalStore.checkoutRetirements(state.id))
       await this.#refreshTeamProjection(state.id)
       return
     }
@@ -5771,6 +5878,7 @@ export class Host {
     await this.#seatHeldCards.observe(this.#evidence.seats.all(), state, (card) => this.#flows.bindingOf(state.id, card)?.session)
     await this.#goalStore.save({
       ...document,
+      ...(retiredWork.length ? { retiredWork } : {}),
       goal: {
         ...document.goal,
         sentence: state.name || document.goal.sentence,
@@ -5792,6 +5900,7 @@ export class Host {
         },
       } : {}),
     }, document.goal.revision)
+    this.#team.restoreCheckoutRetirements(state.id, this.#goalStore.checkoutRetirements(state.id))
     await this.#refreshTeamProjection(state.id)
   }
 
@@ -5926,11 +6035,11 @@ export class Host {
     return captureShellProject(real)
   }
 
-  async #admitTeamProject(folder: string): Promise<void> {
+  async #admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void> {
+    if (expected) await readWorkspaceFolder(folder, expected)
     const shellIdentity = await this.#teamProjectIdentity(folder)
-    const realPath = await realpath(folder)
-    const described = await describeWorkspace(folder)
-    await this.#state.touchWorkspace({ ...described, lastOpenedAt: Date.now(), realPath, shellIdentity })
+    const described = await captureWorkspace(folder, expected)
+    await this.#state.touchWorkspace({ ...described, lastOpenedAt: Date.now(), shellIdentity })
     this.#boardRoots.clear()
     void this.#watchProjects()
   }
@@ -5975,10 +6084,11 @@ export class Host {
   }
 
   /** Only person-opened or explicitly selected Team projects admit shell authority; session listings never do. */
-  async #admitShellProject(project: string | null | undefined, checkout?: string): Promise<ShellProjectIdentity | undefined> {
+  async #admitShellProject(project: string | null | undefined, checkout?: string, startFolder?: string): Promise<ShellProjectIdentity | undefined> {
     if (!project || !isAbsolute(project)) return undefined
     const real = await realpath(project).catch(() => undefined)
     if (!real) return undefined
+    await this.#recoverActionFolder(real, startFolder)
     const wanted = await shellCheckoutIdentity(real)
     const preferred = checkout && isAbsolute(checkout) ? await realpath(checkout).catch(() => undefined) : undefined
     // Several person-opened checkouts can share a project. Prefer the captured
@@ -5988,13 +6098,15 @@ export class Host {
       Number(matches(b.shellIdentity)) - Number(matches(a.shellIdentity)))
     for (const entry of entries) {
       const identity = entry.shellIdentity
-      const opened = entry.realPath
-      if (!isShellProjectIdentity(identity) || typeof opened !== 'string' || !isAbsolute(opened)) continue
+      const folder = savedWorkspaceBinding(entry)
+      if (!isShellProjectIdentity(identity) || !folder) continue
+      const opened = folder.path
       // Only stored roots or a checkout of the stored Git identity can be candidates.
       const named = samePath(real, identity.project) || samePath(real, opened) || samePath(real, identity.checkoutRoot)
       const related = wanted && identity.gitCommonDir !== null && samePath(wanted.gitCommonDir, identity.gitCommonDir)
       if (!named && !related) continue
-      if (!await shellProjectUnchanged(opened, identity)) {
+      const observed = await measureWorkspaceFolder(opened, undefined, folderReadDeadline(opened, startFolder))
+      if (observed.settled !== 'value' || !sameWorkspaceFolder(observed.value, folder) || !await shellProjectUnchanged(opened, identity)) {
         throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
       }
       // A redirected candidate cannot redefine the captured project either.
@@ -6020,7 +6132,7 @@ export class Host {
       if (realCwd && requested && !samePath(requested.gitDir, requested.gitCommonDir) &&
         (samePath(realCwd, requested.checkoutRoot) || realCwd.startsWith(`${requested.checkoutRoot}${sep}`))) {
         const openedCheckoutRoots = this.#state.state.workspaces.flatMap((entry) =>
-          isShellProjectIdentity(entry.shellIdentity) ? [entry.shellIdentity.checkoutRoot] : [])
+          savedWorkspaceBinding(entry) && isShellProjectIdentity(entry.shellIdentity) ? [entry.shellIdentity.checkoutRoot] : [])
         const eligible = await this.#worktrees.shellCheckoutEligible(requested.checkoutRoot, requested.checkoutRoot, openedCheckoutRoots)
         const candidate = eligible ? await this.#admitShellProject(requested.checkoutRoot, requested.checkoutRoot) : undefined
         if (candidate && !samePath(requested.checkoutRoot, candidate.project) && samePath(requested.gitCommonDir, candidate.gitCommonDir ?? '')) {
@@ -6087,9 +6199,8 @@ export class Host {
     )
   }
 
-  #goalStranded(goal: string, card: number): boolean {
-    const intent = this.#goalIntents(goal).find((one) => one.id === card)
-    if (intent?.state !== 'claimed' || !intent.claim?.leaseUntil || Date.now() < intent.claim.leaseUntil) return false
+  #goalStranded(intent: Intent): boolean {
+    if (intent.state !== 'claimed' || !intent.claim?.leaseUntil || Date.now() < intent.claim.leaseUntil) return false
     return this.registry.get(intent.claim.runtime, makeSessionId(intent.claim.sessionId)) === undefined
   }
 
@@ -6110,7 +6221,10 @@ export class Host {
        still queued behind another. Patched onto the document instead, that
        card was missing, the claim was refused, and the assignment stayed
        staged, refusing every later save of the Goal. */
-    const carriedPatch = (intents: readonly Intent[]) => carryCardWork(intents, patch(intents))
+    const carriedPatch = (intents: readonly Intent[]) => {
+      const owned = this.#team.ownedCheckouts(goal, intents)
+      return carryCardWork(owned, patch(owned))
+    }
     const staged = this.#goalStore.read(goal).operation?.kind === 'wrap'
     const save = staged
       ? async () => {
@@ -6158,8 +6272,10 @@ export class Host {
     await this.#seatHeldCards.observe(this.#evidence.seats.all(), state, (card) => this.#flows.bindingOf(goal, card)?.session)
     const at = Date.now()
     const legacy = options.whole && document.legacy ? this.#team.legacyFor(goal) : null
+    const retiredWork = this.#team.checkoutRetirementsFor(state)
     await this.#goalStore.save({
       ...document,
+      ...(retiredWork.length ? { retiredWork } : {}),
       board: {
         ...document.board,
         nextIntent: Math.max(1, document.board.nextIntent, ...state.intents.map((intent) => intent.id + 1)),
@@ -6177,6 +6293,7 @@ export class Host {
         legacy: { ...document.legacy, plans: legacy.plans, nicknames: legacy.nicknames, roster: legacy.roster },
       } : {}),
     }, document.goal.revision)
+    this.#team.restoreCheckoutRetirements(goal, this.#goalStore.checkoutRetirements(goal))
   }
 
   async #claimGoalCard(goal: string, card: number, opening: SeatOpening): Promise<void> {
@@ -6188,19 +6305,21 @@ export class Host {
        from a checkout's pre-existing dirt; a failed read leaves it null,
        which is a finish's own signal to never refuse for dirt it cannot
        attribute (#1049). */
-    const [upstream, dirtyPaths, checkoutMark] = await Promise.all([
-      upstreamTipOf(opening.checkout.cwd).catch(() => null),
-      revisionOf(opening.checkout.cwd).then((revision) => revision?.dirtyPaths ?? null).catch(() => null),
-      checkoutMarkOf(opening.checkout.cwd).catch(() => null),
+    const physical = canonicalPath(opening.checkout.cwd)
+    const [upstream, dirtyPaths, checkoutMark, identity] = await Promise.all([
+      upstreamTipOf(physical).catch(() => null),
+      revisionOf(physical).then((revision) => revision?.dirtyPaths ?? null).catch(() => null),
+      checkoutMarkOf(physical).catch(() => null),
+      shellCheckoutIdentity(physical),
     ])
     await this.#goalPlaneWrite(goal, (intents) => {
       const current = intents.find((one) => one.id === card)
       if (!current) throw new Error('Choose an existing card.')
       if (current.state === 'claimed' && current.claim?.runtime === runtime && current.claim.sessionId === sessionId) return intents
-      if (!this.#claimableIn(intents, goal, card, runtime, sessionId, opening.checkout.cwd)) {
+      if (!this.#claimableIn(intents, goal, card, runtime, sessionId, physical)) {
         /* A file conflict says which paths, and which card holds them: the
            person reading the stalled run has to know what to untangle. */
-        const overlap = this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, opening.checkout.cwd)
+        const overlap = this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
         if (overlap) throw new Error(`Refused: ${overlap}`)
         throw new Error('This card cannot be assigned now. Resolve its dependency, role or file conflict first.')
       }
@@ -6209,7 +6328,7 @@ export class Host {
         ...intent,
         state: 'claimed' as const,
         // Where the Seat's checkout stood as it took the card: the start of this card's work.
-        claim: { runtime: runtime as RuntimeId, sessionId, at, cwd: opening.checkout.cwd, head: opening.checkout.head, upstream, dirtyPaths, checkoutMark },
+        claim: { runtime: runtime as RuntimeId, sessionId, at, cwd: identity?.checkoutRoot ?? physical, head: opening.checkout.head, upstream, dirtyPaths, checkoutMark },
         // A live claim measures to HEAD, not to wherever it last stopped.
         until: null,
         untilBranch: undefined,
@@ -6314,23 +6433,26 @@ export class Host {
     const record = this.#evidence.seats.byId(seat)
     if (!record) return
     await this.#goalPlaneWrite(goal, (intents) => {
-      const held = intents.find((intent) => intent.state === 'claimed' &&
-        intent.claim?.runtime === record.session.runtime && intent.claim.sessionId === record.session.sessionId)
-      if (!held) return intents
-      const blocked = held.dependsOn.some((id) => {
-        const dependency = intents.find((one) => one.id === id)
-        return dependency !== undefined && dependency.state !== 'done'
-      })
+      const held = (intent: Intent) => intent.state === 'claimed' && intent.claim?.runtime === record.session.runtime &&
+        intent.claim.sessionId === record.session.sessionId
+      const first = intents.find(held)
+      if (!first) return intents
+      const stoppedCwd = first.claim?.cwd
       const at = Date.now()
-      return intents.map((intent) => intent.id === held.id ? {
-        ...intent,
-        state: blocked ? 'blocked' as const : 'open' as const,
-        claim: null,
-        ...(until ? { until } : {}),
-        blockedBy: blocked ? 'graph' as const : null,
-        blockedReason: null,
-        updatedAt: at,
-      } : intent)
+      return intents.map(intent => {
+        if (!held(intent)) return intent
+        const blocked = intent.dependsOn.some(id => {
+          const dependency = intents.find(one => one.id === id)
+          return dependency !== undefined && dependency.state !== 'done'
+        })
+        // The departure captured one stop. Further cards can share it only in the same recorded checkout.
+        const stoppedHere = intent === first || (stoppedCwd && intent.claim?.cwd && samePath(intent.claim.cwd, stoppedCwd))
+        return {
+          ...intent, state: blocked ? 'blocked' as const : 'open' as const, claim: null,
+          ...(until && stoppedHere ? { until } : {}),
+          blockedBy: blocked ? 'graph' as const : null, blockedReason: null, updatedAt: at,
+        }
+      })
     })
   }
 
@@ -6462,8 +6584,8 @@ export class Host {
     // A trigger Goal's reservation settles against its final spend — never awaited inside the Goal's queue.
     this.#intake.wrapped(operation.goal)
     try {
+      this.#team.installProjection(this.#currentGoalBoard(operation.goal), this.#goalStore.read(operation.goal).legacy?.roster, { final: true })
       const view = await this.#goals.view(operation.goal)
-      this.#team.installProjection(view.board, this.#goalStore.read(operation.goal).legacy?.roster, { final: true })
       this.#push({ method: 'goal/changed', params: { view: goalViewForWire(view) } })
     } catch (error) {
       this.#logger.warn('a wrapped Goal could not be announced after its receipt was stored', {
@@ -6885,14 +7007,25 @@ export class Host {
               void this.#reconcileIndexArchive(runtime)
             }
           }
-          for (const row of page.data) this.#sessionIndexRepos.read(row.cwd, true)
+          this.#measureSessionFolders(page.data, true)
           return page
         },
         opened: (runtime, id) => this.#sessionIndex.opened(runtime, id),
         pins: () => this.#sessionIndex.pins(),
         setPinned: (runtime, id, pinned) => this.#sessionIndex.setPinned(runtime, id, pinned),
         record: (session) => this.#recordSessionIndex(session, true),
-        refreshMissingFolder: (cwd) => this.#sessionIndexRepos.refreshMissing(cwd),
+        refreshMissingFolder: async (cwd, runtime, id) => {
+          const binding = this.#sessionIndex.folder(runtime, id)?.binding
+          await Promise.all([this.#sessionIndexRepos.refreshMissing(cwd),
+            ...(binding ? [this.#sessionIndexRepos.refreshMissing(binding.path, binding)] : [])])
+          if (!binding) return undefined
+          // A live handle can outlast its directory, including a cached positive index row.
+          const observed = await measureWorkspaceFolder(binding.path)
+          const gone = observed.settled === 'value' ? !sameWorkspaceFolder(observed.value, binding)
+            : observed.settled === 'error' && isMissingWorkspaceFileError(observed.error) ? true : undefined
+          if (gone !== undefined && this.#sessionIndex.get(runtime, id)?.folderGone !== gone) this.#sessionIndexRepos.read(binding.path, true)
+          return gone
+        },
         reopen: (session) => {
           if (!this.#sessionIndex.admitReopened(session.runtime, session.id)) return
           const restored = this.registry.restoreRemoved(session.runtime, session.id)
@@ -6953,14 +7086,14 @@ export class Host {
             let cursor: string | undefined
             do {
               const candidates = this.#sessionIndex.history({ ...params, repoRoot: undefined, cursor, pageSize: 500 })
-              for (const row of candidates.data) folders.add(row.cwd)
+              collectIndexFolderKeys(candidates.data, folders)
               cursor = candidates.nextCursor ?? undefined
             } while (cursor)
             for (const cwd of folders) this.#sessionIndexRepos.read(cwd, true)
             await this.#sessionIndexRepos.flush()
           }
           const page = this.#sessionIndex.history(params)
-          for (const row of page.data) this.#sessionIndexRepos.read(row.cwd, true)
+          this.#measureSessionFolders(page.data, true)
           return { ...page, data: page.data.map(row => ({ ...row, ...this.#indexStatus(row) })) }
         },
         removeImported: async runtime => {
@@ -7140,7 +7273,7 @@ export class Host {
         list: (input) => this.#findings.list(input),
         read: (input) => this.#findings.read(input),
         carry: (input) => this.#findings.carry(input),
-        setPublication: (goal, revision, enabled) => this.#goals.update(goal, revision, { findingPublication: enabled }),
+        setPublication: async (goal, revision, enabled) => goalViewForWire(await this.#goals.update(goal, revision, { findingPublication: enabled })),
         run: (input) => this.#findings.runView(input.run),
         decide: (input) => this.#findings.decideRun(input),
         publications: (input) => this.#findings.publications(input),
@@ -7241,6 +7374,7 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
         coordinatedResume: (runtime, id, options, complete) => this.#coordinatedReopen(runtime, id, options, complete),
         assertDispatchable: (params) => this.#assertDispatchable(params),
         dispatch: (params, work) => this.#dispatch(params, work),
@@ -7281,10 +7415,9 @@ export class Host {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseQuiet(record)
         },
-        holdPicks: (params) => {
-          const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
-          // Only a conversation the agent can reopen has a use for them: the reopen is what puts them back.
-          if (record?.live && this.#runtimes.get(record.runtime)?.info.capabilities.resume) this.#holdPicks(record, record.live)
+        closePane: async (params) => {
+          const record = this.registry.get(params.runtime, params.sessionId)
+          if (record) await this.#closePane(record)
         },
       },
       seats: {
@@ -7352,24 +7485,22 @@ export class Host {
         resolve: (runtime, routeId) => this.#resolveRoute(runtime, routeId),
       },
       workspaces: {
-        openRoots: () => this.#openRoots(),
-        fileRoots: (mode) => this.#fileRoots(mode),
-        confineGitRoot: (root) => this.#confineGitRoot(root),
+        openRoots: (path, scope, spelling) => scope === 'repository' && path ? this.#repositoryRoots(spelling ?? path, path) : this.#openRoots(path),
+        openedAlias: path => this.#openedAlias(path),
+        fileRoots: (mode, path, runtime) => this.#fileRoots(mode, path, runtime),
+        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, startFolder),
         confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
+        readFolder: readWorkspaceFolder,
+        recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
-        admitTeamProject: (folder) => this.#admitTeamProject(folder),
-        open: (path) => this.#openWorkspace(path),
+        admitTeamProject: (folder, expected) => this.#admitTeamProject(folder, expected),
+        open: (path, expected) => this.#openWorkspace(path, expected),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
-        forgetBoardRoots: () => {
-          this.#boardRoots.clear()
-          this.#topLevels.clear()
-          // The same moment the roster's watch lets go of a project that is no longer open.
-          void this.#watchProjects()
-        },
+        forgetBoardRoots: () => this.#refreshWorkspaceRoots(),
         issuePreviewTicket: (path, runtime) => {
           const ticket = randomBytes(24).toString('hex')
           this.#previewTickets.set(ticket, {
@@ -7423,7 +7554,8 @@ export class Host {
 
   readonly #localFiles = new LocalFiles({
     log: (message, details) => this.#logger.warn(message, details),
-    roots: (mode) => this.#fileRoots(mode),
+    roots: (mode, path) => this.#fileRoots(mode, path),
+    openedAlias: path => this.#openedAlias(path),
   })
 
   /**
@@ -7450,15 +7582,174 @@ export class Host {
    * from the agent's store carries the folder the agent wrote down; the
    * workspaces come back from the state file.
    */
-  #openRoots(): string[] {
-    return [
-      ...this.#state.state.workspaces
-        .map((entry) => entry?.path)
-        .filter((path): path is string => typeof path === 'string' && isAbsolute(path)),
-      ...this.registry.snapshot()
-        .map((session) => session.cwd)
-        .filter((cwd): cwd is string => typeof cwd === 'string' && isAbsolute(cwd)),
-    ]
+  #folderRoots(fileRuntime?: RuntimeId) {
+    const captured: WorkspaceFolderBinding[] = []
+    const reported: { session: Session; folder: WorkspaceFolderBinding }[] = []
+    const remembered: string[] = []
+    for (const entry of this.#state.state.workspaces) {
+      if (typeof entry?.path !== 'string') continue
+      const folder = savedWorkspaceBinding(entry)
+      if (folder) captured.push(folder)
+      const path = savedWorkspaceFolder(entry)
+      if (path) remembered.push(path)
+      if (isAbsolute(entry.path)) remembered.push(entry.path)
+    }
+    for (const session of this.registry.snapshot()) {
+      if (this.#consulting.has(sessionKey(session.runtime, session.id))) continue
+      const saved = this.#sessionIndex.folder(session.runtime, session.id)
+      if (saved) { captured.push(saved.binding); continue }
+      const { cwd } = session
+      if (typeof cwd !== 'string' || !isAbsolute(cwd) || remembered.some(path => pathWithin(path, cwd))) continue
+      // Restoring an agent's old conversation cannot turn an unbound alias into a selected project.
+      const known = this.#sessionIndex.repo(cwd)
+      const direct = directFolderPath(cwd)
+      const systemAlias = !samePath(cwd, direct) && known?.folder && samePath(known.folder.path, direct)
+      const indexed = this.#sessionIndex.get(session.runtime, session.id)
+      if ((!systemAlias && indexed?.folderBinding === null) || (this.#openingOn(session.runtime) && !indexed)) continue
+      if ((known?.exists === false && session.runtime !== fileRuntime) || (known?.availableProjectFolder && !samePath(known.availableProjectFolder, direct)) ||
+          (known?.folder && !samePath(known.folder.path, direct))) continue
+      reported.push({ session, folder: known?.folder ?? { path: direct } })
+    }
+    return { captured, reported }
+  }
+
+  #refreshWorkspaceRoots(): void {
+    this.#boardRoots.clear()
+    this.#topLevels.clear()
+    void this.#watchProjects()
+  }
+
+  /** A first local action can restore the latest direct folder before any window asks for its recents. */
+  async #recoverActionFolder(target?: string, startFolder?: string): Promise<void> {
+    const latest = this.#state.state.workspaces[0]
+    if (!latest || latest.folderIdentity || typeof latest.path !== 'string' || !isAbsolute(latest.path)) return
+    const path = savedWorkspaceFolder(latest) ?? latest.path
+    if (target) {
+      const expected = expectedRecentFolderPath(latest), requested = directFolderPath(target)
+      if (!pathWithin(expected, requested) && !pathWithin(requested, expected) && !pathWithin(latest.path, target)) return
+    }
+    const deadline = folderReadDeadline(expectedRecentFolderPath(latest), startFolder)
+    const checked = await measureWorkspaceFolder(path, undefined, deadline)
+    if (checked.settled !== 'value') return
+    await within(async () => {
+      if (await recoverRecentWorkspaceFolder(this.#state, latest, checked.value)) this.#refreshWorkspaceRoots()
+    }, deadline)
+  }
+
+  async #openRoots(target?: string, fileRuntime?: RuntimeId, startFolder?: string): Promise<string[]> {
+    await this.#recoverActionFolder(target, startFolder)
+    return this.#verifiedRoots(target, true, fileRuntime && this.#runtimes.get(fileRuntime)?.files ? fileRuntime : undefined, startFolder)
+  }
+
+  /** A repository check may inspect its candidate with Git. Resolve a remembered name against independent open roots first. */
+  async #repositoryRoots(path: string, target = path): Promise<string[]> {
+    assertAbsolute(path)
+    const roots = await this.#openRoots()
+    const matches = this.#state.state.workspaces.flatMap(entry => {
+      const spellings = new Set([entry.path, savedWorkspaceFolder(entry)])
+      return [...spellings]
+        .filter((spelling): spelling is string => Boolean(spelling && isAbsolute(spelling) && pathWithin(spelling, path)))
+        .map(spelling => ({ entry, spelling }))
+    }).sort((a, b) => b.spelling.length - a.spelling.length)
+    const closest = matches[0]
+    if (!closest) return roots
+    const remembered = matches.filter(match => samePath(match.spelling, closest.spelling)).map(match => match.entry)
+    // A child link is not itself a saved project. Once its containing selection still agrees,
+    // the ordinary repository check decides whether that link leads to another open checkout.
+    const bindings = remembered.map(savedWorkspaceBinding)
+    if (!samePath(closest.spelling, path) && bindings.some(Boolean)) {
+      const parent = await measureWorkspaceFolder(closest.spelling)
+      if (parent.settled === 'value' && bindings.some(folder => folder && sameWorkspaceFolder(parent.value, folder))) return roots
+    }
+    const real = await this.#realPath(target)
+    if (remembered.some(entry => pathWithin(savedWorkspaceFolder(entry) ?? entry.path, real))) {
+      if (roots.some(root => pathWithin(root, real))) return roots
+      const signal = AbortSignal.timeout(WORKSPACE_FOLDER_TIMEOUT_MS)
+      for (const root of roots) {
+        if (await hasRegisteredCheckout(root, real, signal)) return roots
+        if (signal.aborted) throw new Error('Git could not confirm which repository this folder belongs to. Try again.')
+      }
+    }
+    throw changedWorkspaceFolder()
+  }
+
+  async #projectPath(path: string): Promise<string> {
+    const real = await this.#realPath(path)
+    if (!samePath(path, real)) {
+      const saved = this.#state.state.workspaces.find(entry => samePath(entry.path, path))
+      if (saved && !samePath(expectedRecentFolderPath(saved), real)) throw outsideEveryWorkspace(path)
+    }
+    return real
+  }
+
+  /** A path-only request needs an independently recorded identity for this particular directory. */
+  async #recordedFolder(path: string): Promise<WorkspaceFolderBinding | undefined> {
+    await this.#recoverActionFolder(path)
+    let recorded: WorkspaceFolderBinding | undefined
+    for (const folder of this.#folderRoots().captured) {
+      if (!folder.identity || !samePath(folder.path, path)) continue
+      if (recorded && recorded.identity !== folder.identity) return undefined
+      recorded = folder
+    }
+    return recorded
+  }
+
+  /** Retain the first direct folder used by an older session, including after a later repository refresh. */
+  #rememberReportedFolder(session: Session, observed: WorkspaceFolderBinding): boolean {
+    const { runtime, id, cwd } = session
+    const live = this.registry.get(runtime, id)
+    if (!live || !samePath(live.session.cwd, cwd) || this.#sessionIndex.isRemoved(runtime, id)) return false
+    const saved = this.#sessionIndex.folder(runtime, id)
+    if (saved) return sameWorkspaceFolder(observed, saved.binding)
+    const indexed = this.#sessionIndex.get(runtime, id)
+    // A private consult may announce a new ID before the host learns which opening it belongs to.
+    if (this.#consulting.has(sessionKey(runtime, id)) || (this.#openingOn(runtime) && !indexed)) return false
+    if (indexed?.folderBinding === null && samePath(cwd, observed.path)) return false
+    this.#sessionIndex.captureFolder(runtime, id, cwd, observed)
+    return true
+  }
+
+  async #verifiedRoots(target?: string, rememberReported = false, fileRuntime?: RuntimeId, startFolder?: string): Promise<string[]> {
+    const { captured, reported } = this.#folderRoots(fileRuntime)
+    const alias = target && this.#openedAlias(target)
+    const candidate = (root: string) => !target || pathWithin(root, target) || Boolean(alias && samePath(root, alias.folder.path))
+    const roots = new Set<string>()
+    // A fresh runtime report can identify a directly named directory. A spelling that resolves elsewhere cannot.
+    const folders = [...captured.map(folder => ({ folder, session: undefined })), ...reported]
+    await Promise.all(folders.map(async ({ folder, session }) => {
+      if (!candidate(folder.path) && !(session && target && pathWithin(session.cwd, target))) return
+      // A broader open folder must not let a request walk a stalled nested volume again.
+      if (target && rootHeld(folder.path)) throw volumeSilent(target)
+      const measured = await measureWorkspaceFolder(session?.cwd ?? folder.path, undefined, folderReadDeadline(folder.path, startFolder))
+      if (measured.settled !== 'value') {
+        // The named runtime can serve its own nonexistent local directory. No local action uses this grant.
+        if (session && session.runtime === fileRuntime && !folder.identity && measured.settled === 'error' && isMissingWorkspaceFileError(measured.error)) {
+          const physical = await confine(session.cwd, [session.cwd], { physical: true }).catch(() => undefined)
+          if (physical && samePath(physical, folder.path)) roots.add(session.cwd)
+        }
+        return
+      }
+      if (!sameWorkspaceFolder(measured.value, folder)) return
+      if (!session || !rememberReported || this.#rememberReportedFolder(session, measured.value)) roots.add(folder.path)
+    }))
+    return [...roots]
+  }
+
+  #openedAlias(path: string): { path: string; folder: WorkspaceFolderBinding } | undefined {
+    let found: { path: string; folder: WorkspaceFolderBinding } | undefined
+    const consider = (spelling: string, folder: WorkspaceFolderBinding) => {
+      if (isAbsolute(spelling) && pathWithin(spelling, path) &&
+          (!found || spelling.length > found.path.length)) found = { path: spelling, folder }
+    }
+    for (const entry of this.#state.state.workspaces) {
+      const folder = entry && savedWorkspaceBinding(entry)
+      if (folder) consider(entry.path, folder)
+    }
+    for (const session of this.registry.snapshot()) {
+      const saved = this.#sessionIndex.folder(session.runtime, session.id)
+      if (saved) consider(saved.cwd, saved.binding)
+    }
+    return found && !samePath(found.path, found.folder.path) ? found : undefined
   }
 
   /**
@@ -7474,8 +7765,9 @@ export class Host {
    * thread and kept (`AgentFileRoots`), because this is asked for every file
    * request and a listing that waited on the disk here stopped them all.
    */
-  async #fileRoots(mode: 'read' | 'write'): Promise<string[]> {
-    return [...this.#openRoots(), ...(await this.#agentFileRoots.list(mode))]
+  async #fileRoots(mode: 'read' | 'write' | 'search', path: string, runtime?: RuntimeId): Promise<string[]> {
+    const roots = await this.#openRoots(path, runtime)
+    return mode === 'search' ? roots : [...roots, ...(await this.#agentFileRoots.list(mode))]
   }
 
   /**
@@ -7486,7 +7778,7 @@ export class Host {
    * each open root rather than trusted from the wire, so this never widens
    * past repositories the user has actually opened part of.
    */
-  async #confineGitRoot(root: string): Promise<string> {
+  async #confineGitRoot(root: string, startFolder?: string): Promise<string> {
     // Before anything resolves it. `realpath` reads a relative path against
     // this process's working directory, so `confine` below only ever saw an
     // absolute one and its own refusal could not fire: a relative root was
@@ -7502,21 +7794,31 @@ export class Host {
       signal.addEventListener('abort', expired, { once: true })
     })
     try {
-      return await Promise.race([this.#confineGitRootWithin(root, signal), deadline])
+      return await Promise.race([this.#confineGitRootWithin(root, signal, startFolder), deadline])
     } finally {
       signal.removeEventListener('abort', expired)
     }
   }
 
-  async #confineGitRootWithin(root: string, signal: AbortSignal): Promise<string> {
-    const roots = [...new Set(this.#openRoots())]
+  async #confineGitRootWithin(root: string, signal: AbortSignal, startFolder?: string): Promise<string> {
     // Real paths on both sides. `confine` collapses `..` but cannot see a
     // symlink, so `opened/elsewhere -> /other/repo` passed a lexical test and
     // `git -C` then dutifully followed it into a repository the user never
     // opened. Resolving the roots too keeps the legitimate case working: on
     // macOS a workspace is routinely reached through /tmp or /var.
-    const real = await this.#realPath(root)
-    const opened = [...new Set(await Promise.all(roots.map((entry) => this.#realPath(entry))))]
+    const real = await this.#projectPath(root)
+    // A local checkout can answer without probing every other mounted project.
+    const direct = await this.#openRoots(real, undefined, startFolder)
+    const allOpen = async () => {
+      const roots = await this.#openRoots(undefined, undefined, startFolder)
+      return [...new Set(await Promise.all(roots.map(entry => this.#realPath(entry))))]
+    }
+    if (direct.length && await confine(real, direct).then(() => true, () => false)) {
+      await this.#assertGitDatabaseOpen(real, direct, signal, { otherCheckouts: allOpen })
+      signal.throwIfAborted()
+      return real
+    }
+    const opened = await allOpen()
     signal.throwIfAborted()
     // The folder rule: `real` is inside an open root, or it is the top level of
     // the repository an open root sits in. Either admits it as a folder.
@@ -7543,7 +7845,7 @@ export class Host {
     // and then every git verb runs against B — its refs, config and hooks — a
     // repository nobody opened. So the repository git actually resolves for
     // `real` is judged too, by where its database lives.
-    await this.#assertGitDatabaseOpen(real, opened, signal, fallbackOpened)
+    await this.#assertGitDatabaseOpen(real, opened, signal, { fallbackOpened })
     signal.throwIfAborted()
     return real
   }
@@ -7566,7 +7868,10 @@ export class Host {
     real: string,
     opened: readonly string[],
     signal: AbortSignal,
-    fallbackOpened?: readonly string[],
+    { fallbackOpened, otherCheckouts }: {
+      fallbackOpened?: readonly string[]
+      otherCheckouts?: () => Promise<readonly string[]>
+    },
   ): Promise<void> {
     // Request-local: duplicates (including aliases and the requested root itself)
     // share a read, but the next request observes any changed repository layout.
@@ -7594,11 +7899,16 @@ export class Host {
           'Open its folder first to work in it.',
       )
     }
-    if (database === null) return
-    if (isInside(database, real) || opened.some((open) => isInside(database, open))) return
-    for (const open of opened) {
-      if ((await databaseOf(open)) === database) return
+    if (database === null || isInside(database, real)) return
+    const belongsTo = async (roots: readonly string[]): Promise<boolean> => {
+      if (roots.some(open => isInside(database, open))) return true
+      for (const open of roots) {
+        if ((await databaseOf(open)) === database) return true
+      }
+      return false
     }
+    if (await belongsTo(opened)) return
+    if (otherCheckouts && await belongsTo(await otherCheckouts())) return
     throw new Error(
       `${real} is inside an open folder, but git there resolves to a repository (${database}) that is not open. ` +
         'Open that repository to work in it.',
@@ -7617,8 +7927,8 @@ export class Host {
       const confined = await this.#confineGitRoot(root)
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
-      const real = await this.#realPath(root)
-      for (const open of this.#openRoots()) {
+      const real = await this.#projectPath(root)
+      for (const open of await this.#openRoots()) {
         const repository = await this.#repoOf(open)
         if (repository !== null && (await this.#realPath(repository.root)) === real) return real
       }
@@ -7643,7 +7953,8 @@ export class Host {
   async #confineRoom(folder: string): Promise<void> {
     assertAbsolute(folder)
     if (await this.#confineGitRoot(folder).then(() => true, () => false)) return
-    if ((await openRepositoryRoot(folder, this.#openRoots()).catch(() => null)) !== null) return
+    const opened = await this.#repositoryRoots(folder)
+    if ((await openRepositoryRoot(folder, opened).catch(() => null)) !== null) return
     // Where it leads, as the folder rule says it: a link in an open folder
     // otherwise reads as a folder inside it.
     throw new Error(
@@ -7709,7 +8020,7 @@ export class Host {
       provenance: await this.#provenance.backup(),
       goals: {
         version: 1,
-        documents: this.#goalStore.list(),
+        documents: this.#goalStore.list().map(({ retiredWork: _local, ...history }) => history),
         // Backup export has always been callable before Host.start() in the
         // diagnostics and migration tests. An unopened desk owns no live lane
         // authority yet, so its portable Goal history has no lanes to export.
@@ -7928,8 +8239,8 @@ export class Host {
         const outcome = await this.#goalStore.restore(document, at)
         goals[outcome] += 1
         if (outcome === 'restored') {
+          this.#team.installProjection(this.#currentGoalBoard(document.goal.id), undefined, { final: true })
           const view = await this.#goals.view(document.goal.id)
-          this.#team.installProjection(view.board, undefined, { final: true })
           this.#push({ method: 'goal/changed', params: { view: goalViewForWire(view) } })
         }
       }
@@ -7966,7 +8277,11 @@ export class Host {
     plugins: { id: string; version: string | null; state: string }[]
     log: string[]
   }> {
-    const redact = redactorFor({ home: homedir(), roots: this.#openRoots() })
+    const { captured } = this.#folderRoots()
+    const redact = redactorFor({ home: homedir(), roots: [
+      ...captured.map(folder => folder.path), ...this.#state.state.workspaces.map(entry => entry.path),
+      ...this.registry.snapshot().map(session => session.cwd).filter(path => typeof path === 'string' && isAbsolute(path)),
+    ] })
     const runtimes = [...this.#runtimes.values()].map((runtime) => {
       const health = runtime.health()
       return {
@@ -8025,7 +8340,7 @@ export class Host {
     const entry = this.#previewTickets.get(ticket)
     this.#previewTickets.delete(ticket)
     if (!entry || entry.expiresAt < Date.now()) return null
-    const path = await confine(entry.path, await this.#fileRoots('read'))
+    const path = await confine(entry.path, await this.#fileRoots('read', entry.path, entry.runtime), { openedAlias: path => this.#openedAlias(path) })
     const files = this.#files(entry.runtime)
     const metadata = await files.stat(path)
     if (metadata.size !== undefined && metadata.size > WORKSPACE_BINARY_LIMIT_BYTES) {
@@ -8176,31 +8491,30 @@ export class Host {
     }
   }
 
-  async #openWorkspace(path: string) {
-    const described = await describeWorkspace(path)
-    // `describeWorkspace` keeps `path` at the spelling it was opened at, on
-    // purpose (see its own comment) — `repo`/`checkoutRoot` below are the
-    // renderer's canonical answer inside a repository, and this is the same
-    // answer outside one, so a non-git folder opened through a link (#907)
-    // has something to compare its own sessions against too. `#realPath`
-    // already exists for the identical reason a confinement check has.
-    //
-    // Resolved once, here, and carried into the persisted record itself
-    // (`WorkspaceRecord.realPath`) rather than only into this call's own
-    // return value: `workspace/recent` (#943) reads it straight back off
-    // every remembered entry with no filesystem call of its own, the way it
-    // already did before it needed a comparison key at all — a call per
-    // entry, unbounded over up to 50 remembered folders, is exactly the cost
-    // recording it here avoids.
-    const realPath = await realpath(described.path)
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
+    if (expected && !expected.identity) {
+      const physical = expected.path
+      const receipt = await this.#recordedFolder(physical)
+      if (receipt) expected = receipt
+      else if (this.#state.state.workspaces.some(entry => {
+        const saved = savedWorkspaceFolder(entry)
+        return samePath(entry.path, path) || samePath(entry.path, physical) ||
+          (saved && (samePath(saved, path) || samePath(saved, physical)))
+      })) throw changedWorkspaceFolder()
+    }
+    // Keep the chosen spelling for display and the physical directory for future actions.
+    const described = await captureWorkspace(path, expected)
+    const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
-    const record = { ...described, lastOpenedAt: Date.now(), realPath, shellIdentity }
+    const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
     await this.#state.touchWorkspace(record)
     // Here, not at one call site: `workspace/pick` opens a workspace too, and
     // only `workspace/open` was clearing this. A folder that resolved to no
     // board — or to a parent of the one just opened — must resolve again.
     this.#boardRoots.clear()
-    const git = await gitService.status(described.path)
+    // A fresh explicit open can bind the same spelling to a different folder.
+    // Its Git facts must share the captured physical destination as well.
+    const git = await gitService.status(realPath)
     // Plugins scope their filesystem access to the open workspace, so the
     // kernel has to learn about the change at the same moment the host does.
     this.#shellProject = shellIdentity.project
@@ -8219,13 +8533,13 @@ export class Host {
       git: git ? { branch: git.branch, sha: git.headSha } : null,
       // Which project this folder is, so the session list can put a worktree
       // opened as a workspace under the project it is a checkout of.
-      repo: await this.#repoOf(described.path),
+      repo: await this.#repoOf(realPath),
       // The top of *this* checkout — a linked worktree's own, where `repo`
       // above deliberately names the main one instead. `#topLevelOf` is the
       // same cached read `#watchProjects` makes for this same folder, so a
       // surface comparing against this never disagrees with what a change
       // notification names.
-      checkoutRoot: await this.#topLevelOf(described.path),
+      checkoutRoot: await this.#topLevelOf(realPath),
     }
   }
 
@@ -8257,9 +8571,12 @@ export class Host {
     const roots = new Set<string>()
     await Promise.all(
       this.#state.state.workspaces.map(async (entry) => {
-        if (typeof entry?.path !== 'string' || entry.path === '') return
-        roots.add(entry.path)
-        const top = await this.#topLevelOf(entry.path)
+        const folder = savedWorkspaceBinding(entry)
+        if (!folder) return
+        const observed = await measureWorkspaceFolder(folder.path)
+        if (observed.settled !== 'value' || !sameWorkspaceFolder(observed.value, folder)) return
+        roots.add(folder.path)
+        const top = await this.#topLevelOf(folder.path)
         if (top) roots.add(top)
       }),
     )
@@ -9704,8 +10021,8 @@ export class Host {
   #coordinatedReopen<U>(runtime: AgentRuntime, id: SessionId, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
     complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U> {
     if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
-    const observedOwner = runtime.resumeOwner(id)
     const hostKey = String(sessionKey(runtime.info.id, id))
+    const observedOwner = runtime.resumeOwner(id)
     let held = this.#hostReopenWork.get(hostKey)
     if (held && !held.current()) return Promise.reject(new OpenUnavailableError())
     const live = this.registry.get(runtime.info.id, id)?.live
@@ -9714,7 +10031,7 @@ export class Host {
     const fence = held
     const release = () => { if (!fence.callers && !fence.work && this.#hostReopenWork.get(hostKey) === fence) this.#hostReopenWork.delete(hostKey) }
     fence.callers++
-    const answer = this.registry.coordinatedAdmission(runtime.info.id, id, observedOwner, (authority, bindOwner, admission) => {
+    const open = () => this.registry.coordinatedAdmission(runtime.info.id, id, observedOwner, (authority, bindOwner, admission) => {
       fence.current = authority.current
       let owner: object | undefined
       const openedAtStart = this.registry.opens(runtime.info.id, id).opened
@@ -9802,7 +10119,7 @@ export class Host {
       try { return await complete(live, authority) }
       finally { fence.work--; release() }
     })
-    return answer.finally(() => { fence.callers--; release() })
+    return this.#withRuntimeActivity(runtime, open, String(id)).finally(() => { fence.callers--; release() })
   }
 
   async #reattach(runtime: AgentRuntime, id: SessionId, route?: ResolvedModelRoute): Promise<AgentSession> {
@@ -10049,8 +10366,7 @@ export class Host {
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
-      const indexed = this.#sessionIndex.get(runtime.info.id, id)
-      if (indexed?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
+      if (this.#sessionIndex.get(runtime.info.id, id)?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
       check()
       const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
       check()
@@ -10067,8 +10383,12 @@ export class Host {
         read = this.#recoveredTranscriptBases.has(pending.bodyGeneration) ? this.#historyPendingView(pending) : { ...pending.session }
       } else read = await this.#readTranscript(runtime, id, true, undefined, check)
       check()
+      // Restoring an archived worktree can replace its directory and update the index.
+      const indexed = this.#sessionIndex.get(runtime.info.id, id)
       const cwd = restored.cwd || indexed?.cwd || read.cwd
-      const session = this.#preserveReadRecency({ ...read, cwd, ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
+      const binding = indexed?.folderBinding
+      const session = this.#preserveReadRecency({ ...read, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
+        ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
         return session
       }
@@ -10646,6 +10966,8 @@ export class Host {
   readonly #consultHeld: { readonly key: string; readonly notification: WireNotification }[] = []
   /** Each held-back conversation, to the openings it waits on: those under way on its runtime when its start arrived. */
   readonly #consultHeldKeys = new Map<string, Set<number>>()
+  /** A consult can return an id before the Seat registers it as hidden. Its folder never enters the public index. */
+  readonly #consultRequests = new WeakSet<object>()
   /** The one turn each consult is waiting for, by session key. */
   readonly #consultTurns = new Map<string, (turn: Turn) => void>()
   /** Consults discarded lately, newest last: a notice of theirs that arrives after the discard stays hidden too. */
@@ -10710,6 +11032,7 @@ export class Host {
     where: {
       readonly cwd: string
       readonly project?: string
+      readonly expectedFolder?: WorkspaceFolderBinding
       readonly title: string
       readonly environment?: Readonly<Record<string, string>>
       readonly ceiling?: CeilingLevel
@@ -10726,7 +11049,7 @@ export class Host {
     const requestedCwd = await realpath(where.cwd).catch(() => '')
     const requested = await shellCheckoutIdentity(requestedCwd)
     const requestedRoot = requested?.checkoutRoot ?? requestedCwd
-    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot)
+    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot, where.expectedFolder?.path ?? requestedCwd)
     if (!identity) throw new Error('The Seat project is outside every project opened here. Open it first.')
     const project = identity.project
     const cwd = await this.#worktrees.shellRoot(project, requestedRoot, identity.gitCommonDir, identity.checkoutRoot)
@@ -10759,7 +11082,7 @@ export class Host {
     let live: Awaited<ReturnType<typeof runtime.createSession>>
     try {
       if (where.runtimeServers !== undefined && !runtime.info.capabilities.nativeServerSelection) throw new Error(`${runtime.info.presentation.name} cannot select native servers independently for a conversation.`)
-      live = await runtime.createSession({
+      const request: import('@harnessdesk/protocol').SessionOptions = {
         cwd,
         ...(where.ceiling ? { requestedCeiling: where.ceiling } : {}),
         ...(where.runtimeServers !== undefined ? { runtimeServers: where.runtimeServers } : {}),
@@ -10772,7 +11095,10 @@ export class Host {
           ...(seat.effort ? { effort: seat.effort } : {}),
           ...(seat.thinking !== undefined ? { thinking: seat.thinking } : {}),
         },
-      })
+      }
+      await verifyWorkspaceSelection(where.expectedFolder, CONFINE_DEADLINE_MS)
+      if (where.consult) this.#consultRequests.add(request)
+      live = await runtime.createSession(request)
     } catch (error) {
       // Nothing opened, so nothing is left — said outright rather than left
       // unsaid, because an adapter that keeps one error object and throws it
@@ -11371,7 +11697,7 @@ export class Host {
 
   #indexTeam(state: TeamState): void {
     const before = [...this.#indexTeams].filter(([, team]) => team === state.id).map(([key]) => key)
-    const members = new Set(state.members.map(String))
+    const members = new Set((this.#team.membersOf(state.id) ?? state.members).map(String))
     for (const key of before) if (!members.has(key)) this.#indexTeams.delete(key)
     for (const key of members) this.#indexTeams.set(key, state.id)
     for (const key of new Set([...before, ...members])) {
@@ -11612,7 +11938,12 @@ export class Host {
     this.#cancelSessionIndex(session.runtime, session.id)
     // A consult is never a row. While one opens, its runtime's rows wait: the consult may not have its id yet.
     if (this.#consulting.has(key)) return
-    if (this.#openingOn(session.runtime)) now = false
+    if (this.#openingOn(session.runtime)) {
+      if (!this.#disposed) now = false
+      // No timer may requeue a write while quit drains this map. An opening
+      // without a known row or an ordinary creation's folder may be the consult.
+      else if (!this.#sessionIndex.get(session.runtime, session.id) && !this.#sessionIndex.folder(session.runtime, session.id)) return
+    }
     if (!now) {
       this.#indexPending.set(key, session)
       const timer = setTimeout(() => this.#recordSessionIndex(session, true), 800)
@@ -11663,16 +11994,20 @@ export class Host {
         this.#loadoutHandles.delete(live)
       }
       existing.live = live
+      const folder = this.#sessionIndex.folder(runtime.info.id, id)
+      if (folder) existing.session = { ...existing.session, folderBinding: folder.binding }
       this.#recordSessionIndex(existing.session, true)
       if (observe) this.#observeLoadout(runtime, id, existing.session.cwd)
       return existing.session
     }
     // `session/started` normally arrives first and seeds the registry; this is
     // the fallback if a runtime attaches without announcing.
+    const folder = this.#sessionIndex.folder(runtime.info.id, id)
     const seeded: Session = {
       id,
       runtime: runtime.info.id,
       cwd: live.settings().cwd,
+      ...(folder ? { folderBinding: folder.binding } : {}),
       status: { type: 'idle' },
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -11685,6 +12020,30 @@ export class Host {
     this.#recordSessionIndex(session, true)
     if (observe) this.#observeLoadout(runtime, id, session.cwd)
     return session
+  }
+
+  async #terminalFolder(runtime: RuntimeId, id: SessionId, requested: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding> {
+    const saved = this.#sessionIndex.folder(runtime, id)
+    const record = this.registry.get(runtime, id)
+    const raw = record?.live?.settings().cwd || record?.session.cwd || this.#sessionIndex.get(runtime, id)?.cwd
+    if (saved) {
+      if ((!samePath(requested, saved.cwd) && !samePath(requested, saved.binding.path)) ||
+          (expected && (!samePath(expected.path, saved.binding.path) ||
+            (expected.identity !== undefined && expected.identity !== saved.binding.identity)))) {
+        throw new Error('The requested folder does not match this conversation.')
+      }
+      return saved.binding
+    }
+    // Older sessions may only have the runtime’s working directory. A spelling that
+    // still resolves through a link cannot prove where that conversation began.
+    if (!raw || !samePath(raw, requested)) throw new Error('This conversation’s original folder could not be verified.')
+    const observed = await readWorkspaceFolder(raw)
+    if (!samePath(raw, observed.path) || (expected && (!samePath(expected.path, observed.path) ||
+      (expected.identity !== undefined && expected.identity !== observed.identity)))) {
+      throw new Error('This conversation’s original folder could not be verified. Open the intended project folder for a terminal.')
+    }
+    this.#sessionIndex.captureFolder(runtime, id, raw, observed)
+    return observed
   }
 
   #runtime(params: unknown): AgentRuntime {
@@ -11894,7 +12253,7 @@ export class Host {
       held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
     }
     if (event.type === 'account/changed') {
-      this.#accountReads.get(runtime)?.invalidate()
+      if (!event.pendingReadsCurrent) this.#accountReads.get(runtime)?.invalidate()
       // The first observation can be a runtime's startup state, not a change of account.
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
     }
@@ -13247,19 +13606,22 @@ export class Host {
   #captureProjects(): void {
     if (this.#disposed) return
     const generation = ++this.#provenanceGeneration
-    const roots = this.#openRoots()
-    void Promise.all(roots.map(async (root) => {
+    void this.#verifiedRoots().then(roots => Promise.all(roots.map(async root => {
       // A removed workspace is history, not a repository to keep polling.
       const exists = await stat(root).then(info => info.isDirectory(), () => false)
       if (!exists) return []
       const [checkout, repository] = await Promise.all([this.#topLevelOf(root), this.#repoOf(root)])
       return [checkout ?? root, ...(repository === null ? [] : [repository.root])]
-    }))
+    })))
       .then((projects) => {
         if (this.#disposed || generation !== this.#provenanceGeneration) return
         this.#provenance.setProjects(projects.flat())
       })
       .catch(() => this.#logger.warn('provenance projects could not be registered'))
+  }
+
+  #measureSessionFolders(rows: readonly SessionSummary[], refresh = false): void {
+    for (const key of collectIndexFolderKeys(rows)) this.#sessionIndexRepos.read(key, refresh)
   }
 
   #repoOf(cwd: string): Promise<RepoInfo | null> {
@@ -13300,6 +13662,12 @@ export class Host {
       data: page.data.map((row) => {
         const repo = repoMap.get(row.cwd) ?? null
         const gone = !existsMap.get(row.cwd)
+        const indexed = this.#sessionIndex.get(row.runtime, row.id)
+        if (indexed && indexed.folderBinding !== undefined) {
+          this.#measureSessionFolders([indexed])
+          return { ...row, repo: indexed.repo, folderBinding: indexed.folderBinding, folderGone: indexed.folderGone ?? gone,
+            ...(indexed.availableProjectFolder ? { availableProjectFolder: indexed.availableProjectFolder } : {}) }
+        }
         return {
           ...row,
           repo,
@@ -13643,7 +14011,7 @@ export class Host {
       sessions: {
         page: (options) => {
           const page = this.#sessionIndex.phoneList(options)
-          for (const row of page.rows) this.#sessionIndexRepos.read(row.summary.cwd, true)
+          this.#measureSessionFolders(page.rows.map(row => row.summary), true)
           return page
         },
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
@@ -14273,6 +14641,15 @@ const ACCOUNT_NAME_DEADLINE_MS = 2_000
  */
 /** Whether one real, absolute path is the same as another or nested inside it. */
 const isInside = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith(sep) ? base : base + sep)
+
+/** The SQLite joins use the stored spellings, including a native cwd and its captured physical path. */
+const collectIndexFolderKeys = (rows: readonly SessionSummary[], keys = new Set<string>()): Set<string> => {
+  for (const row of rows) {
+    keys.add(row.cwd)
+    if (row.folderBinding) keys.add(row.folderBinding.path)
+  }
+  return keys
+}
 
 const recordKey = (record: SessionRecord): string => sessionKey(record.runtime, record.session.id)
 

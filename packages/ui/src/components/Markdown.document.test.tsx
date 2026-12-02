@@ -68,3 +68,23 @@ it('a document still gets every other GFM feature', () => {
   expect(container.querySelectorAll('ol li')).toHaveLength(2)
   expect(container.querySelectorAll('ul li')).toHaveLength(1)
 })
+
+it.each([
+  { document: true, list: '2. Instructions', indent: '   ', outdent: '', fence: '```', newline: '\r\n' },
+  { document: false, list: '- - Instructions', indent: '    ', outdent: '  ', fence: '~~~', newline: '\n' },
+])('resolves a link after a list ends an open code block (document $document)', ({ document, list, indent, outdent, fence, newline }) => {
+  const text = [
+    'See [the guide][guide] and [the example][sample].', '', list,
+    `${indent}${fence}text`, `${indent}[sample]: /inside-the-example`, `${outdent}[guide]: /guide`,
+  ].join(newline)
+  render(<Markdown text={text} document={document} />)
+  expect(container.querySelector('a')?.getAttribute('href')).toBe('/guide')
+  expect(container.querySelectorAll('a')).toHaveLength(1)
+  expect(container.querySelector('pre code')?.textContent?.trim()).toBe('[sample]: /inside-the-example')
+})
+
+it('keeps apparent definitions in a top-level fence literal', () => {
+  render(<Markdown text={'See [the example][sample].\n\n```text\n[sample]: /literal\n'} />)
+  expect(container.querySelector('a')).toBeNull()
+  expect(container.querySelector('pre code')?.textContent?.trim()).toBe('[sample]: /literal')
+})

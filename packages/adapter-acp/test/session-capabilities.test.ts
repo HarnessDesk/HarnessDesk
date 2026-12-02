@@ -12,6 +12,21 @@ const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.
 const make = (env: Record<string, string> = {}) => new AcpRuntime({
   id: 'session-peer', name: 'Session peer', command: process.execPath, args: [FAKE], env,
 })
+
+test('a peer that completes initialize but lacks session/new names the missing conversation capability', async t => {
+  const runtime = make({ FAKE_ACP_MISSING_SESSION_NEW: '1' })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  await assert.rejects(runtime.createSession({ cwd: tmpdir() }), /Session peer.*missing the ACP session\/new method.*ACP agent version/)
+})
+
+test('an MCP initialize response does not mark the ACP runtime ready', async t => {
+  const runtime = make({ FAKE_ACP_MCP_INITIALIZE: '1' })
+  t.after(() => runtime.dispose())
+  await assert.rejects(runtime.start(), /requires ACP protocol version 1.*ACP mode/)
+  assert.equal(runtime.health().state, 'unavailable')
+  assert.equal(runtime.connection.alive, false)
+})
 const until = async (predicate: () => boolean) => {
   const end = Date.now() + 5000
   while (!predicate()) {

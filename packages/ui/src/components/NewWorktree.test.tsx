@@ -96,7 +96,20 @@ it('starts from the branch you are on unless you pick another', async () => {
 
   await act(async () => button('Open new session').click())
 
-  expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'main')
+  expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'main', undefined)
+})
+
+it('uses the originally displayed checkout for the branch list and for submitting a changed recent', async () => {
+  const { store } = rig()
+  const workspace = { ...PROJECT, path: '/selected', realPath: PROJECT.path, folderIdentity: 'alpha' }
+  Object.assign(store.getSnapshot(), { workspace })
+  await render(store)
+  expect(store.listBranches).toHaveBeenCalledWith(PROJECT.path, { path: PROJECT.path, identity: 'alpha' })
+  expect(document.body.textContent).not.toContain('Switches to this folder first')
+  Object.assign(store.getSnapshot(), { workspace: { ...workspace, folderIdentity: 'replacement' } })
+  await type('parser fix')
+  await act(async () => button('Open new session').click())
+  expect(store.armWorktree).toHaveBeenCalledWith(PROJECT.path, 'parser fix', 'main', { path: PROJECT.path, identity: 'alpha' })
 })
 
 it('sends the branch that was picked', async () => {
@@ -107,7 +120,7 @@ it('sends the branch that was picked', async () => {
   await act(async () => button('feat/docs').click())
   await act(async () => button('Open new session').click())
 
-  expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'feat/docs')
+  expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'feat/docs', undefined)
 })
 
 it('makes nothing on disk: the draft is pointed, and the host cuts it on send', async () => {

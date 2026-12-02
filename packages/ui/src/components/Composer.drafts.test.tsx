@@ -2,7 +2,7 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
 import { draftsOf, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
@@ -146,6 +146,139 @@ const restoreMessage = (text: string): void => {
   act(() => restore.click())
   expect(textarea().value).toBe(text)
 }
+
+it('closes inline suggestions on a conversation switch and preserves each draft', () => {
+  draw(two)
+  type('Existing second draft')
+  draw(one)
+  type('/')
+  expect(textarea().getAttribute('aria-controls')).toBeTruthy()
+
+  draw(two)
+  expect(textarea().value).toBe('Existing second draft')
+  expect(textarea().hasAttribute('aria-activedescendant')).toBe(false)
+  expect(container.querySelector('[role="listbox"]')).toBeNull()
+
+  draw(one)
+  expect(textarea().value).toBe('/')
+  expect(textarea().hasAttribute('aria-controls')).toBe(false)
+})
+
+describe('recalling sent messages in the composer', () => {
+  const words = (text: string): UserContent[] => [{ type: 'text', text }]
+  const setMessages = (key: SessionKey, ...messages: UserContent[][]): void => {
+    const sessions = new Map(currentSnapshot.sessions)
+    const original = sessions.get(key)!
+    sessions.set(key, { ...original, turns: [{
+      id: turnId('turn'), status: 'completed',
+      items: messages.map((content, index) => ({ id: itemId(String(index)), type: 'userMessage', content })),
+    }] })
+    currentSnapshot = { ...currentSnapshot, sessions }
+  }
+  const arrow = (key: 'ArrowUp' | 'ArrowDown', options: KeyboardEventInit = {}): boolean => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+    act(() => { textarea().dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+
+  it('walks the current conversation in both directions, recalling only the sent text', () => {
+    const context = deskContextContent(wrapContext('Review', 'Background note'))
+    const pasted = wrapContext('Example', 'I typed this literally')
+    setMessages(one, words('First question'), [context, { type: 'text', text: pasted, deskContext: { prefixLength: 0 } }],
+      [context, ...words('Follow-up')], words('Follow-up'), [context], [{ type: 'image', url: 'data:image/png;base64,AAAA' }])
+    setMessages(two, words('Another conversation'))
+    draw(one)
+    expect(arrow('ArrowDown')).toBe(false)
+    expect(arrow('ArrowUp')).toBe(true)
+    expect(textarea().value).toBe('Follow-up')
+    arrow('ArrowUp')
+    expect(textarea().value).toBe(pasted)
+    textarea().setSelectionRange(0, 0)
+    arrow('ArrowUp')
+    expect(textarea().value).toBe('First question')
+    expect(arrow('ArrowUp')).toBe(false)
+    arrow('ArrowDown')
+    expect(textarea().value).toBe(pasted)
+    arrow('ArrowDown')
+    expect(textarea().value).toBe('Follow-up')
+    arrow('ArrowDown')
+    expect(textarea().value).toBe('')
+    expect(store.queue).not.toHaveBeenCalled()
+  })
+
+  it('leaves typed drafts, text selections, composition and modified arrow keys to the editor', () => {
+    setMessages(one, words('Previous'), words('Latest'))
+    draw(one)
+    type('My draft')
+    expect(arrow('ArrowUp')).toBe(false)
+    expect(textarea().value).toBe('My draft')
+    type('')
+    for (const options of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }]) {
+      expect(arrow('ArrowUp', options)).toBe(false)
+      expect(textarea().value).toBe('')
+    }
+    arrow('ArrowUp')
+    expect(textarea().value).toBe('Latest')
+    textarea().setSelectionRange(0, 3)
+    expect(arrow('ArrowDown')).toBe(false)
+    type('I edited the recalled message')
+    type('Latest')
+    expect(arrow('ArrowDown')).toBe(false)
+    expect(textarea().value).toBe('Latest')
+  })
+
+  it('keeps an attachment-only draft and drops the history position on a conversation switch', () => {
+    setMessages(one, words('Latest'))
+    setMessages(two, words('Latest'))
+    draftsOf(store).setLive(two, { text: '', attachments: [{ id: 'file', kind: 'file', name: 'todo.md', path: '/work/todo.md' }] })
+    draw(one)
+    arrow('ArrowUp')
+    expect(textarea().value).toBe('Latest')
+    draw(two)
+    expect(arrow('ArrowUp')).toBe(false)
+    expect(textarea().value).toBe('')
+    expect(container.textContent).toContain('todo.md')
+    draw(one)
+    expect(textarea().value).toBe('Latest')
+    expect(arrow('ArrowDown')).toBe(false)
+  })
+
+  it.each(['Edit', 'Restore'])('keeps an explicit %s draft even when its text matches the recalled prompt', (action) => {
+    setMessages(one, words('Latest question'))
+    if (action === 'Restore') store.addRecoverableDraft(one, { text: 'Latest question', attachments: [], detail: 'Message was refused.' })
+    currentSnapshot = { ...currentSnapshot, activeSessionKey: one }
+    act(() => root.render(<StoreProvider store={store}><Composer onChooseProject={() => {}} /></StoreProvider>))
+    expect(arrow('ArrowUp')).toBe(true)
+    if (action === 'Restore') {
+      restoreMessage('Latest question')
+    } else {
+      const received = vi.fn()
+      act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
+        detail: { text: 'Latest question', replace: true, onReceived: received },
+      })))
+      expect(received).toHaveBeenCalledOnce()
+    }
+    expect(arrow('ArrowDown')).toBe(false)
+    expect(textarea().value).toBe('Latest question')
+  })
+
+  it.each(['A message\nwith several lines', 'A paragraph that wraps in this narrow pane'])('preserves caret movement inside a recalled multiline message', (message) => {
+    setMessages(one, words('Older'), words(message))
+    draw(one)
+    const field = textarea()
+    let height = 44
+    Object.defineProperty(field, 'scrollHeight', { get: () => height })
+    arrow('ArrowUp')
+    expect(field.value).toBe(message)
+    height = 64
+    field.setSelectionRange(6, 6)
+    expect(arrow('ArrowUp')).toBe(false)
+    expect(arrow('ArrowDown')).toBe(false)
+    field.setSelectionRange(0, 0)
+    arrow('ArrowUp')
+    expect(field.value).toBe('Older')
+  })
+})
 
 describe('a failed conversation read preserves typing in the fresh composer (#800)', () => {
   const mountPendingRead = async (lateSendRefusal = false) => {

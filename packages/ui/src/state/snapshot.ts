@@ -486,6 +486,10 @@ export interface AppSnapshot {
    * in that folder reopens, which is the only evidence the folder is back.
    */
   readonly foldersGone: ReadonlyMap<string, string>
+  /** Last observation for each captured directory, keyed by physical path and filesystem identity. */
+  /** Conversations still usable on a host handle after their captured directory moved. */
+  readonly retainedFolderSessions: ReadonlySet<SessionKey>
+  readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
   /**
@@ -501,6 +505,8 @@ export interface AppSnapshot {
   readonly seatActivities: ReadonlyMap<string, SeatActivity>
   /** Durable Goals, keyed by Goal id; their embedded board is mirrored into `teams`. */
   readonly goals: ReadonlyMap<string, GoalView>
+  /** Only a successful desk-wide list can establish that there are no Teams. */
+  readonly goalList: { readonly status: 'loading' | 'ready' } | { readonly status: 'failed'; readonly error: string }
   readonly goalProblem: string | null
   /**
    * `finding/list`'s cache, keyed by Goal id. One filter's rows at a time —
@@ -551,14 +557,17 @@ export interface AppSnapshot {
    * Agents asks, so a window that never shows one never reads a file for it.
    */
   readonly agents: readonly AgentEntry[] | null
+  /** The latest roster read failed. Previously loaded entries keep their source folder. */
+  readonly agentsProblem: string | null
+  /** A folder switch or failed read made the retained definitions read-only until a successful refresh. */
+  readonly agentsStale: boolean
   /** The folder the roster above was read for — the open workspace — or null for none. */
   readonly agentsProject: string | null
   /** Which seat each listed Agent would take here, by Agent id: one dry run of the whole roster. */
   readonly agentPlans: ReadonlyMap<string, SeatPlan>
   /**
-   * Whether the dry run for `agentsProject` failed outright, so a row that
-   * never got a plan can say its seats could not be checked, rather than
-   * "Checking seats…" forever for an answer that already isn't coming.
+   * The current dry run failed or could not verify a displayed definition.
+   * Rows missing a plan can offer a retry after the read finishes.
    */
   readonly agentPlansFailed: boolean
   /** This machine's seats for its Agents, as the host read `seating.json` — null until a page asks. */
@@ -621,6 +630,8 @@ export interface AppSnapshot {
   readonly workspaceGitFacts: ReadonlyMap<string, WorkspaceEntry['git']>
   readonly workspaces: readonly WorkspaceEntry[]
   readonly workspace: WorkspaceEntry | null
+  /** The current physical directory when the host has verified that it disappeared or changed. */
+  readonly unavailableWorkspaceFolder: string | null
 
   readonly skills: readonly SkillInfo[]
   /** User-defined agent presets, persisted in app state. */
@@ -1001,10 +1012,13 @@ const EMPTY: AppSnapshot = {
   approvals: [],
   notices: [],
   foldersGone: new Map(),
+  boundFolderStates: new Map(),
+  retainedFolderSessions: new Set(),
   worktrees: [],
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),
+  goalList: { status: 'loading' },
   goalProblem: null,
   findings: new Map(),
   findingRuns: new Map(),
@@ -1019,6 +1033,8 @@ const EMPTY: AppSnapshot = {
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),
   agents: null,
+  agentsProblem: null,
+  agentsStale: false,
   agentsProject: null,
   agentPlans: new Map(),
   agentPlansFailed: false,
@@ -1034,6 +1050,7 @@ const EMPTY: AppSnapshot = {
   workspaceGitFacts: new Map(),
   workspaces: [],
   workspace: null,
+  unavailableWorkspaceFolder: null,
   skills: [],
   customPresets: [],
   plugins: [],
@@ -1104,6 +1121,8 @@ export const emptySnapshot = (): AppSnapshot => ({
   recoverableDrafts: new Map(),
   tasks: new Map(),
   foldersGone: new Map(),
+  boundFolderStates: new Map(),
+  retainedFolderSessions: new Set(),
   loadingSessions: new Set(),
   agentPlans: new Map(),
   agentPlansFailed: false,

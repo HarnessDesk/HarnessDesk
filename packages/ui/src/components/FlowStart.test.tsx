@@ -163,6 +163,37 @@ it('shows one compact role configuration with its resolved model and instruction
   expect(document.querySelector('[aria-label="Effort for Writes"]')).toBeNull()
 })
 
+it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('uses the same checked instruction name in the role, its picker and the dry report (%s)', async variant => {
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
+  const saved = AGENT('builder', 'Earlier builder')
+  const current = { ...saved.definition!, id: saved.id, name: 'Checked builder' }
+  const slot = { ...seat('fixer', false), agent: saved.id }
+  const binding = { role: slot.role, index: slot.index, agent: current, origin: saved.origin, digest: 'current', seats: [], grant: 'read' as const }
+  const bound = variant === 'bound' || variant === 'unlisted'
+  const preview: FlowPreview = {
+    ...emptyPreview(),
+    compiled: { ...compiled(), bindings: [
+      { ...binding, index: 1, agent: { ...current, name: 'Another slot' } },
+      { ...binding, role: 'reviewer', agent: { ...current, name: 'Another role' } },
+      ...(bound ? [binding] : []),
+    ] },
+    seats: [{ ...slot, plan: { ...slot.plan, ...(variant === 'legacy' ? {} : { identity: { path: saved.path, origin: saved.origin, digest: 'current' } }) } }],
+  }
+  const name = bound ? current.name : variant === 'legacy' ? 'Earlier builder' : saved.id
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow: policy, template: policy, preview, roster: variant === 'unlisted' ? new Map() : new Map([[saved.id, saved]]),
+    vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
+  expect(container.querySelector('[data-step="fixer"]')?.textContent).toContain(name)
+  expect(container.querySelector('[aria-label="Seats this would open"]')?.textContent).toContain(`${name} — fixer`)
+  await act(async () => configure.click())
+  const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for fixer 1"]')!.selectedOptions[0]!
+  expect(selected.textContent).toBe(name)
+  expect(selected.value).toBe(saved.id)
+})
+
 it('edits the exact role policy from its local configuration and preserves automatic picks until changed', async () => {
   const template = TEAM_START_POLICIES['fix-and-review']
   let current: FlowPolicy = template

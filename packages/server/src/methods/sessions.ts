@@ -28,7 +28,7 @@ import * as gitOps from '../git-ops.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
-import { assertAbsoluteCwd } from '../workspace.js'
+import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
 
@@ -124,30 +124,13 @@ const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRunt
 
 const closeSession = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId }): Promise<null> => {
   ctx.computerStop?.(params.runtime, params.sessionId)
-  const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
   ctx.registry.cancelPendingOpen(params.runtime, makeSessionId(params.sessionId))
   ctx.ceilings.settleHeld(params.runtime, params.sessionId)
-  // The handle takes the person's picks with it unless they are kept for the
-  // reopen, as the quiet release and archive keep them. A pane closes at
-  // once, whatever is happening in it, so there is no quiet to wait for.
-  ctx.sessions.holdPicks({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
   try {
-    await record?.live?.close()
+    await ctx.sessions.closePane(params)
   } finally {
     // In-flight tools can ask while the asynchronous close is still pending.
     ctx.ceilings.settleHeld(params.runtime, params.sessionId)
-  }
-  if (record) {
-    record.live = null
-    /* Closed on purpose, so the handle was not *lost* — which is all
-       `detached` has ever meant. It no longer decides whether this
-       conversation is in a room: membership does, and a member of a room
-       that is not open is drawn as such and reopened by the next thing
-       addressed to it. Closing a pane is window management; leaving a room
-       is releasing its durable Goal Seat. */
-    record.detached = false
-    record.cacheClosed = true
-    await ctx.sessions.releaseBody(params)
   }
   return null
 }
@@ -166,7 +149,7 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   // Archive removed the worktree, and the archive listing measured its folder
   // as gone. Measure the restored folder before the row returns, or the
   // sidebar files it under the gone folders until something re-measures it.
-  if (restored.cwd) await ctx.sessionIndex.refreshMissingFolder(restored.cwd)
+  if (restored.cwd) await ctx.sessionIndex.refreshMissingFolder(restored.cwd, params.runtime, makeSessionId(params.sessionId))
   check()
   if (runtime.info.capabilities.archiveHistory) await runtime.archiveSession(id, params.archived)
   else await ctx.archive.set(runtime.info.id, id, params.archived)
@@ -206,15 +189,16 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     routeId?: string
   }
   const route = typeof routeId === 'string' ? await ctx.routes.resolve(runtime, routeId) : undefined
+  if (params.expectedFolder && rest.cwd === undefined) throw new Error('Choose the folder this conversation should open in.')
   const allocated = rest.cwd === undefined ? await createChatFolder(ctx.state) : null
-  // A person's own chat is not a Flow seat, so it is never offered `ask_agent` (Q5).
-  const options: SessionOptions = { ...rest, cwd: rest.cwd ?? allocated!, ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
-  // A lane's checkout is its cwd, which every runtime takes; its variables
-  // go only to a runtime that can take them per session (`laneEnvironmentFor`).
   let live: AgentSession
   try {
     await ctx.runtimes.ensureStarted(runtime)
-    const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(options.cwd))
+    // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
+    const cwd = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
+    // A person's own chat is never offered the Flow seat's ask_agent tool.
+    const options: SessionOptions = { ...rest, cwd, ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
+    const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))
     effectStarted?.()
     live = await runtime.createSession({ ...options, ...(environment ? { environment } : {}) })
   } catch (error) {
@@ -305,12 +289,12 @@ export const sessionMethods = {
         check()
         const resumed = ctx.registry.get(runtime.info.id, live.id)?.session
         if (!resumed) throw new OpenUnavailableError()
-        await ctx.sessionIndex.refreshMissingFolder(resumed.cwd)
+        const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
         check()
         ctx.loadouts.observe(runtime, live.id, resumed.cwd)
         await announceUnavailableTools(ctx, runtime, resumed, check)
         check()
-        return resumed
+        return folderGone === undefined ? resumed : { ...resumed, folderGone }
       })
     }
     const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
@@ -385,12 +369,12 @@ export const sessionMethods = {
       const resumed = resumedRecord.session
       ctx.sessionIndex.record(resumed)
       // A prior index miss is only retired by a new filesystem measurement.
-      await ctx.sessionIndex.refreshMissingFolder(resumed.cwd)
+      const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
       // Ordinary history resumes register directly above rather than through
       // create/fork's attach; observe that handle without changing admission.
       ctx.loadouts.observe(runtime, live.id, resumed.cwd)
       await announceUnavailableTools(ctx, runtime, resumed)
-      return resumed
+      return folderGone === undefined ? resumed : { ...resumed, folderGone }
     } finally { release?.() }
   },
 
@@ -436,7 +420,7 @@ export const sessionMethods = {
     const restored = await ctx.sessionWorktrees.recreate(runtime.info.id, id)
     // Measured before answering, as unarchive does, so no push after this
     // still files the conversation under the gone folders.
-    await ctx.sessionIndex.refreshMissingFolder(restored.cwd)
+    await ctx.sessionIndex.refreshMissingFolder(restored.cwd, params.runtime, makeSessionId(params.sessionId))
     return restored
   },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),

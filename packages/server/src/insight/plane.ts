@@ -5,7 +5,7 @@ import { INSIGHT_ROW_NOTES } from '@harnessdesk/protocol'
 
 import type {
   AgentOrigin, Goal, InsightAmounts, InsightComparison, InsightCompareQuery, InsightGoalsReport, InsightMetric, InsightOrderPreview, InsightOrderQuery,
-  InsightQuery, InsightReport, InsightSelector, InsightSource, Measure, SeatRecord,
+  InsightQuery, InsightReport, InsightSelector, InsightSource, Measure, SeatRecord, WorkspaceFolderBinding, WorkspaceSelection,
 } from '@harnessdesk/protocol'
 
 import type { MachineSeatingFile } from '../agent-seating-file.js'
@@ -15,8 +15,11 @@ import type { GoalDocument } from '../goals/store.js'
 import type { InsightSourceView, Ledger } from '../ledger/index.js'
 import { seatFor, seatWindowOf, type SeatWindow } from './attribution.js'
 import { canonicalPath, sameCanonicalPath, withCanonicalPaths } from '../path-identity.js'
+import { changedWorkspaceFolder, workspaceActionPath } from '../workspace.js'
+import { repositoryOf } from '../worktree.js'
 import { pairedCosts } from './compare.js'
 import { sumMeasures } from './measures.js'
+import { rankKnownSlots } from './order.js'
 
 import { INSIGHT_BYTE_LIMIT_MESSAGE, type UsageDetail, type UsageSample } from '../ledger/insight.js'
 
@@ -86,7 +89,14 @@ interface Stamp {
   readonly agent: string
   readonly proposed: readonly import('@harnessdesk/protocol').FlowSeat[]
   readonly query: InsightOrderQuery
+  readonly expectedFolder?: WorkspaceFolderBinding
   readonly reportFingerprint: string
+}
+
+/** Seat costs group linked worktrees under the main checkout, and ordinary folders under their captured path. */
+async function verifyInsightProject(root: string | undefined, folder: WorkspaceFolderBinding): Promise<void> {
+  const selected = await workspaceActionPath(folder.path, folder)
+  if (!root || (root !== selected && (await repositoryOf(selected))?.root !== root)) throw changedWorkspaceFolder()
 }
 
 /** Presentation timestamps do not invalidate a review; recorded values and their evidence do. */
@@ -592,13 +602,15 @@ export class InsightPlane implements InsightReadApi {
       gaps: receipt ? report.gaps : [...report.gaps, 'This Goal is not wrapped; its history is so far, not a receipt.'] }
   }
 
-  async agent(root: string | undefined, agent: string, origin: AgentOrigin): Promise<InsightReport> {
+  async agent(root: string | undefined, agent: string, origin: AgentOrigin, expectedFolder?: WorkspaceFolderBinding): Promise<InsightReport> {
+    if (expectedFolder) await verifyInsightProject(root, expectedFolder)
     const to = this.#now(); const from = to - 90 * DAY
     const projects = this.port.goals.store.list().map((document) => document.goal.root)
     const selectedRoot = root ?? projects[0]
     if (!selectedRoot) return emptyReport(null, from, to, to)
     const seats = this.port.seats().filter((seat) => seat.agent?.id === agent && seat.agent.origin === origin && sameCanonicalPath(seat.checkout.project, selectedRoot))
     const report = await this.#usage({ root: selectedRoot, from, to }, new Set(seats.map((seat) => seat.id)))
+    if (expectedFolder) await verifyInsightProject(root, expectedFolder)
     return { ...report, seats, gaps: seats.length === 0 ? [...report.gaps, 'No historical Seats were recorded for this Agent.'] : report.gaps }
   }
 
@@ -668,24 +680,28 @@ export class InsightPlane implements InsightReadApi {
     }
   }
 
-  async previewOrder(query: InsightOrderQuery): Promise<InsightOrderPreview> {
+  async previewOrder({ expectedFolder, ...query }: InsightOrderQuery & WorkspaceSelection): Promise<InsightOrderPreview> {
+    if (expectedFolder) await verifyInsightProject(query.root, expectedFolder)
     if (query.agent !== query.left.agent || query.agent !== query.right.agent || query.origin !== query.left.origin || query.origin !== query.right.origin ||
       query.left.briefDigest === null || query.left.briefDigest !== query.right.briefDigest || query.left.seat === null || query.right.seat === null) {
       throw new Error('Choose two resolved Seats of one Agent with the same recorded brief.')
     }
     const report = await this.compare(query)
-    const current = (await this.port.seating.read()).entries.find((entry) => entry.id === query.agent)?.seats ?? query.current ?? []
-    const leftKey = JSON.stringify(query.left.seat); const rightKey = JSON.stringify(query.right.seat)
-    const proposed = [...current]
-    const leftAt = proposed.findIndex((seat) => JSON.stringify(seat) === leftKey); const rightAt = proposed.findIndex((seat) => JSON.stringify(seat) === rightKey)
-    if (leftAt < 0 || rightAt < 0 || report.leftPerGoalUsd.value === null || report.rightPerGoalUsd.value === null || report.leftPerGoalUsd.value <= report.rightPerGoalUsd.value) {
+    const { seating, fingerprint } = await this.port.seating.readForReview()
+    const current = seating.entries.find((entry) => entry.id === query.agent)?.seats ?? query.current ?? []
+    if (expectedFolder) await verifyInsightProject(query.root, expectedFolder)
+    const costs = new Map([
+      [seatKey(query.left.seat), report.leftPerGoalUsd.value],
+      [seatKey(query.right.seat), report.rightPerGoalUsd.value],
+    ])
+    const proposed = rankKnownSlots(current, seat => costs.get(seatKey(seat)))
+    if (proposed.every((seat, index) => seat === current[index])) {
       return { stamp: null, expiresAt: null, current, proposed, labels: current.map((seat) => seat.model ?? seat.runtime), report, reason: 'These seats are already in this order or cannot be compared from complete recorded usage.' }
     }
-    ;[proposed[leftAt], proposed[rightAt]] = [proposed[rightAt]!, proposed[leftAt]!]
-    const fingerprint = await this.port.seating.fingerprint(); const stamp = randomUUID()
+    const stamp = randomUUID()
     this.#stamps.set(stamp, {
       expiresAt: this.#now() + 5 * 60_000, fingerprint, agent: query.agent, proposed,
-      query, reportFingerprint: comparisonFingerprint(report),
+      query, ...(expectedFolder ? { expectedFolder } : {}), reportFingerprint: comparisonFingerprint(report),
     })
     while (this.#stamps.size > 20) this.#stamps.delete(this.#stamps.keys().next().value!)
     return { stamp, expiresAt: this.#now() + 5 * 60_000, current, proposed, labels: current.map((seat) => seat.model ?? seat.runtime), report, reason: null }
@@ -694,12 +710,15 @@ export class InsightPlane implements InsightReadApi {
   async applyOrder(stamp: string): Promise<import('@harnessdesk/protocol').MachineSeating> {
     const saved = this.#stamps.get(stamp)
     if (!saved || saved.expiresAt <= this.#now()) throw new Error('This reviewed order expired. Refresh and try again.')
+    const folder = saved.expectedFolder
+    const beforeWrite = folder && (() => verifyInsightProject(saved.query.root, folder))
+    if (beforeWrite) await beforeWrite()
     const fresh = await this.compare(saved.query)
     if (comparisonFingerprint(fresh) !== saved.reportFingerprint) {
       this.#stamps.delete(stamp)
       throw new Error('Recorded usage changed while this order was being reviewed. Refresh and try again.')
     }
-    const outcome = await this.port.seating.set(saved.agent, saved.proposed, { expectedTextHash: saved.fingerprint })
+    const outcome = await this.port.seating.set(saved.agent, saved.proposed, { expectedTextHash: saved.fingerprint, ...(beforeWrite ? { beforeWrite } : {}) })
     this.#stamps.delete(stamp)
     return outcome.seating
   }

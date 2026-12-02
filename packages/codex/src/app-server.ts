@@ -281,6 +281,9 @@ export class CodexAppServer {
         this.#child = null
         await this.#endChild(child)
       }
+      if (error instanceof CodexError && error.code === 'timeout') {
+        throw new CodexError('initializeTimeout', error.message)
+      }
       throw error
     }
   }

@@ -1,43 +1,52 @@
 import assert from 'node:assert/strict'
+import { mkdir, rename, rmdir } from 'node:fs/promises'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { INSIGHT_DIMENSIONS } from '@harnessdesk/protocol'
 
+import { MachineSeatingFile } from '../src/agent-seating-file.js'
 import { rankKnownSlots } from '../src/insight/order.js'
 import { InsightPlane } from '../src/insight/plane.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
+import { tempDir } from './scratch.js'
 
 test('unknown slots and ties keep order', () => {
   const costs = new Map<string, number>([['a', 9], ['b', 2], ['c', 2], ['zero', 0]])
-  assert.deepEqual(rankKnownSlots(['a', 'unknown', 'b', 'c', 'zero'], costs), ['zero', 'unknown', 'b', 'c', 'a'])
+  assert.deepEqual(rankKnownSlots(['a', 'unknown', 'b', 'c', 'zero'], key => costs.get(key)), ['zero', 'unknown', 'b', 'c', 'a'])
 })
 
 test('a reviewed order uses only the selected historical seats, never a copied project total', async () => {
+  const parent = tempDir('hd-insight-order-'), project = join(parent, 'project'), retained = join(parent, 'retained')
+  await mkdir(project)
+  const expectedFolder = await readWorkspaceFolder(project), root = expectedFolder.path
   const left = { runtime: 'runtime', model: 'expensive' } as const
   const right = { runtime: 'runtime', model: 'cheap' } as const
   const source = { id: 'source', kind: 'corpus' as const, label: 'Transcript', observedAt: 10, checkedAt: 10, stale: false, problem: null }
   let rightInput = 1
   const sample = (sessionId: string, usd: number) => ({
-    key: sessionId, source, runtime: 'runtime', sessionId, turnId: null, requestId: null, project: '/repo', model: null,
+    key: sessionId, source, runtime: 'runtime', sessionId, turnId: null, requestId: null, project: root, model: null,
     from: 10, to: 11, scope: 'call' as const, includesChildren: false,
     input: { value: sessionId === 'right' ? rightInput : 1, quality: 'exact' as const }, output: { value: 1, quality: 'exact' as const }, cacheRead: { value: 0, quality: 'exact' as const }, cacheWrite: { value: 0, quality: 'exact' as const },
     usd: { value: usd, quality: 'exact' as const }, moneyBasis: 'vendorMetered' as const,
   })
   const seat = (id: string, sessionId: string, candidate: { readonly runtime: string; readonly model: string }) => ({
     id, agent: { id: 'reviewer', name: 'Reviewer', origin: 'project' as const }, briefDigest: 'same', seat: candidate, seatLabel: candidate.model,
-    checkout: { project: '/repo' }, board: 'goal-1', session: { runtime: 'runtime', sessionId }, openedAt: 0, closed: null, restored: null,
+    checkout: { project: root }, board: 'goal-1', session: { runtime: 'runtime', sessionId }, openedAt: 0, closed: null, restored: null,
   })
   const seating = { entries: [{ id: 'reviewer', seats: [left, right] }] }
   let rightUsd = 2
   let writes = 0
   const plane = new InsightPlane({
     ledger: () => ({ readInsight: async () => ({ samples: [sample('left', 10), sample('right', rightUsd)], sources: [source], gaps: [], complete: true }) }) as never,
-    goals: { store: { list: () => [{ goal: { id: 'goal-1', root: '/repo', sentence: 'Review', state: 'wrapped' } }], read: () => ({ goal: { id: 'goal-1', root: '/repo', sentence: 'Review', state: 'wrapped' }, receipt: null }) } } as never,
+    goals: { store: { list: () => [{ goal: { id: 'goal-1', root, sentence: 'Review', state: 'wrapped' } }], read: () => ({ goal: { id: 'goal-1', root, sentence: 'Review', state: 'wrapped' }, receipt: null }) } } as never,
     seats: () => [seat('left-seat', 'left', left), seat('right-seat', 'right', right)] as never,
-    seating: { read: async () => seating, fingerprint: async () => 'unchanged', set: async () => { writes += 1; return { seating, wrote: false } } } as never,
+    seating: { readForReview: async () => ({ seating, fingerprint: 'unchanged' }), set: async () => { writes += 1; return { seating, wrote: false } } } as never,
     now: () => 20,
   })
   const query = {
-    root: '/repo', from: 0, to: 20, goals: ['goal-1'], agent: 'reviewer', origin: 'project' as const,
+    root, expectedFolder, from: 0, to: 20, goals: ['goal-1'], agent: 'reviewer', origin: 'project' as const,
     left: { agent: 'reviewer', origin: 'project' as const, briefDigest: 'same', seat: left },
     right: { agent: 'reviewer', origin: 'project' as const, briefDigest: 'same', seat: right },
   }
@@ -47,6 +56,12 @@ test('a reviewed order uses only the selected historical seats, never a copied p
   assert.deepEqual(preview.proposed, [right, left])
   assert.equal(preview.report.leftPerGoalUsd.value, 10)
   assert.equal(preview.report.rightPerGoalUsd.value, 2)
+  await rename(project, retained)
+  await mkdir(project)
+  await assert.rejects(plane.applyOrder(preview.stamp), /project folder changed/i)
+  assert.equal(writes, 0)
+  await rmdir(project)
+  await rename(retained, project)
   rightInput = 2
   await assert.rejects(() => plane.applyOrder(preview.stamp!), /recorded usage changed/i)
   assert.equal(writes, 0, 'a non-USD change is refused before the seating writer')
@@ -76,24 +91,81 @@ test('comparison sides retain their own complete provenance across multiple Goal
   assert.deepEqual([...compared.differenceUsd.sourceIds].sort(), ['left-a-source', 'left-b-source', 'right-a-source', 'right-b-source'])
 })
 
-test('a default preference can be reviewed and applied when no seating override exists', async () => {
+const reviewedOrder = () => {
   const expensive = { runtime: 'runtime', model: 'expensive' } as const
   const cheap = { runtime: 'runtime', model: 'cheap' } as const
   const source = { id: 'source', kind: 'corpus' as const, label: 'Recorded usage', observedAt: 10, checkedAt: 10, stale: false, problem: null }
   const sample = (id: string, usd: number) => ({ key: id, source, runtime: 'runtime', sessionId: id, turnId: null, requestId: null, project: '/repo', model: null, from: 10, to: 11, scope: 'call' as const, includesChildren: false, input: { value: 1, quality: 'exact' as const }, output: { value: 1, quality: 'exact' as const }, cacheRead: { value: 0, quality: 'exact' as const }, cacheWrite: { value: 0, quality: 'exact' as const }, usd: { value: usd, quality: 'exact' as const }, moneyBasis: 'vendorMetered' as const })
   const seat = (id: string, choice: typeof expensive | typeof cheap) => ({ id, agent: { id: 'reviewer', name: 'Reviewer', origin: 'project' as const }, briefDigest: 'same', seat: choice, seatLabel: choice.model, checkout: { project: '/repo' }, board: 'goal', session: { runtime: 'runtime', sessionId: id }, openedAt: 0, closed: null, restored: null })
-  let written: readonly unknown[] = []
+  const file = new MachineSeatingFile(join(tempDir('hd-order-review-'), 'seating.json'))
   const plane = new InsightPlane({
     ledger: () => ({ readInsight: async () => ({ samples: [sample('expensive', 10), sample('cheap', 2)], sources: [source], gaps: [], complete: true }) }) as never,
     goals: { store: { list: () => [{ goal: { id: 'goal', root: '/repo', sentence: 'Goal', state: 'wrapped' } }] } } as never,
     seats: () => [seat('expensive', expensive), seat('cheap', cheap)] as never,
-    seating: { read: async () => ({ entries: [] }), fingerprint: async () => 'base', set: async (_agent: string, seats: readonly unknown[]) => { written = seats; return { seating: { entries: [] }, wrote: true } } } as never, now: () => 20,
+    seating: file, now: () => 20,
   })
   const query = { root: '/repo', from: 0, to: 20, goals: ['goal'], agent: 'reviewer', origin: 'project' as const, current: [expensive, cheap], left: { agent: 'reviewer', origin: 'project' as const, briefDigest: 'same', seat: expensive }, right: { agent: 'reviewer', origin: 'project' as const, briefDigest: 'same', seat: cheap } }
+  return { file, plane, query, expensive, cheap }
+}
+
+test('a default preference can be reviewed and applied when no seating override exists', async () => {
+  const { file, plane, query, expensive, cheap } = reviewedOrder()
   const preview = await plane.previewOrder(query)
   assert.ok(preview.stamp, preview.reason ?? 'a default preference with comparable seats should issue a review stamp')
   await plane.applyOrder(preview.stamp!)
-  assert.deepEqual(written, [cheap, expensive])
+  assert.deepEqual((await file.read()).entries[0]?.seats, [cheap, expensive])
+})
+
+test('a preference already reordered before the preview read never moves the more expensive seat first', async () => {
+  const { file, plane, query, expensive, cheap } = reviewedOrder()
+  const saved = [cheap, { runtime: 'unmeasured' }, expensive]
+  await file.set('reviewer', saved)
+
+  const preview = await plane.previewOrder(query)
+  assert.deepEqual(preview.current, saved)
+  assert.deepEqual(preview.proposed, saved)
+  assert.equal(preview.stamp, null)
+  assert.deepEqual((await file.read()).entries[0]?.seats, saved)
+})
+
+test('an expensive seat moves behind a cheaper one regardless of the order of the selectors', async () => {
+  const { file, plane, query, expensive, cheap } = reviewedOrder()
+  const other = { runtime: 'unmeasured' }
+  await file.set('reviewer', [expensive, other, cheap])
+
+  const preview = await plane.previewOrder({ ...query, left: query.right, right: query.left, current: [cheap, expensive] })
+  assert.deepEqual([preview.report.leftPerGoalUsd.value, preview.report.rightPerGoalUsd.value], [2, 10])
+  assert.deepEqual(preview.proposed, [cheap, other, expensive])
+  assert.ok(preview.stamp)
+  assert.deepEqual((await plane.applyOrder(preview.stamp)).entries[0]?.seats, preview.proposed)
+})
+
+test('the reviewed seats and the stamp describe the same version when a preference is added during preview', async t => {
+  const { file, plane, query, expensive, cheap } = reviewedOrder()
+  const third = { runtime: 'another' }
+  await file.set('reviewer', [expensive, cheap])
+  const fs = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
+  const read = fs.readFile
+  let edited = false
+  const hook = t.mock.method(fs, 'readFile', async (...args: Parameters<typeof read>) => {
+    const result = await read(...args)
+    if (!edited && args[0] === file.path) {
+      edited = true
+      await file.set('reviewer', [expensive, cheap, third])
+    }
+    return result
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const preview = await plane.previewOrder(query)
+  assert.ok(edited && preview.stamp)
+  assert.deepEqual(preview.current, [expensive, cheap])
+  await assert.rejects(plane.applyOrder(preview.stamp), /Seats changed/)
+  assert.deepEqual((await file.read()).entries[0]?.seats, [expensive, cheap, third])
+  const fresh = await plane.previewOrder(query)
+  assert.deepEqual(fresh.proposed, [cheap, expensive, third])
+  assert.ok(fresh.stamp)
+  assert.deepEqual((await plane.applyOrder(fresh.stamp)).entries[0]?.seats, fresh.proposed)
 })
 
 test('an Agent report contains only that Agent’s historical Seats and measurements', async () => {
