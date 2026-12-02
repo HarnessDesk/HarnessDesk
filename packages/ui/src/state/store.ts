@@ -4520,13 +4520,14 @@ export class AppStore {
   #rememberConversations(rows: readonly { readonly conversation?: ConversationLineage }[], openVisible = true): Promise<void> | undefined {
     let next: Map<SessionKey, ConversationLineage> | undefined
     const previous = this.#snapshot.conversationLineages
+    const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0
     for (const row of rows) {
       const conversation = row?.conversation
       // An older host can answer an optional lookup without a usable lineage.
       // Leave native navigation and its original read failure intact.
-      if (!conversation || typeof conversation.conversationId !== 'string' || !conversation.conversationId ||
+      if (!conversation || !validId(conversation.conversationId) ||
           !Array.isArray(conversation.segments) || !conversation.segments.every(segment =>
-            segment && typeof segment.runtime === 'string' && segment.runtime && typeof segment.sessionId === 'string' && segment.sessionId)) continue
+            segment && validId(segment.runtime) && validId(segment.sessionId))) continue
       const root = conversation.segments[0]
       if (!root) continue
       const known = (next ?? previous).get(segmentKey(root))
