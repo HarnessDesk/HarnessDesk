@@ -1,6 +1,6 @@
 import type { Intent } from '@harnessdesk/protocol'
 
-import { sameCanonicalPath } from './path-identity.js'
+import { compareClaimCheckouts } from './claim-checkouts.js'
 
 /** A deliberate agent block may be undone only by that same conversation. */
 export const blockedByCaller = (card: Intent, caller: { readonly runtime: string; readonly sessionId: string }): boolean =>
@@ -15,26 +15,24 @@ export const retainedWorkExpired = (claim: NonNullable<Intent['previousClaim']>)
   Date.now() - (claim.releasedAt ?? claim.at) >= RETAINED_WORK_MS
 
 /** Preserve the ownership baseline, never the current dirt, when the same card comes back. */
-export const carryCardWork = (before: readonly Intent[], next: readonly Intent[]): readonly Intent[] => {
+export const carryCardWork = (before: readonly Intent[], next: readonly Intent[], sameCheckout = compareClaimCheckouts(),
+  confirmed: (card: Intent) => boolean = () => true): readonly Intent[] => {
   const prior = new Map(before.map((card) => [card.id, card]))
-  const claimed = next.filter((card) => {
-    const old = prior.get(card.id)?.claim
-    return card.claim && (!old || card.claim.at !== old.at || card.claim.runtime !== old.runtime || card.claim.sessionId !== old.sessionId)
-  })
+  const claimed = next.filter(card => isNewClaim(card, prior.get(card.id)))
   const carried = next.map((card) => {
     const old = prior.get(card.id)
     if (!old || old === card) return card
     if (old.claim && !card.claim) {
-      const shared = old.claim.cwd && next.some((other) => other.id !== card.id && other.claim?.cwd &&
-        sameCanonicalPath(other.claim.cwd, old.claim!.cwd!))
+      const shared = old.claim.cwd && next.some((other) => other.id !== card.id && other.claim?.cwd && confirmed(other) &&
+        sameCheckout(other.claim.cwd, old.claim!.cwd!))
       return { ...card, previousClaim: !shared && (card.state === 'open' || card.state === 'blocked')
         ? { ...old.claim, releasedAt: Date.now() } : null }
     }
     if (!old.claim && card.claim) {
       const previous = old.previousClaim
-      const resumes = previous?.cwd && card.claim.cwd && sameCanonicalPath(previous.cwd, card.claim.cwd) &&
-        previous.runtime === card.claim.runtime && previous.sessionId === card.claim.sessionId &&
-        Array.isArray(previous.dirtyPaths) && !retainedWorkExpired(previous)
+      const resumes = previous?.cwd && card.claim.cwd && previous.runtime === card.claim.runtime &&
+        previous.sessionId === card.claim.sessionId && Array.isArray(previous.dirtyPaths) &&
+        !retainedWorkExpired(previous) && sameCheckout(previous.cwd, card.claim.cwd)
       return {
         ...card, previousClaim: null,
         claim: resumes ? { ...card.claim, head: previous.head, upstream: previous.upstream, dirtyPaths: previous.dirtyPaths, resumed: true } : card.claim,
@@ -45,7 +43,37 @@ export const carryCardWork = (before: readonly Intent[], next: readonly Intent[]
       ? { ...card, previousClaim: old.previousClaim ?? null } : card
   }).map((card) => card.previousClaim && (card.state === 'done' || card.state === 'abandoned' ||
     retainedWorkExpired(card.previousClaim) || (card.previousClaim.cwd && claimed.some((one) =>
-      one.id !== card.id && one.claim?.cwd && sameCanonicalPath(one.claim.cwd, card.previousClaim!.cwd!),
+      one.id !== card.id && one.claim?.cwd && sameCheckout(one.claim.cwd, card.previousClaim!.cwd!),
     ))) ? { ...card, previousClaim: null } : card)
   return carried.every((card, index) => card === next[index]) ? next : carried
 }
+
+/** Host-only checkout ownership records, kept for the same recovery window as a released claim. */
+export type CheckoutRetirements = readonly (readonly [string, number])[]
+
+/** The same identity as the original host journal, including the exact generation of the claim. */
+export const checkoutWorkKey = (room: string, id: number, claim: Intent['claim'] | Intent['previousClaim']): string =>
+  JSON.stringify([room, id, claim?.runtime, claim?.sessionId, claim?.at, claim?.cwd])
+
+export function isNewClaim(card: Intent, before: Intent | undefined): boolean {
+  const claim = card.claim, old = before?.claim
+  return Boolean(claim && (!old || claim.at !== old.at || claim.runtime !== old.runtime || claim.sessionId !== old.sessionId))
+}
+
+export function changedClaims(before: readonly Intent[], after: readonly Intent[]): Intent[] {
+  const prior = new Map(before.map(card => [card.id, card]))
+  return after.filter(card => isNewClaim(card, prior.get(card.id)))
+}
+
+/** Merge confirmed retirements without extending an expired release's lifetime. */
+export function checkoutRetirements(before: CheckoutRetirements, added: CheckoutRetirements): CheckoutRetirements {
+  if (!before.length && !added.length) return before
+  const now = Date.now(), kept = new Map<string, number>()
+  for (const [key, at] of [...before, ...added]) {
+    if (now - at < RETAINED_WORK_MS) kept.set(key, Math.max(at, kept.get(key) ?? at))
+  }
+  return [...kept]
+}
+
+export const validCheckoutRetirements = (value: unknown): value is CheckoutRetirements =>
+  Array.isArray(value) && value.every(row => Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && Number.isFinite(row[1]))

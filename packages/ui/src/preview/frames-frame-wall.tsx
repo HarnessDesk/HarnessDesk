@@ -658,7 +658,8 @@ export const FrameWall = () => {
       const entry = snapshot.agents!.find(one => one.definition)!
       const agent = { ...entry, id: 'unavailable-reviewer', path: '/app/agents/unavailable-reviewer/AGENT.md',
         definition: { ...entry.definition!, id: 'unavailable-reviewer', name: 'Unavailable reviewer' } }
-      const plan = { id: agent.id, from: 'prefer' as const, winner: null, blocked: null, candidates: [], ceiling: { level: 'read' as const, hold: 'asked' as const } }
+      const plan = { id: agent.id, identity: { path: agent.path, origin: agent.origin, digest: agent.digest },
+        from: 'prefer' as const, winner: null, blocked: null, candidates: [], ceiling: { level: 'read' as const, hold: 'asked' as const } }
       Object.assign(snapshot, { agents: [agent], agentPlans: new Map([[agent.id, plan]]) })
       const request = next.transport.request.bind(next.transport)
       next.transport.request = (async (method, params) => {

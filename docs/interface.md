@@ -443,7 +443,9 @@ New Team opens the shared dialog with its task, searchable Flow picker, roles
 and optional Done when. Runtime, model and effort use the shared choice menus.
 The automatic runtime supplies its models immediately; changing a model or
 effort makes that seat explicit. Escape closes an open picker before the
-dialog. Just a Team opens a shared board without fixed steps.
+dialog. Just a Team opens a shared board without fixed steps. Its card stays
+in the first position while the project’s Flows load, so the same click still
+chooses it when the catalogue arrives.
 **Most used** appears only for Flows that have actually been started on this
 desk; the rest stay under **More Flows**. Changing the Flow stays in the dialog
 and keeps each draft.
@@ -539,8 +541,17 @@ recover it too. A conversation in `/` still belongs to the `/` project.
 
 A folder that no longer exists, or was replaced by a file, is not listed as a
 project. Its conversations are kept and stay findable through search and the
-archive; a pinned conversation still appears in Pinned with its gone-folder mark. One line counts the gone
-folders, including roots known only from Teams. Its menu can forget them without
+archive; a pinned conversation still appears in Pinned with its gone-folder mark.
+If a project's symlink is removed or points somewhere new, its open window
+continues to use the original directory for **New session** and **Open terminal here**.
+This also works before the first conversation. Explicitly opening the link again
+selects its new destination in that window. Existing conversations with a recorded
+directory stay grouped with their original project and open a terminal there.
+If a different directory takes the original one's place, those actions become
+unavailable. For an older conversation whose linked directory cannot be verified,
+open the intended project to use its terminal.
+
+One line counts the gone folders, including roots known only from Teams. Its menu can forget them without
 deleting conversations or Teams. Missing-folder Teams stay reachable through
 search and the Teams page; their boards, Goals and receipts are kept.
 

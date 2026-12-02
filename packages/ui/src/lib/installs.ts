@@ -114,8 +114,8 @@ export const installSummary = (info: InstallInfo): string => {
 export const describeFallback = (info: InstallInfo): string | null => {
   const fallback = info.fallback
   if (!fallback) return null
-  if (info.chosen && !fallback.managed) return null
-  if (info.chosen && fallback.command === info.chosen.path) return null
+  if (info.chosen && (!fallback.managed || fallback.command === info.chosen.path)) return null
+  if (info.copies.some(copy => copy.managed && copy.path === fallback.command)) return null
   if (fallback.managed) {
     return `${fallback.version ?? 'A build'} downloaded by HarnessDesk${
       info.registryUpdate ? `; ${info.registryUpdate.version} is in the registry` : ''

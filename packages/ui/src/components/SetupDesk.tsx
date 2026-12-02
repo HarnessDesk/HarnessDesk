@@ -48,7 +48,7 @@ export const SetupDesk = ({
   // Sign-in state per agent comes from the same read the settings page uses;
   // without it every agent here would look signed out.
   useEffect(() => {
-    void store.loadAccounts()
+    void store.loadAccounts({ background: true })
   }, [store])
 
   return (

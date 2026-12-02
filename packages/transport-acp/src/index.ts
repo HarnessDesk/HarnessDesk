@@ -947,7 +947,7 @@ export class AcpConnection {
   #nextId = 0
   readonly #pending = new Map<number, Pending>()
   readonly #options: AcpConnectionOptions
-  #launch: { readonly command: string; readonly args: readonly string[] } | null = null
+  #launch: { readonly command: string; readonly args: readonly string[]; readonly cwd?: string } | null = null
   /**
    * Shutdowns still in flight — the deliberate one and the one the exit
    * handler starts when the bridge falls over on its own.
@@ -991,8 +991,11 @@ export class AcpConnection {
    * installs, or the one the person pinned. Takes effect on the next
    * `start()`, exactly like `withEnv`.
    */
-  withCommand(command: string, args: readonly string[]): void {
-    this.#launch = { command, args }
+  withCommand(command: string, args: readonly string[], ...directory: [] | [cwd: string | undefined]): void {
+    // A two-argument caller keeps its configured directory. A complete
+    // launch decision can explicitly clear the directory of a retired install.
+    const cwd = directory.length ? directory[0] : this.#options.cwd
+    this.#launch = { command, args, ...(cwd ? { cwd } : {}) }
   }
 
   /**
@@ -1038,8 +1041,8 @@ export class AcpConnection {
     }
     // And that wait yields, so another `start()` may have got there first.
     if (this.alive) return true
-    const launch = this.#launch ?? { command: this.#options.command, args: this.#options.args ?? [] }
-    const child = spawn(launch.command, [...launch.args], {
+    const launch = this.#launch ?? this.#options
+    const child = spawn(launch.command, [...(launch.args ?? [])], {
       stdio: ['pipe', 'pipe', 'pipe'],
       /* Its own process group, so it can be ended as a family.
          A bridge is rarely a leaf: it spawns the vendor's CLI, which spawns
@@ -1048,7 +1051,7 @@ export class AcpConnection {
          quitting the app freed the window and none of the processes behind it.
          With a group of its own, one signal reaches all of them. */
       detached: process.platform !== 'win32',
-      ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
+      ...(launch.cwd ? { cwd: launch.cwd } : {}),
       env: {
         ...process.env,
         ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),

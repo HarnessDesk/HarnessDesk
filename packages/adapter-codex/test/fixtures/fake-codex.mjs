@@ -1583,6 +1583,7 @@ rl.on('line', (line) => {
 
   switch (method) {
     case 'initialize':
+      if (process.env.FAKE_CODEX_BLOCK_INITIALIZE && existsSync(process.env.FAKE_CODEX_BLOCK_INITIALIZE)) return
       send({
         id,
         result: {
@@ -1817,7 +1818,9 @@ rl.on('line', (line) => {
         const marker = join(control, `held-${target.round}.json`)
         if (params.threadId === target.threadId && params.permissions === target.value && !existsSync(marker)) {
           const captured = threadSettings()
-          writeFileSync(marker, JSON.stringify({ pid: process.pid, threadId: params.threadId, value: target.value }))
+          const pendingMarker = `${marker}.${process.pid}.tmp`
+          writeFileSync(pendingMarker, JSON.stringify({ pid: process.pid, threadId: params.threadId, value: target.value }))
+          renameSync(pendingMarker, marker)
           const timer = setInterval(() => {
             if (!existsSync(join(control, `release-${target.round}`))) return
             clearInterval(timer)
@@ -2012,7 +2015,10 @@ rl.on('line', (line) => {
         send({ id, error: { code: -32600, message: 'No such file or directory (os error 2)' } })
         return
       }
-      send({ id, result: { isDirectory, isFile, isSymlink: false, createdAtMs: 1_700_000_000_000, modifiedAtMs: 1_700_000_001_000 } })
+      const generatedSizes = { '/w/large.bin': largeFileBytes, '/w/medium.png': mediumImageBytes }
+      const sizeBytes = params.path in FILES ? Buffer.byteLength(FILES[params.path]) : generatedSizes[params.path] ?? null
+      send({ id, result: { isDirectory, isFile, isSymlink: false, createdAtMs: 1_700_000_000_000, modifiedAtMs: 1_700_000_001_000,
+        ...(since(173) ? { sizeBytes } : {}) } })
       return
     }
 

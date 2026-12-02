@@ -6,6 +6,10 @@ import {
 
 import { readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { within, type Within } from '../seat-reads.js'
+import { isShellProjectIdentity } from '../shell-project.js'
+import { savedWorkspaceBinding, savedWorkspaceFolder, type WorkspaceRecord } from '../state.js'
+import { samePath } from '../worktree.js'
+import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from '../workspace-recovery.js'
 import {
   PathUnresolvableError,
   asText,
@@ -14,6 +18,9 @@ import {
   confine,
   isBinaryFile,
   isMissingWorkspaceFileError,
+  measureWorkspaceFolder,
+  WORKSPACE_FOLDER_TIMEOUT_MS,
+  sameWorkspaceFolder,
   sha256,
 } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
@@ -25,13 +32,10 @@ import type { MethodsUnder } from './context.js'
  */
 
 /**
- * How long any one of the most recent workspace's four live reads — its git
- * status, its `repoOf`, its `topLevel`, and its `realpath` — may take before
- * a saved or empty answer stands in instead (#939, #948). Each shells out or
- * hits the filesystem on `latest.path` alone, so a stalled mount under any
- * one of them must cost that one row, at most, never the whole list.
+ * How long to wait for the most recent workspace's Git facts, or an older
+ * record's missing real path, before using the recorded or empty answer.
  */
-export const RECENT_LATEST_READ_TIMEOUT_MS = 1_000
+export const RECENT_LATEST_READ_TIMEOUT_MS = WORKSPACE_FOLDER_TIMEOUT_MS
 
 /**
  * `within`, plus killing the process a read shells out to the moment the
@@ -51,51 +55,64 @@ const withinKillable = <T>(read: (signal: AbortSignal) => Promise<T>, ms: number
   })
 }
 
+const recordedGitRoots = (entry: WorkspaceRecord) => {
+  const identity = entry.shellIdentity
+  if (!isShellProjectIdentity(identity)) return {}
+  if (identity.gitCommonDir === null) return { checkoutRoot: null, repo: null }
+  return {
+    checkoutRoot: identity.checkoutRoot,
+    repo: { root: identity.project, worktree: !samePath(identity.project, identity.checkoutRoot) },
+  }
+}
+
+const rememberedWorkspace = (entry: WorkspaceRecord) => savedWorkspaceBinding(entry)
+  ? { ...entry, ...recordedGitRoots(entry), git: null }
+  : { ...entry, realPath: undefined, requiresOpen: true as const, git: null }
+
 export const workspaceMethods = {
   'workspace/recent': async (ctx) => {
-    // The most recent workspace is the one the renderer selects at
-    // startup, so it alone carries git info and a live `realPath`: one
-    // status call and one `realpath`, not one of each per folder ever
-    // opened.
-    //
-    // Every other entry's `realPath` is read straight off the stored record
-    // instead — `#openWorkspace` (host.ts) puts one there the moment a
-    // folder is opened — rather than resolved again here. Up to 50 entries
-    // are remembered, and a live resolve for every one of them, unbounded,
-    // let a single stale mount hold up the whole list; a comparison key that
-    // is a reload or two behind costs nothing worse than an extra row until
-    // the folder is opened again (#943). An entry from before this field
-    // existed simply has none yet, which is the same "no comparison key"
-    // state `ownPathOf` already tolerates.
-    //
-    // The latest entry's own four live reads — git status, `repoOf`,
-    // `topLevel` and `realPath` — are each bound the same way
-    // (`RECENT_LATEST_READ_TIMEOUT_MS`), and each answers with a saved or
-    // empty stand-in the moment its own bound is reached: a stalled mount
-    // must not hold up the list it heads, and freshness here is a nicety a
-    // slow filesystem forfeits, never something worth blocking on (#939,
-    // #948).
-    const [latest, ...rest] = ctx.state.state.workspaces
+    // Read the recorded physical folder. An old pathname alone may only be restored
+    // when it directly names the measured directory, without following an alias.
+    const latest = ctx.state.state.workspaces[0]
     if (!latest) return []
-    const [git, repo, checkoutRoot, resolved] = await Promise.all([
-      withinKillable((signal) => ctx.workspaces.gitStatus(latest.path, signal), RECENT_LATEST_READ_TIMEOUT_MS),
-      within(() => ctx.workspaces.repoOf(latest.path), RECENT_LATEST_READ_TIMEOUT_MS),
-      withinKillable((signal) => ctx.workspaces.topLevel(latest.path, signal), RECENT_LATEST_READ_TIMEOUT_MS),
-      within(() => ctx.workspaces.realPath(latest.path), RECENT_LATEST_READ_TIMEOUT_MS),
+    const remembered = () => ctx.state.state.workspaces.map(rememberedWorkspace)
+    const path = savedWorkspaceFolder(latest) ?? latest.path
+    const checked = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
+    if (ctx.state.state.workspaces[0] !== latest) return remembered()
+    const observed = checked.settled === 'value' ? checked.value : undefined
+    const identity = observed?.identity
+    if (!observed || !identity || !sameWorkspaceFolder(observed, { path: expectedRecentFolderPath(latest), identity: latest.folderIdentity })) return remembered()
+    let current = latest
+    if (!latest.folderIdentity) {
+      // Publish the receipt only once it is durable, and only for the same saved row.
+      const saved = await within(async () => {
+        const recovered = await recoverRecentWorkspaceFolder(ctx.state, latest, observed)
+        if (recovered) ctx.workspaces.forgetBoardRoots()
+        return recovered
+      }, RECENT_LATEST_READ_TIMEOUT_MS)
+      if (saved.settled === 'error') ctx.logger.warn('could not save the recovered project folder identity', { error: String(saved.error) })
+      if (saved.settled !== 'value' || !saved.value || ctx.state.state.workspaces[0] !== saved.value) return remembered()
+      current = saved.value
+    }
+    if (!savedWorkspaceFolder(current)) return remembered()
+    const [git, repo, checkoutRoot] = await Promise.all([
+      withinKillable((signal) => ctx.workspaces.gitStatus(path, signal), RECENT_LATEST_READ_TIMEOUT_MS),
+      within(() => ctx.workspaces.repoOf(path), RECENT_LATEST_READ_TIMEOUT_MS),
+      withinKillable((signal) => ctx.workspaces.topLevel(path, signal), RECENT_LATEST_READ_TIMEOUT_MS),
     ])
+    // Git can finish after the directory or the active saved row was replaced.
+    const after = await measureWorkspaceFolder(path, ctx.workspaces.readFolder)
+    if (ctx.state.state.workspaces[0] !== current || after.settled !== 'value' || !sameWorkspaceFolder(after.value, observed)) return remembered()
     const latestGit = git.settled === 'value' ? git.value : null
-    const latestRepo = repo.settled === 'value' ? repo.value : null
-    const latestCheckoutRoot = checkoutRoot.settled === 'value' ? checkoutRoot.value : null
-    const latestReal = resolved.settled === 'value' ? resolved.value : (latest.realPath ?? latest.path)
+    const recorded = recordedGitRoots(current)
     return [
       {
-        ...latest,
+        ...current,
         git: latestGit ? { branch: latestGit.branch, sha: latestGit.headSha } : null,
-        repo: latestRepo,
-        checkoutRoot: latestCheckoutRoot,
-        realPath: latestReal,
+        repo: (repo.settled === 'value' ? repo.value : null) ?? recorded.repo ?? null,
+        checkoutRoot: (checkoutRoot.settled === 'value' ? checkoutRoot.value : null) ?? recorded.checkoutRoot ?? null,
       },
-      ...rest.map((entry) => ({ ...entry, git: null })),
+      ...ctx.state.state.workspaces.slice(1).map(rememberedWorkspace),
     ]
   },
 
@@ -109,7 +126,13 @@ export const workspaceMethods = {
     return saveProjectCommands(ctx.state, project, { run: params.run, ...(params.setup !== undefined ? { setup: params.setup } : {}) })
   },
 
-  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path),
+  'workspace/verifyFolder': async (ctx, { folder }) => {
+    const expected = folder.identity ? folder : await ctx.workspaces.recordedFolder(folder.path)
+    if (!expected) return false
+    const checked = await measureWorkspaceFolder(folder.path, ctx.workspaces.readFolder)
+    return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
+  },
+  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder),
 
   'workspace/forget': async (ctx, params) => {
     await ctx.state.forgetWorkspace(params.path)
@@ -123,7 +146,7 @@ export const workspaceMethods = {
     }
     // Confined like every other path the renderer names: only an opened
     // workspace, or something inside one, can be revealed.
-    await ctx.options.revealPath(await confine(params.path, ctx.workspaces.openRoots()))
+    await ctx.options.revealPath(await confine(params.path, await ctx.workspaces.openRoots(params.path), ctx.workspaces))
     return null
   },
 
@@ -136,21 +159,21 @@ export const workspaceMethods = {
   },
 
   'workspace/files': async (ctx, params) => {
-    const root = await confine(params.root, ctx.workspaces.openRoots())
+    const root = await confine(params.root, await ctx.workspaces.fileRoots('search', params.root, params.runtime), ctx.workspaces)
     return ctx.runtimes.files(params.runtime).search([root], params.query, params.limit ?? 40)
   },
 
   'workspace/browse': async (ctx, params) => {
     if (params.mode !== 'entries') return browseDirectories(ctx.runtimes.files(params.runtime), params.path)
-    const root = await confine(params.root, await ctx.workspaces.fileRoots('read'))
-    const path = await confine(params.path ?? root, [root])
+    const root = await confine(params.root, await ctx.workspaces.fileRoots('read', params.root, params.runtime), ctx.workspaces)
+    const path = await confine(params.path ?? root, [root], ctx.workspaces)
     return browseWorkspaceEntries(ctx.runtimes.files(params.runtime), root, path)
   },
 
   'workspace/readFile': async (ctx, params) => {
     let path
     try {
-      path = await confine(params.path, await ctx.workspaces.fileRoots('read'))
+      path = await confine(params.path, await ctx.workspaces.fileRoots('read', params.path, params.runtime), ctx.workspaces)
     } catch (thrown) {
       if (!(thrown instanceof PathUnresolvableError)) throw thrown
       // Not a refusal: the disk would not say where this path leads, and that is the file's own state.
@@ -204,17 +227,17 @@ export const workspaceMethods = {
   },
 
   'workspace/stat': async (ctx, params) =>
-    ctx.runtimes.files(params.runtime).stat(await confine(params.path, await ctx.workspaces.fileRoots('read'))),
+    ctx.runtimes.files(params.runtime).stat(await confine(params.path, await ctx.workspaces.fileRoots('read', params.path, params.runtime), ctx.workspaces)),
 
   'preview/ticket': async (ctx, params) => {
     // Confinement is checked at issue time and again at redemption, so a
     // workspace being closed between the two closes the window as well.
-    await confine(params.path, await ctx.workspaces.fileRoots('read'))
-    return { ticket: ctx.workspaces.issuePreviewTicket(params.path, params.runtime) }
+    const path = await confine(params.path, await ctx.workspaces.fileRoots('read', params.path, params.runtime), ctx.workspaces)
+    return { ticket: ctx.workspaces.issuePreviewTicket(path, params.runtime) }
   },
 
   'file/save': async (ctx, params) => {
-    const path = await confine(params.path, await ctx.workspaces.fileRoots('write'))
+    const path = await confine(params.path, await ctx.workspaces.fileRoots('write', params.path, params.runtime), ctx.workspaces)
     const files = ctx.runtimes.files(params.runtime)
     if (!files.write) throw new Error('This runtime cannot write files from the interface.')
     // A failed stat/read is not permission to create over a file the host

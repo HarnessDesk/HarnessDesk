@@ -1375,6 +1375,35 @@ test('a permission request becomes an approval; the decision reaches the agent',
   }
 })
 
+for (const source of ['earlier tool call', 'request only']) {
+  test(`an edit permission names its file targets from the ${source} and keeps the peer's decision`, async t => {
+    const runtime = make()
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const tape = record(runtime)
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: `approve edits: ${source}` }])
+    const event = await tape.until(e => e.type === 'approval/requested')
+    assert.equal(event.type, 'approval/requested')
+    const { approval } = event
+    assert.equal(approval.type, 'permission')
+    assert.equal(approval.itemId, 'edit-call-17')
+    assert.equal(approval.cwd, '/tmp/w')
+    assert.equal(approval.summary, 'Run edit_file?')
+    assert.deepEqual(approval.facts, [
+      { label: 'File 1', value: '/tmp/w/src/data.js' },
+      { label: 'File 2', value: '/tmp/w/test/data.js' },
+    ])
+    assert.deepEqual(approval.options.map(({ id, intent }) => [id, intent]), [
+      ['edit/allow-once', 'approve'], ['edit/decline', 'deny'],
+    ])
+    await session.respondToApproval(approval.id, { type: 'option', optionId: 'edit/decline' })
+    const end = await tape.until(e => e.type === 'turn/completed')
+    assert.equal(end.type, 'turn/completed')
+    assert.ok(end.turn.items.some(item => item.type === 'assistantMessage' && item.text === 'edit/decline'))
+  })
+}
+
 test('the per-tool MCP adapter presents the session label and preserves each Gemini approval scope', async () => {
   const runtime = new AcpRuntime({
     id: 'gemini',
@@ -1621,6 +1650,22 @@ test('an agent dying mid-turn fails the turn cleanly — never hangs', async () 
     assert.equal(turn.error?.code, 'runtimeUnavailable', 'and what kind of failure it was')
     assert.equal(typeof turn.durationMs, 'number', 'a failed live turn still carries its wall time')
     assert.equal(runtime.health().state, 'unavailable')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('a provider that rejects the configured API key leaves a readable sign-in action', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    await session.send([{ type: 'text', text: 'use the rejected key' }])
+    const completed = await tape.until((event) => event.type === 'turn/completed')
+    const { error } = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+    assert.equal(error?.code, 'auth')
+    assert.equal(error.message, 'The provider rejected the configured API key.')
   } finally {
     await runtime.dispose()
   }
@@ -2215,6 +2260,43 @@ test('checkInstallation without an executable has nothing to compare', async () 
   } finally {
     await runtime.dispose()
   }
+})
+
+test('a recheck compares the full launch, and a null decision restores the configured command and environment', async t => {
+  const selectedArgs = ['--import=data:text/javascript,process.env.FAKE_ACP_AGENT_VERSION%3D%272.1.0%27', FAKE]
+  const config = { id: 'fixture-launch', name: 'Fixture', command: process.execPath, args: [FAKE], env: { FAKE_ACP_AGENT_VERSION: '1.0.0' } }
+  let choice: { command: string; args: string[]; version: string; env?: Record<string, string> } | null = {
+    command: process.execPath, args: selectedArgs, version: '2.0.0', env: { FAKE_ACP_AGENT_VERSION: '2.2.0' },
+  }
+  const runtime = new AcpRuntime({ ...config, resolveLaunch: async () => choice })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(runtime.info.version, '2.1.0')
+  choice = { ...choice, args: [FAKE] }
+  assert.equal((await runtime.checkInstallation()).changed, true)
+  assert.equal(runtime.info.version, '2.2.0')
+  choice = { ...choice, env: { FAKE_ACP_AGENT_VERSION: '2.3.0' } }
+  assert.equal((await runtime.checkInstallation()).changed, true)
+  assert.equal(runtime.info.version, '2.3.0')
+  choice = null
+  assert.equal((await runtime.checkInstallation()).changed, true)
+  assert.equal(runtime.info.version, '1.0.0')
+  assert.deepEqual(await runtime.checkInstallation(), { changed: false })
+})
+
+test('each registry release supplies its complete environment over the host values', async t => {
+  const observe = "process.env.FAKE_ACP_AGENT_VERSION = [process.env.FIXTURE_ACP_HOST, process.env.FIXTURE_ACP_OLD ?? 'absent', process.env.FIXTURE_ACP_NEW ?? 'absent'].join('-')"
+  const args = [`--import=data:text/javascript,${encodeURIComponent(observe)}`, FAKE]
+  const host = { FIXTURE_ACP_HOST: 'host' }
+  let choice = { command: process.execPath, args, env: { FIXTURE_ACP_OLD: 'one' } as Record<string, string>, version: '1.0.0' }
+  const runtime = new AcpRuntime({ id: 'fixture-env', name: 'Fixture', command: process.execPath, args,
+    env: { ...host, ...choice.env }, launchBaseEnv: host, resolveLaunch: async () => choice })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.equal(runtime.info.version, 'host-one-absent')
+  choice = { ...choice, env: { FIXTURE_ACP_NEW: 'two' }, version: '2.0.0' }
+  assert.equal((await runtime.checkInstallation()).changed, true)
+  assert.equal(runtime.info.version, 'host-absent-two')
 })
 
 test('checkInstallation notices the driven CLI changing and restarts when idle', async (t) => {
@@ -3645,7 +3727,7 @@ test('retired ACP resume discards a gated replay without touching a sibling', as
   const dir = await mkdtemp(join(tmpdir(), 'acp-retired-open-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const gate = join(dir, 'continue')
-  const { runtime, opened } = await storedAgent(t, root => ({ target: { cwd: root, turns: [['old']] }, sibling: { cwd: root } }), { FAKE_ACP_LOAD_GATE: gate, FAKE_ACP_LOAD_GATE_POLL: '1' }, true)
+  const { runtime, opened } = await storedAgent(t, root => ({ target: { cwd: root, turns: [['old']] }, sibling: { cwd: root } }), { FAKE_ACP_LOAD_GATE: gate }, true)
   const events: AgentEvent[] = []
   runtime.subscribe(event => events.push(event))
   const sibling = await runtime.createSession({ cwd: dir })
@@ -3685,10 +3767,10 @@ test('idle stop retires the exact abandoned ACP resume owner and a new connectio
   const dir = await mkdtemp(join(tmpdir(), 'acp-idle-retired-open-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const gate = join(dir, 'continue')
-  const { runtime, opened } = await storedAgent(t, root => ({ target: { cwd: root, turns: [['old']] } }), { FAKE_ACP_LOAD_GATE: gate, FAKE_ACP_LOAD_GATE_POLL: '1' }, true)
+  const { runtime, opened } = await storedAgent(t, root => ({ target: { cwd: root, turns: [['old']] } }), { FAKE_ACP_LOAD_GATE: gate }, true)
   const sibling = await runtime.createSession({ cwd: dir }), id = sessionId('target')
-  const owner = runtime.resumeOwner(id), deaths: object[] = []
-  runtime.onResumeOwnerDied(value => deaths.push(value))
+  const owner = runtime.resumeOwner(id), deaths = new Map<object, unknown>()
+  runtime.onResumeOwnerDied((value, release) => { deaths.set(value, release) })
   const attempt = runtime.beginResumeAttempt(id, {}, owner)
   const refused = assert.rejects(attempt.result, /given up|retired/)
   for (let n = 0; n < 500 && !opened().some(one => one.method === 'session/load' && one.sessionId === 'target'); n++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -3700,7 +3782,7 @@ test('idle stop retires the exact abandoned ACP resume owner and a new connectio
   await sibling.close()
   const before = runtime.resourceProcessIds()
   assert.equal(await runtime.stopForIdle(), true)
-  assert.ok(deaths.includes(owner), 'successful idle stop reports the exact dead owner')
+  assert.deepEqual(deaths.get(owner), { sessionId: id }, 'confirmed idle release names the exact retired conversation')
   await retirement
   await runtime.start()
   const next = runtime.resumeOwner(id)
@@ -3795,7 +3877,7 @@ test('an abandoned gated ACP tool refusal cannot retry or change capability', as
   t.after(() => rm(dir, { recursive: true, force: true }))
   const gate = join(dir, 'continue')
   const { runtime, opened } = await storedAgent(t, root => ({ target: { cwd: root }, sibling: { cwd: root } }),
-    { FAKE_ACP_LOAD_GATE: gate, FAKE_ACP_LOAD_GATE_POLL: '1', FAKE_ACP_LOAD_REFUSE_TOOLS: '1' }, true, false, true)
+    { FAKE_ACP_LOAD_GATE: gate, FAKE_ACP_LOAD_REFUSE_TOOLS: '1' }, true, false, true)
   const sibling = await runtime.createSession({ cwd: dir })
   const owner = runtime.resumeOwner(sessionId('target'))
   const attempt = runtime.beginResumeAttempt(sessionId('target'), {}, owner)

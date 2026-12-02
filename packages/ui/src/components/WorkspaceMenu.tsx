@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 
-import { migratedRoots, projectGroupRootOf, type ProjectGroup } from '../lib/projects'
+import { migratedRoots, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
 import { projectMenuGit } from '../lib/project-menu-git'
 import { isPathInside } from '../lib/paths'
+import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { captureForRoot, captureWords } from '../lib/provenance'
 import { isDesktop } from '../lib/desktop'
 import { useSnapshot, useStore } from '../state/context'
@@ -68,16 +69,7 @@ export const WorkspaceMenu = ({
   group: ProjectGroup
   /** Whether `group` is the folder the app has open right now. */
   current: boolean
-  /**
-   * `group.root`, corrected for the one case it must not be acted on
-   * directly: a non-git folder opened through an alias groups by the
-   * host's `realPath` (#907), and starting a session, opening a worktree
-   * or opening the workspace at that spelling reopened the exact alias
-   * this row exists to fold away, as a second, indistinguishable one. Equal
-   * to `group.root` whenever `current` is false — there is no "the
-   * spelling it was opened at" for a project this window is not standing
-   * in, only the root its own sessions were grouped by.
-   */
+  /** Where work starts for this row, including the current folder's opened spelling. */
   actualRoot: string
   at: MenuPoint | null
   onClose: () => void
@@ -139,7 +131,30 @@ const WorkspaceRows = ({
   const close = useMenuClose()
   const [confirming, setConfirming] = useState<'archive' | 'remove' | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { void store.refreshWorkspaceGit(actualRoot) }, [store, actualRoot])
+  const unresolved = requiresWorkspaceOpen(snapshot, actualRoot)
+  const folder = projectActionFolder(snapshot, actualRoot)
+  const path = folder?.path, identity = folder?.identity
+  const [failedRead, setFailedRead] = useState<{
+    root: string; path?: string; identity?: string; folderAvailable: boolean
+  } | null>(null)
+  const gitUnavailable = failedRead?.root === actualRoot && failedRead.path === path && failedRead.identity === identity
+  const needsOpen = unresolved || (gitUnavailable && !failedRead.folderAvailable)
+  useEffect(() => {
+    if (unresolved) return
+    let current = true
+    void Promise.resolve(store.refreshWorkspaceGit(actualRoot)).then(async ok => {
+      if (!current) return
+      if (ok !== false) {
+        setFailedRead(null)
+        return
+      }
+      // Git can fail in a directory that is still open. Only the folder
+      // check decides whether actions such as New session need a reopen.
+      const available = path ? await store.transport.request('workspace/verifyFolder', { folder: { path, identity } }).catch(() => null) : true
+      if (current) setFailedRead({ root: actualRoot, path, identity, folderAvailable: available === true })
+    })
+    return () => { current = false }
+  }, [store, actualRoot, unresolved, path, identity])
 
   // Canonical, like `group.root` itself — a workspace opened through an
   // alias (a symlink, or a non-git folder the host now resolves too, #907)
@@ -160,9 +175,10 @@ const WorkspaceRows = ({
   // repository metadata also covers projects with no sessions and detached
   // checkouts.
   const { isRepo: hasGit, git } = projectMenuGit(snapshot, actualRoot, current, openEntry, group)
-  const isRepo = hasGit || Boolean((current ? snapshot.workspace : openEntry)?.repo) ||
-    group.sessions.some((summary) => Boolean(summary.repo))
-  const count = group.sessions.length
+  const isRepo = !needsOpen && !gitUnavailable && (hasGit || Boolean((current ? snapshot.workspace : openEntry)?.repo) ||
+    group.sessions.some((summary) => Boolean(summary.repo)))
+  const sessions = group.hiddenSessions ? [...group.sessions, ...group.hiddenSessions] : group.sessions
+  const count = sessions.length
   const sessionsWord = count === 1 ? '1 session' : `${count} sessions`
   /* How capture is going, for the repository this project is homed in. It is
      said here, in one item, and not on the project's row: the row says which
@@ -212,7 +228,7 @@ const WorkspaceRows = ({
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await store.archiveSessions(group.sessions)
+                await store.archiveSessions(sessions)
                 if (remove && openEntry) await store.forgetWorkspace(openEntry.path)
               })
             }
@@ -226,19 +242,20 @@ const WorkspaceRows = ({
 
   return (
     <>
+      {needsOpen && <MenuNote>Open the workspace to confirm which folder to use.</MenuNote>}
       <MenuItem
         icon={<PlusIcon size={14} />}
         label="New session here"
-        hint={current ? undefined : 'Switches to this folder first.'}
-        disabled={!ready}
+        hint={current || needsOpen ? undefined : 'Switches to this folder first.'}
+        disabled={needsOpen || !ready}
         onSelect={() => void store.startSessionIn(actualRoot)}
       />
       {!isRepo ? (
         <MenuItem
           icon={<BranchIcon size={14} />}
           label="New worktree…"
-          title="Its own checkout on its own branch."
-          disabled="Worktrees need a git repository."
+          title={needsOpen ? undefined : 'Its own checkout on its own branch.'}
+          disabled={needsOpen || (gitUnavailable ? 'Git status could not be read.' : 'Worktrees need a git repository.')}
           onSelect={() => onNewWorktree(actualRoot)}
         />
       ) : git?.branch && git.sha === null ? (
@@ -254,26 +271,26 @@ const WorkspaceRows = ({
         />}
       <MenuSeparator />
 
-      {!current && (
+      {(!current || needsOpen) && (
         <MenuItem
           icon={<FolderOpenIcon size={14} />}
           label="Open workspace"
           title="Make this the folder the app works in."
-          onSelect={() => void store.openWorkspace(openEntry?.path ?? actualRoot)}
+          onSelect={() => void store.openWorkspace(workspaceToReopen(group.root, snapshot.workspaces))}
         />
       )}
       {isDesktop() && (
         <MenuItem
           icon={<FolderOpenIcon size={14} />}
           label="Reveal in Finder"
-          disabled={opened || current ? false : 'Open the workspace first.'}
+          disabled={needsOpen || (!(opened || current) && 'Open the workspace first.')}
           onSelect={() => void store.revealWorkspace(actualRoot)}
         />
       )}
       <MenuItem
         icon={<TerminalIcon size={14} />}
         label="Open terminal here"
-        disabled={!ready}
+        disabled={needsOpen || !ready}
         onSelect={() => void store.openTerminal({ cwd: actualRoot })}
       />
       {isRepo && (
@@ -294,14 +311,15 @@ const WorkspaceRows = ({
       <MenuItem
         icon={<SettingsIcon size={14} />}
         label="Project settings"
-        title="Its own Agents, on a page of its own."
+        title={needsOpen ? undefined : 'Its own Agents, on a page of its own.'}
+        disabled={needsOpen}
         onSelect={() => store.askSettings('workspaces', group.root)}
       />
       {/* The control is the one the project's page offers beside this state:
           retry while capture is on, turn it on while it is off. The host's own
           reason and next step are on hover — a fact that varies, in the host's
           words, which the row has not earned a line for. */}
-      {capture && (
+      {!needsOpen && capture && (
         <MenuItem
           icon={<RetryIcon size={14} />}
           label={`Capture ${captureWords(capture).label.toLowerCase()}`}

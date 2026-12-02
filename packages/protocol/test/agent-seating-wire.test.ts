@@ -10,3 +10,12 @@ test('agent/seating/set preserves an expected absent entry separately from an om
   assert.equal(parse(params).expected, undefined)
   assert.deepEqual(parse({ ...params, expected: params.seats }).expected, parse(params).seats)
 })
+
+test('an Agent seat can require the exact selected definition and still accepts older requests', () => {
+  const params = { id: 'reviewer', cwd: '/project' }
+  const parse = (params: unknown) => parseClientMessage({ id: 1, method: 'agent/seat', params }).params as HostParams<'agent/seat'>
+  const expected = { path: '/project/.harnessdesk/agents/reviewer/AGENT.md', origin: 'project', digest: 'reviewed' }
+  assert.deepEqual(parse({ ...params, expected }).expected, expected)
+  assert.equal(parse(params).expected, undefined)
+  assert.throws(() => parse({ ...params, expected: { path: expected.path } }))
+})

@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { FlowEntry, FlowExecution, FlowPreview, FrontDoorPreview, HostMethodName } from '@harnessdesk/protocol'
+import type { AgentEntry, FlowEntry, FlowExecution, FlowPreview, FrontDoorPreview, HostMethodName } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
@@ -107,6 +107,88 @@ const requestSpy = (store: AppStore, handlers: Partial<Record<HostMethodName, (p
     if (handler) return handler(params)
     return null
   }) as never)
+
+const pointer = (target: EventTarget, type: string, pointerId = 3) => act(() => {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId }))
+})
+
+it('holds the loading picker through a primary press when Flows arrive, then selects the original card', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (value: FlowEntry[]) => void
+  requestSpy(store, { 'flow/catalog': () => new Promise(resolve => { answer = resolve }), 'agent/list': () => [] })
+  render(store)
+  await settle()
+  const plain = rowFor('Just a Team')
+  pointer(plain, 'pointerdown')
+  await act(async () => answer([ENTRY('review', 'Review')]))
+  expect(document.querySelector('[aria-label="Loading Flows"]')).not.toBeNull()
+  expect(document.querySelectorAll('[data-slot="flow-card"]')).toHaveLength(1)
+  pointer(plain, 'pointerup')
+  act(() => plain.click())
+  await settle()
+  expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Just a Team')
+  act(() => button('Change').click())
+  expect(rowFor('Review')).toBeDefined()
+})
+
+it('keeps a pressed card steady when the catalogue succeeds on a later project read', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let opened = false
+  let answer!: (value: FlowEntry[]) => void
+  requestSpy(store, {
+    'flow/catalog': () => {
+      if (!opened) throw new Error('This project is outside every folder and repository opened here. Open it first.')
+      return new Promise(resolve => { answer = resolve })
+    },
+    'workspace/open': () => { opened = true; return { path: '/repo', name: 'repo', lastOpenedAt: 1 } },
+    'workspace/recent': () => [], 'agent/list': () => [], 'agent/seat/dry': () => [], 'worktree/list': () => [],
+  })
+  render(store)
+  await settle()
+  await act(async () => button('Open repo').click())
+  const plain = rowFor('Just a Team')
+  pointer(plain, 'pointerdown')
+  await act(async () => answer([ENTRY('review', 'Review')]))
+  expect(document.body.textContent).toContain('These Flows could not be read')
+  expect(document.querySelectorAll('[data-slot="flow-card"]')).toHaveLength(1)
+  pointer(plain, 'pointerup')
+  act(() => plain.click())
+  await settle()
+  expect(document.body.textContent).not.toContain('These Flows could not be read')
+  expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Just a Team')
+})
+
+it.each(['pointercancel', 'blur', 'pointerup outside'])('shows the latest catalogue after %s without selecting anything', async ending => {
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (value: FlowEntry[]) => void
+  requestSpy(store, { 'flow/catalog': () => new Promise(resolve => { answer = resolve }), 'agent/list': () => [] })
+  render(store)
+  await settle()
+  pointer(rowFor('Just a Team'), 'pointerdown')
+  await act(async () => answer([ENTRY('review', 'Review')]))
+  pointer(window, 'pointercancel', 4)
+  expect(document.querySelectorAll('[data-slot="flow-card"]')).toHaveLength(1)
+  if (ending === 'blur') act(() => window.dispatchEvent(new Event('blur')))
+  else pointer(document.body, ending === 'pointerup outside' ? 'pointerup' : 'pointercancel')
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(rowFor('Review')).toBeDefined()
+  expect(document.querySelector('[data-slot="selected-flow"]')).toBeNull()
+})
+
+it('keeps the plain Team first as the catalogue arrives and lets the keyboard reach the next Flow', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (value: FlowEntry[]) => void
+  requestSpy(store, { 'flow/catalog': () => new Promise(resolve => { answer = resolve }), 'agent/list': () => [] })
+  render(store)
+  await settle()
+  const plain = rowFor('Just a Team')
+  act(() => plain.focus())
+  await act(async () => answer([ENTRY('a', 'First'), ENTRY('b', 'Second')]))
+  expect(document.querySelector('[data-slot="flow-card"]')).toBe(plain)
+  expect(document.activeElement).toBe(plain)
+  act(() => plain.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  expect(document.activeElement).toBe(rowFor('First'))
+})
 
 it('shows three quick Flows, then replaces the catalogue with the selected policy and Change', async () => {
   const store = new AppStore('ws://localhost:0/')
@@ -913,6 +995,142 @@ it('Just a Team starts through selected-project admission instead of generic Goa
   expect(onClose).toHaveBeenCalledOnce()
 })
 
+const teamAgent = (id: string, name: string, digest: string): AgentEntry => ({
+  id, origin: 'project', path: `/repo/.harnessdesk/agents/${id}/AGENT.md`, digest, shadows: [], problems: [],
+  definition: { id, name, ceiling: 'read', ceilingFrom: 'ceiling', answers: [], produces: [], skills: [], mcp: [], prefer: [], brief: 'Review the work.' },
+})
+
+const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
+  const store = new AppStore('ws://localhost:0/')
+  const workspace = { path: '/repo', name: 'repo', lastOpenedAt: 1 }
+  const windowAgent = teamAgent('elsewhere', 'Other project only', 'elsewhere')
+  let roster = entries
+  requestSpy(store, {
+    'workspace/open': () => workspace, 'workspace/recent': () => [workspace], 'flow/catalog': () => [],
+    'agent/list': input => (input as { project: string }).project === root ? roster : [windowAgent], 'agent/seat/dry': () => [],
+  })
+  await store.openWorkspace(workspace.path)
+  await store.loadAgents()
+  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' } } as import('@harnessdesk/protocol').GoalView)
+  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
+  vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  const { onClose } = render(store, { kind: 'project', root }, undefined, 'Review the project')
+  await settle()
+  await act(async () => rowFor('Just a Team').click())
+  return { store, start, add, seat, onClose, replace: (next: AgentEntry[]) => { roster = next } }
+}
+
+const teamChoice = (name: string) => document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Seat ${name}"]`)
+const expectedAgent = ({ path, origin, digest }: AgentEntry) => ({ path, origin, digest })
+
+it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit choice after a checked Agent’s %s', async change => {
+  const first = teamAgent('reviewer', 'Original reviewer', 'first')
+  const second = teamAgent('reviewer', 'Second reviewer', 'second')
+  const rig = await plainSeats([first])
+  await act(async () => teamChoice('Original reviewer')!.click())
+  await act(async () => button('Completion and dry run').click())
+  await act(async () => button('Dry run').click())
+  expect(document.body.textContent).toContain('1 selected Agent')
+  rig.replace(change === 'replacement' ? [second] : [])
+  await act(async () => { await rig.store.loadAgents() })
+  await vi.waitFor(() => expect(button('Start Team').disabled).toBe(true))
+  expect(document.body.textContent).not.toContain('1 selected Agent')
+  if (change === 'replacement') {
+    expect(teamChoice('Second reviewer')?.getAttribute('aria-checked')).toBe('false')
+    await act(async () => teamChoice('Second reviewer')!.click())
+  } else {
+    await act(async () => button('Remove changed selections').click())
+  }
+  expect(button('Start Team').disabled).toBe(false)
+  await act(async () => button('Start Team').click())
+  if (change === 'replacement') expect(rig.seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team', agent: second.id, expected: expectedAgent(second) })
+  else expect(rig.seat).not.toHaveBeenCalled()
+})
+
+it('Just a Team sends the checked definition without a refresh and retries only the unfinished seat after an identity refusal', async () => {
+  const writer = teamAgent('writer', 'Writer', 'writer')
+  const first = teamAgent('reviewer', 'First reviewer', 'first')
+  const second = teamAgent('reviewer', 'Second reviewer', 'second')
+  const rig = await plainSeats([writer, first])
+  await act(async () => teamChoice('Writer')!.click())
+  await act(async () => teamChoice('First reviewer')!.click())
+  rig.replace([writer, second])
+  rig.seat.mockImplementation(async request => {
+    if (request.agent === first.id && request.expected?.digest !== second.digest) throw new Error('The selected Agent definition changed.')
+    return {} as never
+  })
+  await act(async () => button('Start Team').click())
+  expect(rig.seat.mock.calls.map(call => call[0])).toEqual([
+    { goal: 'team', agent: writer.id, expected: expectedAgent(writer) }, { goal: 'team', agent: first.id, expected: expectedAgent(first) },
+  ])
+  await vi.waitFor(() => expect(teamChoice('Second reviewer')?.getAttribute('aria-checked')).toBe('false'))
+  expect(teamChoice('Writer')?.getAttribute('aria-disabled')).toBe('true')
+  expect(button('Retry unfinished').disabled).toBe(true)
+  expect(rig.onClose).not.toHaveBeenCalled()
+  await act(async () => teamChoice('Second reviewer')!.click())
+  await act(async () => button('Completion and dry run').click())
+  await act(async () => button('Dry run').click())
+  expect(document.body.textContent).toContain('1 already seated · 1 left to seat.')
+  await act(async () => button('Retry unfinished').click())
+  expect(rig.seat.mock.calls.at(-1)?.[0]).toEqual({ goal: 'team', agent: second.id, expected: expectedAgent(second) })
+  expect(rig.seat).toHaveBeenCalledTimes(3)
+  expect(rig.start).toHaveBeenCalledOnce()
+  expect(rig.add).toHaveBeenCalledOnce()
+  expect(rig.onClose).toHaveBeenCalledOnce()
+})
+
+it('Just a Team offers the target project’s scoped roster when another project is open', async () => {
+  const target = { ...teamAgent('reviewer', 'Target reviewer', 'target'), path: '/other/.harnessdesk/agents/reviewer/AGENT.md' }
+  const rig = await plainSeats([target], '/other')
+  expect(teamChoice('Other project only')).toBeNull()
+  await act(async () => teamChoice('Target reviewer')!.click())
+  await act(async () => button('Start Team').click())
+  expect(rig.seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team', agent: target.id, expected: expectedAgent(target) })
+})
+
+it('Just a Team can retry a refused seat as soon as the fresh roster arrives while the bulk seat plan is pending', async () => {
+  const reviewer = teamAgent('reviewer', 'Reviewer', 'checked')
+  const rig = await plainSeats([reviewer])
+  rig.seat.mockRestore()
+  let answerRoster!: (entries: readonly AgentEntry[]) => void
+  const roster = new Promise<readonly AgentEntry[]>(resolve => { answerRoster = resolve })
+  let finishPlans!: () => void
+  let failPlans!: (error: Error) => void
+  const plans = new Promise<never[]>((resolve, reject) => { finishPlans = () => resolve([]); failPlans = reject })
+  let attempts = 0
+  const wire = requestSpy(rig.store, {
+    'agent/list': () => roster,
+    'agent/seat/dry': () => plans,
+    'goal/seat': () => {
+      if (++attempts === 1) throw new Error('Seat is busy.')
+      return { id: 'accepted', board: 'team' }
+    },
+    'goal/read': () => ({ goal: { id: 'team', revision: 1 }, board: { id: 'team' } }),
+  })
+  try {
+    await act(async () => teamChoice('Reviewer')!.click())
+    await act(async () => button('Start Team').click())
+    expect(attempts).toBe(1)
+    expect(document.body.textContent).toContain('Seat is busy.')
+    expect(button('Starting…').disabled).toBe(true)
+
+    await act(async () => answerRoster([reviewer]))
+    expect(wire.mock.calls.some(([method]) => method === 'agent/seat/dry')).toBe(true)
+    expect(button('Retry unfinished').disabled).toBe(false)
+    await act(async () => button('Retry unfinished').click())
+    expect(attempts).toBe(2)
+    expect(rig.onClose).toHaveBeenCalledOnce()
+    expect(rig.start).toHaveBeenCalledOnce()
+    expect(rig.add).toHaveBeenCalledOnce()
+    expect(rig.store.getSnapshot().agentPlansFailed).toBe(false)
+    await act(async () => failPlans(new Error('Seat plans unavailable.')))
+    await vi.waitFor(() => expect(rig.store.getSnapshot().agentPlansFailed).toBe(true))
+  } finally {
+    await act(async () => finishPlans())
+  }
+})
+
 it('Just a Team creates a flow-less Team with the typed completion sentence', async () => {
   const store = new AppStore('ws://localhost:0/')
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
@@ -1429,23 +1647,29 @@ it('can open a project before its shape catalogue can be read', async () => {
   expect(document.body.textContent).not.toContain('outside every folder and repository opened here')
 })
 
-it.each(['try', 'preview'])('Just a Team reopens a changed checkout after the %s refusal and waits for an explicit retry', async wording => {
+it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout after the %s refusal and waits for an explicit retry', async wording => {
   const store = new AppStore('ws://localhost:0/')
-  const refusal = `The project checkout changed. Open the project folder again, then ${wording} again.`
+  const physical = '/work/storefront'
+  const refusal = wording === 'folder' ? 'The project folder changed or is no longer available. Open the intended folder again.'
+    : `The project checkout changed. Open the project folder again, then ${wording} again.`
+  const replacement = { path: physical, name: 'storefront', lastOpenedAt: 1,
+    ...(wording === 'folder' ? { realPath: physical, folderIdentity: 'new' } : {}) }
+  if (wording === 'folder') Object.assign(store.getSnapshot(), {
+    workspace: { path: '/selected', name: 'selected', realPath: physical, folderIdentity: 'original', lastOpenedAt: 1 },
+  })
   let opened = false
   let finishOpen!: () => void
+  const agents = ['writer', 'reviewer'].map(id => ({
+    ...teamAgent(id, id === 'writer' ? 'Writer' : 'Reviewer', 'd'), origin: 'builtin' as const, path: `/app/agents/${id}/AGENT.md`,
+  }))
   requestSpy(store, {
-    'flow/catalog': () => [], 'agent/list': () => [], 'worktree/list': () => [],
+    'flow/catalog': () => [], 'agent/list': () => agents, 'worktree/list': () => [],
     'workspace/open': () => new Promise(resolve => { finishOpen = () => {
       opened = true
-      resolve({ path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 })
+      resolve(replacement)
     } }),
-    'workspace/recent': () => [{ path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 }],
+    'workspace/recent': () => [replacement], 'workspace/verifyFolder': () => true,
   })
-  Object.assign(store.getSnapshot(), { agents: ['writer', 'reviewer'].map(id => ({
-    id, origin: 'builtin', path: `/app/agents/${id}/AGENT.md`, digest: 'd', shadows: [], problems: [],
-    definition: { id, name: id === 'writer' ? 'Writer' : 'Reviewer', description: '', ceiling: 'edit', ceilingFrom: 'permission', answers: [], produces: [], skills: [], mcp: [], prefer: [], brief: 'Inspect the work.' },
-  } satisfies import('@harnessdesk/protocol').AgentEntry)) })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
@@ -1481,9 +1705,11 @@ it.each(['try', 'preview'])('Just a Team reopens a changed checkout after the %s
   expect(button('Start Team').disabled).toBe(false)
   await act(async () => button('Start Team').click())
   expect(start).toHaveBeenCalledTimes(2)
-  expect(start).toHaveBeenLastCalledWith({ root: '/work/storefront', sentence: 'Inspect the cart', checkout: 'shared' })
+  const body = { root: physical, sentence: 'Inspect the cart', checkout: 'shared' }
+  expect(start).toHaveBeenNthCalledWith(1, { ...body, ...(wording === 'folder' ? { expectedFolder: { path: physical, identity: 'original' } } : {}) })
+  expect(start).toHaveBeenLastCalledWith({ ...body, ...(wording === 'folder' ? { expectedFolder: { path: physical, identity: 'new' } } : {}) })
   expect(add).toHaveBeenCalledExactlyOnceWith('team-1', { title: 'Inspect the cart' })
-  expect(seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team-1', agent: 'writer' })
+  expect(seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team-1', agent: 'writer', expected: expectedAgent(agents[0]!) })
   expect(openGoal).toHaveBeenCalledExactlyOnceWith('team-1')
   expect(onClose).toHaveBeenCalledOnce()
 })

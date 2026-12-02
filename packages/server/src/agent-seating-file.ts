@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { SEAT_PREFERENCE_LIMIT, type FlowSeat, type MachineSeating, type SeatingProblem } from '@harnessdesk/protocol'
@@ -45,6 +45,8 @@ export const SEATING_FILE = 'seating.json'
 const SEATING_REVISION = '$revision'
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const textFingerprint = (text: string | null): string => createHash('sha256').update(JSON.stringify(text)).digest('hex')
+const seatsChanged = (): Error => new Error('Seats changed while you were choosing. Refresh and try again.')
 
 /**
  * A file that could not be read at all, said as a sentence like every other
@@ -215,15 +217,27 @@ export class MachineSeatingFile {
     private readonly options: MachineSeatingFileOptions = {},
   ) {}
 
-  async #readNow(): Promise<MachineSeating> {
-    let text: string
+  async #readText(): Promise<string | null> {
     try {
-      text = await readFile(this.path, 'utf8')
+      return await readFile(this.path, 'utf8')
     } catch (error) {
-      // No file is no entries: nobody has chosen seats on this machine yet.
-      if ((error as { code?: unknown }).code === 'ENOENT') {
-        return { revision: this.#highWater, path: this.path, entries: [], problems: [] }
-      }
+      if ((error as { code?: unknown }).code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  #seatingFrom(text: string | null): MachineSeating {
+    if (text === null) return { revision: this.#highWater, path: this.path, entries: [], problems: [] }
+    const parsed = parseSeatingDocument(text)
+    this.#highWater = Math.max(this.#highWater, parsed.revision)
+    return { path: this.path, ...parsed, revision: this.#highWater }
+  }
+
+  async #readNow(): Promise<MachineSeating> {
+    let text: string | null
+    try {
+      text = await this.#readText()
+    } catch (error) {
       return {
         revision: this.#highWater,
         path: this.path,
@@ -231,9 +245,7 @@ export class MachineSeatingFile {
         problems: [{ id: null, at: '', text: unreadable(error) }],
       }
     }
-    const parsed = parseSeatingDocument(text)
-    this.#highWater = Math.max(this.#highWater, parsed.revision)
-    return { path: this.path, ...parsed, revision: this.#highWater }
+    return this.#seatingFrom(text)
   }
 
   async read(): Promise<MachineSeating> {
@@ -284,17 +296,11 @@ export class MachineSeatingFile {
     return Object.fromEntries(Object.entries(record).filter(([key]) => key !== SEATING_REVISION))
   }
 
-  /** Raw-text identity for an explicitly reviewed local order. */
-  async fingerprint(): Promise<string> {
+  /** The displayed order and the identity of the exact file read to display it. */
+  async readForReview(): Promise<{ seating: MachineSeating; fingerprint: string }> {
     await this.#writes
-    let text: string | null
-    try {
-      text = await readFile(this.path, 'utf8')
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== 'ENOENT') throw error
-      text = null
-    }
-    return createHash('sha256').update(JSON.stringify(text)).digest('hex')
+    const text = await this.#readText()
+    return { seating: this.#seatingFrom(text), fingerprint: textFingerprint(text) }
   }
 
   /**
@@ -338,7 +344,7 @@ export class MachineSeatingFile {
   set(
     id: string,
     seats: readonly FlowSeat[] | null,
-    options: { onlyIfAbsent?: boolean; refuseIfDifferent?: string | SeatingCompareAndSet; expectedTextHash?: string } = {},
+    options: { onlyIfAbsent?: boolean; refuseIfDifferent?: string | SeatingCompareAndSet; expectedTextHash?: string; beforeWrite?: () => Promise<void> } = {},
   ): Promise<SeatingSetOutcome> {
     const run = async (): Promise<SeatingSetOutcome> => {
       // Refused before anything is read or written: accepted, this id would
@@ -355,26 +361,14 @@ export class MachineSeatingFile {
         throw new Error(`An Agent's seats on this machine may name at most ${SEAT_PREFERENCE_LIMIT}, not ${seats.length}.`)
       }
 
-      // The file's text, read once. What checks it as a whole and what is
-      // kept from it below are the same text — not two separate reads, the
-      // second behind a bare `catch {}` that turned not-JSON, non-object
-      // JSON, EACCES and EISDIR alike into "empty", and then wrote the
-      // person's file down to one entry.
+      // Parse and stage from one reading. Only an absent file means there are no entries.
       let text: string | null
       try {
-        text = await readFile(this.path, 'utf8')
+        text = await this.#readText()
       } catch (error) {
-        if ((error as { code?: unknown }).code !== 'ENOENT') {
-          throw new Error(
-            `${this.path} was not changed: ${unreadable(error)}. Fix it or remove it first, so what is in it is not lost.`,
-          )
-        }
-        text = null // No file yet: the first entry makes it.
+        throw new Error(`${this.path} was not changed: ${unreadable(error)}. Fix it or remove it first, so what is in it is not lost.`)
       }
-      if (options.expectedTextHash !== undefined) {
-        const current = createHash('sha256').update(JSON.stringify(text)).digest('hex')
-        if (current !== options.expectedTextHash) throw new Error('Seats changed while you were choosing. Refresh and try again.')
-      }
+      if (options.expectedTextHash !== undefined && textFingerprint(text) !== options.expectedTextHash) throw seatsChanged()
       let raw: Record<string, unknown> = {}
       if (text !== null) {
         let parsed: unknown
@@ -452,7 +446,15 @@ export class MachineSeatingFile {
         throw new Error(`${this.path} was not changed: its revision cannot increase again.`)
       }
       await writeFile(temp, `${JSON.stringify(Object.fromEntries([[SEATING_REVISION, nextRevision], ...pairs]), null, 2)}\n`)
-      await rename(temp, this.path)
+      try {
+        if (options.beforeWrite) await options.beforeWrite()
+        // A text editor does not share this queue. Preserve any edit made while the reviewed replacement was prepared.
+        if ((options.expectedTextHash !== undefined || options.beforeWrite) && await this.#readText() !== text) throw seatsChanged()
+        await rename(temp, this.path)
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => {})
+        throw error
+      }
       this.#highWater = nextRevision
       return { seating: await this.#readNow(), wrote: true }
     }

@@ -186,6 +186,12 @@ newer Codex started, opened after a downgrade):
 - 0.145.0 has no `thread/revert` (0.148.0 added it). It pages a paginated
   thread but refuses to read one whole, and refuses to fork one.
 
+Codex 0.160.0 and 0.172.0 passed all 28 checks. Since 0.160.0 the server
+rejects `thread/rollback` as an unknown method. Paginated conversations still support Undo
+through `thread/revert`. Legacy conversations retain their history when the
+old verb is refused. Starting with `--history legacy` on 0.172.0 passed all
+18 checks.
+
 ## `mcp-release.mjs`
 
 Starts two threads in one app-server, each with one synthetic MCP server that

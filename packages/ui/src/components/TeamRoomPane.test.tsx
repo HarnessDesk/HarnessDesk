@@ -3249,6 +3249,27 @@ it('sends the body back to the chat when the member opened on its own is release
   await expectChatSelected()
 })
 
+it.each([false, true])('reports a refused Remove using the refreshed membership (Seat closed: %s)', async closed => {
+  const seat = { id: 'seat-1', closed: null, session: { runtime: 'codex', sessionId: 'c1' } } as GoalView['members'][number]
+  const active = { ...GOAL, members: [seat] }
+  const { store } = rig([CODEX], undefined, {}, active)
+  const original = store.getSnapshot()
+  const failure = 'Card storage unavailable.'
+  const refreshed: GoalView = closed ? { ...active, members: [], problem: failure, retryRelease: { seat: seat.id, label: 'Reviewer' } } : active
+  const afterRelease = { ...original, goals: new Map([[ROOM, refreshed]]) }
+  vi.mocked(store.releaseGoal).mockImplementationOnce(async () => {
+    Object.assign(store, { getSnapshot: () => afterRelease })
+    throw new Error(failure)
+  })
+  await render(store)
+  await seatAction('Codex', 'Remove from Team')
+  await render(store)
+  expect(store.releaseGoal).toHaveBeenCalledWith(ROOM, seat.id)
+  expect(container.textContent).not.toContain('the member is still in the room')
+  expect(container.textContent?.split(failure)).toHaveLength(2)
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Retry release')).toBe(closed)
+})
+
 it('takes a released member’s tile off the grid with it', async () => {
   const goal = {
     goal: { id: ROOM, root: '/repo', cwd: '/repo', sentence: 'Checkout rewrite', state: 'open', revision: 1, checkout: 'shared', dependsOn: [], origin: { kind: 'person' }, createdAt: 1, updatedAt: 1, receipt: null },

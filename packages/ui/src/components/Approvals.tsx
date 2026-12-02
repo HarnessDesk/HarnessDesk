@@ -123,7 +123,12 @@ const PermissionBody = ({ approval, hideSummary = false }: {
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
-    {approval.facts?.map(fact => fact.label === 'Command' ? <ApprovalCode key={fact.label}>{sanitizeText(fact.value)}</ApprovalCode> : <ApprovalMeta key={fact.label} label={fact.label}>{sanitizeText(fact.value)}</ApprovalMeta>)}
+    {approval.facts?.map(fact => {
+      const value = sanitizeText(fact.value)
+      return fact.label === 'Command'
+        ? <ApprovalCode key={fact.label}>{value}</ApprovalCode>
+        : <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
+    })}
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
     {(approval.filesystem?.length ?? 0) > 0 && (
       <>

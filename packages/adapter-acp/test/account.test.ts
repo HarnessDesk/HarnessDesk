@@ -1184,8 +1184,7 @@ test('a key stored while the agent was starting is not asked for until a process
     await new Promise((resolve) => setTimeout(resolve, 200))
     assert.equal(existsSync(log), false, 'the running process never had the key')
     assert.equal(await runtime.reloadSecrets(), 'restarted')
-    const deadline = Date.now() + 5000
-    while (!existsSync(log) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    await waitForStartupAuth(() => existsSync(log) && readFileSync(log, 'utf8').trim() !== '', 'the authentication record')
     assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['api-key'], 'told once the key reached a process')
   } finally {
     await runtime.dispose()
@@ -1697,6 +1696,172 @@ const statusIsRecord = (read: () => Named, env: Record<string, string> = {}, acc
     resolveIdentity: read,
     ...(account ? { account } : {}),
   })
+
+test('a provider record keeps sign-out across a reordered label and detects changes hidden by a shortened label', async t => {
+  let provider = { kind: 'agent', label: 'alpha, beta, gamma +1 more', recordKey: 'initial-set' }
+  const runtime = new AcpRuntime({
+    id: 'record-backed', name: 'Record-backed agent', command: process.execPath, args: [FAKE_AGENT],
+    identityIsStatus: true, resolveIdentityStatus: () => provider,
+    account: { logout: { command: process.execPath, args: ['-e', ''] } },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  await runtime.logout()
+  provider = { ...provider, label: 'beta, gamma, delta +1 more' }
+  assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+  provider = { ...provider, recordKey: 'replacement-set' }
+  const expected = [{ kind: 'agent', label: provider.label }]
+  assert.deepEqual((await runtime.getAccount()).accounts, expected)
+  assert.deepEqual((await runtime.getAccount()).accounts, expected)
+})
+
+test('a cold record-backed account follows external sign-in, replacement and removal without a session', async t => {
+  let identity: typeof DEV | null = null
+  const runtime = statusIsRecord(() => identity)
+  t.after(() => runtime.dispose())
+  assert.deepEqual((await runtime.getAccount()).accounts, [])
+  identity = DEV
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  identity = OTHER
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+  identity = null
+  const removed = await runtime.getAccount()
+  assert.deepEqual(removed.accounts, [])
+  assert.equal(removed.signInMethods[0]?.flow, 'external')
+  assert.equal(removed.unchecked, undefined)
+  assert.equal(runtime.health().state, 'idle')
+})
+
+test('an unreadable cold identity record cannot prove sign-out or erase the last confirmed provider', async t => {
+  let identity: typeof DEV | null | undefined
+  const runtime = new AcpRuntime({
+    id: 'record-backed', name: 'Record-backed agent', command: FAKE_AGENT,
+    identityIsStatus: true, resolveIdentity: () => identity ?? null, resolveIdentityStatus: () => identity,
+  })
+  t.after(() => runtime.dispose())
+  assert.equal((await runtime.getAccount()).unchecked, true)
+  identity = DEV
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  identity = undefined
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  identity = null
+  const empty = await runtime.getAccount()
+  assert.deepEqual(empty.accounts, [])
+  assert.equal(empty.unchecked, undefined)
+})
+
+for (const resting of [false, true]) {
+  test(`an explicit account read follows the provider after a model probe while ${resting ? 'idle' : 'ready'}`, async t => {
+    let record: typeof DEV | null | undefined = DEV
+    let display: typeof DEV | null = DEV
+    const runtime = new AcpRuntime({
+      id: 'record-backed', name: 'Record-backed agent', command: process.execPath, args: [FAKE_AGENT],
+      identityIsStatus: true, resolveIdentity: () => display, resolveIdentityStatus: () => record,
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    assert.ok((await runtime.listModels()).length > 0)
+    assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+    if (resting) assert.equal(await runtime.stopForIdle(), true)
+    record = OTHER
+    assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+    assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+    record = undefined
+    display = null
+    assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+    record = null
+    const removed = await runtime.getAccount()
+    assert.deepEqual(removed.accounts, [])
+    assert.equal(removed.unchecked, undefined)
+    record = undefined
+    assert.equal((await runtime.getAccount()).unchecked, true)
+    assert.deepEqual((await runtime.getAccount()).accounts, [])
+  })
+}
+
+test('the identity that confirms external sign-in survives an unreadable follow-up and its account-change listener', async t => {
+  let record: typeof DEV | null | undefined = DEV
+  let partial: typeof DEV | null | undefined = DEV
+  let makeUnreadable = false
+  const runtime = new AcpRuntime({
+    id: 'record-backed', name: 'Record-backed agent', command: FAKE_AGENT,
+    identityIsStatus: true, resolveIdentity: () => partial ?? null,
+    resolveIdentityStatus: (purpose: 'account' | 'logout' = 'logout') => {
+      if (purpose === 'account') return partial
+      const identity = record
+      if (makeUnreadable) { record = undefined; partial = undefined }
+      return identity
+    },
+    account: { logout: { command: FAKE_CLI, args: ['logout'] } },
+  })
+  t.after(() => runtime.dispose())
+  t.mock.method(CliAccount.prototype, 'logout', async () => {})
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  await runtime.logout()
+  record = undefined
+  partial = OTHER
+  assert.equal((await runtime.getAccount()).refusal, 'Signed out.', 'partial evidence cannot lift logout')
+  let handedOff: Promise<AccountStatus> | undefined
+  runtime.subscribe(event => { if (event.type === 'account/changed') handedOff = runtime.getAccount() })
+  record = OTHER
+  makeUnreadable = true
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+  assert.ok(handedOff)
+  assert.deepEqual((await handedOff).accounts, [OTHER])
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+})
+
+test('an unreadable record after explicit login cannot return the provider that was signed out', async t => {
+  let record: typeof DEV | undefined = DEV
+  const runtime = new AcpRuntime({
+    id: 'record-backed', name: 'Record-backed agent', command: process.execPath, args: [FAKE_AGENT],
+    identityIsStatus: true, resolveIdentity: () => record ?? null, resolveIdentityStatus: () => record,
+    account: { login: { command: FAKE_CLI, args: ['login'] }, logout: { command: FAKE_CLI, args: ['logout'] } },
+  })
+  t.after(() => runtime.dispose())
+  const events: AgentEvent[] = []
+  runtime.subscribe(e => events.push(e))
+  await runtime.start()
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  await runtime.logout()
+  record = undefined
+  await runtime.login('cli-browser')
+  await until(events, e => e.type === 'account/loginCompleted' && e.success)
+  const after = await runtime.getAccount()
+  assert.deepEqual(after.accounts, [])
+  assert.equal(after.unchecked, true)
+})
+
+test('failed logout restores the last verified provider even when the record cannot be reread', async t => {
+  let record: typeof DEV | undefined = DEV
+  const runtime = new AcpRuntime({
+    id: 'record-backed', name: 'Record-backed agent', command: process.execPath, args: [FAKE_AGENT],
+    identityIsStatus: true, resolveIdentity: () => record ?? null, resolveIdentityStatus: () => record,
+    account: { logout: { command: FAKE_CLI, args: ['logout'] } },
+  })
+  t.after(() => runtime.dispose())
+  t.mock.method(CliAccount.prototype, 'logout', async () => {
+    record = undefined
+    assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+    throw new Error('Sign-out failed.')
+  })
+  await runtime.start()
+  await runtime.listModels()
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  await assert.rejects(runtime.logout(), /Sign-out failed/)
+  const account = await runtime.getAccount()
+  assert.deepEqual(account.accounts, [DEV])
+  assert.equal(account.refusal, undefined)
+})
+
+test('a restored session refusal outranks the provider record on a cold account read', async t => {
+  const runtime = statusIsRecord(() => DEV)
+  t.after(() => runtime.dispose())
+  runtime.restoreObservations({ account: { accounts: [], signInMethods: [], refusal: 'Authentication required.' } })
+  const status = await runtime.getAccount()
+  assert.deepEqual(status.accounts, [])
+  assert.equal(status.refusal, 'Authentication required.')
+})
 
 test('an idle cached account does not survive a sign-out in flight or after it succeeds', async (t) => {
   let release!: () => void
@@ -3561,6 +3726,22 @@ test('a command’s own environment still outranks the row’s (#1761)', async (
   }
 })
 
+test('a registry update restores the account command’s host environment when the new release drops a variable', async (t) => {
+  const host = { FAKE_CLI_STATE: 'in' }
+  let release = { command: process.execPath, args: [FAKE_AGENT], env: { FAKE_CLI_STATE: 'out' } as Record<string, string>, version: '1.0.0' }
+  const runtime = new AcpRuntime({
+    id: 'fixture-accounts', name: 'Fixture', command: release.command, args: release.args,
+    env: { ...host, ...release.env }, launchBaseEnv: host, resolveLaunch: async () => release,
+    account: { status: { command: FAKE_CLI, args: ['status'] } },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.deepEqual((await runtime.getAccount()).accounts, [])
+  release = { ...release, version: '2.0.0', env: {} }
+  assert.deepEqual(await runtime.checkInstallation(), { changed: true, from: '1.0.0', to: '2.0.0', restarted: true })
+  assert.equal((await runtime.getAccount()).accounts[0]?.email, 'tester@example.com')
+})
+
 /** A copy of the agent under a name nothing on PATH answers to: its ACP side and its account commands, in one file. */
 const installedCopy = (t: TestContext): string => {
   const dir = mkdtempSync(join(tmpdir(), 'hd-install-'))
@@ -3651,7 +3832,7 @@ test('a missing API key refusal offers all declared sign-in methods (#1762)', as
 })
 
 
-test('a session refusal outranks the last CLI status until a fresh status or session succeeds (#1765)', async () => {
+test('a session refusal outranks the last CLI status until a fresh status or session succeeds (#1765)', async (t) => {
   const runtime = make()
   await runtime.start()
   try {
@@ -3661,7 +3842,9 @@ test('a session refusal outranks the last CLI status until a fresh status or ses
     assert.deepEqual(refused.accounts, [])
     assert.equal(refused.refusal, 'Authentication required.')
     assert.ok(refused.signInMethods.some(method => method.id === 'cli-browser'))
+    const probe = t.mock.method(CliAccount.prototype, 'status')
     assert.equal((await runtime.getAccount()).accounts.length, 1, 'a subsequent status answer can restore sign-in')
+    assert.equal(probe.mock.callCount(), 1, 'the status answer that restored sign-in is returned to its caller')
     assert.equal((await runtime.getAccount()).refusal, undefined)
     runtime.refusedForSignIn(new Error('Authentication required. Sign in again.'))
     await runtime.createSession({ cwd: process.cwd() })
@@ -3717,6 +3900,24 @@ test('the first read after a sign-out reports the refusal, not the account the C
   } finally {
     await runtime.dispose()
   }
+})
+
+test('a CLI status read overtaken by logout publishes the sign-out on its retry', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const stale = await runtime.getAccount()
+  let release!: (value: AccountStatus) => void
+  const held = new Promise<AccountStatus>(resolve => { release = resolve })
+  const probe = t.mock.method(CliAccount.prototype, 'status', () => held)
+  const reading = runtime.getAccount()
+  assert.equal(probe.mock.callCount(), 1)
+  await runtime.logout()
+  release(stale)
+  const result = await reading
+  assert.equal(result.refusal, 'Signed out.')
+  assert.deepEqual(result.accounts, [])
+  assert.equal(probe.mock.callCount(), 1)
 })
 
 test('a sign-out the CLI refuses leaves no signed-out refusal behind (#1765)', async (t) => {
@@ -3911,4 +4112,60 @@ test('disposing the agent clears the wait timer', async t => {
     await runtime.dispose()
     assert.equal(cleared, true)
   } finally { await runtime.dispose() }
+})
+
+test('a delayed identity read cannot restore an account after its session reports a refusal', async t => {
+  let complete!: (value: typeof DEV) => void
+  const pending = new Promise<typeof DEV>(resolve => { complete = resolve })
+  const runtime = statusIsRecord(() => pending)
+  t.after(() => runtime.dispose())
+  const reading = runtime.getAccount()
+  runtime.refusedForSignIn(new Error('Authentication required.'))
+  complete(DEV)
+  const result = await reading
+  assert.equal(result.refusal, 'Authentication required.')
+  assert.deepEqual(result.accounts, [])
+})
+
+test('a slower identity read keeps the account from a newer completed read', async t => {
+  let complete!: (value: typeof DEV) => void
+  const delayed = new Promise<typeof DEV>(resolve => { complete = resolve })
+  let first = true
+  const runtime = statusIsRecord(() => {
+    if (!first) return OTHER
+    first = false
+    return delayed
+  })
+  t.after(() => runtime.dispose())
+  const earlier = runtime.getAccount()
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+  complete(DEV)
+  assert.deepEqual((await earlier).accounts, [OTHER])
+})
+
+test('an idle account read reports the new provider when it lifts a sign-out before a cached account was refreshed', async t => {
+  let current = DEV
+  t.mock.method(CliAccount.prototype, 'logout', async () => {})
+  const runtime = statusIsRecord(() => current, {}, { logout: { command: FAKE_CLI, args: ['logout'] } })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  assert.equal(await runtime.stopForIdle(), true)
+  await runtime.logout()
+  current = OTHER
+  const overlapping = await Promise.all([runtime.getAccount(), runtime.getAccount()])
+  for (const status of overlapping) assert.deepEqual(status.accounts, [OTHER])
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER], 'a concurrent read cannot cache the signed-out provider again')
+})
+
+test('a restored idle account keeps the new provider across repeated reads after an external sign-in', async t => {
+  let current = DEV
+  t.mock.method(CliAccount.prototype, 'logout', async () => {})
+  const runtime = statusIsRecord(() => current, {}, { logout: { command: FAKE_CLI, args: ['logout'] } })
+  t.after(() => runtime.dispose())
+  runtime.restoreObservations({ account: { accounts: [DEV], signInMethods: [] } })
+  await runtime.logout()
+  current = OTHER
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+  assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
 })

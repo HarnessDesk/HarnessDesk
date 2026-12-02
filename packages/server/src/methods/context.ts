@@ -49,6 +49,7 @@ import type {
   SessionBusyError,
   SessionId,
   SessionSummary,
+  WorkspaceFolderBinding,
   TurnId,
   UserContent,
   WireNotification,
@@ -144,7 +145,7 @@ export interface HostContext {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     record(session: Session): void
     reopen(session: Session): void
-    refreshMissingFolder(cwd: string): Promise<void>
+    refreshMissingFolder(cwd: string, runtime: RuntimeId, id: SessionId): Promise<boolean | undefined>
     opened(runtime: RuntimeId, id: SessionId): void
     pins(): readonly string[]
     setPinned(runtime: RuntimeId, id: SessionId, pinned: boolean): void
@@ -301,7 +302,7 @@ export interface HostContext {
     record(seat: SeatRecord, prepared: PreparedAttachments, receipt: SessionAttachmentReceipt): Promise<SeatAttachmentsRecord>
     /** Task 5's own two person-facing verbs on Task 1's trust store — a preview names exact bytes, an approval names exactly the token that preview minted. */
     readonly trust: {
-      preview(subject: AttachmentSubject, entries: readonly ResolvedAttachment[], options?: { readonly runtimeName?: string }): Promise<AttachmentReview>
+      preview(subject: AttachmentSubject, entries: readonly ResolvedAttachment[], options?: { readonly runtimeName?: string; readonly expectedFolder?: WorkspaceFolderBinding }): Promise<AttachmentReview>
       approve(token: string, options?: { readonly acknowledgeHidden?: boolean }): Promise<void>
     }
     /** A Seat's frozen attachment history, by immutable Seat id — Task 3's own durable receipts, read back for the Agent page and the Library. */
@@ -418,6 +419,7 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>
     coordinatedResume<U>(runtime: AgentRuntime, id: SessionId, options: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
       complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U>
     /** Refuse new work in a conversation retained by a wrapped Team. */
@@ -451,8 +453,8 @@ export interface HostContext {
     cannotReopen(runtime: AgentRuntime, error: unknown): string
     /** Lets go of a conversation's handle once nothing is happening in it, keeping its picks for the reopen. */
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
-    /** Keeps the picks made in a conversation's live handle for the reopen, before a closed pane lets it go. */
-    holdPicks(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): void
+    /** Closes a pane's current handle and lets later opens wait for its release. */
+    closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /** Persist and unload a closed conversation's body, keeping its metadata and reopen state. */
     releaseBody(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
   }
@@ -487,6 +489,7 @@ export interface HostContext {
       where: {
         readonly cwd: string
         readonly project?: string
+        readonly expectedFolder?: WorkspaceFolderBinding
         readonly title: string
         readonly environment?: Readonly<Record<string, string>>
         /** The role's frozen ceiling, applied before the runtime opens the conversation. */
@@ -610,15 +613,17 @@ export interface HostContext {
   }
 
   readonly workspaces: {
-    /** Every folder a path may be confined to: open workspaces and live conversations' cwds. Absolute paths only. */
-    openRoots(): string[]
+    /** Open roots for a folder or repository. A caller that already resolved its target can retain the requested spelling. */
+    openRoots(target?: string, scope?: 'repository', spelling?: string): Promise<string[]> | string[]
+    /** Finds the recorded destination for a request using an opened folder's original alias. */
+    openedAlias(path: string): { path: string; folder: WorkspaceFolderBinding } | undefined
     /**
      * Where a file may be read or written by path: the open roots and the roster's own folders (`#fileRoots`).
      * Asked of the disk without waiting on it here, and answered from what the roster looked like a moment ago.
      */
-    fileRoots(mode: 'read' | 'write'): Promise<string[]>
-    /** A repository root the renderer named, confined and made real. A relative one is refused. */
-    confineGitRoot(root: string): Promise<string>
+    fileRoots(mode: 'read' | 'write' | 'search', path: string, runtime?: RuntimeId): Promise<string[]>
+    /** A confined repository root. Starting a conversation can wait longer for the folder it is opening. */
+    confineGitRoot(root: string, startFolder?: string): Promise<string>
     /** The canonical project of an open linked checkout, confined for project preferences and provenance controls. */
     confineProjectRoot(root: string): Promise<string>
     /**
@@ -635,14 +640,14 @@ export interface HostContext {
      * on the persisted `WorkspaceRecord` it stores (#943, `state.ts`) so a
      * non-git folder opened through an alias still has something to compare
      * its own sessions against once the open workspace it was opened with is
-     * replaced by a remembered entry — after a reload or a relaunch. A
-     * comparison key only: never a launch path, never an input to anything
-     * that reads or writes. `workspace/recent` calls this live only for the
-     * one entry that also carries fresh git facts; every other entry reads
-     * the key it was given when it was last opened, never resolving it again
-     * here.
+     * replaced by a remembered entry after a reload or relaunch. A workspace
+     * action verifies the captured directory at use. Older recent entries
+     * receive their last known physical spellings without resolving them again.
      */
     realPath(path: string): Promise<string>
+    /** Measure the physical directory and its filesystem identity. */
+    readFolder(path: string): Promise<WorkspaceFolderBinding>
+    recordedFolder(path: string): Promise<WorkspaceFolderBinding | undefined>
     /**
      * Refuses a folder for a room, where it works and where its flows are read
      * from, unless it is in a folder or a repository opened here, links
@@ -650,9 +655,9 @@ export interface HostContext {
      */
     confineRoom(folder: string): Promise<void>
     /** Captures shell authority only for the project explicitly selected by the person's Team start. */
-    admitTeamProject(folder: string): Promise<void>
+    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
-    open(path: string): Promise<HostResult<'workspace/open'>>
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it

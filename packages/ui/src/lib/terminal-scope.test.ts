@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { runtimeId, sessionId, sessionKey, type SessionSummary } from '@harnessdesk/protocol'
 import { destinationOf, type Destination } from '../state/destinations'
 import { emptySnapshot, type AppSnapshot } from '../state/store'
 import { terminalCwdForSnapshot } from './terminal-scope'
@@ -33,8 +34,40 @@ it('uses the visibly opened project settings instead of a retained workspace', (
   expect(terminalCwdForSnapshot(snapshotAt({ kind: 'settings', route: { kind: 'project', root: '/synthetic/selected' } }))).toBe('/synthetic/selected')
 })
 
+it('recovers only the current window’s matching project folder and keeps a conversation’s original cwd', () => {
+  const alias = '/synthetic/link', physical = '/synthetic/project'
+  const base = snapshotAt({ kind: 'dashboard', view: 'overview', scope: null })
+  const row: SessionSummary = { id: sessionId('chat'), runtime: runtimeId('demo'), createdAt: 1, updatedAt: 1,
+    status: { type: 'idle' }, cwd: alias, folderGone: true }
+  const snapshot = { ...base, workspace: { path: alias, realPath: physical, name: 'project', lastOpenedAt: 1 },
+    foldersGone: new Map([[alias, 'Folder no longer exists.']]) }
+  expect(terminalCwdForSnapshot({ ...snapshot, history: [row] })).toBe(physical)
+  expect(terminalCwdForSnapshot({ ...snapshot, history: [{ ...row, availableProjectFolder: '/synthetic/other' }] })).toBe(physical)
+  const verified = { ...snapshot, historyIdentity: [{ ...row, availableProjectFolder: physical }] }
+  expect(terminalCwdForSnapshot(verified)).toBe(physical)
+  expect(terminalCwdForSnapshot({ ...verified, foldersGone: new Map() })).toBe(physical)
+  const key = sessionKey(row.runtime, row.id)
+  expect(terminalCwdForSnapshot({ ...verified,
+    workbench: snapshotAt(destinationOf({ kind: 'conversation', session: key })).workbench,
+    activeSessionKey: key, sessions: new Map([[key, { ...row, turns: [], itemsLoaded: true }]]),
+  })).toBe(alias)
+})
+
 it('refuses when no project is chosen on a page, even with a retained conversation', () => {
   const snapshot = snapshotAt({ kind: 'teams', filter: 'active' })
   const sessions = new Map(snapshot.sessions).set('old' as never, { cwd: '/synthetic/old-conversation' } as never)
   expect(terminalCwdForSnapshot({ ...snapshot, sessions, activeSessionKey: 'old' as never, workspace: null })).toBeNull()
+})
+
+it('uses the active conversation’s own captured folder across a project change', () => {
+  const key = sessionKey(runtimeId('demo'), sessionId('original'))
+  const base = snapshotAt(destinationOf({ kind: 'conversation', session: key }))
+  const row = { runtime: runtimeId('demo'), id: sessionId('original'), cwd: '/desk/chosen', createdAt: 1,
+    updatedAt: 1, status: { type: 'idle' as const }, folderBinding: { path: '/desk/alpha/packages/app' } }
+  const snapshot = { ...base, activeSessionKey: key, sessions: new Map([[key, { ...row, itemsLoaded: true, turns: [] }]]),
+    workspace: { path: '/desk/chosen', realPath: '/desk/beta', name: 'Beta', lastOpenedAt: 2 } }
+  expect(terminalCwdForSnapshot(snapshot)).toBe(row.folderBinding.path)
+  const { folderBinding: _capture, ...legacy } = row
+  expect(terminalCwdForSnapshot({ ...snapshot, historyIdentity: [row],
+    sessions: new Map([[key, { ...legacy, itemsLoaded: true, turns: [] }]]) })).toBe(row.folderBinding.path)
 })

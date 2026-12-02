@@ -44,8 +44,8 @@ test('host calls wait for an adapter-owned last-handle stop before reopening', a
   assert.equal(runtime.health().state, 'ready')
 })
 
-const waitFor = async (check: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 3_000
+const waitFor = async (check: () => boolean, timeout = 3_000): Promise<void> => {
+  const deadline = Date.now() + timeout
   while (!check()) {
     assert.ok(Date.now() < deadline, 'host lifecycle did not settle')
     await new Promise(resolve => setTimeout(resolve, 5))
@@ -53,6 +53,126 @@ const waitFor = async (check: () => boolean): Promise<void> => {
 }
 
 const hello = (): { type: 'text'; text: string }[] => [{ type: 'text', text: 'Hello' }]
+
+for (const shared of [true, false]) for (const release of ['quiet', 'explicit'] as const) {
+  test(`ACP accepts another turn while the last ${shared ? 'shared' : 'worker'} handle closes (${release})`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-reopen-shared-'))
+    const runtime = new AcpRuntime({ id: 'shared', name: 'Shared', command: process.execPath, args: [FAKE],
+      sharedSessionProcess: shared, env: { FAKE_ACP_NO_CLOSE: '1', FAKE_ACP_STORE: join(dir, 'store.json') } })
+    const host = new Host({ state: new StateStore(join(dir, 'state.json')), logger: new Logger('test', { console: false }),
+      catalogRefreshMs: 0, idleStopMs: 60_000, sessionRestMs: release === 'quiet' ? 40 : 0 })
+    let finishStop!: () => void
+    const stopped = new Promise<void>(resolve => { finishStop = resolve })
+    t.after(async () => { finishStop(); try { await host.dispose() } finally { await rm(dir, { recursive: true, force: true }) } })
+    host.register(runtime)
+    await host.start()
+    const { id } = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: dir } })
+    const params = { runtime: runtime.info.id, sessionId: id }
+    const completed = new Set<string>()
+    host.addBroadcaster(note => {
+      if (note.method !== 'event') return
+      const event = note.params.event
+      if (event.type === 'turn/completed' && event.sessionId === id && event.turn.status === 'completed') completed.add(event.turn.id)
+    })
+    const send = async (text: string) => {
+      completed.clear()
+      const { turnId } = await host.call('turn/send', { ...params, input: [{ type: 'text', text }] })
+      await waitFor(() => completed.has(turnId), 20_000)
+    }
+    await send('First turn')
+    await host.call('session/close', params)
+    await send('Second turn')
+    const connection = runtime.connectionFor(id)
+    const stop = connection.stop.bind(connection)
+    let stopping = false
+    connection.stop = async () => { stopping = true; await stopped; await stop() }
+    const closing = release === 'explicit' ? host.call('session/close', params) : undefined
+    await waitFor(() => stopping)
+    const third = send('Third turn')
+    await waitFor(() => host.registry.opens(runtime.info.id, id).pending > 0)
+    finishStop()
+    await closing
+    await third
+    const restored = host.registry.get(runtime.info.id, id)
+    assert.ok(restored?.live)
+    assert.ok(!restored.transcriptIncomplete)
+    assert.deepEqual(restored.session.turns.flatMap(turn => turn.items.flatMap(item => item.type === 'assistantMessage' ? [item.text] : [])),
+      ['hearing: First turn done.', 'hearing: Second turn done.', 'hearing: Third turn done.'])
+  })
+}
+
+for (const method of ['session/resume', 'turn/send'] as const) {
+  test(`a closed chat can use ${method} while its sibling releases their shared ACP process`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'hd-acp-sibling-release-'))
+    const runtime = new AcpRuntime({ id: 'shared', name: 'Shared', command: process.execPath, args: [FAKE],
+      sharedSessionProcess: true, env: { FAKE_ACP_NO_CLOSE: '1', FAKE_ACP_STORE: join(dir, 'store.json') } })
+    const host = new Host({ state: new StateStore(join(dir, 'state.json')), logger: new Logger('test', { console: false }),
+      catalogRefreshMs: 0, idleStopMs: 0, sessionRestMs: 0 })
+    let stopping = false, finishStop!: () => void
+    const barrier = new Promise<void>(resolve => { finishStop = resolve })
+    t.after(async () => {
+      finishStop()
+      try { await host.dispose() } finally { await rm(dir, { recursive: true, force: true }) }
+    })
+    host.register(runtime)
+    await host.start()
+    const options = { runtime: runtime.info.id, options: { cwd: dir } }
+    const first = await host.call('session/create', options), sibling = await host.call('session/create', options)
+    const params = { runtime: runtime.info.id, sessionId: first.id }
+    const completed = new Set<string>()
+    host.addBroadcaster(note => {
+      if (note.method !== 'event') return
+      const event = note.params.event
+      if (event.type === 'turn/completed' && event.sessionId === first.id && event.turn.status === 'completed') completed.add(event.turn.id)
+    })
+    const initial = await host.call('turn/send', { ...params, input: hello() })
+    await waitFor(() => completed.has(initial.turnId))
+    await host.call('session/close', params)
+    await host.call('session/resume', params)
+    await host.call('session/close', params)
+
+    const connection = runtime.connectionFor(sibling.id)
+    const stop = connection.stop.bind(connection)
+    connection.stop = async () => { stopping = true; await barrier; await stop() }
+    const closing = host.call('session/close', { runtime: runtime.info.id, sessionId: sibling.id })
+    await waitFor(() => stopping)
+    const reopening = method === 'session/resume' ? host.call(method, params)
+      : host.call(method, { ...params, input: [{ type: 'text', text: 'A second turn' }] })
+    await waitFor(() => host.registry.opens(runtime.info.id, first.id).pending > 0)
+    finishStop()
+    const [result] = await Promise.all([reopening, closing])
+    if ('turnId' in result) await waitFor(() => completed.has(result.turnId))
+    const record = host.registry.get(runtime.info.id, first.id)
+    assert.ok(record?.live)
+    assert.deepEqual(record.session.turns.flatMap(turn => turn.items.flatMap(item => item.type === 'assistantMessage' ? [item.text] : [])),
+      method === 'turn/send' ? ['hearing: Hello done.', 'hearing: A second turn done.'] : ['hearing: Hello done.'])
+  })
+}
+
+test('a conversation reopened during host idle shutdown waits for the new ACP owner', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-reopen-during-idle-'))
+  const runtime = new AcpRuntime({ id: 'rested', name: 'Rested', command: process.execPath, args: [FAKE],
+    env: { FAKE_ACP_STORE: join(dir, 'store.json') } })
+  const host = new Host({ state: new StateStore(join(dir, 'state.json')), logger: new Logger('test', { console: false }),
+    catalogRefreshMs: 0, idleStopMs: 25, sessionRestMs: 25 })
+  let resumeStop!: () => void
+  const gate = new Promise<void>(resolve => { resumeStop = resolve })
+  let stopping = false
+  const stop = runtime.stopForIdle.bind(runtime)
+  runtime.stopForIdle = async () => { stopping = true; await gate; return stop() }
+  t.after(async () => { resumeStop(); await host.dispose(); await rm(dir, { recursive: true, force: true }) })
+  host.register(runtime)
+  await host.start()
+  const { id } = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: dir } })
+  const params = { runtime: runtime.info.id, sessionId: id }
+  await host.call('turn/send', { ...params, input: hello() })
+  await waitFor(() => stopping)
+  const reopened = host.call('session/resume', params)
+  await waitFor(() => host.registry.opens(runtime.info.id, id).pending > 0)
+  resumeStop()
+  await reopened
+  assert.ok(host.registry.get(runtime.info.id, id)?.live)
+})
 
 for (const door of ['session/resume', 'turn/send'] as const) {
   test(`personal rest restores model and mode before ${door} on a peer that forgets picks`, async (t) => {

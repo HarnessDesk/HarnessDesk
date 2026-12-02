@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,7 @@ import { test, type TestContext } from 'node:test'
 
 import { builtinAgentRoot } from '../src/host.js'
 import { canonicalTarget } from '../src/path-confinement.js'
-import { PathUnresolvableError, confine } from '../src/workspace.js'
+import { PathUnresolvableError, confine, readWorkspaceFolder, workspaceActionPath } from '../src/workspace.js'
 import { Client, start, stop } from './fixtures/harness.js'
 import { FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 
@@ -149,11 +150,97 @@ const holdDisk = (
   }
 }
 
+test('repeated local file reads do not measure an unrelated remembered drive', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const root = await realpath(harness.stateDir)
+  const drive = join(root, 'drive'), local = join(root, 'local')
+  await mkdir(drive)
+  await mkdir(local)
+  const file = join(local, 'note.txt')
+  await writeFile(file, 'local')
+  await client.call('workspace/open', { path: drive })
+  await client.call('workspace/open', { path: local })
+  const readingLocal = new AsyncLocalStorage<boolean>()
+  const stalled: string[] = []
+  const disk = holdDisk(drive, (method, path) => {
+    if (path !== drive || !readingLocal.getStore()) return false
+    stalled.push(method)
+    return true
+  })
+  try {
+    for (let i = 0; i < 2; i++) {
+      const answer = await readingLocal.run(true, () => harness.host.call('workspace/readFile', { path: file }))
+      assert.ok(answer.kind === 'text')
+      assert.equal(answer.content, 'local')
+    }
+    assert.equal(await readingLocal.run(true, () => harness.host.call('git/status', { root: local })), null)
+    assert.deepEqual(stalled, [])
+  } finally {
+    disk.release()
+    disk.restore()
+  }
+})
+
 const scratch = async (t: TestContext): Promise<string> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'hd-file-requests-')))
   t.after(() => rm(dir, { recursive: true, force: true }))
   return dir
 }
+
+test('two actions checking a selected folder on a silent drive get an answer and share the disk read', async t => {
+  const path = await scratch(t), folder = await readWorkspaceFolder(path)
+  let reads = 0
+  const disk = holdDisk(path, (method, target) => {
+    if (method !== 'realpath' || target !== path) return false
+    reads++
+    return true
+  })
+  // Let even a broken implementation finish so teardown can release the drive.
+  const release = setTimeout(() => disk.release(), 3_000)
+  try {
+    await Promise.all([1, 2].map(() => assert.rejects(workspaceActionPath(path, folder), /volume did not answer in time/)))
+    assert.equal(reads, 1)
+  } finally {
+    clearTimeout(release)
+    disk.release()
+    disk.restore()
+  }
+})
+
+test('an explicit session start can finish a slow folder check after a menu stops waiting', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const path = await scratch(t)
+  await harness.host.call('workspace/open', { path })
+  const folder = await readWorkspaceFolder(path)
+  let reading!: () => void
+  const started = new Promise<void>(done => { reading = done })
+  let hold = true
+  const disk = holdDisk(path, (method, target) => {
+    if (hold && method === 'realpath' && target === path) { reading(); return true }
+    return false
+  })
+  try {
+    const creation = harness.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: path }, expectedFolder: folder })
+    // Observe rejection straight away so the failing case cannot escape the assertion.
+    const result = creation.then(session => session, (error: Error) => error)
+    await started
+    await assert.rejects(workspaceActionPath(path, folder), /volume did not answer in time/)
+    hold = false
+    disk.release()
+    const session = await result
+    if (session instanceof Error) throw session
+    assert.equal(session.cwd, path)
+    assert.deepEqual(session.folderBinding, folder)
+  } finally {
+    hold = false
+    disk.release()
+    disk.restore()
+  }
+})
 
 test('a path whose volume does not answer is refused at the deadline, and nothing more is asked of it', { timeout: 20_000 }, async (t) => {
   const dir = await scratch(t)

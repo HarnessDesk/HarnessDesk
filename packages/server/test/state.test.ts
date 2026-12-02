@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -55,6 +55,68 @@ test('a workspace keeps its id through touches, renames and restarts', async (t)
   const reloaded = new StateStore(file)
   const state = await reloaded.load()
   assert.equal(state.workspaces[0]?.id, entry?.id)
+})
+
+test('rebinding an alias retains the previously opened physical folder in its original recent position', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const alias = join(dir, 'chosen'), alpha = join(dir, 'alpha'), beta = join(dir, 'beta')
+  const folder = (path: string, realPath: string, at: number) => ({
+    path, realPath, name: 'chosen', lastOpenedAt: at,
+    shellIdentity: { project: realPath, checkoutRoot: realPath, gitCommonDir: null },
+  })
+  const [original] = await store.touchWorkspace(folder(alias, alpha, 1))
+  await store.touchWorkspace(folder(join(dir, 'other'), join(dir, 'other'), 2))
+  const [fresh, other, kept] = await store.touchWorkspace(folder(alias, beta, 3))
+  assert.deepEqual(kept, { ...original, path: alpha, name: 'alpha' })
+  assert.equal(other?.name, 'chosen')
+  assert.notEqual(fresh?.id, original?.id)
+  assert.equal(fresh?.realPath, beta)
+  assert.deepEqual((await new StateStore(file).load()).workspaces, [fresh, other, kept])
+  await store.touchWorkspace(folder(alias, alpha, 4))
+  const rows = await store.touchWorkspace(folder(alias, beta, 5))
+  assert.equal(rows.filter(row => row.path === alpha).length, 1)
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length)
+})
+
+test('recovering a directory identity preserves concurrent preferences, newer opens and forgotten projects', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const latest = { path: '/project', name: 'project', lastOpenedAt: 2 }
+  const [old] = await store.touchWorkspace(latest)
+  await Promise.all([store.rememberWorkspaceFolder(old!, latest.path, 'original'), store.setPreferences({ theme: 'dark' })])
+  assert.deepEqual((await new StateStore(file).load()).workspaces[0], { ...old, realPath: latest.path, folderIdentity: 'original' })
+  assert.equal((await new StateStore(file).load()).preferences['theme'], 'dark')
+
+  const [reopened] = await store.touchWorkspace({ ...latest, lastOpenedAt: 3 })
+  const replacement = store.touchWorkspace({ ...latest, lastOpenedAt: 4, realPath: latest.path, folderIdentity: 'replacement' })
+  assert.equal(await store.rememberWorkspaceFolder(reopened!, latest.path, 'original'), undefined)
+  await replacement
+  assert.equal((await new StateStore(file).load()).workspaces[0]?.folderIdentity, 'replacement')
+  const [forgotten] = await store.touchWorkspace({ ...latest, lastOpenedAt: 5 })
+  const removed = store.forgetWorkspace(latest.path)
+  assert.equal(await store.rememberWorkspaceFolder(forgotten!, latest.path, 'original'), undefined)
+  await removed
+  assert.deepEqual((await new StateStore(file).load()).workspaces, [])
+})
+
+test('a refused directory identity write stays unobserved and can be retried', async t => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), store = new StateStore(file)
+  await store.load()
+  const [old] = await store.touchWorkspace({ path: '/project', name: 'project', lastOpenedAt: 1 })
+  await rm(file)
+  await mkdir(file)
+  await assert.rejects(store.rememberWorkspaceFolder(old!, old!.path, 'original'))
+  assert.equal(store.state.workspaces[0], old)
+  await rm(file, { recursive: true })
+  await store.rememberWorkspaceFolder(old!, old!.path, 'original')
+  assert.equal((await new StateStore(file).load()).workspaces[0]?.folderIdentity, 'original')
 })
 
 test('entries from before ids existed get theirs on first load, durably', async (t) => {

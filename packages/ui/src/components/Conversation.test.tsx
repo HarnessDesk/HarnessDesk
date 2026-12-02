@@ -486,6 +486,26 @@ it('leaves the composer alone when the folder is where it always was', () => {
   expect(container.querySelector('textarea')).not.toBeNull()
 })
 
+it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {
+  const raw = '/saved/project', physical = '/physical/beta'
+  const one = session({ cwd: raw })
+  const row = { ...one, folderBinding: { path: physical, identity: 'beta' }, folderGone: false }
+  render(rig(one, new Map([[raw, 'The old alias disappeared.']]), { history: [row], historyIdentity: [row] }).store)
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(container.textContent).not.toContain('folder is gone')
+})
+
+it('makes only the chat in the missing directory read-only when its pathname has been reused', () => {
+  const path = '/selected/project'
+  const original = session({ cwd: path, folderBinding: { path, identity: 'old' } })
+  const replacement = { ...original, id: sessionId('new'), folderBinding: { path, identity: 'new' }, folderGone: false }
+  const rows = [{ ...original, folderGone: true }, replacement]
+  render(rig(original, new Map(), { history: rows, historyIdentity: rows }).store)
+  expect(container.textContent).toContain('folder is gone')
+  expect(container.textContent).not.toContain('other conversation')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
 it('a conversation seated as an Agent is headed by it — once, while its title is the Agent’s name', () => {
   const settings = { cwd: '/repo', model: 'gpt-5.6-sol', agent: 'code-reviewer', briefDigest: 'd', ceiling: { level: 'edit' as const, hold: 'asked' as const }, seatLabel: 'Codex', passedOver: [] }
   const entry = { id: 'code-reviewer', origin: 'builtin', path: '/app/agents/code-reviewer/AGENT.md', digest: 'd', shadows: [], problems: [], definition: { id: 'code-reviewer', name: 'Code reviewer', ceiling: 'edit', ceilingFrom: 'permission', answers: [], produces: [], skills: [], mcp: [], prefer: [], brief: '' } } as AgentEntry

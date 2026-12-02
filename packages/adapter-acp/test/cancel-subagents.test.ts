@@ -542,6 +542,11 @@ test('a list replayed from history while a conversation loads is not taken as su
   const eventsBefore = r.events.length
 
   const loaded = await r.runtime.resumeSession(first.id, { cwd: r.dir })
+  const history = (await r.runtime.readSession(loaded.id)).turns.flatMap(turn => turn.items)
+  assert.equal(history.find(item => item.type === 'subagent')?.startedAt, 1)
+  const answer = history.find(item => item.type === 'assistantMessage')
+  assert.ok(answer)
+  assert.equal(answer.startedAt, undefined, 'replaying an undated answer cannot give it a new start time')
   await loaded.send([{ type: 'text', text: 'hello again' }])
   await r.until(() => completions(r.events.slice(eventsBefore)).length >= 1)
   await pause(50)

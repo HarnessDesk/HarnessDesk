@@ -50,8 +50,7 @@ let sessionId = flag('--session-id') ?? resumed ?? 'fake-session'
 let model = flag('--model') ?? 'default'
 let permissionMode = flag('--permission-mode') ?? 'default'
 let lastUserUuid = null
-// Output styles have no flag of their own; the real CLI reads them from the
-// `--settings` JSON, so the fake does too.
+// The SDK can deliver settings at launch or in its initialize request.
 const settings = (() => {
   try {
     return JSON.parse(flag('--settings') ?? '{}')
@@ -59,7 +58,9 @@ const settings = (() => {
     return {}
   }
 })()
-const outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : 'default'
+let disallowedTools = flag('--disallowedTools')
+let mcpServers = []
+let outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : 'default'
 
 const log = (line) => {
   const file = process.env.FAKE_CLAUDE_LOG
@@ -597,10 +598,21 @@ rl.on('line', (line) => {
         respond(JSON.parse(process.env.FAKE_CLAUDE_CONTEXT ?? '{}'))
         return
       case 'initialize':
+        if (request.settings) {
+          Object.assign(settings, request.settings)
+          outputStyle = settings.outputStyle ?? outputStyle
+        }
+        if (request.mcpServers) {
+          mcpServers = Object.keys(request.mcpServers).map(name => ({ name, status: 'connected', source: 'dynamic' }))
+        }
+        if (request.disallowedTools) disallowedTools = request.disallowedTools.join(',')
         preToolHooks = (request.hooks?.PreToolUse ?? []).flatMap(hook => hook.hookCallbackIds)
         skillShellHooks = (request.hooks?.PreSkillShellCommand ?? []).flatMap(hook => hook.hookCallbackIds)
         log(`skill-shell-hooks ${JSON.stringify((request.hooks?.PreSkillShellCommand ?? []).map(hook => ({ count: hook.hookCallbackIds.length, timeout: hook.timeout ?? null })))}`)
         respond({
+          ...(request.mcpServers && { mcp_servers_applied: true }),
+          ...(request.settings && { settings_applied: true }),
+          ...(request.disallowedTools && { disallowed_tools_applied: true }),
           commands: [
             { name: 'effort', description: 'Set effort level for model usage', argumentHint: '<low|medium|high|xhigh|max>' },
             { name: 'autocompact', description: 'Set the auto-compact window', argumentHint: '<auto|tokens>' },
@@ -624,7 +636,7 @@ rl.on('line', (line) => {
         setTimeout(() => endTask(request.task_id, 'stopped'), 5)
         return
       case 'mcp_status':
-        respond({ mcpServers: JSON.parse(process.env.FAKE_CLAUDE_MCP_STATUS ?? '[]') })
+        respond({ mcpServers: process.env.FAKE_CLAUDE_MCP_STATUS ? JSON.parse(process.env.FAKE_CLAUDE_MCP_STATUS) : mcpServers })
         return
       case 'set_permission_mode': {
         const failureFile = process.env.FAKE_CLAUDE_PERMISSION_MODE_FAILURE_FILE
@@ -671,7 +683,7 @@ rl.on('line', (line) => {
     // applies over it, and the tools it was told to refuse.
     if (text === 'bridge vendor browser') {
       const envOf = (key) => `${process.env[key] ?? 'unset'}/${settings.env?.[key] ?? 'unset'}`
-      reply(`cfc=${envOf('CLAUDE_CODE_ENABLE_CFC')} cfc-prompt=${envOf('CLAUDE_CODE_DISABLE_CFC_PROMPT')} disallowed=${flag('--disallowedTools') ?? 'none'}`)
+      reply(`cfc=${envOf('CLAUDE_CODE_ENABLE_CFC')} cfc-prompt=${envOf('CLAUDE_CODE_DISABLE_CFC_PROMPT')} disallowed=${disallowedTools ?? 'none'}`)
       return
     }
     // The CLI process is killed from outside while a turn runs.

@@ -21,10 +21,10 @@ import { createInterface } from 'node:readline'
  * (`historyMode: "paginated"`), and answers a whole-history read of one —
  * `thread/read` with `includeTurns`, `thread/fork` or `thread/resume` without
  * `excludeTurns` — with a `deprecationNotice`, which the desk showed as a toast
- * naming wire methods. It also refuses `thread/rollback` on such a thread,
- * after a notice of its own. A thread an older Codex started ("legacy") is the
- * other way round. So every check here is a call the adapter makes for one kind
- * of thread or the other, and running it on the oldest supported Codex
+ * naming wire methods. Before 0.160.0, it refused `thread/rollback` on a
+ * paginated thread after a notice and accepted it on a legacy thread.
+ * 0.160.0 removed that method. The probe sends it as a control to verify
+ * what each release supports. Running it on the oldest supported Codex
  * (`MINIMUM_CODEX_VERSION`, 0.145.0) and the newest says whether both take
  * the route.
  *
@@ -180,6 +180,13 @@ const check = (name, ok, detail = '') => {
 const info = (text) => console.log(`info  ${text}`)
 const refusal = (promise) => promise.then(() => null, (error) => error.message)
 
+// A removed method is rejected during decoding, before any deprecation notice.
+const checkRemovedRollback = (label, result) => check(
+  label,
+  /unknown variant `thread\/rollback`/.test(result.refused ?? '') && result.notices.length === 0,
+  (result.refused ?? 'accepted').split(', expected')[0],
+)
+
 /** What Codex said while `run` ran: its answer, and the deprecation notices. */
 const hearing = async (codex, run) => {
   const mark = codex.heard.length
@@ -235,7 +242,7 @@ const history = async (codex, thread) => {
 /** Turn and item ids, the shape two reads are compared by. */
 const shape = (turns) => turns.map((turn) => `${turn.id}[${turn.items.map((item) => `${item.type}:${item.id}`).join(',')}]`).join(' ')
 
-/** The adapter's undo: `thread/revert` before the `n`th turn from the end on a paginated thread, `thread/rollback` otherwise. */
+/** Exercise each thread's wire verb, including the removed legacy verb as a control on newer releases. */
 const undo = async (codex, thread, n) => {
   if (thread.historyMode !== 'paginated') return codex.request('thread/rollback', { threadId: thread.id, numTurns: n })
   const newest = await codex.request('thread/turns/list', { threadId: thread.id, limit: n, sortDirection: 'desc', itemsView: 'notLoaded' })
@@ -305,6 +312,9 @@ try {
   const undone = await hearing(codex, () => undo(codex, thread, 1))
   if (paginated && !since(148)) {
     check('thread/revert is unknown before 0.148.0', /unknown variant `thread\/revert`/.test(undone.refused ?? ''), (undone.refused ?? 'accepted').slice(0, 80))
+  } else if (!paginated && since(160)) {
+    checkRemovedRollback('legacy Undo is unavailable from 0.160.0', undone)
+    check('the refused undo preserves every turn', shape(await history(codex, thread)) === shape(read.answer ?? []))
   } else {
     check(
       `undo by ${paginated ? 'thread/revert' : 'thread/rollback'} is taken`,
@@ -329,11 +339,15 @@ try {
   }
   if (paginated) {
     const rolled = await hearing(codex, () => codex.request('thread/rollback', { threadId: thread.id, numTurns: 1 }))
-    check(
-      'control: thread/rollback on a paginated thread is refused, after a notice',
-      /paginated threads do not support thread\/rollback/.test(rolled.refused ?? '') && rolled.notices.length === 1,
-      `${rolled.refused ?? 'accepted'}; notice: ${rolled.notices[0] ?? 'none'}`,
-    )
+    if (since(160)) {
+      checkRemovedRollback('control: thread/rollback was removed in 0.160.0', rolled)
+    } else {
+      check(
+        'control: thread/rollback on a paginated thread is refused, after a notice',
+        /paginated threads do not support thread\/rollback/.test(rolled.refused ?? '') && rolled.notices.length === 1,
+        `${rolled.refused ?? 'accepted'}; notice: ${rolled.notices[0] ?? 'none'}`,
+      )
+    }
   }
 
   // A thread with no first message has nothing stored, and says so in words
@@ -364,8 +378,13 @@ try {
       check('thread/revert refuses a legacy thread', revert !== null, revert ?? 'accepted')
     }
     const rolled = await hearing(codex, () => undo(codex, legacy, 1))
-    check('thread/rollback undoes a legacy thread', rolled.refused === null && (await history(codex, legacy)).length === 1, rolled.refused ?? '')
-    info(`Codex's notice for it, which it has no replacement for — ${rolled.notices[0] ?? 'none'}`)
+    if (since(160)) {
+      checkRemovedRollback('legacy threads have no rollback on this release', rolled)
+      check('the legacy history survives the refusal', shape(await history(codex, legacy)) === shape(whole.answer ?? []))
+    } else {
+      check('thread/rollback undoes a legacy thread', rolled.refused === null && (await history(codex, legacy)).length === 1, rolled.refused ?? '')
+      info(`Codex's notice for it, which it has no replacement for — ${rolled.notices[0] ?? 'none'}`)
+    }
   }
 
   // ------------------------------------------- the thread, opened cold
@@ -392,7 +411,7 @@ try {
 } finally {
   await codex.close().catch(() => {})
   gateway.close()
-  if (!KEEP) rmSync(root, { recursive: true, force: true })
+  if (!KEEP) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   else console.log(`\nkept ${root}`)
 }
 

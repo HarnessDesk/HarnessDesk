@@ -59,8 +59,8 @@ test('read ceiling passes native reads and the narrow shell allowlist', () => {
   }
 })
 
-test('a session without read ceiling gets no hook and no forced permission changes', () => {
-  const meta = withOptions({ keep: true }, {}, new AbortController()) as {
+test('a session without a read ceiling or Git steering gets no hook and no forced permission changes', () => {
+  const meta = withOptions({ keep: true, claudeCode: { options: { env: { HD_GIT_STEER: 'off' } } } }, {}, new AbortController()) as {
     claudeCode: { options: Record<string, unknown> }
   }
   assert.equal(meta.claudeCode.options['hooks'], undefined)
@@ -106,7 +106,11 @@ test('read ceiling options force a non-bypass mode and install a pre-tool hook',
 })
 
 test('read flag settings preserve caller settings while disabling file hooks', () => {
-  const meta = withOptions({ claudeCode: { options: { settings: { outputStyle: 'Explanatory', hooks: { SessionStart: [{ hooks: [] }] } } } } }, { ceiling: 'read' }, new AbortController()) as {
+  const options = {
+    env: { HD_GIT_STEER: 'off' },
+    settings: { outputStyle: 'Explanatory', hooks: { SessionStart: [{ hooks: [] }] } },
+  }
+  const meta = withOptions({ claudeCode: { options } }, { ceiling: 'read' }, new AbortController()) as {
     claudeCode: { options: Record<string, unknown> }
   }
   assert.deepEqual(meta.claudeCode.options['settings'], {

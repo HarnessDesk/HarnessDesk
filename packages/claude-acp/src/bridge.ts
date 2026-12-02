@@ -7,11 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { mkdirSync, rmSync } from 'node:fs'
 import {
-  agent as acpAgent,
-  methods,
   ndJsonStream,
   RequestError,
-  type AgentContext,
   type InitializeRequest,
   type InitializeResponse,
   type ListSessionsRequest,
@@ -24,12 +21,14 @@ import {
   type ResumeSessionResponse,
   type SessionConfigOption,
   type SessionNotification,
+  type SessionOptionsRequest,
+  type SessionOptionsResponse,
   type SetSessionConfigOptionRequest,
   type SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/unstable'
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
-import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable } from '@agentclientprotocol/claude-agent-acp'
+import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
 import { parseGitCommand, gitCommandDirectories, gitAliasResolver, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
@@ -54,17 +53,6 @@ import { SESSION_SOURCE, SESSION_SOURCE_CAPABILITY } from './session-source-wire
 import { SESSION_LOADOUT, SESSION_LOADOUT_CAPABILITY } from './loadout-wire.js'
 import { USAGE_READ, USAGE_CAPABILITY, UsageReader } from './usage.js'
 
-// Public ACP extension contracts advertised by the upstream initialize reply.
-// Keep the host-owned idle fallback: a steer never starts an untracked prompt.
-const steerRequest = (raw: unknown): Parameters<ClaudeAcpAgent['steer']>[0] => {
-  const params = raw as Parameters<ClaudeAcpAgent['steer']>[0] | null
-  if (!params || typeof params.sessionId !== 'string' || !params.sessionId || !Array.isArray(params.prompt) || !params.prompt.length ||
-    params._meta?.steering?.idleBehavior !== undefined && params._meta.steering.idleBehavior !== 'promptRequired' ||
-    steeringSynthetic(params) === null) {
-    throw RequestError.invalidParams('Steering requires a session id, prompt, and a supported idle behavior.')
-  }
-  return params
-}
 /**
  * HarnessDesk's `_meta.steering.synthetic`: the words are relayed for someone
  * else (another agent, the Lead) or written by the desk, not typed by the
@@ -90,15 +78,6 @@ export const promptSynthetic = (params: unknown): boolean => {
   const meta = (params as { _meta?: { harnessdesk?: { synthetic?: unknown } } } | null)?._meta
   return meta?.harnessdesk?.synthetic === true
 }
-const goalRequest = (raw: unknown): Parameters<ClaudeAcpAgent['goal']>[0] => {
-  const params = raw as Parameters<ClaudeAcpAgent['goal']>[0] | null
-  if (!params || typeof params.sessionId !== 'string' || !params.sessionId ||
-    params.action !== 'clear' && (params.action !== 'set' || typeof params.objective !== 'string' || !params.objective.trim())) {
-    throw RequestError.invalidParams('A goal requires a session id and a set or clear action.')
-  }
-  return params
-}
-
 const DEFAULT = 'default'
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
@@ -963,15 +942,6 @@ export const withReadGuardAdmission = (value: unknown, recordedCall?: RecordedTo
   return { ...request, _meta: { ...requestMeta, harnessdesk: { ...clean, readGuardAdmitted: true } } }
 }
 
-const clientFromContext = (context: AgentContext): AcpClient => ({
-  sessionUpdate: (params) => context.notify(methods.client.session.update, params as never),
-  requestPermission: (params, signal) => context.request(methods.client.session.requestPermission, params as never, { cancellationSignal: signal }),
-  readTextFile: (params) => context.request(methods.client.fs.readTextFile, params as never),
-  writeTextFile: (params) => context.request(methods.client.fs.writeTextFile, params as never),
-  createElicitation: (params, signal) => context.request(methods.client.elicitation.create, params as never, { cancellationSignal: signal }),
-  completeElicitation: (params) => context.notify(methods.client.elicitation.complete, params as never),
-  extNotification: (method, params) => context.notify(method, params as never),
-})
 type StoredControls = { values: Record<string, string>; meta?: Meta; cwd: string }
 type ModelInfo = { value: string; supportedEffortLevels?: readonly string[] }
 type StoredControlsWithRuntime = StoredControls & {
@@ -982,7 +952,7 @@ type StoredControlsWithRuntime = StoredControls & {
   resumeBeforePrompt?: ResumeSessionRequest
 }
 type RawToolResult = { name: string; content: unknown }
-const customOptions = (stored: StoredControlsWithRuntime): SessionConfigOption[] => [
+const customOptions = (stored: Pick<StoredControlsWithRuntime, 'values' | 'styles'>): SessionConfigOption[] => [
   { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
   ...(stored.styles.length > 0
     ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
@@ -1001,12 +971,20 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[]): T => {
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'>
+const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
     return (model?.supportedEffortLevels ?? []).map((level) => ({ id: level, label: LABELS[level] ?? level }))
   }
+  const effort = controls?.values[EFFORT_OPTION_ID]
   const configOptions = response.configOptions?.map((option) => {
+    // A fresh CLI resolves its own effort setting when we release the flag.
+    // Preserve that Default selection and any choice queued for the first turn.
+    if (option.id === EFFORT_OPTION_ID && option.type === 'select' && effort &&
+      (effort === DEFAULT || controls?.prompted === false) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
+      return { ...option, currentValue: effort }
+    }
     if (option.id === 'mode' && option.type === 'select') {
       return { ...option, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
@@ -1031,7 +1009,7 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       options: option.options.map(decorateChoice),
     }
   })
-  return configOptions ? { ...response, configOptions } : response
+  return configOptions || controls ? { ...response, configOptions: [...(configOptions ?? []), ...(controls ? customOptions(controls) : [])] } : response
 }
 
 /** What a load knows while the adapter underneath replays a stored conversation. */
@@ -1151,10 +1129,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #watchedInputs = new WeakSet<object>()
   /** Whether the Claude Code this bridge runs knows PreSkillShellCommand; decided once, at start. */
   readonly #skillShellGuarded: boolean
-  constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}) {
+  constructor(client: AcpClient, options: HarnessDeskClaudeAgentOptions = {}, mcp?: ConstructorParameters<typeof ClaudeAcpAgent>[2]) {
     const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`))
     const logger: Logger = { log: (...args) => log(String(args[0] ?? '')), error: (...args) => log(String(args[0] ?? '')) }
-    super(client as never, logger)
+    super(client as never, logger, mcp)
     // Every session the adapter underneath registers gets its input watched
     // (see `startTurn`), including one a sign-out respawn swaps in mid-prompt.
     this.sessions = new Proxy(this.sessions, {
@@ -1243,9 +1221,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       if (next.update.sessionUpdate === 'config_option_update') {
         const stored = this.#controls.get(next.sessionId)
-        const base = decorateSessionOptions({ configOptions: next.update.configOptions }, (this.sessions[next.sessionId]?.modelInfos ?? []) as readonly ModelInfo[]).configOptions ?? []
-        const custom = stored ? customOptions(stored) : []
-        return notify({ ...next, update: { ...next.update, configOptions: [...base, ...custom] } })
+        return notify({ ...next, update: decorateSessionOptions(next.update, this.sessions[next.sessionId]?.modelInfos ?? [], stored) })
       }
       return notify(next)
     }
@@ -1265,7 +1241,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
    * push is wrapped for exactly the length of that call.
    */
   override steer(params: Parameters<ClaudeAcpAgent['steer']>[0]): ReturnType<ClaudeAcpAgent['steer']> {
-    const input = steeringSynthetic(params) === true ? this.sessions[params.sessionId]?.input : undefined
+    const synthetic = steeringSynthetic(params)
+    if (synthetic === null) throw RequestError.invalidParams('The synthetic steering marker must be a boolean.')
+    const input = synthetic ? this.sessions[params.sessionId]?.input : undefined
     if (!input) return super.steer(params)
     const own = Object.hasOwn(input, 'push')
     const push = input.push
@@ -1434,6 +1412,18 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     return skillShellDecision('deny', `The person did not allow the skill \u201c${shell.skill}\u201d to run this command.`)
   }
 
+  override async sessionOptions(request: SessionOptionsRequest): Promise<SessionOptionsResponse> {
+    const stored = request.sessionId ? this.#controls.get(request.sessionId) : undefined
+    const remembered = stored?.values ?? (request.sessionId ? this.#readControls(request.sessionId) : {})
+    const values = { ...remembered, ...optionsIn(request._meta) }
+    // Upstream can start a temporary CLI to read the options. It needs the
+    // same native tool guards and browser settings as a real conversation.
+    const params = withInstructions(request)
+    const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
+    const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true })
+  }
+
   override async newSession(request: NewSessionRequest): Promise<NewSessionResponse> {
     const instructed = withInstructions(request)
     const { params, input, staged } = withAttachments(instructed, (key) => this.#stagingRoot(key))
@@ -1445,16 +1435,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#releaseAttachments(response.sessionId, input?.key)
     if (input && staged) this.#attachments.set(response.sessionId, { input, staged })
     const session = this.sessions[response.sessionId]
-    const decorated = decorateSessionOptions(response, (session?.modelInfos ?? []) as readonly ModelInfo[])
     const stored: StoredControlsWithRuntime = { values: { ...values }, spawned: { ...values }, prompted: false, styles: await optionStyles(this, response.sessionId), meta: params._meta, cwd: params.cwd }
     this.#controls.set(response.sessionId, stored)
     this.#tasks.set(response.sessionId, new TaskRegistry())
     this.#delegations.set(response.sessionId, new DelegationRegistry())
     this.#writeControls(response.sessionId, stored.values)
-    return environmentAck(
-      { ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] },
-      environmentIn(params._meta),
-    )
+    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   override async loadSession(request: LoadSessionRequest): Promise<LoadSessionResponse> {
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
@@ -1481,23 +1467,20 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#releaseAttachments(request.sessionId, input?.key)
     if (input && staged) this.#attachments.set(request.sessionId, { input, staged })
     const session = this.sessions[request.sessionId]
-    const decorated = decorateSessionOptions(response, (session?.modelInfos ?? []) as readonly ModelInfo[])
     const stored: StoredControlsWithRuntime = { values: remembered, spawned: { ...remembered }, prompted: true, styles: await optionStyles(this, request.sessionId), meta: params._meta, cwd: params.cwd }
     this.#controls.set(request.sessionId, stored)
     this.#tasks.set(request.sessionId, new TaskRegistry())
     this.#delegations.set(request.sessionId, new DelegationRegistry())
     if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed)
-    return environmentAck(
-      { ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] },
-      environmentIn(params._meta),
-    )
+    return environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   override async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     const recovery = this.#controls.get(request.sessionId)?.resumeBeforePrompt
     if (recovery) request = { ...recovery, ...request, _meta: request._meta ?? recovery._meta }
     const remembered = { ...this.#readControls(request.sessionId), ...optionsIn(request._meta) }
-    if (remembered['ceiling'] !== 'read') {
-      // An ordinary resume keeps the options it was sent, but it starts a
+    let meta: Record<string, unknown>
+    if (Object.keys(remembered).length === 0) {
+      // A resume without stored controls keeps the options it was sent. It starts a
       // Claude Code like any other path, so it carries the skill-shell guard
       // too — bound, like every other, to this conversation's own abort
       // controller, which is how the hook finds the conversation.
@@ -1507,9 +1490,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         claudeCode.options['abortController'] = abort
         withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
       }
-      return super.resumeSession({ ...request, _meta: await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd) })
+      meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
+    } else {
+      meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
     }
-    const response = await super.resumeSession({ ...request, _meta: await this.#spawnOptions(request._meta, remembered, request.cwd) })
+    const response = await super.resumeSession({ ...request, _meta: meta })
     try {
       await this.#forceReadPermissionMode(request.sessionId, remembered)
     } catch (error) {
@@ -1528,7 +1513,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#controls.set(request.sessionId, stored)
     this.#writeControls(request.sessionId, remembered)
-    return response
+    return decorateSessionOptions(response, this.sessions[request.sessionId]?.modelInfos ?? [], stored)
   }
   override async setSessionMode(params: Parameters<ClaudeAcpAgent['setSessionMode']>[0]): ReturnType<ClaudeAcpAgent['setSessionMode']> {
     const stored = this.#controls.get(params.sessionId)
@@ -1565,8 +1550,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#tasks.set(result.sessionId, new TaskRegistry())
     this.#delegations.set(result.sessionId, new DelegationRegistry())
     if (input && staged) this.#attachments.set(result.sessionId, { input, staged })
-    const decorated = decorateSessionOptions(result, (this.sessions[result.sessionId]?.modelInfos ?? []) as readonly ModelInfo[])
-    return environmentAck({ ...decorated, configOptions: [...(decorated.configOptions ?? []), ...customOptions(stored)] }, environmentIn(params._meta))
+    return environmentAck(decorateSessionOptions(result, this.sessions[result.sessionId]?.modelInfos ?? [], stored), environmentIn(params._meta))
   }
   async #serializeOptions<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
     const pending = this.#optionChanges.get(sessionId) ?? Promise.resolve()
@@ -1584,30 +1568,32 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (!CONTROL_IDS.includes(params.configId as typeof CONTROL_IDS[number])) {
       const response = await super.setSessionConfigOption(params)
       const stored = this.#controls.get(params.sessionId)
-      const base = decorateSessionOptions({ configOptions: response.configOptions }, (this.sessions[params.sessionId]?.modelInfos ?? []) as readonly ModelInfo[]).configOptions ?? []
-      const configOptions = [...base, ...(stored ? customOptions(stored) : [])]
-      if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions } })
-      return { ...response, configOptions }
+      if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: response.configOptions } })
+      return decorateSessionOptions(response, this.sessions[params.sessionId]?.modelInfos ?? [], stored)
     }
     const stored = this.#controls.get(params.sessionId)
     if (!stored) throw RequestError.invalidParams(`Session not found: ${params.sessionId}`)
     const value = String(params.value)
     if (params.configId === AUTOCOMPACT_OPTION_ID && !AUTOCOMPACT_CHOICES.some((choice) => choice.value === value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an auto-compact window Claude Code takes.`)
     if (params.configId === OUTPUT_STYLE_OPTION_ID && value !== DEFAULT && !stored.styles.includes(value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an output style Claude Code reported.`)
-    if (params.configId === EFFORT_OPTION_ID) {
-      const option = this.sessions[params.sessionId]?.configOptions.find((entry): entry is Extract<SessionConfigOption, { type: 'select' }> => entry.id === EFFORT_OPTION_ID && entry.type === 'select')
-      if (!option || !option.options.some((choice) => 'value' in choice && choice.value === value)) throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
+    const effort = params.configId === EFFORT_OPTION_ID
+      ? this.sessions[params.sessionId]?.configOptions.find((entry): entry is Extract<SessionConfigOption, { type: 'select' }> => entry.id === EFFORT_OPTION_ID && entry.type === 'select')
+      : undefined
+    if (params.configId === EFFORT_OPTION_ID && !effort?.options.some(choice => 'value' in choice && choice.value === value)) {
+      throw RequestError.invalidParams(`${JSON.stringify(value)} is not an effort level Claude Code takes.`)
     }
-    if (stored.values[params.configId] === value) return { configOptions: customOptions(stored) }
-    stored.values[params.configId] = value
-    this.#writeControls(params.sessionId, stored.values)
-    if (stored.prompted) {
-      await this.#recreate(params.sessionId, stored)
-      stored.spawned = { ...stored.values }
-    } else {
-      this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+    if (stored.values[params.configId] !== value || (effort && stored.prompted && value !== DEFAULT && effort.currentValue !== value)) {
+      stored.values[params.configId] = value
+      this.#writeControls(params.sessionId, stored.values)
+      if (stored.prompted) {
+        await this.#recreate(params.sessionId, stored)
+        stored.spawned = { ...stored.values }
+      } else {
+        this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
+      }
     }
-    return { configOptions: customOptions(stored) }
+    const session = this.sessions[params.sessionId]
+    return decorateSessionOptions({ configOptions: session?.configOptions ?? [] }, session?.modelInfos ?? [], stored)
   }
   override async prompt(params: Parameters<ClaudeAcpAgent['prompt']>[0]): ReturnType<ClaudeAcpAgent['prompt']> {
     let stored = this.#controls.get(params.sessionId)
@@ -1980,26 +1966,13 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
   static serve(options: HarnessDeskClaudeAgentOptions = {}): void {
     const stream = ndJsonStream(nodeToWebWritable(process.stdout), nodeToWebReadable(process.stdin))
+    // Upstream registers the v1 methods, capabilities and connection-scoped
+    // MCP transport together. Its handlers dispatch through this subclass.
     let agent: HarnessDeskClaudeAgent
-    const app = acpAgent({ name: 'harnessdesk-claude-acp' })
-      .onRequest(methods.agent.initialize, (ctx) => agent.initialize(ctx.params))
-      .onRequest(methods.agent.session.new, (ctx) => agent.newSession(ctx.params))
-      .onRequest(methods.agent.session.load, (ctx) => agent.loadSession(ctx.params))
-      .onRequest(methods.agent.session.fork, (ctx) => agent.forking(ctx.params.sessionId, () => agent.unstable_forkSession(ctx.params)))
-      .onRequest(methods.agent.session.list, (ctx) => agent.listSessions(ctx.params))
-      .onRequest(methods.agent.session.delete, (ctx) => agent.deleteSession(ctx.params))
-      .onRequest(methods.agent.session.resume, (ctx) => agent.resumeSession(ctx.params))
-      .onRequest(methods.agent.session.close, (ctx) => agent.closeSession(ctx.params))
-      .onRequest(methods.agent.session.setMode, (ctx) => agent.setSessionMode(ctx.params))
-      .onRequest(methods.agent.session.setConfigOption, (ctx) => agent.setSessionConfigOption(ctx.params))
-      .onRequest(methods.agent.authenticate, (ctx) => agent.authenticate(ctx.params))
-      .onRequest(methods.agent.providers.list, (ctx) => agent.unstable_listProviders(ctx.params))
-      .onRequest(methods.agent.providers.set, (ctx) => agent.unstable_setProvider(ctx.params))
-      .onRequest(methods.agent.providers.disable, (ctx) => agent.unstable_disableProvider(ctx.params))
-      .onRequest(methods.agent.logout, (ctx) => agent.logout(ctx.params))
-      .onRequest(methods.agent.session.prompt, (ctx) => agent.prompt(ctx.params))
-      .onRequest('_session/steering', steerRequest, (ctx) => agent.steer(ctx.params))
-      .onRequest('_session/goal', goalRequest, (ctx) => agent.goal(ctx.params))
+    const app = v1AgentApp(undefined, undefined, (client, mcp) => {
+      agent = new HarnessDeskClaudeAgent(client, options, mcp)
+      return agent
+    })
       .onRequest(SESSION_SOURCE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_SOURCE, ctx.params))
       .onRequest(SESSION_LOADOUT, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_LOADOUT, ctx.params))
       .onRequest(SESSION_DELETE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_DELETE, ctx.params))
@@ -2009,9 +1982,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       .onRequest(TASKS_CLEAR, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_CLEAR, ctx.params))
       .onRequest(DELEGATION_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(DELEGATION_LIST, ctx.params))
       .onRequest(ATTACHMENT_RECEIPT, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(ATTACHMENT_RECEIPT, ctx.params))
-      .onNotification(methods.agent.session.cancel, (ctx) => agent.cancel(ctx.params))
       .connect(stream)
-    agent = new HarnessDeskClaudeAgent(clientFromContext(app.client), options)
+    void app.closed.then(() => agent?.dispose()).catch((error: unknown) => {
+      const log = options.log ?? console.error
+      log(`claude-acp: connection closed with an error: ${String(error)}`)
+    })
   }
   #readControls(sessionId: string): Record<string, string> {
     try {

@@ -23,13 +23,23 @@ import { AcpError } from '@harnessdesk/transport-acp'
  * and a bare -32000 is a failure of some other kind.
  */
 const AUTH_REQUIRED_WORDS =
-  /api key is missing(?: or not configured)?|authentication required|not authenticated|unauthenticated|auth(?:Required|[_ -]required)|login required|sign[- ]?in required|not (?:signed|logged) in|please (?:log|sign) in|(?:log|sign) in to (?:use|continue|access)|authenticate again/i
+  /authentication required|requires re-authentication|not authenticated|unauthenticated|auth(?:Required|[_ -]required)|login required|sign[- ]?in required|not (?:signed|logged) in|please (?:log|sign) in|(?:log|sign) in to (?:use|continue|access)|authenticate again/i
+
+const MISSING_API_KEY = /\b(?:api key is missing|api key not found|missing api key|no api key found)\b/i
+const INVALID_API_KEY = /\b(?:api[_ ]key[_ ](?:invalid|not valid)|invalid api key)\b/i
 
 const said = (error: Error): string => `${error.message}\n${(error as AcpError).details ?? ''}`
 
+/** Providers can wrap an invalid-key response in more than one JSON error envelope. */
+export const isRejectedApiKey = (error: unknown): boolean =>
+  error instanceof Error && INVALID_API_KEY.test(said(error))
+
 /** Whether an agent refused for want of a sign-in, in its own words. */
-export const isAuthRefusal = (error: unknown): boolean =>
-  error instanceof Error && AUTH_REQUIRED_WORDS.test(said(error))
+export const isAuthRefusal = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+  const text = said(error)
+  return AUTH_REQUIRED_WORDS.test(text) || MISSING_API_KEY.test(text) || INVALID_API_KEY.test(text)
+}
 
 /** JSON-RPC's codes for a request the agent could not read or does not serve. */
 const PROTOCOL_CODES = new Set([-32700, -32600, -32601, -32602])

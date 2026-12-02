@@ -22,7 +22,15 @@ const argv = process.argv.slice(2)
 const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
 if (argv[0] === 'create-chat') {
+  if (process.env.FAKE_CURSOR_AUTH_STATUS) {
+    process.stderr.write('chat unavailable\n')
+    process.exit(1)
+  }
   process.stdout.write(`fake-chat-${Date.now()}-${Math.floor(Math.random() * 1e6)}\n`)
+  process.exit(0)
+}
+if (argv[0] === 'status') {
+  process.stdout.write(`${process.env.FAKE_CURSOR_AUTH_STATUS ?? ''}\n`)
   process.exit(0)
 }
 const extraModels = () => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { Button, Chip, CodeText, Dialog, EmptyState, Field, Input, Note, Rows, Search, Text } from '../design'
 import { useSnapshot, useStore } from '../state/context'
+import { projectActionFolder, workspaceFolderAt } from '../lib/chats'
 import { slugify } from '../lib/worktree-branch'
 import { BranchIcon, CheckIcon } from './Icons'
 import styles from './NewWorktree.module.css'
@@ -56,11 +57,12 @@ export const NewWorktree = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const folder = useMemo(() => projectActionFolder(store.getSnapshot(), root), [store, root])
   // Open *here*, not merely in the recent list: a draft belongs to the folder
   // the window is in, so pointing one at a worktree of any other project
   // switches the window first — and the header description says so before it
   // does.
-  const opened = snapshot.workspace?.path === root
+  const opened = snapshot.workspace?.path === root || Boolean(workspaceFolderAt(snapshot.workspace, root))
   const taken = useMemo(
     () => new Set(snapshot.worktrees.map((entry) => entry.branch ?? '')),
     [snapshot.worktrees],
@@ -81,7 +83,7 @@ export const NewWorktree = ({
 
   useEffect(() => {
     let cancelled = false
-    void store.listBranches(root).then((list) => {
+    void store.listBranches(root, folder).then((list) => {
       if (cancelled) return
       setBranches(list)
       // "Where you are" is the answer nine times out of ten, so it is the one
@@ -91,7 +93,7 @@ export const NewWorktree = ({
     return () => {
       cancelled = true
     }
-  }, [root, store])
+  }, [root, store, folder])
 
   const shown = useMemo(() => {
     if (!branches) return []
@@ -117,7 +119,7 @@ export const NewWorktree = ({
       // header description beforehand is the difference between this and being
       // refused
       // after filling the whole dialog in.
-      if (await store.armWorktree(root, name, base ?? undefined)) onClose()
+      if (await store.armWorktree(root, name, base ?? undefined, folder)) onClose()
     } finally {
       setBusy(false)
     }

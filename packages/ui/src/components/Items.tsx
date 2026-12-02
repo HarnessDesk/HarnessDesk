@@ -776,6 +776,7 @@ const describeCommand = (
   root: string | undefined,
   labels: ReadonlyMap<string, string> | null,
 ): { readonly sentence: string; readonly path?: string } => {
+  if (item.startedInBackground) return { sentence: `Started ${shellCommandOf(item.command)} in the background` }
   const first = item.actions[0]
   if (!first || item.actions.length !== 1) {
     return {

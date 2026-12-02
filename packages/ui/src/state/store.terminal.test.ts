@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, type HostMethodName, type Session } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 import { dockViews, terminals as terminalsIn } from './workbench'
@@ -54,6 +54,22 @@ it('opens a conversation terminal in that conversation’s worktree', async () =
   expect(vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'terminal/open')).toHaveLength(1)
   store.closeTerminal('fixture-pty')
   expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
+})
+
+it('admits the current project’s verified physical folder and retains it as the host scope', async () => {
+  const alias = '/shortcuts/current', physical = '/projects/alpha'
+  await store.selectRuntime(RUNTIME)
+  const session = { ...conversation(), cwd: alias, folderGone: true, availableProjectFolder: physical }
+  Object.assign(store.getSnapshot(), { workspace: { path: alias, realPath: physical, name: 'current', lastOpenedAt: 1 },
+    foldersGone: new Map([[alias, 'Folder no longer exists.']]), history: [session], historyIdentity: [session] })
+  const request = vi.mocked(store.transport.request)
+  request.mockClear()
+  await store.openTerminal({ cwd: physical })
+  const opens = request.mock.calls.filter(([method]) => method === 'workspace/open').map(([, params]) => params)
+  expect(opens.length).toBeGreaterThan(0)
+  expect(opens.every(params => 'path' in params && params.path === physical)).toBe(true)
+  expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: physical }))
+  expect(store.getSnapshot().workspace?.path).toBe(alias)
 })
 
 it('closes a terminal created by a restart after the original tab closes', async () => {
@@ -417,4 +433,28 @@ it('a global close releases pending door guards so a fresh request can open imme
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(terminalsIn(store.getSnapshot().workbench).map(one => one.terminalId)).toEqual(['fresh-pty'])
   expect(request).toHaveBeenCalledWith('terminal/close', { terminalId: 'globally-closed-pty' })
+})
+
+
+it('uses the bound conversation and its runtime for shell restart, and keeps an explicit project action separate', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  const alias = '/desk/current', folder = { path: '/desk/alpha/package', identity: 'original' }
+  const workspace = { path: alias, realPath: '/desk/beta/package', folderIdentity: 'later', name: 'Beta', lastOpenedAt: 2 }
+  const owner = sessionKey(RUNTIME, ID), peer = runtimeId('terminal-provider')
+  const row = { ...conversation(), cwd: alias, folderBinding: folder }
+  Object.assign(store.getSnapshot(), { workspace, sessions: new Map([[owner, row]]), activeSessionKey: owner })
+  const request = vi.mocked(store.transport.request)
+  request.mockImplementation((async (method: HostMethodName) => method === 'terminal/open' ? { terminalId: 'shell', runtime: peer } : null) as never)
+  await store.openTerminal()
+  expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ runtime: RUNTIME, cwd: folder.path, sessionId: ID, expectedFolder: folder }))
+  request.mockClear()
+  await store.restartTerminal('shell')
+  expect(request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ runtime: RUNTIME, cwd: folder.path, sessionId: ID }))
+  request.mockClear()
+  await store.openTerminal({ cwd: alias })
+  const opened = request.mock.calls.find(([method]) => method === 'terminal/open')!
+  expect(opened[1]).toMatchObject({ cwd: workspace.realPath, expectedFolder: { path: workspace.realPath, identity: 'later' } })
+  expect(opened[1]).not.toHaveProperty('sessionId')
 })

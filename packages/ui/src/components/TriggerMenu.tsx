@@ -38,7 +38,10 @@ export interface TriggerItem {
   readonly disabled?: string
 }
 
+export const triggerOptionId = (listId: string, index: number): string => `${listId}-option-${index}`
+
 export const TriggerMenu = ({
+  listId,
   title,
   items,
   activeIndex,
@@ -48,6 +51,7 @@ export const TriggerMenu = ({
   anchor,
   onDismiss,
 }: {
+  listId?: string
   title?: string
   items: readonly TriggerItem[]
   activeIndex: number
@@ -67,7 +71,7 @@ export const TriggerMenu = ({
 
   return (
     <MenuPresentation icons="none" wide>
-      <PopoverSurface anchor={anchor} onDismiss={onDismiss} ref={container} role="listbox" limit="trigger">
+      <PopoverSurface id={listId} aria-label={title ?? 'Suggestions'} anchor={anchor} onDismiss={onDismiss} ref={container} role="listbox" limit="trigger">
         {title && <PopoverGroupLabel>{title}</PopoverGroupLabel>}
         {items.length === 0 && <div data-menu-note="">{emptyLabel ?? 'No matches'}</div>}
         {items.map((item, index) => {
@@ -78,6 +82,7 @@ export const TriggerMenu = ({
             badge: item.badge ? <Chip size="sm" tone={item.badgeTone === 'live' ? 'success' : item.badgeTone === 'warn' ? 'warning' : item.badgeTone === 'muted' ? 'neutral' : 'brand'}>{item.badge}</Chip> : undefined,
           }
           return <MenuListboxOption key={item.id} data={data}
+            id={listId ? triggerOptionId(listId, index) : undefined}
             aria-selected={index === activeIndex}
             disabled={Boolean(item.disabled)} aria-disabled={Boolean(item.disabled)}
             title={item.disabled ?? (!item.pathStyle ? item.hint : undefined)}

@@ -22,6 +22,29 @@ import { LedgerStore } from '../src/ledger/store.js'
 const METERED = runtimeId('metered')
 const SILENT = runtimeId('silent')
 
+test('an explicit usage refresh gets a fresh account after a pending background report', async t => {
+  const methods: string[] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const status = (label: string) => ({ accounts: [{ kind: 'oauth', label }], signInMethods: [] })
+  const agent = { ...runtime(SILENT),
+    getAccountForPolling: async () => { methods.push('poll'); await held; return status('first') },
+    getAccount: async () => { methods.push('refresh'); return status('second') },
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map(), onReport: () => {},
+    spend: { spendFor: () => money(1) } })
+  t.after(() => usage.dispose())
+  const poll = usage.reports()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(methods, ['poll'])
+  const first = usage.refresh(SILENT), second = usage.refresh(SILENT)
+  release()
+  assert.equal((await poll)[0]?.account, 'first')
+  assert.equal((await first)[0]?.account, 'second')
+  assert.equal((await second)[0]?.account, 'second')
+  assert.deepEqual(methods, ['poll', 'refresh'])
+})
+
 test('file-only reads push changed observations, not identical rewrites', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let used = 99

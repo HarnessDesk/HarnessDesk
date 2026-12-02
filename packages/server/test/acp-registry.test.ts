@@ -239,6 +239,85 @@ test('a package-runner entry resolves to its runner, provenance and all', async 
   await assert.rejects(registry.resolve('no-such-agent'), /no agent with the id/)
 })
 
+test('the published Harn 0.10.204 launch uses its isolated environment policy', async (t) => {
+  const stock = ['serve', 'acp']
+  const isolated = [...stock, '--session-environment', 'isolated']
+  const explicit = [...stock, '--session-environment', 'inherited']
+  for (const [version, args, expected, url] of [
+    ['0.10.204', stock, isolated],
+    ['0.10.204', explicit, explicit],
+    ['0.10.203', stock, stock],
+    ['0.10.204', stock, stock, 'https://example.test/registry.json'],
+  ] as const) {
+    const dir = await tempDir()
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const build = { archive: 'https://example.test/harn.tar.gz', cmd: './harn', args }
+    const agent = { id: 'harn', name: 'Harn', version, distribution: { binary: { 'darwin-aarch64': build } } }
+    const installed = join(dir, 'acp-agents', agent.id, version)
+    await mkdir(installed, { recursive: true })
+    await writeFile(join(installed, 'harn'), '')
+    const registry = new AcpRegistry({
+      stateDir: dir,
+      platform: 'darwin-aarch64',
+      fetchJson: async () => ({ agents: [agent] }),
+      which: async () => null,
+      ...(url ? { url } : {}),
+    })
+    const { config, entry } = await registry.resolve(agent.id)
+    assert.deepEqual(config.args, expected)
+    assert.deepEqual(entry['registry'], { id: agent.id, version, ...(url ? { custom: true } : {}) })
+  }
+})
+
+test('the stock Deep Agents 0.1.7 launcher includes its default model provider', async (t) => {
+  const resolve = async (version: string, args: string[] = [], url?: string) => {
+    const dir = await tempDir()
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const agent = {
+      id: 'deepagents', name: 'Deep Agents', version,
+      distribution: { npx: { package: `deepagents-acp@${version}`, args } },
+    }
+    const registry = new AcpRegistry({
+      stateDir: dir,
+      fetchJson: async () => ({ agents: [agent] }),
+      which: async () => '/bin/npx',
+      ...(url ? { url } : {}),
+    })
+    return (await registry.resolve(agent.id)).config.args
+  }
+  const stock = ['-y', 'deepagents-acp@0.1.7']
+  assert.deepEqual(await resolve('0.1.7'), ['-y', '--package', stock[1], '--package', '@langchain/anthropic@1.6.6', 'deepagents-acp'])
+  assert.deepEqual(await resolve('0.1.7', ['--model', 'another-model']), [...stock, '--model', 'another-model'])
+  assert.deepEqual(await resolve('0.1.8'), ['-y', 'deepagents-acp@0.1.8'])
+  assert.deepEqual(await resolve('0.1.7', [], 'https://example.test/registry.json'), stock)
+})
+
+test('published Minion packages run with their compatible Python ACP dependency and retain their version', async (t) => {
+  for (const [version, sdk, packageSpec, args] of [
+    ['0.1.44', '0.8.1', 'minion-code@0.1.44', ['acp']],
+    ['0.1.45', '0.12.1', 'minion-code@0.1.45', ['acp']],
+    ['0.1.46', null, 'minion-code@0.1.46', ['acp']],
+    ['0.1.44', null, 'minion-fork@0.1.44', ['acp']],
+    ['0.1.45', null, 'minion-code@0.1.45', ['--custom', 'acp']],
+  ] as const) {
+    const dir = await tempDir()
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const agent = {
+      id: 'minion-code', name: 'Minion', version,
+      distribution: { uvx: { package: packageSpec, args } },
+    }
+    const registry = new AcpRegistry({
+      stateDir: dir,
+      fetchJson: async () => ({ agents: [agent] }),
+      which: async () => '/bin/uvx',
+    })
+    const { config, entry } = await registry.resolve(agent.id)
+    assert.equal(config.command, 'uvx')
+    assert.deepEqual(config.args, [...(sdk ? ['--with', `agent-client-protocol==${sdk}`] : []), packageSpec, ...args])
+    assert.deepEqual(entry['registry'], { id: agent.id, version })
+  }
+})
+
 /** A real tar.gz holding `bin/agent`, plus its digest — what a binary entry names. */
 const makeArchive = async (dir: string): Promise<{ archive: string; sha256: string }> => {
   const stage = join(dir, 'stage')
@@ -299,6 +378,46 @@ test('a binary entry is downloaded, verified, unpacked and made runnable', async
   // Adding the same version again reuses the unpacked copy.
   await registry.resolve('bin')
   assert.equal(downloads, 1)
+})
+
+test('registry raw executables are verified and installed at the declared command even from a query URL', async (t) => {
+  const pe = Buffer.alloc(68)
+  pe.write('MZ')
+  pe.writeUInt32LE(64, 60)
+  pe.write('PE\0\0', 64)
+  const cases = [
+    { platform: 'darwin-aarch64', bytes: Buffer.from('cffaedfe0c000001', 'hex') },
+    { platform: 'linux-x86_64', bytes: Buffer.from('7f454c4602010100', 'hex') },
+    { platform: 'windows-x86_64', bytes: pe },
+  ]
+  for (const { platform, bytes } of cases) {
+    const dir = await tempDir()
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const build = { archive: 'https://example.test/download/?file=peer', cmd: './bin/peer', sha256 }
+    const registry = new AcpRegistry({
+      stateDir: dir, platform,
+      fetchJson: async () => ({ agents: [{ id: 'peer', name: 'Peer', version: '1', distribution: { binary: { [platform]: build } } }] }),
+      download: async (_url, destination) => writeFile(destination, bytes),
+    })
+    const { config } = await registry.resolve('peer')
+    assert.deepEqual(await readFile(config.command), bytes)
+    assert.deepEqual(await readdir(join(dir, 'acp-agents', 'peer', '1')), ['bin'])
+    assert.doesNotThrow(() => accessSync(config.command, constants.X_OK))
+  }
+})
+
+test('an extensionless response that is neither an archive nor a native executable is refused', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const build = { archive: 'https://example.test/download/', cmd: './peer' }
+  const registry = new AcpRegistry({
+    stateDir: dir, platform: 'linux-x86_64',
+    fetchJson: async () => ({ agents: [{ id: 'peer', name: 'Peer', version: '1', distribution: { binary: { 'linux-x86_64': build } } }] }),
+    download: async (_url, destination) => writeFile(destination, '<html>Unavailable</html>'),
+  })
+  await assert.rejects(registry.resolve('peer'))
+  assert.deepEqual(await readdir(join(dir, 'acp-agents', 'peer')), [])
 })
 
 test('a download that does not match its digest is refused whole', async (t) => {

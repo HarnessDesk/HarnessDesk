@@ -49,6 +49,7 @@ import {
   type RuntimeId,
   type RuntimeInfo,
   type RuntimeObservations,
+  type RuntimeResumeRelease,
   type InstallationCheck,
   type Session,
   type SessionId,
@@ -291,7 +292,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly tasks: CodexTasks
   readonly #sessions = new Map<string, CodexSession>()
   readonly #resumeOwners = new Map<SessionId, ResumeOwner>()
-  readonly #resumeOwnerListeners = new Set<(owner: object) => void>()
+  readonly #resumeOwnerListeners = new Set<(owner: object, release?: RuntimeResumeRelease) => void>()
   resumeOwner(id: SessionId): object {
     if (this.#disposed) throw new Error('The agent has stopped.')
     let owner = this.#resumeOwners.get(id)
@@ -302,7 +303,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     return owner.token
   }
-  onResumeOwnerDied(listener: (owner: object) => void): Unsubscribe {
+  onResumeOwnerDied(listener: (owner: object, release?: RuntimeResumeRelease) => void): Unsubscribe {
     this.#resumeOwnerListeners.add(listener)
     return () => { this.#resumeOwnerListeners.delete(listener) }
   }
@@ -324,12 +325,12 @@ export class CodexRuntime implements AgentRuntime {
       },
     }
   }
-  #forgetResumeOwners(owners = [...this.#resumeOwners.entries()]): void {
+  #forgetResumeOwners(owners = [...this.#resumeOwners.entries()], idle = false): void {
     for (const [id, owner] of owners) {
       if (this.#resumeOwners.get(id) !== owner) continue
       this.#resumeOwners.delete(id)
       owner.died()
-      for (const listener of this.#resumeOwnerListeners) listener(owner.token)
+      for (const listener of this.#resumeOwnerListeners) listener(owner.token, idle ? { sessionId: id } : undefined)
     }
   }
 
@@ -678,7 +679,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#identityActionEpoch++
     const owners = [...this.#resumeOwners.entries()]
     await this.#server.stop()
-    this.#forgetResumeOwners(owners)
+    this.#forgetResumeOwners(owners, true)
     return true
   }
 
@@ -2661,6 +2662,13 @@ const healthFromError = (error: CodexError): RuntimeHealth => {
         reason: 'unreadable',
         message: error.message,
         remediation: 'Run `codex --version` in a terminal to see why, then choose Codex again.',
+      }
+    case 'initializeTimeout':
+      return {
+        state: 'unavailable',
+        reason: 'crashed',
+        message: error.message,
+        remediation: 'Select Codex again to retry startup.',
       }
     case 'crashed':
       return {

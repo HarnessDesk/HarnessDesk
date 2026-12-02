@@ -74,6 +74,32 @@ describe('signing in to an agent the snapshot has no account status for', () => 
     expect(asked).not.toContain('runtime/login')
   })
 
+  it('polls accounts when a retained agent becomes ready and asks afresh when its account page opens', async () => {
+    await retained()
+    const handlers = (store.transport as unknown as { handlers: { onNotification: (n: unknown) => void } }).handlers
+    const request = vi.mocked(store.transport.request)
+    request.mockClear()
+    handlers.onNotification({ method: 'runtime/healthChanged', params: { runtime: ADDED, health: { state: 'ready' } } })
+    expect(request).toHaveBeenCalledWith('runtime/account', { runtime: ADDED, background: true }, expect.anything())
+    request.mockClear()
+    await store.loadAccounts()
+    expect(request).toHaveBeenCalledWith('runtime/account', { runtime: ADDED }, expect.anything())
+  })
+
+  it('only forces the account that announced a sign-in and polls ready observations', async () => {
+    await retained()
+    const events = (store.transport as unknown as { handlers: { onEvent: (runtime: typeof ADDED, event: unknown) => void } }).handlers
+    const request = vi.mocked(store.transport.request)
+    for (const background of [true, false]) {
+      request.mockClear()
+      events.onEvent(ADDED, { type: 'account/changed', runtime: ADDED, ...(background ? { background: true } : {}) })
+      expect(request).toHaveBeenCalledWith('runtime/account', { runtime: ADDED, ...(background ? { background: true } : {}) }, expect.anything())
+      const siblings = request.mock.calls.filter(call => call[0] === 'runtime/account' && (call[1] as { runtime: string }).runtime === 'primary')
+      expect(siblings.length).toBeGreaterThan(0)
+      expect(siblings.every(call => (call[1] as { background?: boolean }).background)).toBe(true)
+    }
+  })
+
   it('reports a declined account check without claiming a fresh read', async () => {
     await retained()
     answers['runtime/refreshCatalog'] = { checkedAt: 1, installation: null, refreshed: false, reason: 'A turn is running.' }

@@ -41,6 +41,7 @@
     "@harnessdesk/client": "workspace:*",
     "@harnessdesk/protocol": "workspace:*",
     "@lezer/highlight": "^1.2.4",
+    "@lezer/markdown": "^1.7.2",
     "@lobehub/icons-static-svg": "1.95.1",
     "@replit/codemirror-minimap": "0.5.2",
     "@replit/codemirror-vscode-keymap": "6.0.2",

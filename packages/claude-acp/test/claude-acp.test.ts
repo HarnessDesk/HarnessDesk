@@ -66,6 +66,21 @@ test('read ceiling capability is advertised only by the enforcing Claude bridge 
   }
 })
 
+test('the bundled v1 router serves the status and options it advertises', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  const connection = runtime.connectionFor(session.id)
+  const { state } = await connection.request<{ state: string }>('auth/status', {})
+  assert.ok(['authenticated', 'unauthenticated', 'unknown'].includes(state), state)
+  const { status } = await connection.request<{ status: string }>('session/status', { sessionId: session.id })
+  assert.equal(status, 'open')
+  const { configOptions } = await connection.request<{ configOptions: { id: string }[] }>('session/options', { cwd: WORKDIR, sessionId: session.id })
+  assert.ok(configOptions.some(option => option.id === 'model'))
+  assert.ok(configOptions.some(option => option.id === 'autocompact'))
+})
+
 test('held read permissions pass through the real bridge after its native guard', { timeout: 30_000 }, async () => {
   const runtime = make({}, undefined, undefined, undefined, true)
   const tape = record(runtime)
@@ -224,21 +239,19 @@ test('the bridge uses the official Claude ACP package contract', () => {
   }
   assert.deepEqual(manifest.dependencies, {
     '@harnessdesk/protocol': 'workspace:*',
-    '@agentclientprotocol/claude-agent-acp': '0.102.0',
-    '@agentclientprotocol/sdk': '2.5.0',
-    '@anthropic-ai/claude-agent-sdk': '0.3.332',
-    '@modelcontextprotocol/sdk': '1.32.0',
+    '@agentclientprotocol/claude-agent-acp': '0.114.0',
+    '@agentclientprotocol/sdk': '2.12.0',
+    '@anthropic-ai/claude-agent-sdk': '0.3.334',
+    '@modelcontextprotocol/sdk': '1.32.2',
     zod: '4.6.7',
   })
   const official = JSON.parse(readFileSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
+  assert.equal(official.dependencies['@anthropic-ai/claude-agent-sdk'], '0.3.333', 'revisit the scoped SDK override when the bridge updates')
   for (const name of ['@agentclientprotocol/sdk', 'zod'] as const) {
     assert.equal(manifest.dependencies?.[name], official.dependencies[name], `${name} matches the official bridge pin`)
   }
-  // The Agent SDK runs one step ahead of the bridge's own pin (Claude Code
-  // 2.1.332: isSynthetic steering, PreSkillShellCommand). The root override
-  // moves the bridge onto the same version, so there is still one instance.
-  const root = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { pnpm?: { overrides?: Record<string, string> } }
-  assert.equal(root.pnpm?.overrides?.['@agentclientprotocol/claude-agent-acp>@anthropic-ai/claude-agent-sdk'], manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'])
+  // The bridge and our guards share one SDK, including the CLI that runs
+  // PreSkillShellCommand when no separate installation was selected.
   const bridgeSdk = JSON.parse(readFileSync(join(realpathSync(new URL('../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url)), '..', '..', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8')) as { version: string }
   assert.equal(bridgeSdk.version, manifest.dependencies?.['@anthropic-ai/claude-agent-sdk'], 'the bridge resolves the same Agent SDK')
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@zed-industries/claude-code-acp'), false)
@@ -1026,6 +1039,35 @@ test('changing the effort mid-conversation resumes the same conversation in a ne
   } finally {
     await runtime.dispose()
   }
+})
+
+test('restoring Default after a turn releases the effort pin even when the CLI inherits a concrete level', async t => {
+  const config = scratch('claude-effort-inherited-')
+  const settings = JSON.stringify({ effortLevel: 'xhigh' })
+  writeFileSync(join(config, 'settings.json'), settings)
+  const runtime = make({ CLAUDE_CONFIG_DIR: config })
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR })
+  assert.equal(effortOf(session.options())?.currentValue, 'xhigh')
+  await ask(runtime, session, 'first', tape)
+  await session.setOption('effort', 'low')
+  assert.equal(effortOf(session.options())?.currentValue, 'low')
+  await session.setOption('effort', 'default')
+  assert.equal(effortOf(session.options())?.currentValue, 'default')
+  type Options = { configOptions: { id: string; currentValue: string }[] }
+  const connection = runtime.connectionFor(session.id)
+  const sessionId = String(session.id)
+  const confirmed = await connection.request<Options>('session/set_config_option', { sessionId, configId: 'effort', value: 'default' })
+  const live = await connection.request<Options>('session/options', { sessionId, cwd: WORKDIR })
+  for (const { configOptions } of [confirmed, live]) {
+    assert.equal(configOptions.find(option => option.id === 'effort')?.currentValue, 'default')
+    assert.ok(configOptions.some(option => option.id === 'model'))
+    assert.deepEqual(configOptions.map(option => option.id), [...new Set(configOptions.map(option => option.id))])
+  }
+  assert.match(await ask(runtime, session, 'after releasing effort', tape), /effort=default/)
+  assert.equal(readFileSync(join(config, 'settings.json'), 'utf8'), settings)
 })
 
 test('an effort chosen before the first turn is applied through the agent\'s own command', async () => {

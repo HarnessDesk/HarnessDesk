@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import { isUtf8 } from 'node:buffer'
-import { lstat, readdir, stat, watch as fsWatch } from 'node:fs/promises'
+import { lstat, readdir, realpath, stat, watch as fsWatch } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
@@ -11,12 +11,13 @@ import type {
   FileMetadata,
   RuntimeFiles,
   Unsubscribe,
+  WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import { errnoOf, NOTHING_HERE, NOTHING_YET } from './errno.js'
 import { openAgentFile } from './agent-file-open.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
-import { within } from './seat-reads.js'
+import { within, type Within } from './seat-reads.js'
 
 /**
  * Workspace file services.
@@ -40,6 +41,90 @@ import { within } from './seat-reads.js'
  */
 export const assertAbsolute = (path: string): void => {
   if (!isAbsolute(path)) throw new Error(`${path} is not an absolute path.`)
+}
+
+export const sameWorkspaceFolder = (actual: WorkspaceFolderBinding, expected: WorkspaceFolderBinding): boolean =>
+  relative(expected.path, actual.path) === '' && (expected.identity === undefined || expected.identity === actual.identity)
+
+/** macOS exposes these system directories at both names. A link beneath them still requires a recorded selection. */
+export const directFolderPath = (path: string): string =>
+  process.platform === 'darwin' && /^\/(?:var|tmp|etc)(?:\/|$)/.test(path) ? resolve('/private' + path) : path
+
+export const changedWorkspaceFolder = (cause?: unknown): Error =>
+  new Error('The project folder changed or is no longer available. Open the intended folder again.', { cause })
+
+/** Capture a chosen directory, or check an earlier capture immediately before using its physical cwd. */
+export async function readWorkspaceFolder(path: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding> {
+  assertAbsolute(path)
+  if (expected) assertAbsolute(expected.path)
+  try {
+    const physical = await realpath(path)
+    const info = await stat(physical, { bigint: true })
+    if (!info.isDirectory()) throw new Error(`${physical} is not a directory.`)
+    const identity = info.ino === 0n ? undefined : `${info.dev}:${info.ino}:${info.birthtimeNs}`
+    const folder = { path: physical, ...(identity ? { identity } : {}) }
+    if (expected && !sameWorkspaceFolder(folder, expected)) {
+      throw new Error('The directory differs from the one originally opened.')
+    }
+    return folder
+  } catch (cause) {
+    if (!expected) throw cause
+    throw changedWorkspaceFolder(cause)
+  }
+}
+
+/** Concurrent requests share an outstanding directory read, including after the caller's deadline. */
+const folderReads = new WeakMap<typeof readWorkspaceFolder, Map<string, Promise<WorkspaceFolderBinding>>>()
+export const WORKSPACE_FOLDER_TIMEOUT_MS = 1_000
+export const measureWorkspaceFolder = (path: string, reader = readWorkspaceFolder, deadlineMs = WORKSPACE_FOLDER_TIMEOUT_MS): Promise<Within<WorkspaceFolderBinding>> => {
+  let active = folderReads.get(reader)
+  if (!active) {
+    active = new Map()
+    folderReads.set(reader, active)
+  }
+  let read = active.get(path)
+  if (!read) {
+    read = reader(path).finally(() => active.delete(path))
+    active.set(path, read)
+  }
+  return within(() => read, deadlineMs)
+}
+
+/** A supplied binding restricts the input to the captured physical directory. */
+export const workspaceActionPath = async (path: string, expected?: WorkspaceFolderBinding, deadlineMs = WORKSPACE_FOLDER_TIMEOUT_MS): Promise<string> => {
+  if (!expected) return path
+  assertAbsolute(path)
+  assertAbsolute(expected.path)
+  const checked = await measureWorkspaceFolder(path, readWorkspaceFolder, deadlineMs)
+  if (checked.settled === 'late') throw volumeSilent(path)
+  if (checked.settled === 'error') throw changedWorkspaceFolder(checked.error)
+  if (!sameWorkspaceFolder(checked.value, expected)) throw changedWorkspaceFolder()
+  return checked.value.path
+}
+
+/** Check a retained selection again after a queued operation or a preview. */
+export const verifyWorkspaceSelection = async (expected?: WorkspaceFolderBinding, deadlineMs?: number): Promise<void> => {
+  if (expected) await workspaceActionPath(expected.path, expected, deadlineMs)
+}
+
+/** A project Agent may live at the selected package's checkout top. Both the package and that relationship must hold. */
+export const verifyAgentProject = async (
+  project: string | undefined, expected: WorkspaceFolderBinding | undefined, topLevel: (folder: string) => Promise<string | null>,
+  deadlineMs?: number,
+): Promise<void> => {
+  if (!expected) return
+  const selected = await workspaceActionPath(expected.path, expected, deadlineMs)
+  if (!project || project === selected) return
+  assertAbsolute(project)
+  if (await topLevel(selected) !== project) await workspaceActionPath(project, expected, deadlineMs)
+}
+
+/** Preserve a changed-folder refusal and recheck the captured directory after asynchronous repository admission. */
+export const confineWorkspaceAction = async (
+  path: string, expected: WorkspaceFolderBinding | undefined, confineRoot: (path: string) => Promise<string>,
+): Promise<string> => {
+  const target = await workspaceActionPath(path, expected)
+  return workspaceActionPath(await confineRoot(target), expected)
 }
 
 /**
@@ -70,6 +155,9 @@ export const CONFINE_DEADLINE_MS = 10_000
 export interface ConfineOptions {
   /** How long the disk may take to answer; `CONFINE_DEADLINE_MS` when left out. */
   readonly deadlineMs?: number
+  /** The opened spelling covering this request, when it differs from the recorded directory. */
+  readonly openedAlias?: (path: string) => { path: string; folder: WorkspaceFolderBinding } | undefined
+  readonly physical?: boolean
 }
 
 /**
@@ -111,11 +199,11 @@ export class PathUnresolvableError extends Error {
  * did not answer the last time is not asked at all while that call is out.
  */
 export const confine = async (path: string, roots: readonly string[], options: ConfineOptions = {}): Promise<string> => {
-  await confinedTarget(path, roots, options.deadlineMs)
-  return resolve(path)
+  const physical = await confinedTarget(path, roots, options)
+  return options.physical ? physical : resolve(path)
 }
 
-const outsideEveryWorkspace = (target: string): Error =>
+export const outsideEveryWorkspace = (target: string): Error =>
   new Error(`${target} is outside every open workspace. Open its folder first to read from it.`)
 
 /** What a request is told when its volume did not say where a path leads. */
@@ -165,20 +253,29 @@ export const rootHeld = (root: string): boolean => unanswered.has(resolve(root))
 const confinedTarget = async (
   path: string,
   roots: readonly string[],
-  deadlineMs = CONFINE_DEADLINE_MS,
+  options: ConfineOptions = {},
 ): Promise<string> => {
   assertAbsolute(path)
   const target = resolve(path)
-  const named = [...new Set(roots.map((root) => resolve(root)).filter((base) => isWithinPath(base, target)))]
+  const alias = options.openedAlias?.(target)
+  const admitted = new Set(roots.map(root => resolve(root)))
+  const spelling = alias && resolve(alias.path)
+  if (alias && spelling && admitted.has(resolve(alias.folder.path))) admitted.add(spelling)
+  const named = [...admitted].filter(base => isWithinPath(base, target))
   if (named.length === 0) throw outsideEveryWorkspace(target)
   // A root with a call still out on its volume is not asked again.
   if (named.some(rootHeld)) throw volumeSilent(target)
   const stop = new AbortController()
   let walks: readonly Promise<string>[] = []
   const answered = await within(() => {
-    walks = [target, ...named].map((one) => canonicalTarget(one, stop.signal))
+    const binding = alias && spelling ? readWorkspaceFolder(spelling, alias.folder) : undefined
+    // A browser may narrow its request to a subtree of an admitted spelling.
+    // Verify the selected folder without widening that subtree to its parent.
+    const physical = canonicalTarget(target, stop.signal)
+    walks = [binding ? Promise.all([physical, binding]).then(([path]) => path) : physical,
+      ...named.map(root => root === spelling && binding ? binding.then(folder => folder.path) : canonicalTarget(root, stop.signal))]
     return Promise.all(walks)
-  }, deadlineMs)
+  }, options.deadlineMs ?? CONFINE_DEADLINE_MS)
   if (answered.settled === 'late') {
     stop.abort()
     // The target belongs to its closest root; each root walk belongs to that root.
@@ -318,7 +415,8 @@ export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update
 
 export interface LocalFilesOptions {
   /** Recheck the admitted roots immediately before opening local content. */
-  readonly roots?: (mode: 'read' | 'write') => readonly string[] | Promise<readonly string[]>
+  readonly roots?: (mode: 'read' | 'write', path: string) => readonly string[] | Promise<readonly string[]>
+  readonly openedAlias?: ConfineOptions['openedAlias']
   /** Where a folder a search had to pass over is named. */
   readonly log?: (message: string, details?: Record<string, unknown>) => void
 }
@@ -348,7 +446,7 @@ export class LocalFiles implements RuntimeFiles {
   }
 
   async #target(path: string, mode: 'read' | 'write'): Promise<string> {
-    return this.options.roots ? confinedTarget(path, await this.options.roots(mode)) : canonicalTarget(path)
+    return this.options.roots ? confinedTarget(path, await this.options.roots(mode, path), this.options) : canonicalTarget(path)
   }
 
   /** Reads and saves both need a regular file. */
@@ -530,11 +628,15 @@ export const browseDirectories = async (
 export const describeWorkspace = async (
   path: string,
 ): Promise<{ path: string; name: string }> => {
-  assertAbsolute(path)
-  const resolved = resolve(path)
-  const info = await stat(resolved)
-  if (!info.isDirectory()) throw new Error(`${resolved} is not a directory`)
-  return { path: resolved, name: basename(resolved) || resolved }
+  const { path: selected, name } = await captureWorkspace(path)
+  return { path: selected, name }
+}
+
+export async function captureWorkspace(path: string, expected?: WorkspaceFolderBinding) {
+  const folder = await readWorkspaceFolder(path, expected)
+  const selected = resolve(path)
+  return { path: selected, name: basename(selected) || selected, realPath: folder.path,
+    ...(folder.identity ? { folderIdentity: folder.identity } : {}) }
 }
 
 /** Editor navigation opts in to files, inside an already admitted conversation root.

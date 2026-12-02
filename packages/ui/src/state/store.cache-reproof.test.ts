@@ -138,8 +138,8 @@ it('automatically re-proves an invalidated loaded body under real pressure', asy
   for (const entry of bodies.values()) handlers.onEvent(runtime, { type: 'session/started', session: entry })
   expect(await store.prepareTranscriptEviction(runtime, id)).toBe(true)
   handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: newer } }); targetWatermark = newer
-  store.enableTranscriptCache()
-  await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ pressureRunning: false, pressureDirty: false }))
+  await store.enableTranscriptCache()
+  expect(store.transcriptCacheStats()).toMatchObject({ pressureRunning: false, pressureDirty: false })
   expect(store.transcriptCacheStats().loadedFullBodies).toBe(32)
   expect(store.transcriptCacheStats().releasedBodies).toBe(101)
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.itemsLoaded).toBe(false)

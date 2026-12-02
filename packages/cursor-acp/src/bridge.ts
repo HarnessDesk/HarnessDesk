@@ -18,6 +18,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
+import { stripVTControlCharacters } from 'node:util'
 
 import { laneEnvironmentOf, openingOf, withoutCompaction } from '@harnessdesk/protocol'
 
@@ -1416,7 +1417,18 @@ export class CursorAcpBridge {
   async #newSession(params: Record<string, unknown>): Promise<unknown> {
     const servers = toolServersOf(params)
     const cwd = typeof params['cwd'] === 'string' ? params['cwd'] : process.cwd()
-    const chatId = (await this.#run(['create-chat'], cwd)).trim()
+    let chatId: string
+    try {
+      chatId = (await this.#run(['create-chat'], cwd)).trim()
+    } catch (error) {
+      // Some CLI releases time out here without diagnosing a signed-out account.
+      // Ask the CLI only after a failure so a new chat normally takes one command.
+      const status = await this.#run(['status'], cwd, 5_000).catch(() => '')
+      if (/^not logged in$/im.test(stripVTControlCharacters(status).trim())) {
+        throw Object.assign(new Error('Authentication required. Sign in with cursor-agent login to open a conversation.'), { code: -32000 })
+      }
+      throw error
+    }
     if (chatId === '' || chatId.includes('\n')) {
       throw new Error(`cursor-agent create-chat returned no usable id: ${JSON.stringify(chatId)}`)
     }
@@ -2208,12 +2220,12 @@ export class CursorAcpBridge {
   }
 
   /** One short-lived cursor-agent subcommand; stdout, trimmed of nothing. */
-  #run(args: readonly string[], cwd: string): Promise<string> {
+  #run(args: readonly string[], cwd: string, timeout = 30_000): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         this.#command,
         [...args],
-        { cwd, timeout: 30_000, env: { ...process.env } },
+        { cwd, timeout, env: { ...process.env } },
         (error, stdout, stderr) => {
           if (error) {
             const detail = stderr.trim().split('\n').slice(-2).join(' · ')

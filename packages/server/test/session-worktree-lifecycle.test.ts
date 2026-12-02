@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, access } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, access, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
@@ -142,6 +143,29 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.deepEqual(await loadedFolders(), [tree.path, tree.path, tree.path])
   })
 
+  test('reopens a recreated checkout with a recorded alias for its parent', async t => {
+    const { root, home, host, repo, tree, pointer } = await fixture(t)
+    await host.call('session/close', pointer)
+    const alias = join(root, 'saved-worktrees')
+    await symlink(dirname(tree.path), alias, 'junction')
+    const saved = join(alias, basename(tree.path))
+    const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+    try {
+      db.prepare('UPDATE sessions SET cwd=?,worktree_path=? WHERE runtime=? AND id=?').run(saved, saved, pointer.runtime, pointer.sessionId)
+      db.prepare('UPDATE session_folders SET cwd=? WHERE runtime=? AND id=?').run(saved, pointer.runtime, pointer.sessionId)
+      db.prepare('UPDATE session_worktrees SET path=? WHERE runtime=? AND id=?').run(saved, pointer.runtime, pointer.sessionId)
+    } finally { db.close() }
+    git(repo, 'worktree', 'remove', tree.path)
+    await host.call('session/restoreWorktree', pointer)
+    await host.call('session/resume', pointer)
+    assert.equal(await realpath(saved), tree.path)
+    await host.call('session/close', pointer)
+    git(repo, 'worktree', 'remove', tree.path)
+    const other = await new Worktrees(home).create(repo, { name: 'Other task' })
+    await symlink(other.path, tree.path, 'junction')
+    await assert.rejects(host.call('session/resume', pointer), /managed worktree could not be verified/)
+  })
+
   test('Recreate does not authorize ACP to open a replacement directory at the old worktree path', async t => {
     const { host, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
     // Remove the files while leaving Git's worktree registration behind.
@@ -151,6 +175,17 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: tree.path } }), /managed worktree could not be verified/)
     await assert.rejects(host.call('session/resume', pointer), /managed worktree could not be verified/)
     assert.deepEqual(await loadedFolders(), [])
+  })
+
+  test('the first read after archive returns the recreated worktree identity', async t => {
+    const { host, pointer } = await fixture(t)
+    const initial = await rowOf(host, pointer, row => !!row.folderBinding?.identity)
+    await host.call('session/archive', { ...pointer, archived: true })
+    const first = await host.call('session/read', pointer)
+    const reopened = await rowOf(host, pointer, row => row.worktree?.state === 'present')
+    assert.ok(reopened.folderBinding?.identity)
+    assert.notEqual(reopened.folderBinding.identity, initial.folderBinding?.identity)
+    assert.deepEqual(first.folderBinding, reopened.folderBinding)
   })
 
   test('Archive after a hand removal lands where Archive alone would: removed, and Unarchive puts it back', async t => {

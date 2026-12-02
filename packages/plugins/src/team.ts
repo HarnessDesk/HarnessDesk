@@ -230,7 +230,7 @@ export const teamPlugin: HarnessPlugin = {
         inputSchema: {
           type: 'object',
           properties: {
-            member: { type: 'string', description: 'The member name shown on this Goal.' },
+            member: { type: 'string', description: 'The member name shown on this Goal or its exact Seat ID.' },
             cycle: { type: 'number', description: 'The cycle returned by the previous wait. Start at 0.' },
             block_ms: { type: 'number', description: 'How long to wait, from 1000 to 50000 milliseconds.' },
           },

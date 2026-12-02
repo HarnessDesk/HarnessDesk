@@ -20,6 +20,17 @@ let resume: (id: string) => Session | Promise<Session>
 let open: (path: string) => WorkspaceEntry | Promise<WorkspaceEntry>
 let pick: () => WorkspaceEntry | null | Promise<WorkspaceEntry | null>
 const calls = (method: string) => vi.mocked(store.transport.request).mock.calls.filter(([name]) => name === method)
+
+it('follows the selected chat’s captured directory when another project now owns its old spelling', async () => {
+  const saved = { path: '/physical/original', identity: 'first' }
+  const alias = '/saved/project'
+  Object.assign(store.getSnapshot(), { workspace: { ...OLD, path: alias, realPath: '/physical/replacement', folderIdentity: 'next' } })
+  read = id => ({ ...conversation(id, alias), folderBinding: saved })
+  resume = id => conversation(id, alias)
+  await store.openSession(sessionId('kept'), { runtime: AGENT })
+  expect(calls('workspace/open').map(([, params]) => params)).toEqual([{ path: saved.path, expectedFolder: saved }])
+  expect(store.getSnapshot().workspace?.path).toBe(saved.path)
+})
 beforeEach(async () => {
   store = new AppStore('ws://localhost:0/')
   Object.assign(store.getSnapshot(), { workspace: OLD, workspaces: [OLD] })
@@ -56,6 +67,80 @@ it('opens the worktree itself when its repository is closed, without restoring o
   expect(calls('session/read').map(([, params]) => params)).toEqual([{ runtime: AGENT, sessionId: 'chosen' }])
   expect(calls('session/resume')).toHaveLength(1)
   await vi.waitFor(() => expect(new Set(shown)).toEqual(new Set([sessionKey(AGENT, 'chosen')])))
+})
+
+it('keeps the current conversation when the requested project refuses a new draft', async () => {
+  read = resume = id => conversation(id, OLD.path)
+  await store.openSession(sessionId('kept'), { runtime: AGENT })
+  open = () => { throw new Error('This project no longer exists.') }
+  const draft = vi.spyOn(store, 'newDraft')
+  await store.startSessionIn('/missing/project')
+  expect(draft).not.toHaveBeenCalled()
+  expect(store.getSnapshot().workspace?.path).toBe(OLD.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'kept'))
+})
+
+it.each(['open', 'recent'] as const)('keeps a newer selection when a project draft is still waiting for its %s response', async stage => {
+  const opening = deferred<WorkspaceEntry>(), recent = deferred<void>()
+  if (stage === 'open') open = path => path === TREE.path ? opening.promise : OLD
+  else vi.spyOn(store, 'loadWorkspaces').mockImplementationOnce(() => recent.promise)
+  const draft = vi.spyOn(store, 'newDraft')
+  const requested = store.startSessionIn(TREE.path)
+  await vi.waitFor(() => expect(stage === 'open' ? calls('workspace/open').length === 1 : store.getSnapshot().workspace?.path === TREE.path).toBe(true))
+  const chosen = stage === 'open' ? OLD : TREE
+  read = resume = id => conversation(id, chosen.path)
+  await store.openSession(sessionId('newer'), { runtime: AGENT })
+  opening.resolve(TREE)
+  recent.resolve()
+  await requested
+  expect(draft).not.toHaveBeenCalled()
+  expect(store.getSnapshot().workspace?.path).toBe(chosen.path)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'newer'))
+})
+
+it('creates one draft in the requested project after the open succeeds', async () => {
+  const draft = vi.spyOn(store, 'newDraft')
+  await store.startSessionIn(TREE.path)
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  expect(draft).toHaveBeenCalledOnce()
+})
+
+it.each([true, false, null])('checks the empty current project at its captured directory before starting a draft (%j)', async available => {
+  const chosen = { ...OLD, path: '/shortcuts/project', realPath: '/work/alpha/package', folderIdentity: 'alpha' }
+  Object.assign(store.getSnapshot(), { workspace: chosen, workspaces: [chosen] })
+  const request = vi.mocked(store.transport.request).mockResolvedValueOnce(available as never)
+  const draft = vi.spyOn(store, 'newDraft')
+  await store.startSessionIn(chosen.realPath)
+  expect(request).toHaveBeenCalledWith('workspace/verifyFolder', { folder: { path: chosen.realPath, identity: 'alpha' } })
+  expect(calls('workspace/open')).toHaveLength(0)
+  expect(draft).toHaveBeenCalledTimes(available === true ? 1 : 0)
+  expect(store.getSnapshot().workspace).toBe(chosen)
+})
+
+it('discards a late directory check after an explicit project switch', async () => {
+  const chosen = { ...OLD, path: '/shortcuts/project', realPath: '/work/alpha/package', folderIdentity: 'alpha' }
+  Object.assign(store.getSnapshot(), { workspace: chosen, workspaces: [chosen] })
+  const checked = deferred<boolean>()
+  vi.mocked(store.transport.request).mockReturnValueOnce(checked.promise as never)
+  const draft = vi.spyOn(store, 'newDraft')
+  const starting = store.startSessionIn(chosen.path)
+  await store.openWorkspace(TREE.path)
+  checked.resolve(true)
+  await starting
+  expect(draft).not.toHaveBeenCalled()
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+})
+
+it('keeps a later new-draft click in the current workspace when an earlier folder open returns', async () => {
+  const older = deferred<WorkspaceEntry>()
+  open = path => path === TREE.path ? older.promise : OLD
+  const draft = vi.spyOn(store, 'newDraft')
+  const requested = store.startSessionIn(TREE.path)
+  await store.startSessionIn(OLD.path)
+  older.resolve(TREE)
+  await requested
+  expect(draft).toHaveBeenCalledOnce()
+  expect(store.getSnapshot().workspace?.path).toBe(OLD.path)
 })
 
 it('does not reopen the folder on another conversation in the same workspace', async () => {

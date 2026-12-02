@@ -13,7 +13,6 @@ import {
   SeatRefusedError,
   type AgentDefinition,
   type AgentEntry,
-  type AgentId,
   type AgentOrigin,
   type AgentRuntime,
   type CeilingLevel,
@@ -30,6 +29,7 @@ import {
   type SessionAttachmentReceipt,
   type SessionAttachments,
   type UsageReport,
+  type WorkspaceFolderBinding,
   runtimeId,
   sessionId as makeSessionId,
 } from '@harnessdesk/protocol'
@@ -75,10 +75,12 @@ import {
 } from '../agent-seating.js'
 import { AGENT_FILE_LIMIT, PROJECT_AGENT_DIR } from '../agents.js'
 import { sameSeat } from '../flow.js'
+import { readRuntimeAccount } from '../account-reads.js'
 import type { OpenedSeat } from '../host.js'
 import { knownAgent } from '../installs/known-agents.js'
 import { SEAT_READ_DEADLINE_MS, within } from '../seat-reads.js'
 import type { HostContext, MethodsUnder } from './context.js'
+import { CONFINE_DEADLINE_MS, verifyAgentProject, verifyWorkspaceSelection, workspaceActionPath } from '../workspace.js'
 
 /**
  * The Agent roster, read — and one Agent, seated.
@@ -95,8 +97,8 @@ import type { HostContext, MethodsUnder } from './context.js'
  * with no definition and a problem saying why, and goes out as it came.
  */
 export const agentMethods = {
-  'agent/list': async (ctx, params) => ctx.agents.list(await projectOf(ctx, params.project)),
-  'agent/read': async (ctx, params) => ctx.agents.read(params.id, await projectOf(ctx, params.project)),
+  'agent/list': async (ctx, params) => ctx.agents.list(await projectOf(ctx, params.project, params.expectedFolder)),
+  'agent/read': async (ctx, params) => ctx.agents.read(params.id, await projectOf(ctx, params.project, params.expectedFolder)),
 
   /**
    * Which seat each Agent would take here, and why not the others, opening
@@ -110,39 +112,39 @@ export const agentMethods = {
    * Later idle observations stay passive.
    */
   'agent/seat/dry': async (ctx, params) => {
-    const roster = await ctx.agents.list(await projectOf(ctx, params.project))
+    const roster = await ctx.agents.list(await projectOf(ctx, params.project, params.expectedFolder, params.intent))
     const machine = await ctx.seating.read()
     const unheld = unheldPolicy(ctx.state.state.preferences)
     const ids = params.ids ?? roster.map((one) => one.id)
     const weighed = ids.map((id): Weighed => {
       const entry = roster.find((one) => one.id === id)
       if (!entry) return { plan: blockedPlan(id, `No Agent called “${id}”.`) }
-      if (!entry.definition || entry.digest === null) return { plan: blockedPlan(id, unusable(entry)) }
+      if (!entry.definition || entry.digest === null) return { plan: blockedPlan(entry, unusable(entry)) }
       return {
-        id,
+        entry,
         list: candidatesFor(entry.definition, machine),
-        prefer: entry.definition.prefer,
         definition: entry.definition,
         need: { level: ceilingWithin(entry.definition.ceiling, grantOf(undefined)), unheld },
       }
     })
     // Every runtime either list names, read once: the Agent's own list is only weighed beside this Mac's.
-    const candidates = weighed.flatMap((one) => ('list' in one ? [...('seats' in one.list ? one.list.seats : []), ...one.prefer] : []))
+    const candidates = weighed.flatMap((one) => ('list' in one ? [...('seats' in one.list ? one.list.seats : []), ...one.definition.prefer] : []))
     await Promise.all([...new Set(candidates.map(candidate => candidate.runtime))].map(async id => {
       const runtime = ctx.runtimes.get(id)
       if (runtime) await ctx.runtimes.prepareIntent?.(runtime).catch(() => {})
     }))
-    const desk = await readDesk(ctx, candidates)
+    const desk = await readDesk(ctx, candidates, params.intent !== 'start')
     const words = wordsFor(ctx, desk.catalogues, desk.registryNames)
+    await verifyWorkspaceSelection(params.expectedFolder, params.intent === 'start' ? CONFINE_DEADLINE_MS : undefined)
     return weighed.map((one): SeatPlan => {
       if ('plan' in one) return one.plan
       const offers = nativeServerOffers(ctx, one.definition, desk.offers)
-      const own = () => planSeats(one.id, one.prefer, offers, words, 'prefer', one.need).candidates
-      if ('refused' in one.list) return { ...blockedPlan(one.id, one.list.refused, 'machine'), own: own() }
+      const own = () => planSeats(one.entry, one.definition.prefer, offers, words, 'prefer', one.need).candidates
+      if ('refused' in one.list) return { ...blockedPlan(one.entry, one.list.refused, 'machine'), own: own() }
       if (one.list.from === 'machine') {
-        return { ...planSeats(one.id, one.list.seats, offers, words, 'machine', one.need), own: own() }
+        return { ...planSeats(one.entry, one.list.seats, offers, words, 'machine', one.need), own: own() }
       }
-      return planSeats(one.id, one.list.seats, offers, words, 'prefer', one.need)
+      return planSeats(one.entry, one.list.seats, offers, words, 'prefer', one.need)
     })
   },
 
@@ -254,7 +256,7 @@ export const agentMethods = {
     const id = agentIdOf(params.name)
     if (!id) throw new Error(`“${params.name}” leaves nothing to name a folder by — use letters or digits.`)
     if (isReservedId(id)) throw new Error(reservedIdText(id))
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     // Committed, a model name breaks the Agent on every other machine: the project names the runtime, this Mac keeps the seat.
     const bare: FlowSeat = { runtime: params.seat.runtime }
     const exact = exactSeat(params.seat)
@@ -319,8 +321,10 @@ export const agentMethods = {
     }
     // Last check before the write: a refused call never makes a project's
     // `.harnessdesk/agents`, and the path walk is as fresh as it can be.
+    await verifyWorkspaceSelection(params.expectedFolder)
     const root = await rootOf(ctx, params.to, project)
-    const created = await createAgentFolder(root, id, source)
+    await verifyWorkspaceSelection(params.expectedFolder)
+    const created = await createAgentFolder(root, id, source, params.expectedFolder)
     if (params.to === 'project' && exact) {
       try {
         // Decided again here, inside `set()`'s own write queue, against
@@ -359,7 +363,7 @@ export const agentMethods = {
       const edit = ceilingEdit(source, params.level)
       if ('refused' in edit) throw new Error(`${path} cannot be updated: ${edit.refused}.`)
       return edit.next
-    }, staleUpdate(path))
+    }, staleUpdate(path), params.expectedFolder)
     ctx.push({ method: 'agent/changed', params: { project: params.origin === 'project' ? (project ?? null) : null } })
     return found(await ctx.agents.read(params.id, project), { id: params.id, origin: params.origin, path })
   },
@@ -371,7 +375,7 @@ export const agentMethods = {
    * copy is only worth making where it comes first.
    */
   'agent/copy': async (ctx, params) => {
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const entry = await ctx.agents.read(params.id, project)
     if (!entry) throw new Error(`There is no ${originAgent(params.from)} Agent called “${params.id}” to copy.`)
     const looked = listedAgentPath(ctx, entry, params.from, project)
@@ -400,9 +404,11 @@ export const agentMethods = {
         `“${sourceRead.agent.name}” names models in its seats. A project's Agent names runtimes only, so it works on every machine. Keep it yours, or copy it once its seats name runtimes only.`,
       )
     }
+    await verifyWorkspaceSelection(params.expectedFolder)
     const root = await rootOf(ctx, params.to, project)
     const destination = join(root, params.id)
-    await copyAgentFolder(dirname(source), destination)
+    await verifyWorkspaceSelection(params.expectedFolder)
+    await copyAgentFolder(dirname(source), destination, params.expectedFolder)
     ctx.push({ method: 'agent/changed', params: { project: params.to === 'project' ? (project ?? null) : null } })
     return found(await ctx.agents.read(params.id, project), {
       id: params.id,
@@ -416,12 +422,13 @@ export const agentMethods = {
     if (!ctx.options.trashPath) throw new Error('Moving an Agent to the Trash needs the desktop app.')
     const origin = params.origin as AgentOrigin
     if (origin === 'builtin') throw new Error('A built-in Agent cannot be removed; customize it first.')
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const entry = await ctx.agents.read(params.id, project)
     if (!entry) throw new Error(`There is no ${originAgent(origin)} Agent called “${params.id}” to remove.`)
     const looked = listedAgentPath(ctx, entry, origin, project)
     if (looked.at === 'missing') throw new Error(`There is no ${originAgent(origin)} Agent called “${params.id}” to remove.`)
     if (looked.at === 'invalid') throw new Error(`“${params.id}” is not a real Agent folder, so it cannot be removed.`)
+    await verifyWorkspaceSelection(params.expectedFolder)
     await ctx.options.trashPath(dirname(looked.path))
     ctx.push({ method: 'agent/changed', params: { project: origin === 'project' ? (project ?? null) : null } })
     return null
@@ -430,12 +437,13 @@ export const agentMethods = {
   /** Shows the file an Agent comes from in the OS file browser — the winner, or the copy at `origin`. Needs the desktop app. */
   'agent/reveal': async (ctx, params) => {
     if (!ctx.options.revealPath) throw new Error('Showing a file in the file browser needs the desktop app.')
-    const project = await projectOf(ctx, params.project)
+    const project = await projectOf(ctx, params.project, params.expectedFolder)
     const entry = await ctx.agents.read(params.id, project)
     if (!entry) throw new Error(`There is no Agent called “${params.id}” here.`)
     const looked = listedAgentPath(ctx, entry, params.origin ?? entry.origin, project)
     if (looked.at === 'missing') throw new Error(`There is no Agent called “${params.id}” here.`)
     if (looked.at === 'invalid') throw new Error(`“${params.id}” is not a real Agent folder, so it cannot be revealed.`)
+    await verifyWorkspaceSelection(params.expectedFolder)
     await ctx.options.revealPath(looked.path)
     return null
   },
@@ -534,8 +542,12 @@ export async function seatAgent(
   context: AgentSeatContext,
 ): Promise<{ session: HostMethods['agent/seat']['result']; record: SeatRecord }> {
   if (!isAbsolute(params.cwd)) throw new Error(`${params.cwd} is not an absolute path.`)
-  const project = await projectOf(ctx, params.project)
+  const project = await projectOf(ctx, params.project, params.expectedFolder, 'start')
   const entry = await ctx.agents.read(params.id, project)
+  const expected = params.expected
+  if (expected && (!entry || entry.path !== expected.path || entry.origin !== expected.origin || entry.digest !== expected.digest)) {
+    throw new Error('The selected Agent definition changed. Choose it again from the current folder.')
+  }
   if (!entry) throw new Error(`No Agent called “${params.id}”.`)
   const { definition, digest } = entry
   if (!definition || digest === null) throw new Error(unusable(entry))
@@ -602,7 +614,8 @@ export async function seatAgent(
     const attachmentsInput: SessionAttachments | undefined =
       prepared && prepared.declarations.length > 0 ? prepared.input : undefined
     const opened = await openAsAsked(ctx, selected, {
-      cwd: params.cwd, project, title: definition.name,
+      cwd: await workspaceActionPath(params.cwd, params.expectedFolder, CONFINE_DEADLINE_MS), project, title: definition.name,
+      ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
       ceiling: level,
       ...(definition.runtimeServers !== undefined ? { runtimeServers: definition.runtimeServers } : {}),
       ...(context.environment ? { environment: context.environment } : {}),
@@ -720,6 +733,7 @@ export async function seatAgent(
       }
     }
     try {
+      await verifyWorkspaceSelection(params.expectedFolder, CONFINE_DEADLINE_MS)
       await ctx.seats.order(opened.runtime, opened.sessionId, agentOrder(definition.brief, level, params.cwd))
     } catch (error) {
       await ctx.evidence.seats.closeId?.(record.id, 'deleted').catch(() => {})
@@ -756,17 +770,24 @@ export async function seatAgent(
  * A folder inside a checkout is read as that checkout's top (`topLevel`),
  * because that is where a project keeps its Agents.
  */
-export const projectOf = async (ctx: HostContext, project: string | undefined): Promise<string | undefined> => {
+export const projectOf = async (
+  ctx: HostContext, project: string | undefined, expectedFolder?: WorkspaceFolderBinding, intent?: 'start',
+): Promise<string | undefined> => {
+  const deadline = intent === 'start' ? CONFINE_DEADLINE_MS : undefined
+  const startFolder = intent === 'start' ? expectedFolder?.path ?? project : undefined
+  if (expectedFolder) await verifyAgentProject(project, expectedFolder, ctx.workspaces.topLevel, deadline)
   if (project === undefined) return undefined
   if (!isAbsolute(project)) throw new Error(`${project} is not an absolute path.`)
-  const confined = await ctx.workspaces.confineGitRoot(project)
+  const confined = await ctx.workspaces.confineGitRoot(project, startFolder)
   /* A project keeps its Agents at the top of its checkout, and a person often
      opens a folder inside it — so a folder is read as the checkout it is in: a
      subfolder as its repository's top, a linked worktree as its own. The top
      is held to the same rule the folder was, so this never reaches a
      repository nobody opened part of. */
   const top = await ctx.workspaces.topLevel(confined)
-  return top === null || top === confined ? confined : ctx.workspaces.confineGitRoot(top)
+  const root = top === null || top === confined ? confined : await ctx.workspaces.confineGitRoot(top, startFolder)
+  await verifyWorkspaceSelection(expectedFolder, deadline)
+  return root
 }
 
 /** Why an entry cannot be seated: its first error, where it is, in the file's own terms. */
@@ -872,9 +893,9 @@ export const staleUpdate = (path: string): string =>
 
 export const updatable = async (
   ctx: HostContext,
-  params: { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string },
+  params: { readonly id: string; readonly origin: 'user' | 'project'; readonly project?: string; readonly expectedFolder?: WorkspaceFolderBinding },
 ): Promise<{ readonly path: string; readonly folder: string; readonly project: string | undefined }> => {
-  const project = await projectOf(ctx, params.project)
+  const project = await projectOf(ctx, params.project, params.expectedFolder)
   const entry = await ctx.agents.read(params.id, project)
   const looked = entry ? listedAgentPath(ctx, entry, params.origin, project) : ({ at: 'missing' } as const)
   if (looked.at === 'missing') throw new Error(`There is no ${originAgent(params.origin)} Agent called “${params.id}” to update.`)
@@ -934,9 +955,8 @@ const savedFieldMismatch = (
 type Weighed =
   | { readonly plan: SeatPlan }
   | {
-      readonly id: AgentId
+      readonly entry: AgentEntry
       readonly list: CandidateList | { readonly refused: string }
-      readonly prefer: readonly FlowSeat[]
       readonly definition: AgentDefinition
       readonly need: CeilingNeed
     }
@@ -1051,6 +1071,7 @@ const openAsAsked = async (
   where: {
     readonly cwd: string
     readonly project?: string
+    readonly expectedFolder?: WorkspaceFolderBinding
     readonly title: string
     readonly environment?: Readonly<Record<string, string>>
     readonly ceiling?: CeilingLevel
@@ -1145,7 +1166,7 @@ interface Desk {
  * - **Efforts** are null: a runtime declares them per session, so they are held
  *   to account once the seat is open, not guessed at here.
  */
-export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[]): Promise<Desk> => {
+export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[], background = false): Promise<Desk> => {
   const ids = [...new Set(candidates.map((one) => one.runtime))]
   const runtimes: AgentRuntime[] = []
   /*
@@ -1183,7 +1204,7 @@ export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[]
   // once it actually needs `reports`, near the end of its own reads, so the
   // two run concurrently.
   const reports = usageWithin(ctx, runtimes, deadline)
-  const reads = runtimes.map((runtime) => offerOf(ctx, runtime, reports, deadline))
+  const reads = runtimes.map((runtime) => offerOf(ctx, runtime, reports, deadline, background))
   // Every read settles before anything is answered, a failure included.
   // `Promise.all` gives up at the first read that throws, and this call would
   // then return with the usage read, and every other runtime's reads, still
@@ -1260,6 +1281,7 @@ export const offerOf = async (
   runtime: AgentRuntime,
   reports: Promise<readonly UsageReport[]>,
   deadline: number,
+  background = false,
 ): Promise<{ readonly offer: SeatOffer; readonly catalogue: readonly ModelInfo[] | null }> => {
   const id = String(runtime.info.id)
   // Nothing else is read about a runtime that cannot open a conversation; the chooser stops at why.
@@ -1290,7 +1312,7 @@ export const offerOf = async (
   let signedIn = true
   // An agent that keeps its own credential is never asked to sign in here.
   if (ctx.runtimes.infoOf(runtime).capabilities.account !== false) {
-    const account = await within(() => runtime.getAccount(), deadline)
+    const account = await within(() => readRuntimeAccount(runtime, background), deadline)
     if (account.settled === 'late') return only({ runtime: id, silent: deadline, ...unread })
     if (account.settled === 'error') {
       return only({ runtime: id, unavailable: `its account could not be read — ${messageOf(account.error)}`, ...unread })
@@ -1381,23 +1403,18 @@ const nativeServerOffers = (ctx: HostContext, definition: AgentDefinition, offer
  * when it lists any, its machine entry or `prefer` otherwise, held to the
  * narrower of the Agent's ceiling and the role's `grant:`.
  *
- * A new phase-6 extraction: `agent/seat/dry`'s own batched loop is
- * unchanged, kept for the many-Agents-at-once read it was built for; this is
- * the same primitives (`candidatesFor`, `planSeats`, `readDesk`, `wordsFor`)
- * called once per role, which is what a dry run's own bounded roster costs.
+ * The compiler supplies the exact roster entry it bound to this role. Its
+ * digest, preferred seats and brief therefore describe the same file even
+ * when the file changes while the flow preview is being prepared.
  */
 export const previewAgent = async (
   ctx: HostContext,
-  root: string,
-  agent: string,
+  entry: AgentEntry,
   seats: readonly FlowSeat[],
   grant: CeilingLevel,
   options: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true } = {},
 ): Promise<SeatPlan> => {
-  const project = await projectOf(ctx, root)
-  const entry = await ctx.agents.read(agent, project)
-  if (!entry) return blockedPlan(agent, `No Agent called “${agent}”.`)
-  if (!entry.definition || entry.digest === null) return blockedPlan(agent, unusable(entry))
+  if (!entry.definition || entry.digest === null) return blockedPlan(entry, unusable(entry))
   const machine = await ctx.seating.read()
   // A trigger's arm previews its Seats exactly as its Goal will seat them: under the unattended policy.
   const preferences = ctx.state.state.preferences
@@ -1405,7 +1422,7 @@ export const previewAgent = async (
   const unheld = options.requireHeld ? 'refuse' : options.unattended ? unattendedPolicy(preferences) : unheldPolicy(preferences)
   const list = candidatesFor(entry.definition, machine, seats.length ? seats : undefined)
   const need: CeilingNeed = { level: ceilingWithin(entry.definition.ceiling, grant), unheld, ...(options.requireHeld ? { required: true as const } : {}) }
-  if ('refused' in list) return blockedPlan(agent, list.refused, 'machine')
+  if ('refused' in list) return blockedPlan(entry, list.refused, 'machine')
   // Preview is deliberate intent. Join a runtime's first launch before its
   // capability preflight; later idle observations stay passive.
   await Promise.all([...new Set([...list.seats, ...entry.definition.prefer].map(seat => seat.runtime))].map(async id => {
@@ -1417,7 +1434,7 @@ export const previewAgent = async (
   // A role's own explicit `seats:` reads like `prefer` here: `SeatPlan.from` tells
   // a person "the machine" or "the Agent" chose this list, and a role's own list is
   // the flow author's choice, presented the way an Agent's own `prefer` is.
-  return planSeats(agent, list.seats, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
+  return planSeats(entry, list.seats, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
     includeCandidateCeilings: options.includeCandidateCeilings,
   })
 }

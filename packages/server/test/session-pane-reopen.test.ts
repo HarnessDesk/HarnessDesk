@@ -120,8 +120,8 @@ test('pane reopen preserves the missing-folder contract and the stored transcrip
   await assert.rejects(host.call('session/resume', params), (error: unknown) => {
     assert.ok(error instanceof SessionFolderGoneError)
     assert.equal(error.wireCode, 'sessionFolderGone')
-    assert.equal(error.folder, cwd)
-    assert.equal(error.message.split('Reader').length - 1, 1, 'the refusal is worded once')
+    assert.equal(error.folder, session.folderBinding?.path ?? cwd)
+    assert.equal(error.message.split(error.folder!).length - 1, 1, 'the refusal identifies the captured directory once')
     return true
   })
   assert.equal(host.registry.get(runtime.info.id, session.id)?.live, null)

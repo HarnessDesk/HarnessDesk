@@ -357,6 +357,12 @@ const runPrompt = async (id, params) => {
     return
   }
 
+  if (text === 'use the rejected key') {
+    const refusal = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }
+    send({ jsonrpc: '2.0', id, error: { code: -32603, message: JSON.stringify({ error: { message: JSON.stringify(refusal) } }) } })
+    return
+  }
+
   // A prompt that says "spend the window" is refused the way a provider's spent window arrives over ACP: a bare
   // Internal error whose data is the provider's own JSON, stating when the window comes back.
   if (text.includes('spend the window')) {
@@ -646,6 +652,32 @@ const runPrompt = async (id, params) => {
     })
     const allowed = outcome.outcome === 'selected' && outcome.optionId === 'yes'
     say(input.reportOutcome ? JSON.stringify(outcome) : allowed ? 'allowed.' : 'denied.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  if (text.includes('approve edits')) {
+    const toolCallId = 'edit-call-17'
+    const changes = {
+      kind: 'edit',
+      locations: [{ path: 'src/data.js', line: 2 }],
+      content: [
+        { type: 'diff', path: 'src/data.js', oldText: 'const n = 1\n', newText: 'const n = 2\n' },
+        { type: 'diff', path: 'test/data.js', oldText: '', newText: 'check()\n' },
+      ],
+    }
+    if (!text.includes('request only')) {
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId, title: 'edit_file', status: 'pending', ...changes })
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'unrelated', kind: 'edit', locations: [{ path: 'unrelated.js' }] })
+    }
+    const { outcome } = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      options: [
+        { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
+      ],
+    })
+    say(outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome)
     return reply(id, { stopReason: 'end_turn' })
   }
 
@@ -1252,6 +1284,9 @@ const handlers = {
     reply(id, {})
   },
   initialize: async (id, params) => {
+    if (process.env.FAKE_ACP_MCP_INITIALIZE === '1') {
+      return reply(id, { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Fixture', version: '1' } })
+    }
     // Hold a real spawned process after its environment was captured, without
     // recording the synthetic key itself. The test releases the gate on disk.
     const startGate = process.env.FAKE_ACP_START_GATE
@@ -1430,6 +1465,9 @@ const handlers = {
     reply(id, {})
   },
   'session/new': async (id, params) => {
+    if (process.env.FAKE_ACP_MISSING_SESSION_NEW === '1') {
+      return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
+    }
     const modelDelay = Number(process.env.FAKE_ACP_MODEL_DELAY_MS ?? 0)
     if (modelDelay > 0) await new Promise(resolve => setTimeout(resolve, modelDelay))
     // FAKE_ACP_SLOW_OPEN_MS=<n> answers an open that carries no tool server n ms
@@ -1777,16 +1815,7 @@ const handlers = {
     recordOpen('session/load', params.sessionId, params.cwd, params?._meta, params?.mcpServers)
     // A file gate lets a test promote an in-flight read without racing a timer.
     const gate = process.env.FAKE_ACP_LOAD_GATE
-    if (gate && !existsSync(gate)) await new Promise(resolve => {
-      if (process.env.FAKE_ACP_LOAD_GATE_POLL === '1') {
-        const interval = setInterval(() => { if (existsSync(gate)) { clearInterval(interval); resolve() } }, 10)
-      } else {
-        const watcher = watch(dirname(gate), () => {
-          if (existsSync(gate)) { watcher.close(); resolve() }
-        })
-        if (existsSync(gate)) { watcher.close(); resolve() }
-      }
-    })
+    while (gate && !existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10))
     if (process.env.FAKE_ACP_LOAD_REFUSE_TOOLS === '1' && (params?.mcpServers?.length ?? 0) > 0) return fail(id, 'Invalid params: mcpServers is not supported')
     const authGate = process.env.FAKE_ACP_FALLBACK_AUTH_GATE
     if (authGate && (params?.mcpServers?.length ?? 0) === 0) {
