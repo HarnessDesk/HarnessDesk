@@ -1,4 +1,5 @@
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+import { runtimeId, sessionId, sessionKey } from '@harnessdesk/protocol'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -8,16 +9,17 @@ import { ProjectCommands, ConversationRunCommand } from './ProjectCommands'
 
 it('reads the saved command without execution, then opens it in the existing terminal provider on click', async () => {
   const request = vi.fn(async () => ({ run: 'pnpm dev' })), openTerminal = vi.fn(async () => {})
+  const session = { runtime: runtimeId('test'), id: sessionId('feature'), cwd: '/display-name', folderBinding: { path: '/project/feature' } }
   const snapshot = emptySnapshot()
   const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, transport: { request }, openTerminal } as unknown as AppStore
   const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
   try {
-    await act(async () => root.render(<StoreProvider store={store}><ConversationRunCommand cwd="/project/feature" /></StoreProvider>))
+    await act(async () => root.render(<StoreProvider store={store}><ConversationRunCommand session={session} /></StoreProvider>))
     expect(request).toHaveBeenCalledWith('workspace/commands/read', { root: '/project/feature' })
     expect(openTerminal).not.toHaveBeenCalled()
     expect(host.textContent).toContain('pnpm dev')
     await act(async () => [...host.querySelectorAll('button')].find(one => one.textContent === 'Run')!.click())
-    expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project/feature', command: 'pnpm dev' })
+    expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project/feature', command: 'pnpm dev', session: sessionKey(session.runtime, session.id) })
   } finally { act(() => root.unmount()); host.remove() }
 })
 it('keeps unsaved edits separate from the command Run executes and saves under the project root', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ProjectCommands as Commands } from '@harnessdesk/protocol'
+import { sessionKey, type ProjectCommands as Commands, type Session } from '@harnessdesk/protocol'
 import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
@@ -49,13 +49,14 @@ const ProjectCommandEditor = ({ root }: { root: string }) => {
 }
 
 /** The saved command executes in this conversation's checkout, never the main checkout by accident. */
-export const ConversationRunCommand = ({ cwd }: { cwd: string }) => {
+export const ConversationRunCommand = ({ session }: { session: Pick<Session, 'runtime' | 'id' | 'cwd' | 'folderBinding'> }) => {
+  const cwd = session.folderBinding?.path ?? session.cwd
   const { store, commands } = useProjectCommands(cwd), [busy, setBusy] = useState(false)
   if (!commands?.run) return null
   const command = commands.run
   return <ToolSection label="Run command"><SectionBody spacing="inline"><Rows><Row title={<CodeText>{sanitizeText(command)}</CodeText>}
     control={<Button variant="outline" size="sm" disabled={busy} onClick={() => {
       setBusy(true)
-      void store.openTerminal({ cwd, command }).finally(() => setBusy(false))
+      void store.openTerminal({ cwd, command, session: sessionKey(session.runtime, session.id) }).finally(() => setBusy(false))
     }}>{busy ? 'Starting…' : 'Run'}</Button>} /></Rows></SectionBody></ToolSection>
 }

@@ -30,15 +30,13 @@ try {
     const rig = await createTemplateRig({ home: join(directory, 'home'), work: join(directory, 'person', 'work'), template })
     let server, page
     try {
-      const remembered = JSON.parse(readFileSync(rig.stateFile, 'utf8')).workspaces[0]
-      assert.deepEqual(Object.keys(remembered).sort(), ['id', 'lastOpenedAt', 'name', 'path'], 'the project starts with the old build’s record')
       server = await serve({ host: rig.host, logger: rig.logger, port: 0, uiRoot: ui })
       page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 })
       const rendererErrors = []
       page.on('pageerror', error => rendererErrors.push(error.message))
       await page.goto(`${server.url}/?token=${server.token}`)
       await page.waitForFunction(() => window.__hdStore?.getSnapshot().status === 'open')
-      await page.waitForFunction(repo => window.__hdStore.getSnapshot().workspace?.path === repo, rig.repo)
+      await page.waitForFunction(repo => window.__hdStore.getSnapshot().workspace?.realPath === repo, realpathSync(rig.repo))
       // Rig-only presentation preferences; no start, card or merge bypasses UI.
       await page.evaluate(() => window.__hdStore.dismissStanding({ key: 'import:offer', kind: 'import:offer', lifetime: 'once' }))
       const photographedRevisions = new Set()

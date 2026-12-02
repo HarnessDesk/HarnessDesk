@@ -69,6 +69,8 @@ test('keyboard moves from the task to Flow search, picks a card and Escape close
   await page.keyboard.press('Tab')
   await expect(page.getByLabel('Search Flows')).toBeFocused()
   await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('button', { name: 'Just a Team', exact: true })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await expect(page.getByRole('button', { name: 'Write and review', exact: true })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('region', { name: 'Selected Flow' })).toBeVisible()
