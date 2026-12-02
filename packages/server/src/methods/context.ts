@@ -141,6 +141,11 @@ export interface HostContext {
   readonly transcripts: TranscriptStore
   readonly archive: SessionArchive
   /** Metadata only: the sidebar never consults an agent on this port. */
+  readonly conversations: {
+    read(params: HostParams<'session/conversation'>): HostResult<'session/conversation'>
+    project<T extends Session>(session: T): T
+    switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>
+  }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     record(session: Session): void

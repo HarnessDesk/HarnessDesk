@@ -1537,6 +1537,15 @@ folder is unknown use the open project. An explicit No folder start uses folderl
 even while another project is open. Non-repository conversations
 use the existing repository-state checks to omit Git and worktree controls.
 
+In an idle ordinary chat, the composer’s agent menu offers **Switch agent**.
+Choose an available agent to continue in the same folder and sidebar entry.
+The new agent receives a summary with your next message. A marker identifies
+each change in the transcript. Earlier messages remain readable when you
+reopen the chat, and rewind operates within the current agent’s segment.
+The title and pin belong to the original sidebar entry. Archive, Remove and
+Delete are unavailable for linked chats. **Hand off to** creates a separate
+draft with its own lifecycle.
+
 **Conversations › Storage** shows the database, snapshots, cached previews and
 managed worktrees as single-line rows with counts and sizes. Worktree sizes say
 **Measuring…** until the background read finishes. Kept worktrees of removed or

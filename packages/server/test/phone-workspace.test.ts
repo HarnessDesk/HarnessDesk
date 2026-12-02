@@ -966,7 +966,7 @@ for (const [verb, params] of [
     setPinned: (runtime, id, pinned) => f.index.setPinned(runtime, id, pinned),
     setTitle: (runtime, id, title) => f.index.setTitle(runtime, id, title),
     setArchived: (runtime, id, archived) => f.index.setArchived(runtime, id, archived),
-  } as HostContext['sessionIndex'], runtimes: {
+  } as HostContext['sessionIndex'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],

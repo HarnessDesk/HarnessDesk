@@ -13,6 +13,7 @@ import type {
   Approval,
   BoardEvidence,
   ConfigOption,
+  ConversationLineage,
   EditorDocument,
   MachineSeating,
   ModelInfo,
@@ -409,6 +410,8 @@ export interface AppSnapshot {
   readonly draftRouteId: string | null
 
   /** Every conversation the host told us about, keyed by `(runtime, id)`. */
+  readonly conversationLineages: ReadonlyMap<SessionKey, ConversationLineage>
+  readonly switchingConversations: ReadonlySet<SessionKey>
   readonly sessions: ReadonlyMap<SessionKey, Session>
   /** Import progress read on demand and kept current by host notifications. */
   readonly historyImports: Readonly<Record<string, HistoryImportState | null>>
@@ -988,6 +991,8 @@ const EMPTY: AppSnapshot = {
   hiddenModels: {},
   routes: [],
   draftRouteId: null,
+  conversationLineages: new Map(),
+  switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),
@@ -1116,6 +1121,8 @@ export const emptySnapshot = (): AppSnapshot => ({
   provenanceRevision: new Map(),
   triggerRevisions: {},
   triggerAttention: {},
+  conversationLineages: new Map(),
+  switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),

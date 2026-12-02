@@ -837,6 +837,13 @@ The interface those pieces build is described in [interface.md](interface.md).
 
 These only exist because no vendor owns the desk:
 
+- **Conversation segments.** An ordinary desktop chat that switches agents gets
+  a host conversation ID. Each segment points to a native runtime and session,
+  and the switch attempt identifies the transition that opened it. The desk
+  keeps segment order in the session database. Opening an earlier reference
+  leads the desktop to the active segment. Earlier turns keep their native
+  attribution and rollback boundary. A bounded context packet accompanies the
+  first person message on the new segment.
 - **Hand-off.** No vendor can adopt another's thread, so what travels is a
   packet — goal, where it stands, files changed, open plan, branch and commit —
   built at send from the source conversation and dropped as a chip on a draft

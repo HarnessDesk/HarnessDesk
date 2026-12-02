@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 11
+const SCHEMA_VERSION = 12
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -152,6 +152,16 @@ export function openSessionDatabase(file: string): DatabaseSync {
         ALTER TABLE repos ADD COLUMN physical_path TEXT;
         ALTER TABLE repos ADD COLUMN folder_identity TEXT;
         PRAGMA user_version = 11;`)
+    })
+    if (version < 12) migrate(12, () => {
+      db.exec(`CREATE TABLE conversation_segments (
+          runtime TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+          position INTEGER NOT NULL, attempt_id TEXT UNIQUE, packet TEXT, scope TEXT, sending INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(runtime,id), UNIQUE(conversation_id,position));
+        CREATE TABLE conversation_restrictions (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        CREATE TABLE conversation_switches (
+          attempt_id TEXT PRIMARY KEY, runtime TEXT NOT NULL, id TEXT NOT NULL, target TEXT NOT NULL, allocated_id TEXT);
+        PRAGMA user_version = 12;`)
     })
     return db
   } catch (error) { db.close(); throw error }

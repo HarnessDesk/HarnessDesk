@@ -37,6 +37,8 @@ export interface PacketMeta {
    * commands, no files — so its blindness survives the move.
    */
   readonly blind?: boolean
+  /** A person selected a new agent in an idle conversation. */
+  readonly manualSwitch?: boolean
 }
 
 const quote = (text: string): string => text.split('\n').map(line => `> ${line}`).join('\n')
@@ -64,7 +66,7 @@ const GOAL = /(?:^|\n)## Goal\n([\s\S]*?)(?=\n## |$)/
 const inherited = (turns: readonly Turn[]): { readonly request: string | null; readonly origin: string } | null => {
   for (const turn of turns) for (const item of turn.items) {
     if (item.type !== 'userMessage') continue
-    const block = splitContextContent(item.content).injections.find(entry => isHandoffSource(entry.label))
+    const block = [...(item.context ?? []), ...splitContextContent(item.content).injections].find(entry => isHandoffSource(entry.label))
     if (!block) continue
     const quoted = REQUEST.exec(block.text)?.[1]
     const goal = GOAL.exec(block.text)?.[1]?.trim()
@@ -83,9 +85,9 @@ export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MO
   let first = origin?.request ?? said[0] ?? ''
   let last = said.length > (origin ? 0 : 1) && said.at(-1) !== first ? said.at(-1)! : null
   const from = meta.fromAccount ? `${meta.fromName} · ${meta.fromAccount}` : meta.fromName
-  const why = `Continued here because ${from} reached its usage limit at ${new Date(meta.at).toISOString()}.`
+  const why = meta.manualSwitch ? `The person switched from ${from} to another agent in this conversation.` : `Continued here because ${from} reached its usage limit at ${new Date(meta.at).toISOString()}.`
   const back = `Full history: “${meta.title}” on ${meta.fromName}.`
-  const instruction = 'Continue the request above from where it stopped. Check the working tree before redoing anything.'
+  const instruction = meta.manualSwitch ? 'Use this as background for the person’s next message. Check the working tree before repeating any action.' : 'Continue the request above from where it stopped. Check the working tree before redoing anything.'
 
   const recent = meta.blind ? [] : turns.slice(-RECENT)
   const turnSections: Section[] = recent.flatMap((turn, at) => {
@@ -107,7 +109,7 @@ export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MO
       why,
       ...(origin ? [origin.origin] : []),
       `The request:\n${quote(first)}`,
-      ...(last !== null ? [`The last message, whose turn did not finish:\n${quote(last)}`] : []),
+      ...(last !== null ? [`${meta.manualSwitch ? 'The last message' : 'The last message, whose turn did not finish'}:\n${quote(last)}`] : []),
       ...(turnSections.length ? [`Recent turns:\n\n${turnSections.map(section => section.text).join('\n\n')}`] : []),
       ...(commandSections.length ? [`Commands run:\n\n${commandSections.map(section => section.text).join('\n\n')}`] : []),
       ...(files.length ? [`Files changed:\n${files.map(path => `- ${path}`).join('\n')}`] : []),
@@ -132,6 +134,13 @@ export const carryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap = MO
   if (packet.length > cap) {
     first = `${first.slice(0, Math.max(0, first.length - (packet.length - cap) - TRUNCATED.length - 16))}\n${TRUNCATED}`
     packet = build()
+  }
+  if (meta.manualSwitch && packet.length > cap) {
+    // A title, inherited attribution or a request with many escaped delimiters can itself exceed the budget.
+    return wrapContext(`${HANDOFF_PREFIX}${meta.fromName.slice(0, 120)}`, [
+      'The person switched agents in this conversation.', `The request:\n${quote(first.slice(0, Math.floor(cap / 8)))}`,
+      TRUNCATED, instruction,
+    ].join('\n\n'))
   }
   return packet
 }

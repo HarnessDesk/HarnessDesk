@@ -220,6 +220,8 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
  * verbs on one conversation that are not a turn.
  */
 export const sessionMethods = {
+  'session/conversation': (ctx, params) => ctx.conversations.read(params),
+  'session/switchAgent': (ctx, params) => ctx.conversations.switchAgent(params),
   'session/loadout': (ctx, params) => ctx.loadouts.read(params.session, params.runtime),
   'session/index': (ctx, params) => ctx.sessionIndex.list(params),
   'session/list': async (ctx, params) => {
@@ -253,17 +255,25 @@ export const sessionMethods = {
   'session/cache-snapshot': (ctx, params) => ctx.sessions.cacheSnapshot(params),
 
   'session/read': async (ctx, params) => {
+    const conversation = ctx.conversations.read(params)
+    const active = conversation?.segments.at(-1)
+    const historical = !!active && (active.runtime !== params.runtime || active.sessionId !== params.sessionId)
+    if (historical) {
+      const held = ctx.registry.get(params.runtime, params.sessionId)?.session
+      const retained = held?.itemsLoaded ? held : await ctx.transcripts.recover(params.runtime, params.sessionId)
+      if (retained) return ctx.conversations.project(retained)
+    }
     const runtime = ctx.runtimes.resolve(params)
     const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
-    ctx.sessionIndex.reopen(session)
+    if (!historical) ctx.sessionIndex.reopen(session)
     // The pending mark describes this client view, not a new writable fact.
     // Folding it into the record would change the snapshot a protected retry owns.
-    const { historyPending, ...facts } = session
-    const record = ctx.registry.upsert(historyPending ? facts : session, ctx.registry.get(session.runtime, session.id)?.live ?? null)
+    const { historyPending, conversation: _nativeLineage, ...facts } = session
+    const record = ctx.registry.upsert(historyPending || _nativeLineage !== undefined ? facts : session, ctx.registry.get(session.runtime, session.id)?.live ?? null)
     ctx.sessions.noteReconciled(record, session)
     const read = historyPending ? { ...record.session, historyPending: true } : record.session
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
-    return read
+    return ctx.conversations.project(read)
   },
 
   'session/create': (ctx, params) => createConversation(ctx, params),
@@ -294,7 +304,7 @@ export const sessionMethods = {
         ctx.loadouts.observe(runtime, live.id, resumed.cwd)
         await announceUnavailableTools(ctx, runtime, resumed, check)
         check()
-        return folderGone === undefined ? resumed : { ...resumed, folderGone }
+        return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       })
     }
     const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
@@ -374,7 +384,7 @@ export const sessionMethods = {
       // create/fork's attach; observe that handle without changing admission.
       ctx.loadouts.observe(runtime, live.id, resumed.cwd)
       await announceUnavailableTools(ctx, runtime, resumed)
-      return folderGone === undefined ? resumed : { ...resumed, folderGone }
+      return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
     } finally { release?.() }
   },
 
@@ -495,6 +505,12 @@ export const sessionMethods = {
   'session/close': closeSession,
 
   'session/setTitle': async (ctx, params) => {
+    const root = ctx.conversations.read(params)?.segments[0]
+    if (root) {
+      await ctx.names.set(root.runtime, root.sessionId, params.title)
+      ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
+      return null
+    }
     const runtime = ctx.runtimes.resolve(params)
     if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
     // The runtime's own name when it keeps one, the host's when it does

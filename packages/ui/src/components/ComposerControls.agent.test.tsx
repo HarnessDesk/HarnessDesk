@@ -117,7 +117,8 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(1)
+  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2)
+  expect(document.body.textContent).toContain('Switch agent')
   expect(document.body.textContent).not.toContain('Hand off to Target…')
   click(handoff!)
   const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]

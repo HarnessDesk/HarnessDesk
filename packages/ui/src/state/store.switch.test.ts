@@ -11,6 +11,7 @@ import {
   type WireNotification,
 } from '@harnessdesk/protocol'
 
+import type { TransportEvents } from '../lib/transport'
 import { panes } from './layout'
 import { AppStore } from './store'
 
@@ -585,5 +586,107 @@ describe('what round one of the review found', () => {
     expect(now.draftHandoff?.sessionId).toBe(ID)
     // One pane, a conversation pane with no conversation yet: the draft.
     expect(panes(now.layout.root).map((pane) => pane.view)).toEqual([{ kind: 'conversation', session: null }])
+  })
+})
+
+describe('switching the agent in an open conversation', () => {
+  const nextId = sessionId('s-2')
+  const nextKey = sessionKey(CLAUDE, nextId)
+  const lineage = { conversationId: 'chat', segments: [{ runtime: CODEX, sessionId: ID }, { runtime: CLAUDE, sessionId: nextId }] }
+  const answerSessions = () => {
+    const read = ({ runtime }: { runtime: string }) => runtime === CODEX ? conversation() : { ...conversation(), id: nextId, runtime: CLAUDE }
+    answers['session/read'] = read
+    answers['session/resume'] = read
+  }
+
+  it('keeps the pane and navigation entry, then sends to the new native session', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    const before = store.getSnapshot().workbench
+    answers['session/switchAgent'] = lineage
+    calls.length = 0
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const after = store.getSnapshot()
+    expect(after.activeSessionKey).toBe(nextKey)
+    expect(after.workbench.main.focused).toBe(before.main.focused)
+    expect(after.workbench.navigation.back).toEqual(before.navigation.back)
+    expect(after.conversationLineages.get(nextKey)).toEqual(lineage)
+    expect(calls).not.toContainEqual(expect.objectContaining({ method: 'turn/send' }))
+    await store.send([{ type: 'text', text: 'Continue here' }])
+    expect(calls).toContainEqual({ method: 'turn/send', params: { runtime: CLAUDE, sessionId: nextId, input: [{ type: 'text', text: 'Continue here' }] } })
+  })
+
+  it('accepts a runtime that reports the current folder as its sole workspace root', async () => {
+    await seat()
+    answerSessions()
+    answers['session/resume'] = { ...conversation(), settings: { cwd: '/w', model: '', workspaceRoots: ['/w'] } }
+    await store.openSession(ID, { runtime: CODEX })
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.some(call => call.method === 'session/switchAgent')).toBe(true)
+  })
+
+  it('renames the root entry from the active header and keeps the name across a native resume', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? { ...conversation(), conversation: lineage, title: 'One conversation' }
+      : { ...conversation(), id: nextId, runtime: CLAUDE, conversation: lineage, title: 'One conversation' }
+    answers['session/resume'] = { ...conversation(), id: nextId, runtime: CLAUDE, title: 'Native continuation name' }
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('One conversation')
+    await store.renameSession('Name chosen here', nextKey)
+    expect(calls).toContainEqual({ method: 'session/setTitle', params: { runtime: CODEX, sessionId: ID, title: 'Name chosen here' } })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('Name chosen here')
+    const events = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    events.onEvent(CLAUDE, { type: 'session/title', sessionId: nextId, title: 'Automatic segment title' })
+    expect(store.getSnapshot().sessions.get(nextKey)?.title).toBe('Name chosen here')
+  })
+
+  it('resolves an old link even when its former agent no longer serves the transcript', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => {
+      if (runtime === CODEX) throw new Error('Session no longer available')
+      return { ...conversation(), runtime: CLAUDE, id: nextId }
+    }
+    answers['session/conversation'] = lineage
+    expect(await store.openSession(ID, { runtime: CODEX })).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+  })
+
+  it('holds sends and duplicate clicks while switching, and reuses the attempt after a lost reply', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    let loseReply!: (reason: Error) => void
+    answers['session/switchAgent'] = new Promise((_, reject) => { loseReply = reject })
+    const pending = store.switchConversationAgent(KEY, CLAUDE)
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(await store.queue([{ type: 'text', text: 'Wait' }], KEY)).toBe(false)
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+    loseReply(new Error('Lost reply'))
+    await pending
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const switches = calls.filter(call => call.method === 'session/switchAgent')
+    expect(switches).toHaveLength(2)
+    expect(switches[0]?.params).toEqual(switches[1]?.params)
+    expect(await store.queue([{ type: 'text', text: 'Late send' }], KEY)).toBe(false)
+    expect(calls.map(call => call.method)).not.toContain('turn/queue')
+  })
+
+  it('reopens a bookmarked former session on the active segment after restart', async () => {
+    await seat()
+    answerSessions()
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? { ...conversation(), conversation: lineage }
+      : { ...conversation(), runtime: CLAUDE, id: nextId, conversation: lineage }
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
   })
 })

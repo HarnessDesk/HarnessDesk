@@ -1,0 +1,64 @@
+import { isBusy, sessionKey, type ConversationLineage, type Session, type SessionKey, type SessionSummary } from '@harnessdesk/protocol'
+import { seatLabelsOf } from '../lib/seat-names'
+import { isRecordConversation } from '../lib/team-record'
+import type { Destination, DestinationHistory } from './destinations'
+import type { AppSnapshot } from './snapshot'
+
+export const segmentKey = (segment: ConversationLineage['segments'][number]): SessionKey =>
+  sessionKey(segment.runtime, segment.sessionId)
+
+export const activeSegmentKey = (lineages: AppSnapshot['conversationLineages'], key: SessionKey): SessionKey => {
+  const segment = lineages.get(key)?.segments.at(-1)
+  return segment ? segmentKey(segment) : key
+}
+
+export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): boolean => {
+  const key = sessionKey(session.runtime, session.id)
+  return session.status.type === 'idle' && !session.status.subagentsRunning && !isBusy(session) &&
+    !session.archived && !session.deskCopy && !session.historyPending && session.itemsLoaded &&
+    !session.settings?.agent && !session.settings?.ceiling && !session.settings?.workspaceRoots?.some(path => path !== session.cwd) &&
+    (!session.goal || session.goal.status === 'complete') &&
+    !snapshot.switchingConversations.has(key) && !snapshot.loadingSessions.has(key) &&
+    activeSegmentKey(snapshot.conversationLineages, key) === key &&
+    !snapshot.queues.get(key)?.messages.length && !snapshot.approvals.some(approval => approval.key === key) &&
+    !snapshot.tasks.get(key)?.some(task => task.state === 'running') &&
+    !seatLabelsOf(snapshot).has(key) && !isRecordConversation(snapshot.goals.values(), key)
+}
+
+/** Only the pane handle changes. Back, Forward and review returns keep their positions. */
+export const conversationHistory = (history: DestinationHistory, lineages: AppSnapshot['conversationLineages']): DestinationHistory => {
+  const resolve = (entry: Destination): Destination => {
+    const view = entry.kind === 'work' ? entry.view : entry.kind === 'changes-review' ? entry.returnTo : null
+    if (view?.kind !== 'conversation' || !view.session) return entry
+    const key = activeSegmentKey(lineages, view.session)
+    if (key === view.session) return entry
+    const next = { ...view, session: key }
+    if (entry.kind === 'work') return { ...entry, view: next }
+    if (entry.kind === 'changes-review') return { ...entry, returnTo: next }
+    return entry
+  }
+  const current = resolve(history.current), back = history.back.map(resolve), forward = history.forward.map(resolve)
+  return current === history.current && back.every((one, i) => one === history.back[i]) && forward.every((one, i) => one === history.forward[i])
+    ? history : { current, back, forward }
+}
+
+/** A page can contain only the newest segment. Each lineage still gets the original row identity. */
+export const conversationRows = (
+  rows: readonly SessionSummary[], identity: readonly SessionSummary[], lineages: AppSnapshot['conversationLineages'],
+): readonly SessionSummary[] => {
+  if (!lineages.size) return rows
+  const byKey = new Map([...identity, ...rows].map(row => [sessionKey(row.runtime, row.id), row]))
+  const seen = new Set<string>()
+  return rows.flatMap(row => {
+    const lineage = lineages.get(sessionKey(row.runtime, row.id))
+    const first = lineage?.segments[0], last = lineage?.segments.at(-1)
+    if (!lineage || !first || !last) return [row]
+    if (seen.has(lineage.conversationId)) return []
+    seen.add(lineage.conversationId)
+    const root = byKey.get(segmentKey(first)) ?? row
+    const active = byKey.get(segmentKey(last)) ?? row
+    return [{ ...root, id: first.sessionId, runtime: first.runtime, conversation: lineage,
+      updatedAt: Math.max(root.updatedAt, active.updatedAt), status: active.status,
+      lastCompletedAt: active.lastCompletedAt ?? root.lastCompletedAt, lastOpenedAt: active.lastOpenedAt ?? root.lastOpenedAt }]
+  })
+}

@@ -4,6 +4,7 @@ import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf,
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
+import { ConversationSegments } from './conversation-segments.js'
 import { seedSummaries } from './session-index-seed.js'
 import { worktreePathKey } from './path-identity.js'
 
@@ -117,6 +118,7 @@ const summaryOf = (row: Row): SessionSummary => ({
 
 /** A list-only local index. Queries never read a transcript or ask an agent or Git. */
 export class SessionIndex {
+  readonly conversations: ConversationSegments
   readonly #db: DatabaseSync
   #browserProfiles: Map<string, { runtime: RuntimeId; id: SessionId }> | undefined
   readonly #get: StatementSync
@@ -130,6 +132,7 @@ export class SessionIndex {
   constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
     this.#onChange = onChange
     this.#db = openSessionDatabase(file)
+    this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
@@ -568,12 +571,20 @@ export class SessionIndex {
   /** The body writer deleted the row and body in one transaction. */
   deleted(runtime: RuntimeId, id: SessionId): void { this.setPinned(runtime, id, false) }
 
+  /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */
+  knownIds(runtime: RuntimeId): Set<SessionId> {
+    return new Set(this.#db.prepare('SELECT id FROM sessions WHERE runtime=?').all(runtime).map(row => row.id as SessionId))
+  }
+
   setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void {
     this.#transaction(() => {
       if (!this.#row(runtime, id)) this.#saveFacts(runtime, id, { title })
       else this.#db.prepare('UPDATE sessions SET title=? WHERE runtime=? AND id=? AND removed_at IS NULL').run(title, runtime, id)
     })
     this.#notify(runtime, id)
+    const line = this.conversations.read({ runtime, sessionId: id })
+    if (line?.segments[0]?.runtime === runtime && line.segments[0].sessionId === id)
+      for (const segment of line.segments.slice(1)) this.#notify(segment.runtime, segment.sessionId, false)
   }
 
   setArchived(runtime: RuntimeId, id: SessionId, archived: boolean, resolveRepos = true): void {

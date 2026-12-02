@@ -122,6 +122,7 @@ import type {
   InstallInfo,
 } from './runtime.js'
 import type {
+  ConversationLineage,
   RateLimits,
   RepoInfo,
   Session,
@@ -1704,6 +1705,15 @@ export interface HostMethods {
   'session/cache-snapshot': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: { readonly session: Session; readonly watermark: TranscriptWatermark; readonly identity: string } | null
+  }
+  /** Resolve any native segment to its conversation. Ordinary single-session chats have no record. */
+  'session/conversation': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: ConversationLineage | null
+  }
+  'session/switchAgent': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly targetRuntime: RuntimeId; readonly attemptId: string }
+    result: ConversationLineage
   }
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }

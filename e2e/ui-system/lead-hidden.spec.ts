@@ -1,10 +1,11 @@
 import { readdir } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { bounded, buildLeadRenderer, openLeadHost } from './lead-host'
+import { bounded, buildHostRenderer } from './host-renderer'
+import { openLeadHost } from './lead-host'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 let renderer: string
-test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildLeadRenderer(renderer) })
+test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildHostRenderer(renderer) })
 const destinations = [['Agents', 'agents'], ['Flows', 'flows'], ['Dashboard', 'dashboard']] as const
 const structure = (node: Element) => ({
   headings: [...node.querySelectorAll('h1,h2,h3')].map(element => [element.tagName, element.textContent]),

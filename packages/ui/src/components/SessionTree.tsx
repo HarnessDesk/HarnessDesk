@@ -1,3 +1,4 @@
+import { activeSegmentKey, conversationRows, segmentKey } from '../state/conversation'
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder } from '../lib/conversation-order'
@@ -200,23 +201,24 @@ const SessionRow = memo(({
     runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, error,
     folderGone, active, visible, needsYou, busy, seatLabel, workingChildren,
   } = useSnapshotSelector((snapshot): SessionRowSlice => {
-    const live = snapshot.sessions.get(key)
+    const currentKey = activeSegmentKey(snapshot.conversationLineages, key)
+    const live = snapshot.sessions.get(currentKey)
     const status = live?.status ?? summary.status
-    const needsYou = snapshot.approvals.some((entry) => entry.key === key) ||
-      snapshot.queues.get(key)?.status === 'paused'
+    const needsYou = snapshot.approvals.some((entry) => entry.key === currentKey) ||
+      snapshot.queues.get(currentKey)?.status === 'paused'
     const trace = live ? traceOf(live, needsYou) : null
     return {
-      runtime: snapshot.runtimes.find((entry) => entry.id === summary.runtime),
+      runtime: snapshot.runtimes.find((entry) => entry.id === (summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime)),
       pinned: snapshot.listPrefs.pinnedSessions.includes(String(key)),
       liveTitle: live?.title,
       livePreview: live ? live.preview ?? firstAsk(live) : undefined,
       deskCopy: live?.deskCopy === true,
       trace,
       error: status.type === 'error' ? status.message ?? 'Failed' : null,
-      backgrounded: (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running').length,
+      backgrounded: (snapshot.tasks.get(currentKey) ?? []).filter((task) => task.state === 'running').length,
       folderGone: missingSessionFolder(summary, snapshot),
-      active: snapshot.activeSessionKey === key,
-      visible: sessionVisible(snapshot, key),
+      active: snapshot.activeSessionKey === currentKey,
+      visible: sessionVisible(snapshot, currentKey),
       needsYou: needsYou || trace === 'waiting',
       busy: live ? isBusy(live) : summary.status.type === 'active',
       seatLabel: seatLabelsOf(snapshot).get(String(key)) ?? null,
@@ -230,6 +232,8 @@ const SessionRow = memo(({
         : '',
     }
   }, sameSessionRowSlice)
+  const current = summary.conversation?.segments.at(-1)
+  const currentSummary = current ? { ...summary, id: current.sessionId, runtime: current.runtime } : summary
   const agentName = runtime?.presentation.name ?? 'This conversation’s runtime'
   /* The index carries names chosen for runtimes that cannot store them. A live
      read can still carry that runtime's older title, so an indexed title wins;
@@ -290,10 +294,10 @@ const SessionRow = memo(({
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
       }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime }) }}
-      icon={<SessionHoverCard session={summary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
+      icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
         onClick: event => { rowRef.current?.focus({ preventScroll: true }); if (multiSelected && onSelectionMenu) onSelectionMenu(event); else menu.open(event) } }} />}
-      {workingChildren && <WorkingChildren lines={workingChildren} summary={summary} />}
+      {workingChildren && <WorkingChildren lines={workingChildren} summary={currentSummary} />}
       <ContextMenu at={menu.at} label={`Actions for ${label}`} onClose={menu.close} icons="all">
         <MenuItem
           icon={<PencilIcon size={13} />}
@@ -316,7 +320,7 @@ const SessionRow = memo(({
           label="Open on the right"
           title="Read this beside the conversation you are in."
           onSelect={() => {
-            void store.openAdjacentSession(summary.id, summary.runtime)
+            void store.openAdjacentSession(currentSummary.id, currentSummary.runtime)
           }}
         />
         <MenuItem
@@ -338,13 +342,15 @@ const SessionRow = memo(({
         <MenuItem
           icon={<ArchiveIcon size={13} />}
           label="Archive"
-          title="Hide it from the sidebar; find it in Archive"
+          disabled={Boolean(summary.conversation)}
+          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; find it in Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
         <MenuItem
           icon={<TrashIcon size={13} />}
           label="Remove from HarnessDesk"
-          title={deskCopy || runtime?.capabilities.readableHistory === false
+          disabled={Boolean(summary.conversation)}
+          title={summary.conversation ? 'Linked sessions are kept together.' : deskCopy || runtime?.capabilities.readableHistory === false
             ? "HarnessDesk's copy is the only record" : `${agentName} keeps its own copy`}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
@@ -353,8 +359,8 @@ const SessionRow = memo(({
           icon={<TrashIcon size={13} />}
           label="Delete everywhere…"
           danger
-          disabled={runtime?.capabilities.deleteHistory !== 'trash'}
-          title={!runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
+          disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
+          title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} keeps no way to delete one.` : undefined}
           onSelect={() => onDelete(summary)}
@@ -1013,7 +1019,7 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     [snapshot.teams, snapshot.goals, snapshot.workspace, snapshot.workspaces],
   )
   return useMemo(() => {
-    const listed = [...liveRef.current, ...snapshot.history]
+    const listed = conversationRows([...liveRef.current, ...snapshot.history], snapshot.historyIdentity, snapshot.conversationLineages)
     const historyIdentityKeys = new Set(
       snapshot.historyIdentity.map((summary) => String(sessionKey(summary.runtime, summary.id))),
     )
@@ -1029,7 +1035,7 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     }
     const filtered = snapshot.listPrefs.agent
       ? listed.filter(
-          (summary) => agentKeyOf(summary.runtime, snapshot.runtimes) === snapshot.listPrefs.agent,
+          (summary) => agentKeyOf(summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime, snapshot.runtimes) === snapshot.listPrefs.agent,
         )
       : listed
     /* A folder that no longer exists is not a project, and nothing in it is
@@ -1152,7 +1158,7 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
     const chatFolders = [...new Set([...noFolder.map(summary => summary.cwd),
       ...openRoomRoots.split('\u0000').filter(root => root !== '' && isChatFolder(root, snapshot.chatsFolderRoots))])]
     return { groups, noFolder, chatFolders, hiddenPinned, gone }
-  }, [snapshot.history, snapshot.historyIdentity, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
+  }, [snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
 /**
@@ -1576,8 +1582,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [bulkError, setBulkError] = useState<string | null>(null)
   const selectionOrder: SessionSummary[] = [...pinnedRows]
   const clearSelection = useClearSessionSelection(setSelection, anchor)
-  const picks = useRef({ rows: selectionOrder, activeKey: snapshot.activeSessionKey as string | null })
-  picks.current = { rows: selectionOrder, activeKey: snapshot.activeSessionKey }
+  const rootSegment = snapshot.activeSessionKey && snapshot.conversationLineages.get(snapshot.activeSessionKey)?.segments[0]
+  const activeKey = rootSegment ? segmentKey(rootSegment) : snapshot.activeSessionKey
+  const picks = useRef({ rows: selectionOrder, activeKey: activeKey as string | null })
+  picks.current = { rows: selectionOrder, activeKey }
   const selectionMenu = useContextMenu()
   const pickSession = usePickSession(store, clearSelection, picks, anchor, setSelection)
 
@@ -1592,7 +1600,6 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   )
   const far = groups.filter((group) => !near.includes(group))
 
-  const activeKey = snapshot.activeSessionKey ? String(snapshot.activeSessionKey) : null
   useEffect(() => {
     const tree = treeRef.current
     if (!tree) return
@@ -1814,7 +1821,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
 
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
-  const cannotDeleteCount = selectedRows.filter(row => snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
+  const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
+  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : undefined
+  const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
   const deleteTitle = cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))
   const pinSelected = () => {
@@ -1881,12 +1890,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       {noFolderContent}
       {selectedRows.length > 1 && <LeftColumnBulkBar count={selectedRows.length} onCancel={clearSelection}>
         <Button variant="ghost" size="sm" onClick={pinSelected}>{allPinned ? 'Unpin' : 'Pin'}</Button>
-        <Button variant="ghost" size="sm" onClick={archiveSelected}>Archive</Button>
+        <Button variant="ghost" size="sm" disabled={linkedSelection} title={archiveTitle} onClick={archiveSelected}>Archive</Button>
         <Button variant="ghost" size="sm" disabled={cannotDeleteCount > 0} title={deleteTitle} onClick={confirmDeleteSelected}>Delete</Button>
       </LeftColumnBulkBar>}
       <ContextMenu at={selectionMenu.at} label="Actions for selected conversations" onClose={selectionMenu.close} icons="all">
         <MenuItem icon={allPinned ? <UnpinIcon size={13} /> : <PinIcon size={13} />} label={allPinned ? 'Unpin' : 'Pin'} onSelect={pinSelected} />
-        <MenuItem icon={<ArchiveIcon size={13} />} label="Archive" onSelect={archiveSelected} />
+        <MenuItem icon={<ArchiveIcon size={13} />} label="Archive" disabled={linkedSelection} title={archiveTitle} onSelect={archiveSelected} />
         <MenuItem icon={<TrashIcon size={13} />} label="Delete" disabled={cannotDeleteCount > 0} title={deleteTitle} onSelect={confirmDeleteSelected} />
       </ContextMenu>
       {bulkDelete && <ConfirmDialog title={`Delete ${bulkDelete.length} ${bulkDelete.length === 1 ? 'conversation' : 'conversations'} everywhere?`} confirmLabel="Move to Trash" tone="destructive"

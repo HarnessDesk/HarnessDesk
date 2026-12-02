@@ -12,6 +12,19 @@ import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage
  * Session, turn, and settings — the container model around items.
  */
 
+/** A native session participating in one desktop conversation, oldest first. */
+export interface ConversationSegment {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  /** The switch that created this segment. The original segment predates the first switch. */
+  readonly attemptId?: string
+}
+
+export interface ConversationLineage {
+  readonly conversationId: string
+  readonly segments: readonly ConversationSegment[]
+}
+
 /**
  * The few facts about a session that every runtime has and the interface
  * needs by name: where it runs and what it runs on.
@@ -480,6 +493,8 @@ export interface Turn {
  * loaded — check `itemsLoaded` before treating an empty transcript as genuinely empty.
  */
 export interface Session {
+  /** On a host read, the current segments of a switched conversation. */
+  readonly conversation?: ConversationLineage
   readonly id: SessionId
   readonly runtime: RuntimeId
   readonly title?: string | null
@@ -528,6 +543,8 @@ export interface SessionWorktree {
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
+  /** Host-owned routing for a chat that has switched agents. */
+  readonly conversation?: ConversationLineage
   readonly lastOpenedAt?: number
   readonly lastCompletedAt?: number
   /** Host-owned pin shared with paired devices. */

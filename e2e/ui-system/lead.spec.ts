@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { LEAD_LIMITS } from '../../packages/protocol/dist/src/index.js'
-import { buildLeadRenderer, openLead, openLeadHost, sendLeadGoal } from './lead-host'
+import { buildHostRenderer } from './host-renderer'
+import { openLead, openLeadHost, sendLeadGoal } from './lead-host'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 
 let renderer: string
-test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildLeadRenderer(renderer) })
+test.beforeAll(async ({}, info) => { test.setTimeout(120_000); renderer = info.outputPath('renderer'); await buildHostRenderer(renderer) })
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Lead plan approval reaches a two-run reviewed result and human acceptance in ${theme}`, async ({ browser }) => {
