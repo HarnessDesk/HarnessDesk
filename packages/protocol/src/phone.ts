@@ -69,6 +69,8 @@ export interface PhoneSessionRow {
   readonly unread?: boolean
   /** This agent moves deleted conversations to the Trash. */
   readonly canDelete: boolean
+  /** False when archiving this native session would split a linked conversation. */
+  readonly canArchive?: false
   /** Opaque and stable: "<agent>:<session>". It carries no path. */
   readonly id: string
   readonly title: string
@@ -258,6 +260,8 @@ export interface PhoneWorkItem {
   readonly unread?: boolean
   /** Present for sessions; Teams cannot be deleted here. */
   readonly canDelete?: boolean
+  /** False when archiving this native session would split a linked conversation. */
+  readonly canArchive?: false
   /** A session is "<agent>:<session>", a Team its own id. */
   readonly id: string
   readonly kind: 'session' | 'team'

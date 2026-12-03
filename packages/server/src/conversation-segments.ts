@@ -21,6 +21,10 @@ export class ConversationSegments {
     this.#packet = db.prepare('SELECT packet,scope,sending,recent_turns FROM conversation_segments WHERE runtime=? AND id=? AND scope IS NOT NULL')
   }
 
+  contains(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.#member.get(runtime, id)
+  }
+
   read(at: Address): ConversationLineage | null {
     const member = this.#member.get(at.runtime, at.sessionId)
     if (!member) return null

@@ -495,6 +495,10 @@ const door = async (workspace: PhoneWorkspace, extra: Partial<HostContext> = {})
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-door-'))
   let attached: PhoneLinkControl | null = null
   const ctx = {
+    sessions: {
+      archive: (params: Parameters<HostContext['sessions']['archive']>[0]) => dispatch(ctx, 'session/archive', params),
+      delete: (params: Parameters<HostContext['sessions']['delete']>[0]) => dispatch(ctx, 'session/delete', params),
+    },
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
     phoneWorkspace: workspace,

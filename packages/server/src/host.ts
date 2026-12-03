@@ -5718,7 +5718,7 @@ export class Host {
     if (owner && key) {
       if (changesSession) this.#assertSegmentWritable(owner)
       if (this.#switching.has(key)) throw new Error('Wait for the agent switch to finish.')
-      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.read(owner)) throw new Error('This session is part of a switched conversation. Its history is kept with that conversation.')
+      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error('This session is part of a switched conversation. Its history is kept with that conversation.')
       this.#segmentChanges.set(key, (this.#segmentChanges.get(key) ?? 0) + 1)
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
@@ -7500,6 +7500,8 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        archive: params => this.call('session/archive', params),
+        delete: params => this.call('session/delete', params),
         terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
         coordinatedResume: (runtime, id, options, complete) => this.#coordinatedReopen(runtime, id, options, complete),
         assertDispatchable: (params) => this.#assertDispatchable(params),
@@ -14207,6 +14209,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      isLinked: (runtime, id) => this.#sessionIndex.conversations.contains(runtime, id),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       knowsStart: (runtime) => {
         const known = this.#runtimes.get(runtime)

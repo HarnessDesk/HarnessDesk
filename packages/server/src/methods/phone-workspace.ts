@@ -14,9 +14,9 @@ export const phoneWorkspaceMethods = {
   'workspace/session/opened': (ctx, params) => ctx.phoneWork.sessionOpened(params, address => sessionMethods['session/opened'](ctx, address)),
   'workspace/session/send': (ctx, params) => ctx.phoneWork.sessionSend(params),
   'workspace/session/rename': (ctx, params) => ctx.phoneWork.sessionRename(params, async address => sessionMethods['session/setTitle'](ctx, address)),
-  'workspace/session/archive': (ctx, params) => ctx.phoneWork.sessionArchive(params, async address => sessionMethods['session/archive'](ctx, address)),
+  'workspace/session/archive': (ctx, params) => ctx.phoneWork.sessionArchive(params, address => ctx.sessions.archive(address)),
   'workspace/session/pin': (ctx, params) => ctx.phoneWork.sessionPin(params, async address => sessionMethods['session/pin'](ctx, address)),
-  'workspace/session/delete': (ctx, params) => ctx.phoneWork.sessionDelete(params, async address => sessionMethods['session/delete'](ctx, address)),
+  'workspace/session/delete': (ctx, params) => ctx.phoneWork.sessionDelete(params, address => ctx.sessions.delete(address)),
   // A stop from a phone is the person's. It is recorded as the effect starts, right before the interrupt is sent, and
   // never on the path that only cancels a recovery. The record never holds the stop up.
   'workspace/stop': async (ctx, params) => {

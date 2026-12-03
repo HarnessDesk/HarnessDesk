@@ -425,6 +425,8 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
+    delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>
     coordinatedResume<U>(runtime: AgentRuntime, id: SessionId, options: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
       complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U>
