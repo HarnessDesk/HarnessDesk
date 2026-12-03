@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
 
-const SCHEMA_VERSION = 13
+const SCHEMA_VERSION = 14
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -176,6 +176,10 @@ export function openSessionDatabase(file: string): DatabaseSync {
         if (body !== undefined) update.run(row.sending ? 'unconfirmed' : 'ready', [...body].length, row.runtime!, row.id!)
       }
       db.exec('PRAGMA user_version = 13')
+    })
+    if (version < 14) migrate(14, () => {
+      db.exec(`ALTER TABLE conversation_switches ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 14`)
     })
     return db
   } catch (error) { db.close(); throw error }

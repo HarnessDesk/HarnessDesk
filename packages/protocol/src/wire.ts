@@ -1720,6 +1720,14 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly targetRuntime: RuntimeId; readonly attemptId: string }
     result: ConversationLineage
   }
+  /** Explicit recovery only. Neither decision creates a chat or resends a message. */
+  'session/switchRecovery': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId } & (
+      | { readonly action: 'releaseAllocation'; readonly attemptId: string }
+      | { readonly action: 'skipHandoff' }
+    )
+    result: ConversationLineage | null
+  }
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: Session

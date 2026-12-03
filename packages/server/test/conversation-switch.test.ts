@@ -141,6 +141,140 @@ test('a first send whose acceptance was lost is never automatically sent again',
   assert.equal((await h.host.call('session/conversation', active))?.segments[1]?.handoff?.state, 'unconfirmed')
 })
 
+test('a completed first exchange with a lost acceptance is included in the next switch', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const middle = new FakeRuntime({ id: runtimeId('middle') })
+  const last = new FakeRuntime({ id: runtimeId('last') })
+  h.host.register(middle)
+  h.host.register(last)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: middle.info.id, attemptId: 'middle' })
+  const active = line.segments[1]!
+  const live = middle.sessions.get(active.sessionId)!
+  const send = live.send.bind(live)
+  live.send = async input => {
+    const id = await send(input)
+    middle.emit({ type: 'item/completed', sessionId: active.sessionId, turnId: id, item: {
+      id: itemId('release-script'), type: 'assistantMessage', text: 'I changed the release script to preserve the lockfile.',
+    } })
+    live.finish()
+    throw new Error('Acceptance response lost')
+  }
+  await assert.rejects(h.host.call('turn/send', { ...active, input: typed('Preserve the lockfile when releasing') }), /lost/)
+  const next = await h.host.call('session/switchAgent', { ...active, targetRuntime: last.info.id, attemptId: 'last' })
+  assert.equal(next.segments[1]?.handoff?.state, 'sent')
+  const context = await h.host.call('session/handoffText', next.segments[2]!)
+  assert.match(context!, /Preserve the lockfile when releasing/)
+  assert.match(context!, /changed the release script/)
+})
+
+test('unconfirmed allocation recovery is explicit, durable, and never replays the abandoned attempt', async t => {
+  let h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('target') })
+  const allocate = target.createSession.bind(target)
+  target.createSession = async options => { await allocate(options); throw new Error('No allocation response') }
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const source = { runtime, sessionId: original.id }
+  const request = { ...source, targetRuntime: target.info.id, attemptId: 'unknown' }
+  await assert.rejects(h.host.call('session/switchAgent', request), error => {
+    assert.equal((error as { wireCode?: string }).wireCode, 'switchUnconfirmed')
+    return true
+  })
+  await h.host.call('session/switchRecovery', { ...source, action: 'releaseAllocation', attemptId: 'unknown' })
+  assert.equal(target.sessions.size, 1, 'recovery creates and sends nothing')
+  const stateDir = h.stateDir
+  await halt(h)
+  h = await start({}, stateDir)
+  const reopened = new FakeRuntime({ id: target.info.id })
+  h.host.register(reopened)
+  await assert.rejects(h.host.call('session/switchAgent', request), /abandoned/)
+  await h.host.call('session/resume', source)
+  await h.runtime.sessions.get(source.sessionId)!.updateSettings({ cwd: await realpath(stateDir) })
+  await h.host.call('session/switchAgent', { ...request, attemptId: 'fresh' })
+  assert.equal(reopened.sessions.size, 1)
+})
+
+test('explicitly skipping an uncertain handoff permits fresh text without replaying the unknown message', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('target') })
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'send' })
+  const active = line.segments[1]!
+  const live = target.sessions.get(active.sessionId)!
+  const send = live.send.bind(live)
+  live.send = async () => { throw new Error('Connection closed') }
+  await assert.rejects(h.host.call('turn/send', { ...active, input: typed('Unknown command') }), /closed/)
+  await h.host.call('session/switchRecovery', { ...active, action: 'skipHandoff' })
+  let delivered: readonly UserContent[] = []
+  live.send = input => { delivered = input; return send(input) }
+  await h.host.call('turn/send', { ...active, input: typed('Check status before doing anything') })
+  assert.equal(splitContextContent(delivered).text, 'Check status before doing anything')
+  assert.deepEqual(splitContextContent(delivered).injections, [])
+  assert.equal((await h.host.call('session/conversation', active))?.segments[1]?.handoff?.state, 'dismissed')
+})
+
+test('pending handoff permission and mode controls are refused before mutation', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('target') })
+  const mode = (value: string): ConfigOption => ({ id: 'mode', label: 'Mode', category: 'mode', type: 'select', currentValue: value,
+    choices: [{ value: 'normal', label: 'Normal' }, { value: 'plan', label: 'Plan' }] })
+  target.defaultSessionOptions = async () => [mode('normal')]
+  const allocate = target.createSession.bind(target)
+  target.createSession = async options => {
+    const session = await allocate({ ...options, options: {} })
+    session.options = () => [mode('normal')]
+    return session
+  }
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const line = await h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'mode' })
+  const active = line.segments[1]!
+  let changes = 0
+  const live = target.sessions.get(active.sessionId)!
+  live.setOption = async () => { changes++ }
+  await assert.rejects(h.host.call('session/options/set', { ...active, optionId: 'mode', value: 'plan' }), /first message|handoff/)
+  assert.equal(changes, 0)
+  await h.host.call('turn/send', { ...active, input: typed('Start') })
+  live.finish('Done')
+  await h.host.call('session/options/set', { ...active, optionId: 'mode', value: 'plan' })
+  assert.equal(changes, 1)
+})
+
+test('post-allocation validation failures identify the unused target and allow a fresh attempt', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('target') })
+  const allocate = target.createSession.bind(target)
+  target.createSession = async options => {
+    const session = await allocate(options)
+    await session.updateSettings({ workspaceRoots: [options.cwd, '/'] })
+    return session
+  }
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const source = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const request = { runtime, sessionId: source.id, targetRuntime: target.info.id, attemptId: 'failed' }
+  await assert.rejects(h.host.call('session/switchAgent', request), error => {
+    assert.equal((error as { wireCode?: string }).wireCode, 'switchFailed')
+    assert.equal((error as { wireData?: { sessionId?: string } }).wireData?.sessionId, [...target.sessions.keys()][0])
+    return true
+  })
+  await assert.rejects(h.host.call('session/switchAgent', request), error => (error as { wireCode?: string }).wireCode === 'switchFailed')
+  target.createSession = allocate
+  await h.host.call('session/switchAgent', { ...request, attemptId: 'fresh' })
+  assert.equal(target.sessions.size, 2)
+})
+
 test('a target returning an id from cold history cannot adopt an existing conversation', async t => {
   let h = await start()
   t.after(() => stop(h))

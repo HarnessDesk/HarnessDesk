@@ -1,8 +1,10 @@
 import { refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
-const permissions = (options: readonly ConfigOption[]) => options.filter(option =>
+export const isSwitchPermission = (option: ConfigOption): boolean =>
   option.category === '_permissions' || option.category === 'mode' ||
-  option.type === 'select' && option.choices.some(choice => choice.risk === 'high'))
+  option.type === 'select' && option.choices.some(choice => choice.risk === 'high')
+
+const permissions = (options: readonly ConfigOption[]) => options.filter(isSwitchPermission)
 
 const elevated = (option: ConfigOption): boolean => option.type === 'boolean'
   ? option.category === '_permissions' && option.currentValue
@@ -36,11 +38,13 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
   return result
 }
 
-export function verifySwitchPermissions(options: readonly ConfigOption[], expected: Readonly<Record<string, OptionValue>>): void {
+export function verifySwitchPermissions(options: readonly ConfigOption[], expected: Readonly<Record<string, OptionValue>>, phase: 'allocation' | 'delivery' = 'allocation'): void {
   if (options.some(one => one.category === '_profile' && !!one.currentValue))
     throw new Error('The new agent opened a custom profile. Check its permission settings.')
   const actual = permissions(options)
   if (actual.length !== Object.keys(expected).length || actual.some(one => expected[one.id] !== one.currentValue)) {
-    throw new Error('The new agent did not confirm the requested permissions. The original chat remains active.')
+    throw new Error(phase === 'allocation'
+      ? 'The new agent did not confirm the requested permissions. The original chat remains active.'
+      : 'The active agent’s permissions changed since switching. Restore the confirmed settings before sending the handoff.')
   }
 }

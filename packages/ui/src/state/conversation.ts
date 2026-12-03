@@ -22,6 +22,9 @@ export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): 
     activeSegmentKey(snapshot.conversationLineages, key) === key &&
     !snapshot.queues.get(key)?.messages.length && !snapshot.approvals.some(approval => approval.key === key) &&
     !snapshot.tasks.get(key)?.some(task => task.state === 'running') &&
+    ![...snapshot.carryOnIncidents.values()].some(incident => incident.runtime === session.runtime && incident.sessionId === session.id &&
+      ['deciding', 'asked', 'waiting-reset', 'sending'].includes(incident.state)) &&
+    !snapshot.worktrees.some(tree => tree.managed && (session.cwd === tree.path || session.cwd.startsWith(`${tree.path.replace(/\/$/, '')}/`))) &&
     !seatLabelsOf(snapshot).has(key) && !isRecordConversation(snapshot.goals.values(), key)
 }
 

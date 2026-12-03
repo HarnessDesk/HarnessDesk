@@ -43,7 +43,7 @@ test('an idle chat switches agents and its original entry reopens the same timel
     const priorReply = page.getByRole('paragraph').filter({ hasText: /^echo: Which package owns the renderer\?$/ })
     await expect(priorReply).toBeVisible()
     await page.getByTitle('This conversation is with First agent', { exact: true }).click()
-    const switchAgent = page.getByRole('menuitem', { name: 'Switch agent', exact: true })
+    const switchAgent = page.getByRole('menuitem', { name: /^Switch agent/ })
     await expect(switchAgent).toBeVisible()
     await switchAgent.click()
     const destination = page.getByRole('menuitem', { name: 'Next agent', exact: true })

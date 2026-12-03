@@ -221,7 +221,7 @@ test('an overdue acquisition cannot dispatch when the timer callback is delayed'
   const { sessionMethods } = await import('../src/methods/sessions.js')
   let calls = 0
   const live = { options: () => [{ id: 'model', type: 'select', currentValue: 'old', choices: [{ value: 'new', label: 'New' }] }], setOption: () => { calls++; return Promise.resolve() } }
-  const ctx = { sessions: { live: () => {
+  const ctx = { conversations: { assertOptionChange: () => {} }, sessions: { live: () => {
     // The acquisition finishes in a microtask after blocking the event loop;
     // the overdue timer cannot fire until after that continuation has run.
     const start = performance.now()

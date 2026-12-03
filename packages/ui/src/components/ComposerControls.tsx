@@ -1086,7 +1086,7 @@ export const AgentControl = () => {
                   {others.length > 0 && canSwitchConversation(snapshot, session) && <Submenu
                     label="Switch agent"
                     icon={<SwapIcon size={16} />}
-                    title="Your next message shares recent conversation context with the agent you choose."
+                    hint="Your next message shares recent conversation context with the agent you choose."
                     wide
                     icons="all"
                   >

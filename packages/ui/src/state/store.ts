@@ -1250,6 +1250,17 @@ export class AppStore {
     return this.transport.request('session/handoffText', { runtime, sessionId })
   }
 
+  async recoverAgentSwitch(params: HostParams<'session/switchRecovery'>): Promise<void> {
+    try {
+      const conversation = await this.transport.request('session/switchRecovery', params)
+      if (conversation) this.#rememberConversations([{ conversation }], false)
+      if (params.action === 'releaseAllocation') {
+        this.#switchAttempts.delete(sessionKey(params.runtime, params.sessionId))
+        this.resultNotice('info', 'The switch was cleared. Choose an agent when you are ready.')
+      }
+    } catch (error) { this.resultNotice('error', describe(error)) }
+  }
+
   async readConversationSegment(runtime: RuntimeId, id: SessionId, signal: AbortSignal): Promise<Session> {
     const key = sessionKey(runtime, id)
     return this.#withTranscriptOwner(key, () => this.transport.request('session/read', { runtime, sessionId: id }, { signal }))
@@ -4539,7 +4550,7 @@ export class AppStore {
       if (known && known.segments.length === conversation.segments.length) {
         // Only the active handoff can advance without appending a segment. Late index
         // or read replies must never turn an acknowledged delivery back into a pending one.
-        const order = { ready: 1, unconfirmed: 2, sent: 3, skipped: 3 }
+        const order = { ready: 1, unconfirmed: 2, sent: 3, skipped: 3, dismissed: 3 }
         const before = known.segments.at(-1)?.handoff?.state
         const after: typeof before = conversation.segments.at(-1)?.handoff?.state
         if (!after || before && order[before] >= order[after]) continue
@@ -4587,7 +4598,18 @@ export class AppStore {
         await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
       }
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      const refusal = error as { code?: unknown; data?: { attemptId?: unknown; targetRuntime?: unknown; sessionId?: unknown } } | null
+      if (typeof refusal?.code === 'string') this.#switchAttempts.delete(key)
+      const data = refusal?.data
+      if (refusal?.code === 'switchUnconfirmed' && typeof data?.attemptId === 'string') {
+        const attemptId = data.attemptId
+        this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
+          label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
+        })
+      } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
+        const id = data.sessionId as SessionId
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
+      } else this.resultNotice('error', describe(error))
     } finally {
       const pending = new Set(this.#snapshot.switchingConversations)
       pending.delete(key)

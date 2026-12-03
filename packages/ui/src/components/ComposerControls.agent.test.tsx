@@ -119,6 +119,9 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
   expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2)
   expect(document.body.textContent).toContain('Switch agent')
+  const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch agent')!
+  expect(switchRow.querySelector('[data-menu-hint]')?.textContent).toBe('Your next message shares recent conversation context with the agent you choose.')
   expect(document.body.textContent).not.toContain('Hand off to Target…')
   click(handoff!)
   const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]

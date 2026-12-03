@@ -1413,6 +1413,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/conversation': shape({ runtime: isFilled, sessionId: isFilled }),
   'session/handoffText': shape({ runtime: isFilled, sessionId: isFilled }),
   'session/switchAgent': shape({ runtime: isFilled, sessionId: isFilled, targetRuntime: isFilled, attemptId: atMost(128, isFilled) }),
+  'session/switchRecovery': (value, path) => {
+    const parsed = shape({ runtime: isFilled, sessionId: isFilled, action: literalUnion('releaseAllocation', 'skipHandoff'), attemptId: optional(atMost(128, isFilled)) })(value, path)
+    if (parsed.action === 'releaseAllocation' && parsed.attemptId === undefined || parsed.action === 'skipHandoff' && parsed.attemptId !== undefined)
+      throw new ValidationError(`${path}.attemptId`, 'required only when releasing an allocation')
+    return parsed
+  },
   'session/read': shape({ runtime: isString, sessionId: isString }),
   'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),

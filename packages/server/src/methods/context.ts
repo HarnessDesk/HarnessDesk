@@ -3,7 +3,7 @@ import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { McpStarts } from '../mcp-starts.js'
-import type { ConversationLoadouts } from '@harnessdesk/protocol'
+import type { ConfigOption, ConversationLoadouts } from '@harnessdesk/protocol'
 import type { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 import type {
   AgentEntry,
@@ -146,6 +146,8 @@ export interface HostContext {
     read(params: HostParams<'session/conversation'>): HostResult<'session/conversation'>
     project<T extends Session>(session: T): T
     switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>
+    recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
+    assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
   }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>

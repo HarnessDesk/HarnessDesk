@@ -270,7 +270,7 @@ import { ForgePlane, type ForgePlaneOptions } from './forge.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey } from './carry-on/incidents.js'
-import { switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
+import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -5710,7 +5710,7 @@ export class Host {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
     }
-    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/goal', 'session/memory'].includes(method)
+    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
     const locksSwitch = changesSession || ['session/resume', 'session/close', 'session/remove', 'session/delete', 'session/archive'].includes(method)
     const owner = locksSwitch && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? { runtime: runtimeId(address.runtime), sessionId: makeSessionId(address.sessionId) } : undefined
@@ -7077,26 +7077,28 @@ export class Host {
     const picks = switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent)
     check()
     const store = this.#sessionIndex.conversations
+    store.reconcile(request, source.session.turns)
     const packet = store.pending(request) ?? buildCarryOnPacket(source.session.turns, {
       fromName: from.info.presentation.name, title: source.session.title ?? 'Conversation', at: Date.now(), manualSwitch: true,
     })
     const known = this.#sessionIndex.knownIds(targetRuntime)
     for (const one of this.registry.all()) if (one.runtime === targetRuntime) known.add(one.session.id)
-    const created = await createConversation(this.#context, { runtime: targetRuntime, expectedFolder: folder, options: { cwd: folder.path, options: picks } },
-      () => { check(); store.reserve(request) })
-    store.allocated(request, created.id)
-    check()
-    const target = this.registry.get(targetRuntime, created.id)
-    if (!target?.live || known.has(created.id) || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || target.running.size || target.approvals.size ||
-        target.queue.messages.length || this.#dispatching.has(recordKey(target))) throw new Error('The new agent did not return an unused idle chat.')
-    await readWorkspaceFolder(target.live.settings().cwd, folder)
-    check()
-    if (!target.live || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || this.#dispatching.has(recordKey(target)))
-      throw new Error('The new conversation changed before the switch finished.')
-    if (target.live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(target.live!.settings().cwd))))
-      throw new Error('The new agent opened extra workspace folders. The original chat remains active.')
-    verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
-    return store.link(request, created.id, packet, { folder, permissions: picks })
+    try {
+      const created = await createConversation(this.#context, { runtime: targetRuntime, expectedFolder: folder, options: { cwd: folder.path, options: picks } },
+        () => { check(); store.reserve(request) }, live => store.allocated(request, live.id))
+      check()
+      const target = this.registry.get(targetRuntime, created.id)
+      if (!target?.live || known.has(created.id) || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || target.running.size || target.approvals.size ||
+          target.queue.messages.length || this.#dispatching.has(recordKey(target))) throw new Error('The new agent did not return an unused idle chat.')
+      await readWorkspaceFolder(target.live.settings().cwd, folder)
+      check()
+      if (!target.live || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || this.#dispatching.has(recordKey(target)))
+        throw new Error('The new conversation changed before the switch finished.')
+      if (target.live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(target.live!.settings().cwd))))
+        throw new Error('The new agent opened extra workspace folders. The original chat remains active.')
+      verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
+      return store.link(request, created.id, packet, { folder, permissions: picks })
+    } catch (error) { throw store.failure(request, error) }
   }
 
   #buildContext(): HostContext {
@@ -7121,6 +7123,20 @@ export class Host {
         handoffText: at => this.#sessionIndex.conversations.handoffText(at),
         project: session => this.#conversationProjection(session),
         switchAgent: params => this.#switchAgent(params),
+        recover: params => {
+          const key = String(sessionKey(params.runtime, params.sessionId))
+          const record = this.registry.get(params.runtime, params.sessionId)
+          if (this.#switching.has(key) || this.#dispatching.has(key) || this.#sendingNow.has(key) || record &&
+              (this.#queueBusy(record) || record.running.size || record.approvals.size || record.queue.messages.length))
+            throw new Error('Wait for the conversation to become idle before resolving the switch.')
+          return this.#sessionIndex.conversations.recover(params)
+        },
+        assertOptionChange: (params, options) => {
+          const option = options.find(one => one.id === params.optionId)
+          if (this.#sessionIndex.conversations.scope(params) && option &&
+              (option.category === '_profile' || isSwitchPermission(option)))
+            throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
+        },
       },
       sessionIndex: {
         list: (params) => {
@@ -10888,7 +10904,7 @@ export class Host {
     if (record.live !== live || !samePath(directFolderPath(settings.cwd), scope.folder.path) ||
         settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path)))
       throw new Error('The new agent changed its working folder. Open the original project before sending.')
-    verifySwitchPermissions(live.options(), scope.permissions)
+    verifySwitchPermissions(live.options(), scope.permissions, 'delivery')
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)
   }
 

@@ -9,7 +9,7 @@ import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
-import { splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -685,6 +685,7 @@ export const Conversation = ({
   // off the match they walked to.
   const find = useTranscriptFind({
     content: transcriptContent, scroll, sessionKey: key,
+    segmentKeys: lineage?.segments.map(segment => sessionKey(segment.runtime, segment.sessionId)),
     active: () => focusedPaneNow.current,
     release: useCallback(() => { clearScrollIntent(); setPinned(false) }, [clearScrollIntent, setPinned]),
   })
@@ -765,7 +766,7 @@ export const Conversation = ({
             {session.worktreeWarning && <Banner tone="neutral" compact>{session.worktreeWarning}</Banner>}
             {!hasRealTurn && !lineage && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
-            {lineage && <ConversationHistory lineage={lineage} onRevealEarlier={() => setPinned(false)} />}
+            {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
             {session.deskCopy && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
             {session.turns.map((turn, turnIndex) => {
@@ -776,7 +777,7 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <div key={turn.id} data-turn={turn.id}>
+                <div key={turn.id} data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
                   {/* The two halves are marked separately because the rail on the

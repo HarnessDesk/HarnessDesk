@@ -1931,6 +1931,7 @@ describe('agent switch history', () => {
     render(store)
     await act(async () => {})
     expect(container.textContent).toContain('With your next message')
+    expect([...container.querySelectorAll('[aria-live="polite"]')].some(one => one.textContent?.includes('With your next message'))).toBe(true)
     expect(container.textContent).toContain('1 recent turn · 320 characters')
     expect(store.readHandoffText).not.toHaveBeenCalled()
     const preview = [...container.querySelectorAll('button')].find(b => b.textContent === 'View context')!
@@ -1938,6 +1939,21 @@ describe('agent switch history', () => {
     expect(store.readHandoffText).toHaveBeenCalledWith(target.runtime, target.sessionId)
     expect(document.body.textContent).toContain('The request: inspect <script>demo</script>')
     expect(document.querySelector('[role="dialog"] script')).toBeNull()
+  })
+
+  it('allows continuing without resending an unconfirmed active handoff from its preview', async () => {
+    const target = { ...current, handoff: { state: 'unconfirmed' as const, characters: 32 } }
+    const { store, read } = switched(session(), [old, target])
+    read.mockResolvedValue(transcript(old, 'Prior request'))
+    store.readHandoffText = vi.fn().mockResolvedValue('Earlier work')
+    store.recoverAgentSwitch = vi.fn().mockResolvedValue(undefined)
+    render(store)
+    await act(async () => {})
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"][aria-label="View context for Current agent"]')!.click())
+    const dismiss = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Continue without resending')
+    expect(store.recoverAgentSwitch).not.toHaveBeenCalled()
+    await act(async () => dismiss!.click())
+    expect(store.recoverAgentSwitch).toHaveBeenCalledWith({ ...current, action: 'skipHandoff' })
   })
 
   it('attributes segments in order, loads earlier segments on request, and isolates colliding native IDs', async () => {

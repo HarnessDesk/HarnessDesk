@@ -14,6 +14,7 @@ import {
 import type { TransportEvents } from '../lib/transport'
 import { panes } from './layout'
 import { AppStore } from './store'
+import { rejectionFor } from '../lib/transport'
 
 /**
  * Choosing the agent new sessions run as.
@@ -688,5 +689,39 @@ describe('switching the agent in an open conversation', () => {
     await store.openSession(ID, { runtime: CODEX })
     expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
     expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+  })
+
+  it('clears only the unconfirmed allocation the person chooses to abandon', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    const notice = vi.spyOn(store, 'resultNotice')
+    answers['session/switchAgent'] = () => { throw rejectionFor({
+      code: 'switchUnconfirmed', message: 'Unknown allocation', data: { attemptId: 'previous-allocation', targetRuntime: CLAUDE },
+    }) }
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.some(call => call.method === 'session/switchRecovery')).toBe(false)
+    notice.mock.lastCall?.[2]?.run()
+    await Promise.resolve()
+    expect(calls.filter(call => call.method === 'session/switchRecovery')).toEqual([{
+      method: 'session/switchRecovery', params: { runtime: CODEX, sessionId: ID, action: 'releaseAllocation', attemptId: 'previous-allocation' },
+    }])
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+  })
+
+  it('starts a new attempt only when the person retries after a host refusal', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    answers['session/switchAgent'] = () => { throw rejectionFor({ code: 'methodFailed', message: 'The target session was created but was not linked.' }) }
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(calls.filter(call => call.method === 'session/switchAgent')).toHaveLength(1)
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    const attempts = calls.filter(call => call.method === 'session/switchAgent').map(call => (call.params as { attemptId: string }).attemptId)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).not.toBe(attempts[0])
+    expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
   })
 })

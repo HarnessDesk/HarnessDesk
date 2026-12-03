@@ -54,7 +54,7 @@ const EarlierMessages = ({ runtime, sessionId }: ConversationSegment) => {
     store.notice('warning', 'Local links are unavailable in earlier messages.')
   }
   return <PaneProvider scope={{ paneId: pane?.paneId ?? 'history', view: { kind: 'conversation', session: key }, sessionKey: key }}>
-    <ReadOnlyTranscript><div onClickCapture={guardLink} onAuxClickCapture={guardLink}>
+    <ReadOnlyTranscript><div data-conversation-segment={key} onClickCapture={guardLink} onAuxClickCapture={guardLink}>
       {session.historyPending && <ReadingMeasure><Text role="meta">Recent activity is still being saved.</Text></ReadingMeasure>}
       {session.turns.map((turn, index) => <div key={turn.id}>
         {index > 0 && <Separator />}
@@ -69,10 +69,11 @@ const deliveryText: Record<ConversationHandoff['state'], string> = {
   unconfirmed: 'Delivery unconfirmed',
   sent: 'Sent with your message',
   skipped: 'Switched again before sending',
+  dismissed: 'Continued without resending the unconfirmed handoff',
 }
 
-const HandoffPreview = ({ segment, agent, description, close }: {
-  segment: ConversationSegment; agent: string; description: string; close: () => void
+const HandoffPreview = ({ segment, agent, description, canDismiss, close }: {
+  segment: ConversationSegment; agent: string; description: string; canDismiss: boolean; close: () => void
 }) => {
   const store = useStore()
   const { runtime, sessionId } = segment
@@ -89,15 +90,18 @@ const HandoffPreview = ({ segment, agent, description, close }: {
     return () => { current = false }
   }, [store, runtime, sessionId, attempt])
 
-  return <Dialog title={`Handoff context for ${agent}`} description={description} size="md" onClose={close}>
+  return <Dialog title={`Handoff context for ${agent}`} description={description} size="md" onClose={close}
+    footer={canDismiss && <Button variant="default" onClick={() => { void store.recoverAgentSwitch({
+      runtime, sessionId, action: 'skipHandoff',
+    }); close() }}>Continue without resending</Button>}>
     {failed ? <Banner title="Couldn’t load the handoff context" tone="warning"
       actions={<Button variant="secondary" onClick={() => { setFailed(false); retry(n => n + 1) }}>Retry</Button>} />
       : body === null ? <Text role="meta">Loading context…</Text> : <PreservedText value={body} />}
   </Dialog>
 }
 
-const HandoffDetail = ({ segment, handoff, agent }: {
-  segment: ConversationSegment; handoff: ConversationHandoff; agent: string
+const HandoffDetail = ({ segment, handoff, agent, active }: {
+  segment: ConversationSegment; handoff: ConversationHandoff; agent: string; active: boolean
 }) => {
   const [open, setOpen] = useState(false)
   const count = handoff.recentTurns
@@ -107,17 +111,18 @@ const HandoffDetail = ({ segment, handoff, agent }: {
     `${handoff.characters.toLocaleString()} ${handoff.characters === 1 ? 'character' : 'characters'}`,
   ].join(' · ')
   return <>
-    <ReadingMeasure><Text as="div" align="center" role="meta">{detail}{' · '}
+    <ReadingMeasure><Text as="div" align="center" role="meta" aria-live="polite" aria-atomic="true">{detail}{' · '}
       <Button variant="link" size="inline-link" aria-haspopup="dialog" aria-label={`View context for ${agent}`} onClick={() => setOpen(true)}>View context</Button>
     </Text></ReadingMeasure>
-    {open && <HandoffPreview segment={segment} agent={agent} description={detail} close={() => setOpen(false)} />}
+    {open && <HandoffPreview segment={segment} agent={agent} description={detail} canDismiss={active && handoff.state === 'unconfirmed'} close={() => setOpen(false)} />}
   </>
 }
 
 /** Read the preceding segment on open. Each request to go farther back mounts one more reader. */
-export const ConversationHistory = ({ lineage, onRevealEarlier }: {
+export const ConversationHistory = ({ lineage, onRevealEarlier, destination }: {
   lineage: ConversationLineage
   onRevealEarlier: () => void
+  destination?: string | null
 }) => {
   const { runtimes } = useSnapshot()
   const [count, setCount] = useState(1)
@@ -125,7 +130,8 @@ export const ConversationHistory = ({ lineage, onRevealEarlier }: {
   useLayoutEffect(() => {
     if (count > 1) firstHeading.current?.focus()
   }, [count])
-  const first = Math.max(0, lineage.segments.length - 1 - count)
+  const requested = lineage.segments.findIndex(segment => sessionKey(segment.runtime, segment.sessionId) === destination)
+  const first = Math.min(requested < 0 ? Infinity : requested, Math.max(0, lineage.segments.length - 1 - count))
   const agent = (segment: ConversationSegment) => sanitizeText(runtimes.find(one => one.id === segment.runtime)?.presentation.name ?? 'an unavailable agent')
   return <>
     {first > 0 && <ReadingMeasure><Button variant="quiet" onClick={() => { onRevealEarlier(); setCount(n => n + 1) }}>Show earlier messages</Button></ReadingMeasure>}
@@ -135,7 +141,7 @@ export const ConversationHistory = ({ lineage, onRevealEarlier }: {
       const label = previous ? `Switched from ${agent(previous)} to ${agent(segment)}` : `Started with ${agent(segment)}`
       return <Fragment key={sessionKey(segment.runtime, segment.sessionId)}>
         <ReadingMeasure role="heading" aria-level={3} tabIndex={-1} ref={offset === 0 ? firstHeading : undefined}><TranscriptMarker strong>{label}</TranscriptMarker></ReadingMeasure>
-        {previous && segment.handoff && <HandoffDetail segment={segment} handoff={segment.handoff} agent={agent(segment)} />}
+        {previous && segment.handoff && <HandoffDetail segment={segment} handoff={segment.handoff} agent={agent(segment)} active={index === lineage.segments.length - 1} />}
         {index < lineage.segments.length - 1 && <EarlierMessages {...segment} />}
       </Fragment>
     })}

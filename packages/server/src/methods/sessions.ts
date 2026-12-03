@@ -223,6 +223,7 @@ export const sessionMethods = {
   'session/conversation': (ctx, params) => ctx.conversations.read(params),
   'session/handoffText': (ctx, params) => ctx.conversations.handoffText(params),
   'session/switchAgent': (ctx, params) => ctx.conversations.switchAgent(params),
+  'session/switchRecovery': (ctx, params) => ctx.conversations.recover(params),
   'session/loadout': (ctx, params) => ctx.loadouts.read(params.session, params.runtime),
   'session/index': (ctx, params) => ctx.sessionIndex.list(params),
   'session/list': async (ctx, params) => {
@@ -535,7 +536,11 @@ export const sessionMethods = {
   },
 
   'session/options/set': async (ctx, params) => {
-    return setOptionForCaller(() => ctx.sessions.live(params), params.optionId, params.value)
+    return setOptionForCaller(async () => {
+      const live = await ctx.sessions.live(params)
+      ctx.conversations.assertOptionChange(params, live.options())
+      return live
+    }, params.optionId, params.value)
   },
 
   'session/goal': async (ctx, params) => {

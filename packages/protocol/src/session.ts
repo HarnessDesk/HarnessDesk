@@ -13,7 +13,7 @@ import type { UsageBilling, UsageCredits, UsageLane, UsageSource } from './usage
  */
 
 export interface ConversationHandoff {
-  readonly state: 'ready' | 'unconfirmed' | 'sent' | 'skipped'
+  readonly state: 'ready' | 'unconfirmed' | 'sent' | 'skipped' | 'dismissed'
   /** Unicode code points in the context body, excluding its transport envelope. */
   readonly characters: number
   /** Recent dialogue excerpts surviving the packet budget. Older packets have no recorded count. */
