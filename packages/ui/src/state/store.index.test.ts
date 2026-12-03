@@ -202,8 +202,8 @@ it('releases replayed transcripts after workspace restoration while models are s
   try {
     for (let i = 0; i < 129; i++) handlers().onEvent(runtime, { type: 'session/started', session: session(`replayed-${i}`) })
     await vi.waitFor(() => expect(restore).toHaveBeenCalled())
-    await vi.waitFor(() => expect(request.mock.calls.some(([method]) => method === 'runtime/models')).toBe(true))
-    expect(request.mock.calls.some(([method]) => method === 'session/cache-snapshot')).toBe(false)
+    await vi.waitFor(() => expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'runtime/models')).toBe(true))
+    expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'session/cache-snapshot')).toBe(false)
     expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 129, releasedBodies: 0 })
     workspace.resolve()
     await vi.waitFor(() => expect(store.transcriptCacheStats()).toMatchObject({ loadedFullBodies: 32, releasedBodies: 97 }), { timeout: 3000 })
