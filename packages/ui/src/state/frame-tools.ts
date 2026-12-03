@@ -97,7 +97,17 @@ export const chooseSubjectTool = (before: Workbench, subject: string, tool: Work
   const index = tabs.findIndex(tab => toolOf(tab.mode) === tool)
   if (index < 0) tabs.push({ mode })
   else tabs[index] = { mode }
-  return tabs.length > 1 ? { ...intent, tabs } : intent
+  const next = tabs.length > 1 ? { ...intent, tabs } : intent
+  // A visit to Editor restores the previous selection. Ordinary tabs opened
+  // during the visit still belong to the subject after the visit ends.
+  const saved = prior?.beforeEditor
+  if (!saved || tool === 'conversation' || mode === 'details') return next
+  const returning = intentTabs(saved)
+  if (returning.some(tab => toolOf(tab.mode) === tool)) return next
+  const beforeEditor = returning.length
+    ? { ...saved, tabs: [...returning, { mode }] }
+    : { ...saved, tool, mode, tabs: [{ mode }] }
+  return { ...next, beforeEditor }
 }
 
 /** A restored tab can never select another subject's retained mount. */
@@ -139,7 +149,19 @@ export const closeWorkToolTab = (before: Workbench, subject: string, contributio
   const { tabs: _oldTabs, ...selected } = next.frameTools[subject]!
   const updated = neighbor ? rememberMount(next, subject, { ...selected, ...(remaining.length > 1 ? { tabs: remaining } : {}) }, neighbor.mount)
     : { ...selected, tool: 'details' as const, mode: 'details', open: before.navigation.current.kind === 'work', expanded: false, tabs: [] }
-  return { ...next, focus: null, right: { ...next.right, collapsed: !updated.open }, frameTools: { ...next.frameTools, [subject]: updated } }
+  let beforeEditor = intent.beforeEditor
+  if (beforeEditor && intent.tool !== 'conversation') {
+    const returning = intentTabs(beforeEditor).filter(tab => toolOf(tab.mode) !== intent.tool)
+    if (beforeEditor.tool === intent.tool) {
+      const replacement = returning.find(tab => tab.mode === neighbor?.mode) ?? returning[0]
+      const { mount: _closed, ...prior } = beforeEditor
+      beforeEditor = replacement
+        ? { ...prior, tool: toolOf(replacement.mode)!, mode: replacement.mode, mount: replacement.mount, tabs: returning }
+        : { ...prior, tool: 'details', mode: 'details', tabs: [] }
+    } else beforeEditor = { ...beforeEditor, tabs: returning }
+  }
+  return { ...next, focus: null, right: { ...next.right, collapsed: !updated.open },
+    frameTools: { ...next.frameTools, [subject]: beforeEditor ? { ...updated, beforeEditor } : updated } }
 }
 
 const readTabs = (raw: unknown): readonly WorkToolTab[] | undefined => {

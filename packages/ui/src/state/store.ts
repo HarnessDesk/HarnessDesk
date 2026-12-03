@@ -6668,6 +6668,7 @@ export class AppStore {
       frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } })
   }
   selectWorkToolTab(tool: WorkTool): void {
+    if (this.#snapshot.adjacentSession) this.closeAdjacentSession()
     const subject = this.workSubject()
     if (subject) this.#setWorkbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
   }

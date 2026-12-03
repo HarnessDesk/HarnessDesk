@@ -43,3 +43,29 @@ it('returns to the same document after a different subject has used the right do
   store.selectWorkToolTab('files')
   expect(activeView(store.getSnapshot().workbench.right)?.id).toBe(document.id)
 })
+
+it('retains ordinary tab edits made in Editor when returning to Conversation', () => {
+  const store = frameDestinationStore(previewStore())
+  store.showViewIn('main', { kind: 'conversation', session: PREVIEW_SESSION_KEY })
+  store.chooseWorkTool('changes')
+  store.chooseWorkTool('files')
+  store.setWindowMode('editor')
+  store.selectWorkToolTab('files')
+  store.closeWorkToolTab()
+  store.chooseWorkTool('activity')
+  store.setWindowMode('conversation')
+  const intent = store.getSnapshot().workbench.frameTools[store.workSubject()!]!
+  expect(intent.tool).toBe('changes')
+  expect(intent.tabs?.map(tab => tab.mode)).toEqual(['changes', 'activity'])
+})
+
+it('dismisses the adjacent reader when selecting a retained tool', () => {
+  const store = frameDestinationStore(previewStore())
+  store.showViewIn('main', { kind: 'conversation', session: PREVIEW_SESSION_KEY })
+  store.chooseWorkTool('changes')
+  store.chooseWorkTool('activity')
+  Object.assign(store.getSnapshot(), { adjacentSession: { key: 'another:session', subject: store.workSubject(), loading: true, error: null } })
+  store.selectWorkToolTab('changes')
+  expect(store.getSnapshot().adjacentSession).toBeNull()
+  expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]?.tool).toBe('changes')
+})
