@@ -99,11 +99,10 @@ for (const theme of ['light', 'dark'] as const) {
     await open(page, theme)
     for (const id of ['run-view-settled', 'run-view-stopped', 'run-view-complete']) {
       const view = page.locator(`#${id}`)
-      // An ended Run may offer a fresh Run; only that ending door remains, never a check retry.
-      const fresh = id === 'run-view-complete' ? 0 : 1
-      await expect(view.getByRole('button', { name: 'Run again…', exact: true })).toHaveCount(fresh)
+      // Each ending offers a fresh Run; completed Runs also offer Wrap.
+      await expect(view.getByRole('button', { name: 'Run again…', exact: true })).toHaveCount(1)
       const door = view.locator(id === 'run-view-settled' ? '[data-slot="run-need"]' : '[data-slot="run-ending"]')
-      await expect(door.getByRole('button', { name: 'Run again…', exact: true })).toHaveCount(fresh)
+      await expect(door.getByRole('button', { name: 'Run again…', exact: true })).toHaveCount(1)
       if (id === 'run-view-settled') await expect(view.locator('[data-slot="run-ending"]')).toHaveCount(0)
     }
     for (const [scene, state] of [['check-refused', 'settled'], ['check-stopped', 'stopped']] as const) {
