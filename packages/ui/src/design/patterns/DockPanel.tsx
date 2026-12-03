@@ -64,7 +64,7 @@ export const WorkbenchRail = forwardRef<HTMLElement, React.ComponentProps<'nav'>
     ref,
     'data-slot': 'workbench-rail',
     className: cn(cards && railStyles.activity, cards && !sheet && 'border-s border-(--hd-border)', cards ? 'bg-(--hd-background) outline-none [&_[data-slot=tool-scroll]]:bg-transparent' : 'bg-(--hd-sidebar) outline-none data-[floating]:shadow-(--hd-shadow-lg)',
-      sheet && 'rounded-(--hd-radius-matted) border border-(--hd-border) shadow-(--hd-shadow-lg)', className),
+      sheet && 'rounded-(--hd-radius-matted) border border-(--hd-border) shadow-(--hd-shadow-raised)', className),
     ...props,
   }),
 )

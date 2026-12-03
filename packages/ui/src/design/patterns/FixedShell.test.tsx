@@ -15,7 +15,7 @@ it('swaps the same region mounts and gives a floating rail the decided sheet geo
   expect(css).toMatch(/data-pane-expanded='true'[\s\S]*grid-area:\s*right/)
   const html = renderToStaticMarkup(<FixedShell viewportWidth={720} left={null} top={null} main={null} rail="Cards" right={null} bottom={null} leftFloating panelFloating={false} leftOpen={false} rightOpen={false} bottomOpen={false} railOpen railFloating />)
   expect(html).toContain('rounded-(--hd-radius-matted)')
-  expect(html).toContain('shadow-(--hd-shadow-lg)')
+  expect(html).toContain('shadow-(--hd-shadow-raised)')
   expect(html).toContain('bg-(--hd-background)')
   expect(html).toContain('[&amp;_[data-slot=tool-scroll]]:bg-transparent')
   expect(css).toMatch(/data-panel-floats='true'[\s\S]*\.main[\s\S]*visibility:\s*hidden/)
