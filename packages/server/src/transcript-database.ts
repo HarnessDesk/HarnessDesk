@@ -18,6 +18,10 @@ const textOf = (item: AgentItem): string => item.type === 'assistantMessage' ? i
   : item.type === 'userMessage' ? Array.isArray(item.content) ? typedUserText(item.content) : '' : toolOutput(item)
 interface TurnRow { turn_id: string; seq: number; payload: string; insight: string | null; fingerprint: string }
 interface ItemRow { seq: number; item_id: string; position: number; kind: string; payload: string }
+// Sort row references after the read. SQLite's temporary ORDER BY tree would
+// copy the entire payload of every tool result just to compare two integers.
+const itemOrder = (a: Pick<ItemRow, 'position' | 'seq'>, b: Pick<ItemRow, 'position' | 'seq'>): number =>
+  a.position - b.position || a.seq - b.seq
 type Facts = Omit<Stored, 'turns' | 'insight'> & { insightOrder?: readonly string[]; orphanInsight?: readonly TurnInsightContext[] }
 
 /** Private semantic identity of the durable body and facts; savedAt is bookkeeping. */
@@ -73,14 +77,14 @@ export class TranscriptDatabase {
     const parsed = readTranscriptFacts(String(row.payload))
     if (!parsed) return null
     const rows = this.db.prepare('SELECT * FROM turns WHERE runtime=? AND id=? ORDER BY seq').all(runtime, id) as unknown as TurnRow[]
-    const itemRows = this.db.prepare(`SELECT turn_id,payload FROM items WHERE runtime=? AND id=?${messagesOnly ? " AND kind='userMessage'" : ''} ORDER BY position,seq`)
-      .all(runtime, id) as unknown as { turn_id: string; payload: string }[]
+    const itemRows = this.db.prepare(`SELECT turn_id,position,seq,payload FROM items WHERE runtime=? AND id=?${messagesOnly ? " AND kind='userMessage'" : ''}`)
+      .all(runtime, id) as unknown as { turn_id: string; position: number; seq: number; payload: string }[]
     // Keep all SQL reads outside this boundary: only this conversation's
     // decoding can be ignored when a later live record is available.
     return decodeBody(() => {
       const { insightOrder, orphanInsight, ...facts } = parsed
       const itemsByTurn = new Map<string, AgentItem[]>()
-      for (const row of itemRows) {
+      for (const row of itemRows.sort(itemOrder)) {
         const items = itemsByTurn.get(row.turn_id) ?? []
         items.push(JSON.parse(row.payload) as AgentItem)
         itemsByTurn.set(row.turn_id, items)
@@ -210,8 +214,9 @@ export class TranscriptDatabase {
         const fingerprint = createHash('sha256').update(JSON.stringify([seq, turn, context ?? null])).digest('hex')
         next.set(String(turn.id), fingerprint)
         const { items, ...metadata } = turn
-        const existing = this.db.prepare('SELECT seq,item_id,position,kind,payload FROM items WHERE runtime=? AND id=? AND turn_id=? ORDER BY position,seq')
+        const existing = this.db.prepare('SELECT seq,item_id,position,kind,payload FROM items WHERE runtime=? AND id=? AND turn_id=?')
           .all(runtime, id, turn.id) as unknown as ItemRow[]
+        existing.sort(itemOrder)
         // A fingerprint describes the live turn, not the retained rows' integrity.
         // Matching the live JSON validates every payload and its claimed identity
         // under the write lock, without decoding large tool or reasoning objects.

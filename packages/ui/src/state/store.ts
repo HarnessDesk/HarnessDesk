@@ -1031,6 +1031,7 @@ export class AppStore {
   #transcriptDrain: Promise<void> | null = null
   #transcriptPressureRunning = false
   #transcriptPressureDirty = false
+  #pendingStartupLayouts = 0
   #transcriptChange = 0
   #transcriptOwnerChanges = 0
 
@@ -1116,7 +1117,7 @@ export class AppStore {
   #scheduleTranscriptPressure(): void {
     if (!this.#transcriptCacheEnabled) return
     this.#transcriptPressureDirty = true
-    if (this.#transcriptPressureRunning) return
+    if (this.#transcriptPressureRunning || this.#pendingStartupLayouts > 0) return
     this.#transcriptPressureRunning = true
     const generation = this.#transcriptPolicyGeneration
     const drain = Promise.resolve().then(() => this.#drainTranscriptPressure(generation))
@@ -1128,7 +1129,7 @@ export class AppStore {
     // Once a burst actually releases a body, finish this drain at a lower
     // count so later passes can refill to the normal high water.
     let burst = false
-    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation
+    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation && this.#pendingStartupLayouts === 0
     try {
       while (active() && this.#transcriptPressureDirty) {
         this.#transcriptPressureDirty = false
@@ -2461,6 +2462,38 @@ export class AppStore {
   }
 
   async connect(): Promise<void> {
+    // The host can replay full sessions before the saved workspace is known.
+    // Wait until its panes own their transcripts before requesting eviction
+    // proofs, which otherwise transfer the very body about to be displayed.
+    this.#pendingStartupLayouts++
+    const preferences = this.#connectAndLoadPreferences()
+    const workspace = preferences.then(() => this.loadWorkspaces()).finally(() => {
+      this.#pendingStartupLayouts--
+      this.#scheduleTranscriptPressure()
+    })
+    await Promise.all([
+      workspace,
+      preferences.then(({ history }) => Promise.all([
+        history, this.refreshRuntime({ background: true }), this.loadPlugins(), this.loadAccounts({ background: true }),
+      ])),
+    ])
+    // Goal history is additive to the ordinary conversation path. A damaged
+    // migration stays visible as Goal-specific recovery state without making
+    // the rest of the desk unusable.
+    await this.loadGoals().catch(() => undefined)
+    await this.#teamInbox.hydrate(this, () => this.#patch({}))
+    // The header strip is up from the first frame, so what every plan has left
+    // is loaded once here rather than on the first ⌘U. Cached readings answer
+    // most of these without anyone being asked again.
+    void this.loadUsage()
+    // The editor plane is pushed the moment the socket opens, which is before
+    // any of the above has run — so a plugin's file, marked while this window
+    // was closed, arrived with no runtime to open it into. Projected again
+    // now that there is one; a plane that was already shown is a no-op.
+    this.#showEditorPlane(this.#snapshot.editorPlane)
+  }
+
+  async #connectAndLoadPreferences(): Promise<{ history: Promise<void> }> {
     if (!this.#clockListening) { document.addEventListener('visibilitychange', this.#clockVisibility); window.addEventListener('focus', this.#clockVisibility); this.#clockListening = true }
     this.transport.connect()
     await this.#waitForOpen()
@@ -2483,21 +2516,7 @@ export class AppStore {
     await this.loadPreferences()
     // Cloud account reads must never hold the local desk's startup open.
     void this.loadHarnessDeskAccount()
-    await Promise.all([history, this.refreshRuntime({ background: true }), this.loadWorkspaces(), this.loadPlugins(), this.loadAccounts({ background: true })])
-    // Goal history is additive to the ordinary conversation path. A damaged
-    // migration stays visible as Goal-specific recovery state without making
-    // the rest of the desk unusable.
-    await this.loadGoals().catch(() => undefined)
-    await this.#teamInbox.hydrate(this, () => this.#patch({}))
-    // The header strip is up from the first frame, so what every plan has left
-    // is loaded once here rather than on the first ⌘U. Cached readings answer
-    // most of these without anyone being asked again.
-    void this.loadUsage()
-    // The editor plane is pushed the moment the socket opens, which is before
-    // any of the above has run — so a plugin's file, marked while this window
-    // was closed, arrived with no runtime to open it into. Projected again
-    // now that there is one; a plane that was already shown is a no-op.
-    this.#showEditorPlane(this.#snapshot.editorPlane)
+    return { history }
   }
 
   async #waitForOpen(): Promise<void> {
