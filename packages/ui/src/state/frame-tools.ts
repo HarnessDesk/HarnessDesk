@@ -275,9 +275,20 @@ export const settleConversationTool = (before: Workbench, editor: boolean, enter
     if (owner === subject) continue
     if (intent.beforeEditor || intent.tool === 'conversation') {
       const { mount, ...prior } = intent.beforeEditor ?? { tool: 'details', mode: 'details', open: false }
-      const restored = { ...prior, ...(intent.railOpen === undefined ? {} : { railOpen: intent.railOpen }),
+      // Return to the original selected document, but carry each other
+      // tab's last visited resource back from the Editor.
+      const liveTabs = intentTabs(intent)
+      const tabs = prior.tabs?.map(tab => {
+        const tool = toolOf(tab.mode)
+        if (tool === prior.tool && mount) return tab
+        return liveTabs.find(live => toolOf(live.mode) === tool) ?? tab
+      })
+      const selectedTab = tabs?.find(tab => toolOf(tab.mode) === prior.tool)
+      const restored = { ...prior, ...(tabs ? { tabs } : {}), mode: selectedTab?.mode ?? prior.mode,
+        ...(intent.railOpen === undefined ? {} : { railOpen: intent.railOpen }),
         ...(intent.selectedTerminal === undefined ? {} : { selectedTerminal: intent.selectedTerminal }) }
-      const held = mount ? dockViews(next.right).find(one => one.id === mount && next.toolOwners[one.id] === owner && one.view.kind === restored.mode) : undefined
+      const target = mount ?? selectedTab?.mount
+      const held = target ? dockViews(next.right).find(one => one.id === target && next.toolOwners[one.id] === owner && one.view.kind === restored.mode) : undefined
       if (held) next = activate(next, 'right', held.id)
       next = { ...next, frameTools: { ...next.frameTools, [owner]: restored } }
       const focused = next.focus ? dockViews(next.right).find(one => one.id === next.focus) : undefined

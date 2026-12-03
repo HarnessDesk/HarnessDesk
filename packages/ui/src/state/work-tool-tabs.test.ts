@@ -69,3 +69,17 @@ it('dismisses the adjacent reader when selecting a retained tool', () => {
   expect(store.getSnapshot().adjacentSession).toBeNull()
   expect(store.getSnapshot().workbench.frameTools[store.workSubject()!]?.tool).toBe('changes')
 })
+
+it('keeps the last document in a Files tab added during Editor', () => {
+  const store = frameDestinationStore(previewStore())
+  store.showViewIn('main', { kind: 'conversation', session: PREVIEW_SESSION_KEY })
+  store.chooseWorkTool('changes')
+  store.setWindowMode('editor')
+  store.openFile('/repo/first.ts')
+  store.openFile('/repo/second.ts')
+  const selected = activeView(store.getSnapshot().workbench.right)!
+  store.chooseWorkTool('activity')
+  store.setWindowMode('conversation')
+  store.selectWorkToolTab('files')
+  expect(activeView(store.getSnapshot().workbench.right)?.id).toBe(selected.id)
+})
