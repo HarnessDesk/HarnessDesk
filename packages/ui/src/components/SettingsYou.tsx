@@ -207,6 +207,12 @@ export const AppearanceSection = () => {
       <SectionHead level="label" name="Theme" />
       <ThemeCards />
       <Rows>
+        <Row title="Typography" desc="System uses your device’s interface font throughout the app."
+          control={<NativeSelect aria-label="Typography theme" value={snapshot.typography}
+            onChange={event => store.setTypography(event.target.value === 'system' ? 'system' : 'default')}>
+            <option value="default">Default</option>
+            <option value="system">System</option>
+          </NativeSelect>} />
         <Row
           title="Accent"
           desc="Focus rings and primary action highlights."

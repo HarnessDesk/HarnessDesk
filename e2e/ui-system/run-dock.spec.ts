@@ -146,12 +146,12 @@ for (const theme of ['light', 'dark'] as const) {
     const summary = await teamDetails(frame)
     const facts = summary.locator('[aria-label="Team Run facts"]')
     await expect(facts).toContainText('#412')
-    await expect(facts).toContainText('fix/checkout-502')
     // Four engine rounds are its second write; a write, its check and its review are one of the seven rounds 24 hold (#2322).
     await expect(facts).toContainText('Round 2 of 7')
     await expect(facts).not.toContainText('1 of 3 rounds')
     await summary.getByRole('button', { name: 'Record details', exact: true }).click()
     const recordDetails = summary.locator('[aria-label="Run record details"]')
+    await expect(recordDetails).toContainText('fix/checkout-502')
     // The round limit is said once, in Progress above; the record keeps no Budget row to say it again.
     await expect(recordDetails.locator('dt').filter({ hasText: /^Budget$/ })).toHaveCount(0)
     await expect(recordDetails).not.toContainText('of 24 rounds')

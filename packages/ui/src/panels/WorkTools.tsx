@@ -1,9 +1,16 @@
+import { teamChangesUnavailable } from '../lib/team-changes'
+import type { ReactNode } from 'react'
+import { goalRunOf } from '../lib/goal-run'
+import { toolOf, workToolTabs, type WorkTool } from '../state/frame-tools'
 import { effectiveWindowMode } from '../editor'
-import { MenuItem, TopBarToolButton } from '../design'
-import { FilePlusIcon, FolderIcon, GlobeIcon, MobileIcon, SquareMenuIcon, SessionIcon, TerminalIcon } from '../components/Icons'
+import { MenuItem, TopBarToolButton, WorkToolTabBar } from '../design'
+import { FilePlusIcon, FolderIcon, PanelRightIcon, TrajectoryIcon, GlobeIcon, MobileIcon, SquareMenuIcon, SessionIcon, TerminalIcon } from '../components/Icons'
 import { isSimulatorCall } from '../components/SimulatorPane'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
 import { pageRailOpen, workRailOpen } from '../state/workbench'
+const conversationTool = { value: 'conversation', label: 'Conversation', Icon: SessionIcon } as const
+const detailsTool = { value: 'details', label: 'Details', Icon: PanelRightIcon } as const
+const trajectoryTool = { value: 'activity', label: 'Trajectory', Icon: TrajectoryIcon } as const
 const tools = [
   { value: 'terminal', label: 'Terminal', Icon: TerminalIcon },
   { value: 'changes', label: 'Changes', Icon: FilePlusIcon },
@@ -22,9 +29,13 @@ export const WorkTools = ({ draft = false, changesRefusal, menu = false, close }
     || (subject.startsWith('session:') && (menu || session?.turns.some(turn => turn.items.some(isSimulatorCall)))))
   const sessionTools = simulatorVisible ? tools : tools.filter(one => one.value !== 'simulator')
   const available = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor'
-    ? [{ value: 'conversation', label: 'Conversation', Icon: SessionIcon } as const, ...sessionTools] : sessionTools
+    && subject.startsWith('session:') ? [conversationTool, ...sessionTools] : sessionTools
   const activate = (value: typeof available[number]['value']) => {
     const pressed = current?.open === true && current.tool === value
+    if (!pressed && workToolTabs(snapshot.workbench, subject, snapshot.contributions).some(tab => toolOf(tab.mode) === value)) {
+      store.selectWorkToolTab(value)
+      return
+    }
     if (value === 'browser' && !pressed) { void store.openBrowser(); return }
     store.chooseWorkTool(value, current?.tool === value ? current.mode : value, true)
   }
@@ -43,6 +54,44 @@ export const WorkTools = ({ draft = false, changesRefusal, menu = false, close }
     })}
   </>
 }
+/** Every tab belongs to this work subject; only actual tools can enter the strip. */
+export const WorkPaneTabs = ({ subject, panelId, actions }: { subject: string; panelId: string; actions: ReactNode }) => {
+  const store = useStore(), snapshot = useSnapshot()
+  const workbench = snapshot.workbench
+  const intent = workbench.frameTools[subject]
+  if (!intent) return null
+  const onPage = workbench.navigation.current.kind !== 'work'
+  const room = subject.startsWith('team:') ? subject.slice('team:'.length) : null
+  const session = subject.startsWith('session:')
+  const editor = session && effectiveWindowMode(snapshot.windowMode, workbench) === 'editor'
+  const changesRefusal = room ? teamChangesUnavailable(snapshot, room)
+    : subject.startsWith('draft:') ? 'Available after the first message' : undefined
+  const descriptors = [...tools, trajectoryTool, detailsTool, conversationTool]
+  const tabs = workToolTabs(workbench, subject, snapshot.contributions)
+  const open = tabs.flatMap(tab => {
+    const item = descriptors.find(one => one.value === toolOf(tab.mode))
+    if (!item || (onPage && item.value !== 'terminal')) return []
+    return [{ value: item.value, label: item.label, icon: <item.Icon />,
+      ...(item.value === 'changes' && item.value !== intent.tool ? { disabled: changesRefusal } : {}),
+      select: () => store.selectWorkToolTab(item.value) }]
+  })
+  const add = onPage ? [] : descriptors.flatMap(item => {
+    if (open.some(tab => tab.value === item.value)) return []
+    if (item.value === 'conversation' && !editor) return []
+    if (item.value === 'simulator' && !session) return []
+    if (item.value === 'details' && !session && !(room && goalRunOf(room, snapshot.goals.get(room), snapshot.flowExecutions))) return []
+    const select = (value: WorkTool) => {
+      if (value === 'browser') store.openBrowser()
+      else if (value === 'details' && session) store.openDetailsTab('agents')
+      else if (value === 'details') store.chooseWorkTool('details', 'run-details')
+      else store.chooseWorkTool(value)
+    }
+    return [{ value: item.value, label: item.label, icon: <item.Icon />, disabled: item.value === 'changes' ? changesRefusal : undefined,
+      select: () => select(item.value) }]
+  })
+  return <WorkToolTabBar tabs={open} add={add} selected={intent.tool} panelId={panelId} actions={actions} onClose={() => store.closeWorkToolTab()} />
+}
+
 /** A destination page's rail, toggled from its bar the way a session's is. */
 export const PageRailToggle = ({ page }: { page: string }) => {
   const store = useStore(), open = pageRailOpen(useSnapshot().workbench, page)

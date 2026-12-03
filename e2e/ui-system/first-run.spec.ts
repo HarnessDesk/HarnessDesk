@@ -128,7 +128,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 1600]
     await expect(page.locator('[data-left-projects-head] [data-left-group-text]')).toBeVisible()
     // A folder is named by its last part, said whole, with the whole path as
     // the row's title: never a path cut in its middle.
-    const folderRow = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
+    const folderRow = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
       .filter({ has: page.locator('dt', { hasText: /^Folder$/ }) })
     const folderFact = folderRow.locator('[data-slot="summary-value"]')
     await expect(folderFact).toBeVisible()

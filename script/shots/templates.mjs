@@ -68,7 +68,7 @@ try {
       await expect(page.locator('[data-left-column]').getByRole('button', { name: 'storefront', exact: true })).toHaveAttribute('title', /^The folder this app is working in/)
       await expect(page.getByRole('button', { name: 'More ways to start', exact: true })).toBeVisible()
       if (template === 'fix-and-review') {
-        const row = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
+        const row = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
           .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) })
         const branch = row.locator('[data-slot="summary-value"]')
         const details = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })

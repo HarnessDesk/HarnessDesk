@@ -7,7 +7,7 @@ import { DOCUMENT_DIFF } from './run-shapes-fixture'
 import { panes, type TeamChatLayout, type TeamFramePage } from '../state/layout'
 import { replaceTeamPayload } from '../state/workbench'
 import { toStored, type SideBySideState } from '../lib/side-by-side'
-import { fixedToolRefusal, supportsFixedTool, admitFixedTool, chooseTool, toolOf, revealFixedTool, type WorkTool } from '../state/frame-tools'
+import { fixedToolRefusal, supportsFixedTool, admitFixedTool, chooseSubjectTool, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from '../state/frame-tools'
 import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn, swapWorkPane as swapWorkPaneIn, activeView, fixedSubject, dockViews } from '../state/workbench'
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
 import { BrowserTileRegistry, type BrowserTileMount } from '../lib/browser-tiles'
@@ -1424,7 +1424,7 @@ class PreviewStore {
     if (!subject) { this.resultNotice('warning', 'Open a conversation or Team before opening this tool.'); return }
     const before = this.#snapshot.workbench
     if (tool === 'terminal' && !dockViews(before.bottom).some(one => before.toolOwners[one.id] === subject && one.view.kind === 'terminal')) { void this.openTerminal(); return }
-    const intent = chooseTool(before.frameTools[subject], tool, mode, toggle)
+    const intent = chooseSubjectTool(before, subject, tool, mode, toggle)
     if (intent.open && mode === tool && (tool === 'changes' || tool === 'activity' || tool === 'simulator')
       && !dockViews(before.right).some(one => before.toolOwners[one.id] === subject && one.view.kind === tool)) {
       this.showViewIn('right', { kind: tool }); return
@@ -1444,10 +1444,24 @@ class PreviewStore {
   toggleWorkRail(): void { this.#workbench(toggleWorkRailIn(this.#snapshot.workbench)) }
   togglePageRail(page: string): void { this.#workbench(togglePageRailIn(this.#snapshot.workbench, page)) }
   swapWorkPane(): void { this.#workbench(swapWorkPaneIn(this.#snapshot.workbench)) }
+  selectWorkToolTab(tool: WorkTool): void {
+    const subject = this.workSubject()
+    if (subject) this.#workbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+  }
+  closeWorkToolTab(): void {
+    const subject = this.workSubject()
+    if (subject) this.#workbench(closeToolTab(this.#snapshot.workbench, subject, this.#snapshot.contributions))
+  }
   toggleWorkPanel(): void {
     const subject = this.workSubject()
     if (!subject) return
     const current = this.#snapshot.workbench.frameTools[subject] ?? { tool: 'details', mode: 'details', open: false }
+    if (current.tabs?.length === 0) {
+      const before = this.#snapshot.workbench
+      this.#workbench({ ...before, right: { ...before.right, collapsed: current.open },
+        frameTools: { ...before.frameTools, [subject]: { ...current, open: !current.open } } })
+      return
+    }
     this.chooseWorkTool(current.tool, current.mode, true)
   }
   showViewIn(area: AreaId, view: PaneView): void {
@@ -1812,6 +1826,7 @@ class PreviewStore {
   setAccent = (accent: AppSnapshot['accent']): void => this.patch({ accent })
   setCorners = (corners: AppSnapshot['corners']): void => this.patch({ corners })
   setSurface = (surface: AppSnapshot['surface']): void => this.patch({ surface })
+  setTypography = (typography: AppSnapshot['typography']): void => this.patch({ typography })
   setFaces = (faces: AppSnapshot['faces']): void => this.patch({ faces })
   setLook = (next: AppSnapshot['look']): void => this.patch({ look: next })
   setAppIcon = (appIcon: import('../lib/avatars').AvatarId | null): void => this.patch({ appIcon })

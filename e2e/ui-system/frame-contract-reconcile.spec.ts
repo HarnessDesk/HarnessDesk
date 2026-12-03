@@ -40,19 +40,20 @@ for (const theme of WALL_THEMES) for (const width of WALL_WIDTHS) {
     await selectFrameTab(page, 'run')
     const panel = await teamDetails(page.locator('#run-dock-frame'))
     const facts = panel.locator('[aria-label="Team Run facts"]')
-    for (const key of ['Flow', 'Progress', 'Elapsed']) await expect(facts.locator('dt').filter({ hasText: new RegExp(`^${key}$`) })).toHaveCount(1)
+    for (const key of ['Flow', 'Progress']) await expect(facts.locator('dt').filter({ hasText: new RegExp(`^${key}$`) })).toHaveCount(1)
     // The Run card's head says the state; no row says it again.
     await expectTeamRunState(panel, 'Running')
     await expect(panel).not.toContainText('Not recorded for this Run:')
     const geometry = await facts.locator('[data-slot="summary-item"]').evaluateAll(nodes => nodes.map(node => {
       const key = node.querySelector('dt')!, value = node.querySelector<HTMLElement>('[data-slot="summary-value"]')!
       return { keyX: key.getBoundingClientRect().x, valueX: value.getBoundingClientRect().x,
-        size: parseFloat(getComputedStyle(value).fontSize), token: parseFloat(getComputedStyle(value).getPropertyValue('--hd-text-sm')) }
+        size: parseFloat(getComputedStyle(value).fontSize), token: parseFloat(getComputedStyle(value).getPropertyValue('--hd-text')) }
     }))
     await testInfo.attach('run-facts-geometry', { body: JSON.stringify(geometry, null, 2), contentType: 'application/json' })
     expect(new Set(geometry.map(row => Math.round(row.valueX))).size).toBe(1)
     expect(geometry.every(row => row.valueX > row.keyX && row.size === row.token)).toBe(true)
     await panel.getByRole('button', { name: 'Record details', exact: true }).click()
+    await expect(panel.locator('[aria-label="Run record details"] dt').filter({ hasText: /^Elapsed$/ })).toHaveCount(1)
     // A cost the Run did not record is no row at all, in the facts or the record: never a guessed $0.
     await expect(panel.locator('[aria-label="Run record details"]')).toBeVisible()
     await expect(panel.locator('[data-slot="summary-item"]').filter({ hasText: /^Seat cost/ })).toHaveCount(0)

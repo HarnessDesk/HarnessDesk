@@ -2099,6 +2099,15 @@ pixels. A 400px reading column is protected in this order:
   conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
   the thread as before, and it still floats whenever its column would leave the thread under
   its reading minimum.
+- Conversation activity starts with the latest turn's patch, current plan and
+  sub-agents when available. The Changes row opens that turn's patch. Plan and
+  Sub-agents reveal their lists in place. Workspace and Conversation group the
+  folder, branch, agent, permissions and context usage. A nearly full context
+  window brings its reading forward.
+- Open work tools have tabs scoped to the current subject. The tab strip keeps
+  the selected tool visible and puts tabs that do not fit in its overflow menu.
+  The add menu opens a tool, and closing a tab selects another open tool when
+  available.
 - **A header folds by its own width, not the window's**, so a narrow pane in
   a wide window folds the same way. At 520px the branch's name, the status's
   word and the tasks chip's words fold to their marks — still read out, and
@@ -2691,9 +2700,10 @@ to 128 KiB and never read the working file. A Run that makes a committed answer
 instead of a pull request says so in its header and carries no earlier Run's
 pull-request link.
 
-The Team's Details rail keeps folded **Run** and **Seats** sections; **Toggle rail**
-puts them away and brings them back. Run shows state, Flow, progress and elapsed
-time, with less frequent facts in **Record details**. Progress counts a Flow
+The Team's Details rail opens **Run** and an occupied **Seats** section.
+**Toggle rail** puts them away and brings them back. Run shows state, Flow and
+progress, with elapsed time and less frequent facts in **Record details**.
+Choosing an earlier Run shows its recorded result and seats. Progress counts a Flow
 with a review loop the way its summary and the start dialog's **Review rounds,
 at most** do: one write and its review are one round, and the person's card
 after a review belongs to that round, so a Write and review Run reads **Round 1
@@ -2877,13 +2887,13 @@ host-owned thread, never a Session.
 
 The Lead page has the session's right rail, open until closed from its top-bar
 toggle and floating over the conversation where the window is too narrow. Its
-cards read the current goal back: **Goal**, **Plan** (each step as a checklist
+sections read the current goal back: **Goal**, **Plan** (each step as a checklist
 item, the running step active, with a Waiting for you or Needs you word while
 the plan or a question waits on the person), **Workers** (the roles the running
 step seats, in the plan card's words — Write, Review — never a runtime; before
 the run starts, every role the plan seats; while the goal waits or after it
 stops, no card, since the projection does not say which step it is on) and
-**Spend**. Before a goal, one Goal line says what the rail will hold and what
+**Spend**. **Work** brings items that need attention forward. Before a goal, one Goal line says what the rail will hold and what
 comes first: "Send a goal." or, with no folder open, "Open a folder, then send a
 goal." Spend says Up to the dollar cap before a
 goal, then the known total against it with Lead, Workers and Rounds facts;

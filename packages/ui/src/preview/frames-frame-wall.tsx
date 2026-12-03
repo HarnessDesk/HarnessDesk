@@ -21,7 +21,7 @@ import { sidebarGeometryFixture } from './sidebar-geometry-fixture'
 import { runTeamStore, equivalentRunFixture, type RunScene } from './run-view-fixture'
 import { sidebarStructureFixture } from './sidebar-structure-fixture'
 import { useEffect, useMemo, useState } from 'react'
-import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type RuntimeId } from '@harnessdesk/protocol'
+import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type Turn, type RuntimeId } from '@harnessdesk/protocol'
 import { installPanelComponent } from '../slots/PanelBlocks'
 
 installPanelComponent()
@@ -949,14 +949,28 @@ export const FrameWall = () => {
         { step: 'Check the long account-recovery path and retry behavior', status: detailsCase === 'complete' ? 'completed' as const : 'inProgress' as const },
         { step: 'Report the evidence and the remaining limitations', status: detailsCase === 'complete' ? 'completed' as const : 'pending' as const },
       ]
-      const turns = [...session.turns, { id: turnId('frame-plan'), status: 'completed' as const, plan, items: [{
-        id: itemId('frame-subagents'), type: 'subagent' as const, action: 'spawn', status: 'completed' as const,
-        prompt: 'Check the recovery path against the recorded changes.',
-        members: [{ sessionId: 'frame-review', nickname: 'Recovery reviewer', role: 'Review', state: 'completed', openable: false }],
-      }] }]
+      const active = detailsCase === 'active'
+      const turns: Turn[] = [...session.turns, {
+        id: turnId('frame-plan'), status: active ? 'inProgress' : 'completed', plan,
+        diff: active ? [
+          'diff --git a/src/checkout.ts b/src/checkout.ts', '@@ -1 +1,2 @@', '-startOrder()', '+const order = currentOrder()', '+retry(order)',
+          'diff --git a/test/checkout.ts b/test/checkout.ts', '@@ -0,0 +1 @@', '+checkRetry()',
+        ].join('\n') : null,
+        items: [{
+          id: itemId('frame-subagents'), type: 'subagent', action: 'spawn', status: 'completed',
+          prompt: 'Check the recovery path against the recorded changes.',
+          members: [
+            { sessionId: 'frame-review', nickname: 'Recovery reviewer', role: 'Review', state: active ? 'running' : 'completed', openable: false },
+            { sessionId: 'frame-checkout', nickname: 'Checkout reviewer', state: 'completed', openable: false },
+            { sessionId: 'frame-tests', nickname: 'Test reviewer', state: 'completed', openable: false },
+          ],
+        }],
+      }]
       if (detailsCase === 'cleared') turns.push({ id: turnId('frame-plan-cleared'), status: 'completed', plan: [], items: [] })
+      const tokens = { totalTokens: 96000, inputTokens: 94000, outputTokens: 2000, cachedInputTokens: 0, reasoningOutputTokens: 0 }
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, turns,
+        ...(active ? { status: { type: 'active' }, usage: { total: tokens, last: tokens, contextUsed: 96000, contextWindow: 128000 } } : {}),
         ...(detailsCase === 'asked' ? { settings: { ...session.settings, cwd: session.cwd, model: session.settings?.model ?? 'model-a', ceiling: { level: 'read', hold: 'asked' } } } : {}),
       }) })
     }

@@ -1,74 +1,127 @@
-import type { ReactNode } from 'react'
-import { allItems, type Session } from '@harnessdesk/protocol'
-import { SummaryList, SummaryItem, ToolBody, ToolBodySections, ToolFooterSuppressed, ToolSection, Checklist, ChecklistItem, ToolProse, ToolFold, Chip, BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '../design'
-import { AgentIcon, BranchIcon, FolderIcon, ShieldIcon } from '../components/Icons'
+import { useMemo, type ReactNode } from 'react'
+import { currentTurn, sessionKey, type Session } from '@harnessdesk/protocol'
+import {
+  BoardMenuButton, Button, ChangeStats, Checklist, ChecklistItem, Chip, DropdownMenu, DropdownMenuContent,
+  DropdownMenuItem, DropdownMenuTrigger, ListRow, ListRows, Progress, SectionBody, SummaryItem, SummaryList, Text,
+  ToolBody, ToolBodySections, ToolFold, ToolFooterSuppressed, ToolProse, ToolSection,
+} from '../design'
+import { AgentIcon, BranchIcon, CheckIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
+import { countChanges, splitByFile } from '../editor'
 import { canIsolateDraft } from '../lib/draft-isolation'
 import { folderName } from '../lib/projects'
-import { useSnapshot, useRuntime } from '../state/context'
+import { useSnapshot, useRuntime, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
 import { ceilingTitle, seatCeilingOf } from '../lib/ceilings'
 import { ceilingWords } from '../lib/agents'
-import { describeContext, formatTokens } from '../lib/context-usage'
+import { describeContext, formatTokens, formatTokensWithFloor } from '../lib/context-usage'
+import { rollupOf, rollupWords } from '../lib/subagent-flow'
 import { sessionPlan, todoState } from '../lib/todos'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sanitizeText } from '../lib/sanitize'
 import { AgentsView, TrajectoryCard } from '../components/Details'
+import { useChildren } from '../components/SubagentFlow'
 import { SeatRecordBlock } from '../components/SeatRecordBlock'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
-import { useStore } from '../state/context'
 import { ConversationServers } from '../components/ConversationServers'
 import { WorktreeSetup } from '../components/WorktreeSetup'
 import { ConversationRunCommand } from '../components/ProjectCommands'
 import { BackgroundTasksView } from '../components/BackgroundTasks'
 import { Slot } from '../slots/registry'
-export const ConversationDetails = ({ session, placeAction }: { session: Session | null; placeAction?: ReactNode }) => {
-  const store = useStore()
-  const snapshot = useSnapshot(), runtime = useRuntime(), seated = useSeatAgent(session)
-  const pointed = !session && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.path : null
-  const automaticWorktree = !session && snapshot.draftPlace === null && !snapshot.draftHandoff?.cwd && canIsolateDraft(snapshot.workspace)
+import { useRailLeave } from './top-bar'
+
+export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
+  session: Session | null
+  placeAction?: ReactNode
+  onChooseProject?: () => void | Promise<boolean>
+}) => {
+  const store = useStore(), snapshot = useSnapshot(), runtime = useRuntime(), seated = useSeatAgent(session)
+  const leave = useRailLeave()
+  const carried = !session && snapshot.draftPlace === null ? snapshot.draftHandoff?.cwd : null
+  const pointed = !session && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.path : carried
+  const automaticWorktree = !session && snapshot.draftPlace === null && !carried && canIsolateDraft(snapshot.workspace)
   const armed = !session && snapshot.draftPlace?.kind === 'worktree' ? snapshot.draftPlace : null
-  const pointedAway = pointed !== null && pointed !== snapshot.workspace?.path
+  const pointedAway = pointed != null && pointed !== snapshot.workspace?.path
   const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
   const checkout = snapshot.worktrees.find(one => one.path === cwd)
   const branch = (armed ? worktreeBranch(armed.name) : null)
     ?? (pointedAway && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.branch : null)
     ?? (cwd === snapshot.workspace?.path ? snapshot.workspace?.git?.branch ?? null : null)
     ?? checkout?.branch ?? session?.git?.branch ?? null
-  const agentName = seated?.name ?? snapshot.runtimes.find(one => one.id === session?.runtime)?.presentation.name ?? runtime.presentation.name
+  const reportedRuntime = snapshot.runtimes.find(one => one.id === session?.runtime)
+  const agentName = seated?.name ?? (session ? reportedRuntime?.presentation.name ?? 'Not reported' : runtime.presentation.name)
   const shown = session ? seatCeilingOf(session.settings, [...snapshot.flowRuns.values()].flat(), String(session.runtime), String(session.id)) : null
-  const context = describeContext(session?.usage, agentName), todos = sessionPlan(session) ?? []
-  const agents = new Set((session ? allItems(session) : []).flatMap(item => item.type === 'subagent' ? item.members.map(member => member.sessionId) : [])).size
-  /* The head carries the one fact no row says — how full the context is — so
-     the rows below never repeat it, and nothing stands there before it is known. */
-  const fill = context?.fill ? `${context.fill.percent}% full` : context?.total ? `${formatTokens(context.total.totalTokens)} tokens` : undefined
+  const ceilingDetail = shown ? sanitizeText(ceilingTitle(shown.ceiling, shown.note)) : undefined
+  const context = describeContext(session?.usage, agentName)
+  const todos = sessionPlan(session) ?? []
+  const completed = todos.filter(todo => todo.done).length
+  const current = todos.find(todo => todo.active) ?? todos.find(todo => !todo.done)
+  const agents = useChildren(session)
+  // Match Changes itself: an earlier patch never becomes the latest turn's, and
+  // the absence of a turn patch says nothing about whether the checkout is clean.
+  const diff = session && currentTurn(session)?.diff
+  const changes = useMemo(() => {
+    if (!diff?.trim()) return null
+    const files = splitByFile(diff)
+    // A headerless patch has line counts but doesn't identify its files.
+    const count = files.length > 0 && files.every(file => file.path) ? new Set(files.map(file => file.path)).size : null
+    return { count, ...countChanges(diff) }
+  }, [diff])
+  const contextValue = context?.fill ? `${context.fill.percent}% used` : context?.total ? `${formatTokensWithFloor(context.total)} tokens` : undefined
+  const contextDetails = context?.fill ? <>
+    <SectionBody spacing="inline">
+      <Progress size="sm" value={context.fill.percent} label={false} aria-label="Context window used"
+        tone={context.fill.tone === 'bad' ? 'danger' : context.fill.tone === 'warn' ? 'warning' : 'neutral'} />
+    </SectionBody>
+    <ToolProse>{`${formatTokens(context.fill.used)} of ${formatTokens(context.fill.size)} tokens`}</ToolProse>
+  </> : context ? <ToolProse>{context.title}</ToolProse> : null
+
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
-    <ToolSection label={session ? 'Conversation' : 'Starts in'} fold value={fill} action={session ? <DropdownMenu icons="none"><DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} /><DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => { downloadMarkdown(exportFilename(session), sessionToMarkdown(session)); store.notice('info', 'Session exported as Markdown.') }} /></DropdownMenuContent></DropdownMenu> : undefined}>
-      <SummaryList surface="panel" keys="icon" aria-label="Conversation facts">
-        <SummaryItem label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}>{agentName}</SummaryItem>
-        {shown && <SummaryItem label="Ceiling" icon={<ShieldIcon />}>
-          <span title={ceilingTitle(shown.ceiling, shown.note)}>{`${ceilingWords(shown.ceiling.level)} · ${shown.ceiling.hold === 'held' ? 'Held' : 'Asked, not held'}`}</span>
-        </SummaryItem>}
-        {/* A folder is named by its last part — a path cut in its middle says
-            nothing — and the whole path is the row's title. A branch is said
-            whole and wraps: its start and its end matter equally. */}
-        <SummaryItem label="Folder" icon={<FolderIcon />} action={placeAction} title={cwd ?? undefined}>
+    {session && changes && <ToolSection label="Changes" value={changes.count === null ? 'Latest turn' : `Latest turn · ${changes.count} ${changes.count === 1 ? 'file' : 'files'}`}>
+      <ListRows surface="panel"><ListRow as="button" interactive density="compact" aria-label="Open latest turn changes"
+        lead={branch ? <BranchIcon /> : <DiffIcon />} title={<Text role="prose" ink="primary">{branch ? sanitizeText(branch) : 'View patch'}</Text>} wrapTitle
+        trail={<ChangeStats added={changes.added} removed={changes.removed} />} onClick={() => {
+          leave()
+          store.openDetailsTab('changes')
+          window.dispatchEvent(new CustomEvent('harnessdesk:latest-turn-changes', { detail: sessionKey(session.runtime, session.id) }))
+        }} /></ListRows>
+    </ToolSection>}
+    {todos.length > 0 && <ToolSection label="Plan" value={`${completed} of ${todos.length} done`}>
+      <ToolFold icon={current ? <PlanIcon /> : <CheckIcon />} label={current ? sanitizeText(current.label) : 'Plan complete'}>
+        <Checklist surface="panel">{todos.map((todo, index) => <ChecklistItem key={index} state={todoState(todo)}>{sanitizeText(todo.label)}</ChecklistItem>)}</Checklist>
+      </ToolFold>
+    </ToolSection>}
+    {agents.length > 0 && <ToolSection label="Sub-agents" value={agents.length}>
+      <ToolFold icon={<TeamIcon />} label={rollupWords(rollupOf(agents)).join(' · ')}><AgentsView includeSeat={false} /></ToolFold>
+    </ToolSection>}
+    {context?.fill?.tone === 'bad' && <ToolSection label="Context" value={contextValue}>{contextDetails}</ToolSection>}
+    <ToolSection label={session ? 'Workspace' : 'Starts in'} fold>
+      <SummaryList surface="panel" keys="icon" aria-label="Workspace facts">
+        <SummaryItem label="Folder" icon={<FolderIcon />} action={!session && !cwd && onChooseProject
+          ? <Button variant="ghost" size="sm" onClick={() => void onChooseProject()}>Open folder…</Button> : placeAction} title={cwd ?? undefined}>
           {cwd ? folderName(cwd) : 'Not chosen'}
         </SummaryItem>
-        {branch && <SummaryItem label="Branch" icon={<BranchIcon />}>{branch}</SummaryItem>}
+        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>{sanitizeText(branch)}</SummaryItem>}
       </SummaryList>
-      {(shown || context || armed) && <ToolFold label="Details">
-        {armed && <ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse>}
-        {shown && <ToolProse>{ceilingTitle(shown.ceiling, shown.note)}</ToolProse>}
-        {context && <ToolProse>{context.title}</ToolProse>}
+      {armed && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}
+    </ToolSection>
+    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
+    <ToolSection label="Conversation" fold action={session && <DropdownMenu icons="none">
+      <DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} />
+      <DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => {
+        downloadMarkdown(exportFilename(session), sessionToMarkdown(session))
+        store.notice('info', 'Session exported as Markdown.')
+      }} /></DropdownMenuContent>
+    </DropdownMenu>}>
+      <SummaryList surface="panel" keys="icon" aria-label="Conversation facts">
+        <SummaryItem label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}>{agentName}</SummaryItem>
+        {session && !shown && (session.archived || session.settings?.agent) && <SummaryItem label="Ceiling" icon={<ShieldIcon />}>Permission ceiling not reported</SummaryItem>}
+      </SummaryList>
+      {shown && <ToolFold icon={<ShieldIcon />} title={ceilingDetail} label={`${ceilingWords(shown.ceiling.level)} · ${shown.ceiling.hold === 'held' ? 'Held' : 'Asked, not held'}`}>
+        <ToolProse>{ceilingDetail}</ToolProse>
       </ToolFold>}
+      {context && context.fill?.tone !== 'bad' && <ToolFold icon={<UsageIcon />} label="Context" value={contextValue}>{contextDetails}</ToolFold>}
       <Slot name="session.header" />
     </ToolSection>
-    {todos.length > 0 && <ToolSection label="Plan" fold value={`${todos.length} ${todos.length === 1 ? 'step' : 'steps'}`}>
-      <Checklist surface="panel">{todos.map((todo, index) => <ChecklistItem key={index} state={todoState(todo)}>{sanitizeText(todo.label)}</ChecklistItem>)}</Checklist>
-    </ToolSection>}
-    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
-    {session && <SeatRecordBlock besideConversation />}
-    {agents > 0 && <ToolSection label="Sub-agents" fold defaultOpen={false} value={agents}><AgentsView includeSeat={false} /></ToolSection>}
-    {session && <><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
+    {session && <><SeatRecordBlock besideConversation /><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

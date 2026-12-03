@@ -717,7 +717,7 @@ export const Conversation = ({
     more: session ? () => null : () => <MenuItem icon={<FolderOpenIcon size={16} />} label="Choose a project folder…" onSelect={onChooseProject} />,
     corner: sidebarPlacement({ narrowWindow, sidebarCollapsed, sidebarFloating, workbench }) !== 'column',
   }, header && pane !== null)
-  useWorkDetails(pane?.paneId ?? '', <ConversationDetails session={session}
+  useWorkDetails(pane?.paneId ?? '', <ConversationDetails session={session} onChooseProject={onChooseProject}
     placeAction={<GitControl onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} />} />,
     header && pane !== null)
 

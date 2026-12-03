@@ -162,6 +162,6 @@ it('greets as Dex with one folder step, a quiet row and a rail line when no fold
     expect(box.querySelector('[data-slot="lead-presence"]')).toBeNull()
     expect(box.querySelector('button[title="Lead"] [data-left-mark]')).toBeNull()
     expect(box.querySelector('button[title="Lead"] [data-slot="lead-avatar"]')?.getAttribute('data-lead')).toBe('dex')
-    expect(box.textContent).toContain('Open a folder, then send a goal. Its plan, workers and spend show here.')
+    expect(box.textContent).toContain('Open a folder, then send a goal.')
   } finally { act(() => root.unmount()); box.remove() }
 })

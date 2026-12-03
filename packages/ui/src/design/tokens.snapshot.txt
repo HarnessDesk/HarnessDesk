@@ -4,6 +4,8 @@
 --hd-accent-foreground = rgb(255, 255, 255)
 --hd-accent-hover = rgb(38, 70, 214)
 --hd-active = rgba(9, 12, 17, 0.09)
+--hd-activity-label-ink = color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))
+--hd-activity-label-weight = 500
 --hd-background = rgb(255, 255, 255)
 --hd-bar-divider-h = 14px
 --hd-bar-gap = 6px
@@ -179,6 +181,7 @@
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
 --hd-focus-ring = 0 0 0 2px rgb(52, 88, 240)
+--hd-font-activity = -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif
 --hd-font-cjk-fallback = 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
 --hd-font-cjk-ja = 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP'
 --hd-font-cjk-ko = 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
@@ -276,8 +279,6 @@
 --hd-radius-xl = 16px
 --hd-radius-xs = 4px
 --hd-rail-inset = 8px
---hd-rail-sheet-fill = color-mix(in srgb, rgb(255, 255, 255) 88%, transparent)
---hd-rail-sheet-filter = blur(12px)
 --hd-ring = rgb(52, 88, 240)
 --hd-ring-muted = rgb(52, 88, 240)
 --hd-ring-offset = 2px
@@ -608,6 +609,8 @@
 --hd-accent-foreground = rgb(17, 17, 17)
 --hd-accent-hover = rgb(92, 124, 250)
 --hd-active = rgba(255, 255, 255, 0.13)
+--hd-activity-label-ink = color-mix(in srgb, rgb(231, 231, 231) 68%, rgb(24, 24, 24))
+--hd-activity-label-weight = 500
 --hd-background = rgb(24, 24, 24)
 --hd-bar-divider-h = 14px
 --hd-bar-gap = 6px
@@ -783,6 +786,7 @@
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
 --hd-focus-ring = 0 0 0 2px rgb(112, 142, 250)
+--hd-font-activity = -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif
 --hd-font-cjk-fallback = 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
 --hd-font-cjk-ja = 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP'
 --hd-font-cjk-ko = 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
@@ -880,8 +884,6 @@
 --hd-radius-xl = 16px
 --hd-radius-xs = 4px
 --hd-rail-inset = 8px
---hd-rail-sheet-fill = color-mix(in srgb, rgb(24, 24, 24) 88%, transparent)
---hd-rail-sheet-filter = blur(12px)
 --hd-ring = rgb(112, 142, 250)
 --hd-ring-muted = rgb(112, 142, 250)
 --hd-ring-offset = 2px
@@ -1212,6 +1214,8 @@
 --hd-accent-foreground = rgb(255, 255, 255)
 --hd-accent-hover = rgb(38, 70, 214)
 --hd-active = rgba(9, 12, 17, 0.09)
+--hd-activity-label-ink = color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))
+--hd-activity-label-weight = 500
 --hd-background = rgb(255, 255, 255)
 --hd-bar-divider-h = 14px
 --hd-bar-gap = 6px
@@ -1388,6 +1392,7 @@
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
 --hd-focus-ring = 0 0 0 3px color-mix(in srgb, rgb(52, 88, 240) 45%, transparent)
+--hd-font-activity = -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif
 --hd-font-cjk-fallback = 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
 --hd-font-cjk-ja = 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP'
 --hd-font-cjk-ko = 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
@@ -1487,8 +1492,6 @@
 --hd-radius-xl = 16px
 --hd-radius-xs = 4px
 --hd-rail-inset = 8px
---hd-rail-sheet-fill = color-mix(in srgb, rgb(255, 255, 255) 88%, transparent)
---hd-rail-sheet-filter = blur(12px)
 --hd-ring = rgb(52, 88, 240)
 --hd-ring-muted = color-mix(in srgb, rgb(52, 88, 240) 45%, transparent)
 --hd-ring-offset = 0px
@@ -1821,6 +1824,8 @@
 --hd-accent-foreground = rgb(17, 17, 17)
 --hd-accent-hover = rgb(92, 124, 250)
 --hd-active = rgba(255, 255, 255, 0.13)
+--hd-activity-label-ink = color-mix(in srgb, rgb(231, 231, 231) 68%, rgb(24, 24, 24))
+--hd-activity-label-weight = 500
 --hd-background = rgb(24, 24, 24)
 --hd-bar-divider-h = 14px
 --hd-bar-gap = 6px
@@ -1997,6 +2002,7 @@
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
 --hd-focus-ring = 0 0 0 3px color-mix(in srgb, rgb(112, 142, 250) 55%, transparent)
+--hd-font-activity = -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif
 --hd-font-cjk-fallback = 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
 --hd-font-cjk-ja = 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP'
 --hd-font-cjk-ko = 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR'
@@ -2096,8 +2102,6 @@
 --hd-radius-xl = 16px
 --hd-radius-xs = 4px
 --hd-rail-inset = 8px
---hd-rail-sheet-fill = color-mix(in srgb, rgb(24, 24, 24) 88%, transparent)
---hd-rail-sheet-filter = blur(12px)
 --hd-ring = rgb(112, 142, 250)
 --hd-ring-muted = color-mix(in srgb, rgb(112, 142, 250) 55%, transparent)
 --hd-ring-offset = 0px

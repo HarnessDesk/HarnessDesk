@@ -1,0 +1,33 @@
+/* Both surfaces share their type. Cards use the standard ToolSection chrome. */
+.activity { font-family: var(--hd-font-activity); }
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-scroll'] { gap: 0; padding: 0 var(--hd-space-1); }
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-section'] {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-block: var(--hd-space-3);
+}
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-section'] + [data-slot='tool-section']::before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--hd-inset-row) auto;
+  border-block-start: var(--hd-border-width) solid var(--hd-border);
+}
+.activity [data-group-surface='tool'] [data-role='row'] {
+  color: var(--hd-activity-label-ink);
+  font-weight: var(--hd-activity-label-weight);
+}
+.activity [data-slot='tool-section-value'] > [data-slot='text'] { color: var(--hd-activity-label-ink); }
+.activity [data-slot='summary-card'][data-surface='panel'],
+.activity [data-slot='checklist'][data-surface='panel'] {
+  font-size: var(--hd-text);
+  line-height: var(--hd-line);
+}
+.activity [data-slot='summary-card'][data-keys='icon'] [data-slot='summary-item'] {
+  border: 0;
+  padding-block: var(--hd-space-1);
+  min-height: var(--hd-space-8);
+  align-content: center;
+}
