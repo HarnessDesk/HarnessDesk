@@ -1031,6 +1031,7 @@ export class AppStore {
   #transcriptDrain: Promise<void> | null = null
   #transcriptPressureRunning = false
   #transcriptPressureDirty = false
+  #initialConnections = 0
   #transcriptChange = 0
   #transcriptOwnerChanges = 0
 
@@ -1116,7 +1117,7 @@ export class AppStore {
   #scheduleTranscriptPressure(): void {
     if (!this.#transcriptCacheEnabled) return
     this.#transcriptPressureDirty = true
-    if (this.#transcriptPressureRunning) return
+    if (this.#transcriptPressureRunning || this.#initialConnections > 0) return
     this.#transcriptPressureRunning = true
     const generation = this.#transcriptPolicyGeneration
     const drain = Promise.resolve().then(() => this.#drainTranscriptPressure(generation))
@@ -1128,7 +1129,7 @@ export class AppStore {
     // Once a burst actually releases a body, finish this drain at a lower
     // count so later passes can refill to the normal high water.
     let burst = false
-    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation
+    const active = () => this.#transcriptCacheEnabled && this.#transcriptPolicyGeneration === generation && this.#initialConnections === 0
     try {
       while (active() && this.#transcriptPressureDirty) {
         this.#transcriptPressureDirty = false
@@ -2461,6 +2462,19 @@ export class AppStore {
   }
 
   async connect(): Promise<void> {
+    // The host can replay full sessions before the saved workspace is known.
+    // Wait until its panes own their transcripts before requesting eviction
+    // proofs, which otherwise transfer the very body about to be displayed.
+    this.#initialConnections++
+    try {
+      await this.#connectDesk()
+    } finally {
+      this.#initialConnections--
+      this.#scheduleTranscriptPressure()
+    }
+  }
+
+  async #connectDesk(): Promise<void> {
     if (!this.#clockListening) { document.addEventListener('visibilitychange', this.#clockVisibility); window.addEventListener('focus', this.#clockVisibility); this.#clockListening = true }
     this.transport.connect()
     await this.#waitForOpen()

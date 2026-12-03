@@ -181,6 +181,27 @@ it('keeps a pending index page when a search starts and is cleared', async () =>
   expect(store.getSnapshot().historyCursor).toBe('next')
 })
 
+it('defers transcript pressure until the initial workspace has restored its panes', async () => {
+  await store.enableTranscriptCache()
+  const pressure = vi.spyOn(store, 'prepareTranscriptPressure').mockResolvedValue([])
+  const workspace = deferred<void>()
+  const restore = vi.spyOn(store, 'loadWorkspaces').mockReturnValue(workspace.promise)
+  vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
+  vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
+  request.mockImplementation((async (method: HostMethodName) => {
+    if (method === 'host/hello') return { runtimes: [], home: '/fixture', stateDir: '/fixture' }
+    if (method === 'session/index') return { data: [], nextCursor: null }
+    return null
+  }) as never)
+  const connecting = store.connect()
+  handlers().onEvent(runtime, { type: 'session/started', session: session('replayed') })
+  await vi.waitFor(() => expect(restore).toHaveBeenCalled())
+  expect(pressure).not.toHaveBeenCalled()
+  workspace.resolve()
+  await connecting
+  await vi.waitFor(() => expect(pressure).toHaveBeenCalled())
+})
+
 it('shows the first indexed rows while runtime startup is still pending', async () => {
   const slow = deferred<unknown>()
   vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
