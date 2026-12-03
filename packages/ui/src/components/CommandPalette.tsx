@@ -660,8 +660,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         run: () => {
           close()
           // A hit found by the words typed opens on those words.
-          if (content || hit) askFindIn(sessionKey(summary.runtime, summary.id), needle)
-          void store.openSession(summary.id, { runtime: summary.runtime })
+          void store.openSession(summary.id, {
+            runtime: summary.runtime,
+            onTranscriptReady: content || hit
+              ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
+              : undefined,
+          })
         },
       }
     }

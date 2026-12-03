@@ -1,4 +1,6 @@
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
+import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
+import type { ConversationLineage } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
@@ -1240,11 +1242,28 @@ export class AppStore {
   }
 
   async #readOwnedTranscript(runtime: RuntimeId, id: SessionId): Promise<Session> {
-    const release = this.retainTranscript(runtime, id)
+    return this.#withTranscriptOwner(sessionKey(runtime, id), () => this.transport.request('session/read', { runtime, sessionId: id }))
+  }
+
+  /** A historical segment is read without selecting or resuming its session. */
+  readHandoffText(runtime: RuntimeId, sessionId: SessionId): Promise<string | null> {
+    return this.transport.request('session/handoffText', { runtime, sessionId })
+  }
+
+  async recoverAgentSwitch(params: HostParams<'session/switchRecovery'>): Promise<void> {
     try {
-      if (this.#releasedTranscripts.has(sessionKey(runtime, id)) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
-      return await this.transport.request('session/read', { runtime, sessionId: id })
-    } finally { release() }
+      const conversation = await this.transport.request('session/switchRecovery', params)
+      if (conversation) this.#rememberConversations([{ conversation }], false)
+      if (params.action === 'releaseAllocation') {
+        this.#switchAttempts.delete(sessionKey(params.runtime, params.sessionId))
+        this.resultNotice('info', 'The switch was cleared. Choose an agent when you are ready.')
+      }
+    } catch (error) { this.resultNotice('error', describe(error)) }
+  }
+
+  async readConversationSegment(runtime: RuntimeId, id: SessionId, signal: AbortSignal): Promise<Session> {
+    const key = sessionKey(runtime, id)
+    return this.#withTranscriptOwner(key, () => this.transport.request('session/read', { runtime, sessionId: id }, { signal }))
   }
 
   async #withTranscriptOwner<T>(key: SessionKey, operation: () => Promise<T>): Promise<T> {
@@ -4135,6 +4154,7 @@ export class AppStore {
         page = { data: [...page.data, ...next.data], nextCursor: next.nextCursor }
       }
       if (requestId !== this.#historyPageRequestId) return
+      this.#rememberConversations(page.data)
       const rows = new Map<SessionKey, SessionSummary>()
       if (!options.reset) {
         for (const row of this.#historyRows) rows.set(sessionKey(row.runtime, row.id), row)
@@ -4201,6 +4221,7 @@ export class AppStore {
     firstPageCursor?: string | null,
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
+    this.#rememberConversations(upserted)
     for (const row of upserted.filter(row => !this.#historyRemovedRuntimes.has(row.runtime))) changes.set(sessionKey(row.runtime, row.id), row.archived ? null : row)
     for (const row of removed) changes.set(sessionKey(row.runtime, row.id), null)
     for (const [key, row] of changes) {
@@ -4356,6 +4377,7 @@ export class AppStore {
         .filter((row) => this.#snapshot.runtimes.some((entry) => entry.id === row.runtime))
         .sort((a, b) => b.updatedAt - a.updatedAt)
       if (requestId !== this.#historyRequestId) return
+      this.#rememberConversations(results)
       const nextFoldersGone = measureSessionFolders(this.#snapshot, results)
       this.#patch({
         ...nextFoldersGone,
@@ -4419,11 +4441,13 @@ export class AppStore {
     if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: null })
   }
 
-  async openAdjacentSession(id: SessionId, runtime: RuntimeId): Promise<void> {
+  async openAdjacentSession(requestedId: SessionId, requestedRuntime: RuntimeId): Promise<void> {
     const subject = this.workSubject()
     if (!subject) return
     if (this.#snapshot.workbench.navigation.current.kind !== 'work') this.returnToWork()
-    const key = sessionKey(runtime, id), generation = ++this.#adjacentGeneration
+    const key = activeSegmentKey(this.#snapshot.conversationLineages, sessionKey(requestedRuntime, requestedId))
+    const { runtime, id } = splitSessionKey(key)
+    const generation = ++this.#adjacentGeneration
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
     const connection = this.#chatConnectionGeneration
     const visibility = this.retainTranscript(runtime, id)
@@ -4448,6 +4472,8 @@ export class AppStore {
       const session = await this.transport.request('session/read', { runtime, sessionId: id })
       if (!current()) return
       if (session.runtime !== runtime || session.id !== id) throw new Error('The conversation returned a different identity.')
+      const redirected = this.#rememberConversations([session])
+      if (!current()) { await redirected; return }
       if (readOwner.collectingFences && changes.unseen) {
         const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
         if (!current() || this.#adjacentReadChanges !== readOwner) return
@@ -4503,6 +4529,94 @@ export class AppStore {
     this.#setSession(reconcileAdjacentRead(held, indexed, changes), true)
   }
 
+  #switchAttempts = new Map<SessionKey, { target: RuntimeId; id: string }>()
+
+  /** Append-only host lineages can arrive out of order from different reads. */
+  #rememberConversations(rows: readonly { readonly conversation?: ConversationLineage }[], openVisible = true): Promise<void> | undefined {
+    let next: Map<SessionKey, ConversationLineage> | undefined
+    const previous = this.#snapshot.conversationLineages
+    const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+    for (const row of rows) {
+      const conversation = row?.conversation
+      // An older host can answer an optional lookup without a usable lineage.
+      // Leave native navigation and its original read failure intact.
+      if (!conversation || !validId(conversation.conversationId) ||
+          !Array.isArray(conversation.segments) || !conversation.segments.every(segment =>
+            segment && validId(segment.runtime) && validId(segment.sessionId))) continue
+      const root = conversation.segments[0]
+      if (!root) continue
+      const known = (next ?? previous).get(segmentKey(root))
+      if (known && known.segments.length > conversation.segments.length) continue
+      if (known && known.segments.length === conversation.segments.length) {
+        // Only the active handoff can advance without appending a segment. Late index
+        // or read replies must never turn an acknowledged delivery back into a pending one.
+        const order = { ready: 1, unconfirmed: 2, sent: 3, skipped: 3, dismissed: 3 }
+        const before = known.segments.at(-1)?.handoff?.state
+        const after: typeof before = conversation.segments.at(-1)?.handoff?.state
+        if (!after || before && order[before] >= order[after]) continue
+      }
+      next ??= new Map(previous)
+      for (const segment of conversation.segments) next.set(segmentKey(segment), conversation)
+    }
+    if (!next) return
+    const key = this.#snapshot.activeSessionKey
+    const active = key && activeSegmentKey(next, key)
+    const adjacent = this.#snapshot.adjacentSession
+    this.#patch({ conversationLineages: next })
+    this.#setWorkbench(this.#snapshot.workbench)
+    if (active && active !== key && openVisible && !this.#snapshot.loadingSessions.has(active)) {
+      const { runtime, id } = splitSessionKey(active)
+      void this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+    }
+    if (adjacent) {
+      // A changed main native key releases its old subject’s reader. Reacquire
+      // it only when that subject is still the same logical conversation.
+      const followedSubject = active && active !== key && adjacent.subject === `session:${key}` &&
+        this.workSubject() === `session:${active}` && !this.#snapshot.adjacentSession
+      const target = activeSegmentKey(next, adjacent.key)
+      if (followedSubject || this.#snapshot.adjacentSession === adjacent && target !== adjacent.key) {
+        const { runtime, id } = splitSessionKey(target)
+        return this.openAdjacentSession(id, runtime)
+      }
+    }
+  }
+
+  async switchConversationAgent(key: SessionKey, targetRuntime: RuntimeId): Promise<void> {
+    const session = this.#snapshot.sessions.get(key)
+    if (!session || session.runtime === targetRuntime || !canSwitchConversation(this.#snapshot, session)) return
+    const previous = this.#switchAttempts.get(key)
+    const attempt = previous?.target === targetRuntime ? previous : { target: targetRuntime, id: crypto.randomUUID() }
+    this.#switchAttempts.set(key, attempt)
+    this.#patch({ switchingConversations: new Set(this.#snapshot.switchingConversations).add(key) })
+    try {
+      const conversation = await this.transport.request('session/switchAgent', { ...address(key), targetRuntime, attemptId: attempt.id })
+      this.#rememberConversations([{ conversation }], false)
+      this.#switchAttempts.delete(key)
+      const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
+      if (active !== key && this.#snapshot.activeSessionKey === active && !this.#snapshot.loadingSessions.has(active)) {
+        const { runtime, id } = splitSessionKey(active)
+        await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+      }
+    } catch (error) {
+      const refusal = error as { code?: unknown; data?: { attemptId?: unknown; targetRuntime?: unknown; sessionId?: unknown } } | null
+      if (typeof refusal?.code === 'string') this.#switchAttempts.delete(key)
+      const data = refusal?.data
+      if (refusal?.code === 'switchUnconfirmed' && typeof data?.attemptId === 'string') {
+        const attemptId = data.attemptId
+        this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
+          label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
+        })
+      } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
+        const id = data.sessionId as SessionId
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
+      } else this.resultNotice('error', describe(error))
+    } finally {
+      const pending = new Set(this.#snapshot.switchingConversations)
+      pending.delete(key)
+      this.#patch({ switchingConversations: pending })
+    }
+  }
+
   /**
    * Opens a conversation: in the pane already showing it, else in the
    * conversation pane (`split` is honoured only when no pane converses, by
@@ -4548,12 +4662,19 @@ export class AppStore {
        * nobody had opened this run — which it now does, deliberately — and
        * clicking it mounted a transcript with no session behind it.
        */
-      readonly preserveLayoutOnReadFailure?: boolean
       readonly reveal?: boolean
+      readonly preserveLayoutOnReadFailure?: boolean
+      /** Runs on the selected pane after the host has resolved its active segment. */
+      readonly onTranscriptReady?: (key: SessionKey) => void
     },
   ): Promise<boolean> {
     const { runtime } = options
     const key = sessionKey(runtime, id)
+    const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
+    if (active !== key) {
+      const next = splitSessionKey(active)
+      return this.openSession(next.id, { ...options, runtime: next.runtime })
+    }
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource
       : { path: this.#snapshot.workspace?.path ?? null, workbench: this.#snapshot.workbench }
@@ -4564,6 +4685,14 @@ export class AppStore {
     let navigation = options.reveal !== false && !options.restoring && (!options.area || options.area === 'main')
       ? ++this.#navigationEpoch : null
     const stillSelected = () => navigation !== null && navigation === this.#navigationEpoch && stillHeld()
+    const openLatest = (): Promise<boolean> | null => {
+      const current = activeSegmentKey(this.#snapshot.conversationLineages, key)
+      if (current === key) return null
+      const next = splitSessionKey(current)
+      return this.openSession(next.id, { ...options, runtime: next.runtime,
+        reveal: options.reveal !== false && (stillSelected() || options.area === 'right'),
+        preserveLayoutOnReadFailure: true })
+    }
     let folderProblem: unknown = null
     const followFolder = async (session: SessionSummary): Promise<void> => {
       if (!stillSelected()) return
@@ -4609,16 +4738,23 @@ export class AppStore {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
       const session = await this.transport.request('session/read', { runtime, sessionId: id })
       if (!stillHeld()) return false
+      this.#rememberConversations([session], false)
+      const redirected = openLatest()
+      if (redirected) return await redirected
       this.#setSession(session)
       readSucceeded = true
       if (options.reveal !== false || sessionVisible(this.#snapshot, key)) void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
       await followFolder(session)
+      if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
         ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
       if (!stillHeld()) return false
-      this.#setSession(live)
+      // A native resume may still carry the segment's original name.
+      // Keep the projected root name from the read or a newer index update.
+      const projected = this.#snapshot.conversationLineages.has(key) ? this.#snapshot.sessions.get(key) : null
+      this.#setSession(projected ? { ...live, title: projected.title, preview: projected.preview } : live)
       // Recreating a removed worktree may instead reopen its main checkout.
       if (folderProblem || session.cwd !== live.cwd || (live.folderBinding !== undefined &&
           (live.folderBinding?.path !== session.folderBinding?.path || live.folderBinding?.identity !== session.folderBinding?.identity))) {
@@ -4634,6 +4770,15 @@ export class AppStore {
       this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
       if (!stillHeld()) return false
+      if (!readSucceeded) {
+        // A removed runtime can no longer serve its session. The lineage is
+        // host-owned and remains addressable even through that former segment.
+        const conversation = await this.transport.request('session/conversation', { runtime, sessionId: id }).catch(() => null)
+        if (!stillHeld()) return false
+        if (conversation) this.#rememberConversations([{ conversation }], false)
+        const redirected = openLatest()
+        if (redirected) return await redirected
+      }
       // A conversation another writer holds is a special kind of failure: the
       // read above already succeeded, so the transcript is on screen and whole
       // — what is missing is only the ability to add to it. The pane keeps
@@ -5184,7 +5329,7 @@ export class AppStore {
       if (!place) return
       key = await this.newSession(place)
     }
-    if (!key) return
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
     } catch (error) {
@@ -5560,17 +5705,23 @@ export class AppStore {
 
   async renameSession(title: string, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
+    const lineage = this.#snapshot.conversationLineages.get(key)
+    const members = new Set(lineage?.segments.map(segmentKey) ?? [key])
+    const first = lineage?.segments[0]
+    const owner = first ? segmentKey(first) : key
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('session/setTitle', { ...address(key), title }))
-      // The confirmed name patches both the open conversation and its indexed row.
-      const open = this.#snapshot.sessions.get(key)
-      if (open) {
-        const sessions = new Map(this.#snapshot.sessions)
-        sessions.set(key, { ...open, title: title.trim() === '' ? null : title.trim() })
-        this.#patch({ sessions })
+      await this.#withTranscriptOwner(owner, () => this.transport.request('session/setTitle', { ...address(owner), title }))
+      const name = title.trim() || null
+      let sessions: Map<SessionKey, Session> | undefined
+      for (const member of members) {
+        const open = this.#snapshot.sessions.get(member)
+        if (!open) continue
+        sessions ??= new Map(this.#snapshot.sessions)
+        sessions.set(member, { ...open, title: name })
       }
-      const known = this.#snapshot.historyIdentity.find(row => sessionKey(row.runtime, row.id) === key)
-      if (known) this.#changeHistory([{ ...known, title: title.trim() || null }])
+      if (sessions) this.#patch({ sessions })
+      const rows = this.#snapshot.historyIdentity.filter(row => members.has(sessionKey(row.runtime, row.id)))
+      if (rows.length) this.#changeHistory(rows.map(row => ({ ...row, title: name })))
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -6500,6 +6651,18 @@ export class AppStore {
    */
   #setWorkbench(next: Workbench): void {
     const mounted = new Set([...this.#releasedTranscripts.keys()].filter(key => this.#transcriptMounted(key)))
+    const lineages = this.#snapshot.conversationLineages
+    if (lineages.size) {
+      let main = next.main
+      for (const pane of panes(main.root)) {
+        const key = sessionOf(pane)
+        if (!key) continue
+        const active = activeSegmentKey(lineages, key)
+        if (key !== active) main = showIn(main, pane.id, { kind: 'conversation', session: active })
+      }
+      const navigation = conversationHistory(next.navigation, lineages)
+      if (main !== next.main || navigation !== next.navigation) next = { ...next, main, navigation }
+    }
     let workbench = settleWorkbench(next)
     if (workbench.navigation === this.#snapshot.workbench.navigation && workbench.navigation.current.kind === 'work') {
       const view = focusedPane(workbench.main).view
@@ -9412,7 +9575,7 @@ export class AppStore {
       if (!place) return false
       key = await this.newSession(place)
     }
-    if (!key) return false
+    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return false
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input }))
       return true
@@ -11279,9 +11442,18 @@ export class AppStore {
       }
       if (!event.sessionId) return
     }
-    if (event.type === 'session/started') {
-      this.#setSession(event.session)
-      return
+    // Native agents can announce their own title after their first answer.
+    // In a linked conversation the index publishes the original entry's name.
+    if (event.type === 'session/started' || event.type === 'session/title') {
+      const key = sessionKey(runtime, event.type === 'session/started' ? event.session.id : event.sessionId)
+      const first = this.#snapshot.conversationLineages.get(key)?.segments[0]
+      const continuation = first && segmentKey(first) !== key
+      if (event.type === 'session/started') {
+        const prior = continuation ? this.#snapshot.sessions.get(key) : null
+        this.#setSession(prior ? { ...event.session, title: prior.title, preview: prior.preview } : event.session)
+        return
+      }
+      if (continuation) return
     }
     if (event.type === 'session/tasks') {
       const key = sessionKey(runtime, event.sessionId)

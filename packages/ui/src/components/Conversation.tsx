@@ -9,7 +9,7 @@ import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
-import { splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -85,6 +85,7 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { useTranscriptFind } from './ConversationFind'
 import { FindQueryContext } from '../lib/transcript-find'
 import { BranchSwitcher } from './BranchSwitcher'
@@ -471,6 +472,7 @@ export const Conversation = ({
   const sessionPresent = Boolean(session)
   const sessionCwd = session?.cwd
   const key = useSessionKey()
+  const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
   const scroll = useRef<HTMLDivElement>(null)
   const transcriptContent = useRef<HTMLDivElement>(null)
@@ -525,7 +527,9 @@ export const Conversation = ({
     : null
   const sessionCannotRun = Boolean(session && (!sessionRuntime || sessionHealth?.state === 'unavailable'))
   const unavailableSessionMessage = session && !sessionRuntime
-    ? "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
+    ? lineage
+      ? 'The current agent isn’t installed. Add it in Settings to continue this conversation.'
+      : "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
     : sessionHealth?.state === 'unavailable'
       ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
       : null
@@ -644,13 +648,13 @@ export const Conversation = ({
     observer.observe(element)
     if (transcriptContent.current) observer.observe(transcriptContent.current)
     return () => {followTranscript.current = () => {}; observer.disconnect(); cancelAnimationFrame(frame)}
-  }, [items, pinned, session?.id, Boolean(mainContent)])
+  }, [items, pinned, key, Boolean(lineage), Boolean(mainContent)])
 
   // Switching sessions always starts at the bottom of the new transcript.
   useEffect(() => {
     clearScrollIntent()
     setPinned(true)
-  }, [session?.id, clearScrollIntent])
+  }, [key, clearScrollIntent])
 
   // A turn that was not there a moment ago is either a message the reader
   // just sent or a fresh reply starting — either way the point of sending is
@@ -681,6 +685,7 @@ export const Conversation = ({
   // off the match they walked to.
   const find = useTranscriptFind({
     content: transcriptContent, scroll, sessionKey: key,
+    segmentKeys: lineage?.segments.map(segment => sessionKey(segment.runtime, segment.sessionId)),
     active: () => focusedPaneNow.current,
     release: useCallback(() => { clearScrollIntent(); setPinned(false) }, [clearScrollIntent, setPinned]),
   })
@@ -705,7 +710,7 @@ export const Conversation = ({
     placeMenu: session ? close => <>
       <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { setRename(session.title ?? ''); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
-      <MenuItem icon={<ArchiveIcon />} label="Archive" onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
+      <MenuItem icon={<ArchiveIcon />} label="Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: <WorkTools draft={!session} />,
     terminal: true,
@@ -735,7 +740,7 @@ export const Conversation = ({
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
         {session && <ConversationMap turns={session.turns} scroll={scroll} onNavigate={markScrollIntent} />}
-        {loading && items.length === 0 ? (
+        {loading && items.length === 0 && !lineage ? (
           // In the same column as every other empty state here, clear of the
           // composer. Pane-filling empty states keep the word in place;
           // notice-only restores move the explanation up beside their notice.
@@ -745,7 +750,7 @@ export const Conversation = ({
               <Text role="prose" ink="muted">Loading transcript…</Text>
             </ConversationEmptyState>
           </ConversationThread>
-        ) : session && items.length > 0 ? (
+        ) : session && (items.length > 0 || lineage) ? (
           <ConversationThread
             ref={scroll}
             onScroll={onScroll}
@@ -759,8 +764,9 @@ export const Conversation = ({
             data-live-transcript
           >
             {session.worktreeWarning && <Banner tone="neutral" compact>{session.worktreeWarning}</Banner>}
-            {!hasRealTurn && emptyState}
-            <div ref={transcriptContent} data-transcript-content><Page width="reading" gutter="none">
+            {!hasRealTurn && !lineage && emptyState}
+            <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
+            {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
             {session.deskCopy && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
             {session.turns.map((turn, turnIndex) => {
@@ -771,7 +777,7 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <div key={turn.id} data-turn={turn.id}>
+                <div key={turn.id} data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
                   {/* The two halves are marked separately because the rail on the
@@ -835,7 +841,7 @@ export const Conversation = ({
           </ConversationThread>
         )}
 
-        {!pinned && items.length > 0 && (
+        {!pinned && (items.length > 0 || lineage) && (
           <span className={styles.jumpButton}>
             <Button
               type="button"
@@ -872,7 +878,7 @@ export const Conversation = ({
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
           <FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />
-        ) : sessionCannotRun ? (items.length > 0 && <ComposerDock><ReadingMeasure><Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text></ReadingMeasure></ComposerDock>) : (
+        ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ComposerDock><ReadingMeasure><Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text></ReadingMeasure></ComposerDock>) : (
           <Composer onChooseProject={onChooseProject} />
         )}
       </ConversationDock>}

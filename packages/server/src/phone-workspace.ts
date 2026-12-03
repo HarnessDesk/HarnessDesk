@@ -81,6 +81,7 @@ export interface PhoneWorkspacePorts {
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. Checked here before it is sent. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this agent moves deleted conversations to the Trash. */
+  readonly isLinked?: (runtime: RuntimeId, id: SessionId) => boolean
   readonly canDelete?: (runtime: RuntimeId) => boolean
   /** Whether this runtime's `createdAt` is a measured start (`capabilities.startTimes`); absent means it is not. */
   readonly knowsStart?: (runtime: RuntimeId) => boolean
@@ -148,9 +149,11 @@ export class PhoneWorkspace {
     if (seat === null) return null
     const one = live.get(keyOf(summary.runtime, summary.id))
     const id = `${summary.runtime}:${summary.id}`
+    const linked = this.#ports.isLinked?.(summary.runtime, summary.id)
     return {
       id,
-      canDelete: this.#ports.canDelete?.(summary.runtime) === true,
+      canDelete: !linked && this.#ports.canDelete?.(summary.runtime) === true,
+      ...(linked && { canArchive: false as const }),
       title: scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) || 'Untitled',
       project: projectOf(summary),
       state: this.#stateOf(summary, live),
@@ -497,7 +500,7 @@ export class PhoneWorkspace {
     const { stage, reason: stageReason } = this.#sessionStage(live, row.state === 'archived')
     return {
       stage, stageReason, id: row.id, kind: 'session', title: row.title, ...(row.project ? { project: row.project } : {}),
-      canDelete: row.canDelete, pinned: row.pinned, archived: row.archived === true, unread: row.unread,
+      canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
       line: row.state === 'archived' ? 'Archived' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : 'Done',
       agent: { name: row.seat, ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),

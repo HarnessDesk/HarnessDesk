@@ -120,6 +120,7 @@ import {
   type AgentSession,
   type SessionSource,
   type ConfigOption,
+  type SessionOptions,
   type OptionValue,
   type FlowSeat,
   type TurnId,
@@ -269,7 +270,8 @@ import { ForgePlane, type ForgePlaneOptions } from './forge.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey } from './carry-on/incidents.js'
-import { carryOnPacket } from './carry-on/handoff.js'
+import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
+import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
   bindingLane as usageBindingLane,
@@ -3140,6 +3142,11 @@ export class Host {
             if (held) this.#creatingTranscripts.set(id, (this.#creatingTranscripts.get(id) ?? 0) + 1)
             try {
               const result = await Reflect.apply(member, target, args)
+              const creation = (key === 'createSession' ? args[0] : key === 'resumeSession' || key === 'forkSession' ? args[1] : undefined) as Partial<SessionOptions> | undefined
+              if (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
+                  creation.environment || creation.workspaceRoots?.some(root => !creation.cwd || !samePath(directFolderPath(root), directFolderPath(creation.cwd))))) {
+                this.#sessionIndex.conversations.restrict(id, (result as AgentSession).id)
+              }
               if (held) {
                 const live = result as AgentSession
                 if (!held.has(live.id)) {
@@ -5703,10 +5710,28 @@ export class Host {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
     }
+    const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
+    const locksSwitch = changesSession || ['session/resume', 'session/close', 'session/remove', 'session/delete', 'session/archive'].includes(method)
+    const owner = locksSwitch && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
+      ? { runtime: runtimeId(address.runtime), sessionId: makeSessionId(address.sessionId) } : undefined
+    const key = owner && String(sessionKey(owner.runtime, owner.sessionId))
+    if (owner && key) {
+      if (changesSession) this.#assertSegmentWritable(owner)
+      if (this.#switching.has(key)) throw new Error('Wait for the agent switch to finish.')
+      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error('This session is part of a switched conversation. Its history is kept with that conversation.')
+      this.#segmentChanges.set(key, (this.#segmentChanges.get(key) ?? 0) + 1)
+    }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
       ? this.#beginTranscriptOperation(runtimeId(address.runtime), makeSessionId(address.sessionId)) : null
     try { return await dispatch(context, method, params) }
-    finally { finish?.() }
+    finally {
+      finish?.()
+      if (key) {
+        const count = this.#segmentChanges.get(key)! - 1
+        if (count) this.#segmentChanges.set(key, count)
+        else this.#segmentChanges.delete(key)
+      }
+    }
   }
 
   /**
@@ -5954,6 +5979,7 @@ export class Host {
 
   /** Closing membership never turns a wrapped conversation into a loose one. */
   #assertDispatchable(params: { runtime: RuntimeId; sessionId: SessionId }): void {
+    this.#assertSegmentWritable(params)
     if (this.#sessionIndex.isRemoved(params.runtime, params.sessionId)) throw new Error('Open this conversation again before sending a message.')
     if (this.#keptByWrappedTeam(params)) throw new Error('This Team is wrapped')
   }
@@ -6979,6 +7005,102 @@ export class Host {
     })
   }
 
+  readonly #switching = new Map<string, { request: HostParams<'session/switchAgent'>; result: Promise<HostResult<'session/switchAgent'>> }>()
+  readonly #segmentChanges = new Map<string, number>()
+
+  #assertSegmentWritable(at: HostParams<'session/conversation'>): void {
+    if (this.#switching.has(String(sessionKey(at.runtime, at.sessionId)))) throw new Error('Wait for the agent switch to finish.')
+    this.#sessionIndex.conversations.assertActive(at)
+  }
+
+  async #switchAgent(request: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>> {
+    const key = String(sessionKey(request.runtime, request.sessionId))
+    const running = this.#switching.get(key)
+    if (running) {
+      if (running.request.attemptId === request.attemptId && running.request.targetRuntime === request.targetRuntime) return running.result
+      throw new Error('Another agent switch is already in progress for this chat.')
+    }
+    const segments = this.#sessionIndex.conversations
+    const prior = segments.prior(request)
+    if (prior) return prior
+    segments.assertActive(request)
+    if (request.runtime === request.targetRuntime) throw new Error('Choose a different agent.')
+    const result = Promise.resolve().then(() => this.#openConversationSegment(request))
+    this.#switching.set(key, { request, result })
+    try { return await result } finally { this.#switching.delete(key) }
+  }
+
+  async #openConversationSegment(request: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>> {
+    const { runtime, sessionId, targetRuntime } = request
+    const key = String(sessionKey(runtime, sessionId))
+    const from = this.#runtime(request), to = this.#runtime({ runtime: targetRuntime })
+    const source = this.registry.get(runtime, sessionId), live = source?.live
+    if (!source || !live || !source.session.itemsLoaded || source.transcriptIncomplete || source.session.historyPending)
+      throw new Error('Open this conversation and wait for its history to load before switching agents.')
+    const cwd = live.settings().cwd
+    const lastTurn = source.session.turns.at(-1)?.id
+    const turnCount = source.session.turns.length
+    const check = () => {
+      if (this.#disposed || !this.ownsRuntime(from) || !this.ownsRuntime(to) || source !== this.registry.get(runtime, sessionId) || live !== source.live ||
+          !samePath(live.settings().cwd, cwd) || source.session.turns.length !== turnCount || source.session.turns.at(-1)?.id !== lastTurn) throw new Error('The conversation changed while switching. Open it again.')
+      if (this.#segmentChanges.has(key) || this.#dispatching.has(key) || this.#draining.has(key) || this.#queueBusy(source) ||
+          source.session.status.type !== 'idle' || source.session.status.subagentsRunning || source.running.size || source.approvals.size ||
+          source.queue.messages.length || source.tasks.some(task => task.state === 'running') || this.registry.opens(runtime, sessionId).pending)
+        throw new Error('Wait for the conversation to become idle and finish any queued work before switching agents.')
+      if (!this.#sessionIndex.isOwn(runtime, sessionId) ||
+          source.session.archived || source.session.deskCopy || this.#indexTeamOf(runtime, sessionId) || this.#evidence.seats.latestOf(runtime, sessionId) ||
+          source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
+          live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(live.settings().cwd))) || this.#sessionIndex.conversations.restricted(request))
+        throw new Error('Agent switching is available in an ordinary, unarchived chat with its own folder permissions.')
+      if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatProject && this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))
+        throw new Error('The Lead currently manages this conversation.')
+      if (this.#carryOnDeciding.has(carryOnKey(runtime, sessionId)) || this.#carryOn.live(runtime, sessionId))
+        throw new Error('Resolve this conversation’s pending continuation before switching agents.')
+    }
+    check()
+    await this.#carryOn.loaded()
+    await this.#transcripts.flushSession(runtime, sessionId)
+    if (this.#transcripts.hasProtectedChanges(runtime, sessionId)) throw new Error('Wait for the desk to finish saving this conversation before switching.')
+    if (await this.#leadChats?.recovers(`${runtime}:${sessionId}`)) throw new Error('The Lead currently manages this conversation.')
+    const folder = await this.#terminalFolder(runtime, sessionId, cwd)
+    await readWorkspaceFolder(cwd, folder)
+    if (pathWithin(canonicalPath(join(this.#state.directory, 'worktrees')), folder.path) || this.#sessionIndex.storageWorktrees().some(tree => pathWithin(tree.path, folder.path)))
+      throw new Error('This chat uses a managed worktree. Keep it with the agent that owns the checkout.')
+    await this.#ensureStarted(to)
+    check()
+    if (!to.info.capabilities.resume) throw new Error('This agent cannot reopen a chat after restarting. Choose an agent that can resume conversations.')
+    const sameAgent = (this.#infoOf(from).slot?.agent ?? runtime) === (this.#infoOf(to).slot?.agent ?? targetRuntime)
+    const [sourceDefaults, targetDefaults] = await Promise.all([
+      sameAgent ? Promise.resolve([]) : from.defaultSessionOptions?.(cwd, {}, { fresh: true }) ?? Promise.resolve([]),
+      to.defaultSessionOptions?.(cwd, {}, { fresh: true }) ?? Promise.resolve([]),
+    ])
+    const picks = switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent)
+    check()
+    const store = this.#sessionIndex.conversations
+    store.reconcile(request, source.session.turns)
+    const packet = store.pending(request) ?? buildCarryOnPacket(source.session.turns, {
+      fromName: from.info.presentation.name, title: source.session.title ?? 'Conversation', at: Date.now(), manualSwitch: true,
+    })
+    const known = this.#sessionIndex.knownIds(targetRuntime)
+    for (const one of this.registry.all()) if (one.runtime === targetRuntime) known.add(one.session.id)
+    try {
+      const created = await createConversation(this.#context, { runtime: targetRuntime, expectedFolder: folder, options: { cwd: folder.path, options: picks } },
+        () => { check(); store.reserve(request) }, live => store.allocated(request, live.id))
+      check()
+      const target = this.registry.get(targetRuntime, created.id)
+      if (!target?.live || known.has(created.id) || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || target.running.size || target.approvals.size ||
+          target.queue.messages.length || this.#dispatching.has(recordKey(target))) throw new Error('The new agent did not return an unused idle chat.')
+      await readWorkspaceFolder(target.live.settings().cwd, folder)
+      check()
+      if (!target.live || target.session.turns.some(turn => !isNoticeTurn(turn)) || this.#queueBusy(target) || this.#dispatching.has(recordKey(target)))
+        throw new Error('The new conversation changed before the switch finished.')
+      if (target.live.settings().workspaceRoots?.some(root => !samePath(directFolderPath(root), directFolderPath(target.live!.settings().cwd))))
+        throw new Error('The new agent opened extra workspace folders. The original chat remains active.')
+      verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
+      return store.link(request, created.id, packet, { folder, permissions: picks })
+    } catch (error) { throw store.failure(request, error) }
+  }
+
   #buildContext(): HostContext {
     return {
       options: this.options,
@@ -6996,6 +7118,26 @@ export class Host {
       mcpStarts: this.#mcpStarts,
       transcripts: this.#transcripts,
       archive: this.#archive,
+      conversations: {
+        read: at => this.#sessionIndex.conversations.read(at),
+        handoffText: at => this.#sessionIndex.conversations.handoffText(at),
+        project: session => this.#conversationProjection(session),
+        switchAgent: params => this.#switchAgent(params),
+        recover: params => {
+          const key = String(sessionKey(params.runtime, params.sessionId))
+          const record = this.registry.get(params.runtime, params.sessionId)
+          if (this.#switching.has(key) || this.#dispatching.has(key) || this.#sendingNow.has(key) || record &&
+              (this.#queueBusy(record) || record.running.size || record.approvals.size || record.queue.messages.length))
+            throw new Error('Wait for the conversation to become idle before resolving the switch.')
+          return this.#sessionIndex.conversations.recover(params)
+        },
+        assertOptionChange: (params, options) => {
+          const option = options.find(one => one.id === params.optionId)
+          if (this.#sessionIndex.conversations.scope(params) && option &&
+              (option.category === '_profile' || isSwitchPermission(option)))
+            throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
+        },
+      },
       sessionIndex: {
         list: (params) => {
           const page = this.#listSessionIndex(params)
@@ -7374,6 +7516,8 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        archive: params => this.call('session/archive', params),
+        delete: params => this.call('session/delete', params),
         terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
         coordinatedResume: (runtime, id, options, complete) => this.#coordinatedReopen(runtime, id, options, complete),
         assertDispatchable: (params) => this.#assertDispatchable(params),
@@ -10363,6 +10507,11 @@ export class Host {
 
   async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}): Promise<Session> {
     check()
+    const address = { runtime: runtime.info.id, sessionId: id }
+    const active = this.#sessionIndex.conversations.read(address)?.segments.at(-1)
+    if (active && (active.runtime !== address.runtime || active.sessionId !== id))
+      return this.registry.get(address.runtime, id)?.session.itemsLoaded ? this.registry.get(address.runtime, id)!.session
+        : this.#readTranscript(runtime, id, false, undefined, check)
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
@@ -10719,12 +10868,15 @@ export class Host {
     let sendStarted = false
     try {
       const send = async (live: AgentSession) => {
+        const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
+        if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
         if (admitLive) await admitLive(live)
         admitLive?.assertDispatch?.()
+        const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
-        const turn = await this.#sendWithPersonMarker(record, live, input, personSeat)
+        const turn = await this.#sendWithPersonMarker(record, live, input, personSeat, handoff)
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
@@ -10744,11 +10896,25 @@ export class Host {
    * as its own instruction.
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
-  async #sendWithPersonMarker(record: SessionRecord, live: AgentSession, input: readonly UserContent[], admittedSeat: string | null): Promise<TurnId> {
+  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null): string | undefined {
+    if (!scope) return
+    const settings = live.settings()
+    if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
+      throw new Error('The new session belongs to a Seat. The handoff requires an ordinary chat.')
+    if (record.live !== live || !samePath(directFolderPath(settings.cwd), scope.folder.path) ||
+        settings.workspaceRoots?.some(root => !samePath(directFolderPath(root), scope.folder.path)))
+      throw new Error('The new agent changed its working folder. Open the original project before sending.')
+    verifySwitchPermissions(live.options(), scope.permissions, 'delivery')
+    return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)
+  }
+
+  async #sendWithPersonMarker(record: SessionRecord, live: AgentSession, input: readonly UserContent[], admittedSeat: string | null, packet?: string): Promise<TurnId> {
     const retiredId = admittedSeat && this.#retiredPersonSeat(record) === admittedSeat ? admittedSeat : null
     const seen = retiredId ? this.#seenTurnIds.get(record) : null
     const priorTurns = retiredId && seen !== null ? new Set([...(seen ?? []), ...record.session.turns.map(turn => String(turn.id))]) : null
-    const turn = await live.send(input)
+    const at = { runtime: record.runtime, sessionId: record.session.id }
+    const turn = await live.send(packet ? [deskContextContent(packet), ...input] : input)
+    if (packet) this.#sessionIndex.conversations.acceptSend(at)
     const active = [...record.running].some(id => String(id) === String(turn))
     const completed = record.session.turns.some(one => String(one.id) === String(turn) && one.status !== 'inProgress')
     if (retiredId && this.#retiredPersonSeat(record) === retiredId && priorTurns && !priorTurns.has(String(turn)) && !completed) {
@@ -10867,12 +11033,15 @@ export class Host {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
           const admit = this.registry.queuedAdmission(record, sending.id)
           sendingAdmission = admit
+          const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
+          if (scope) await readWorkspaceFolder(current.settings().cwd, scope.folder)
           if (admit) await admit(current)
           if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
           admit?.assertDispatch?.()
+          const handoff = this.#beginSegmentSend(record, current, scope)
           sendStarted = true
           admit?.dispatchStarted?.()
-          const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null)
+          const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           try { admit?.dispatchAccepted?.(String(turn), current) } catch { /* Receipt observation cannot change delivery. */ }
           return turn
         })
@@ -11706,9 +11875,21 @@ export class Host {
     }
   }
 
+  #conversationProjection<T extends Session | SessionSummary>(native: T): T {
+    const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
+    if (!conversation) {
+      if (native.conversation === undefined) return native
+      const { conversation: _lineage, ...clean } = native
+      return clean as T
+    }
+    const root = conversation.segments[0]!
+    const row = this.#sessionIndex.get(root.runtime, root.sessionId)
+    return { ...native, ...(row ? { title: row.title, preview: row.preview } : {}), conversation }
+  }
+
   #indexStatus(row: SessionSummary): SessionSummary {
     const record = this.registry.get(row.runtime, row.id)
-    return { ...row, status: record?.live ? record.running.size > 0 ? { type: 'active' }
+    return { ...this.#conversationProjection(row), status: record?.live ? record.running.size > 0 ? { type: 'active' }
       : record.session.status.type === 'active' ? { type: 'idle' } : record.session.status : { type: 'notLoaded' } }
   }
 
@@ -12109,6 +12290,11 @@ export class Host {
   }
 
   #onEvent(runtime: RuntimeId, event: AgentEvent, source?: AgentRuntime): void {
+    // Lineage belongs to this desk. A native replay can supply only its own session.
+    if (event.type === 'session/started' && event.session.conversation !== undefined) {
+      const { conversation: _lineage, ...native } = event.session
+      event = { ...event, session: native }
+    }
     if (this.#disposed) return
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
@@ -14039,6 +14225,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      isLinked: (runtime, id) => this.#sessionIndex.conversations.contains(runtime, id),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       knowsStart: (runtime) => {
         const known = this.#runtimes.get(runtime)

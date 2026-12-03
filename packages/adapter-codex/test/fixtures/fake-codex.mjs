@@ -347,15 +347,16 @@ const PROFILES = [
   { id: ':danger-full-access', description: null, allowed: true },
   { id: 'ci', description: 'Defined in this project', allowed: true },
 ]
+const fixtureWorkspace = process.env.FAKE_CODEX_WORKSPACE ?? '/w'
 const settingsState = {
-  cwd: '/w',
+  cwd: fixtureWorkspace,
   approvalPolicy: 'on-request',
   approvalsReviewer: 'user',
   permissions: null,
   // With no profile active, the sandbox is a mode over the thread's
   // `[sandbox_workspace_write]` configuration, or a policy set whole.
   sandboxMode: 'workspace-write',
-  sandboxConfig: { writable_roots: ['/w'], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
+  sandboxConfig: { writable_roots: [fixtureWorkspace], network_access: false, exclude_tmpdir_env_var: false, exclude_slash_tmp: false },
   sandboxPolicy: null,
   // FAKE_CODEX_CONFIGURED_MODEL is `model` in config.toml: what a thread runs
   // when `thread/start` names no model.
@@ -366,7 +367,7 @@ const settingsState = {
   mode: 'default',
   modelProvider: 'openai',
   contextWindow: 272000,
-  workspaceRoots: ['/w'],
+  workspaceRoots: [fixtureWorkspace],
 }
 /**
  * What the configuration gives a thread nobody said anything about. A new

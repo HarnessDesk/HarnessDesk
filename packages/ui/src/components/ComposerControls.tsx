@@ -1,4 +1,6 @@
 import { createContext, useContext, useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { sessionKey } from '@harnessdesk/protocol'
+import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
 import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text } from '../design'
@@ -44,6 +46,7 @@ import {
   SlidersIcon,
   SpeedIcon,
   SummaryIcon,
+  SwapIcon,
   TranscriptIcon,
   ZapIcon,
 } from './Icons'
@@ -1075,11 +1078,24 @@ export const AgentControl = () => {
                     title={[
                       seated
                         ? 'The seat it took, as read back when it opened. Replies continue it.'
-                        : 'This conversation belongs to it; replies continue it.',
+                        : 'This agent receives your next message.',
                       attachmentsHintText,
                     ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
                   />
+                  {others.length > 0 && canSwitchConversation(snapshot, session) && <Submenu
+                    label="Switch agent"
+                    icon={<SwapIcon size={16} />}
+                    hint="Your next message shares recent conversation context with the agent you choose."
+                    wide
+                    icons="all"
+                  >
+                    {others.map(entry => (
+                      <MenuItem key={entry.id} icon={<RuntimeMark runtime={entry} />} label={label(entry)}
+                        disabled={snapshot.healthByRuntime[entry.id]?.state === 'unavailable'}
+                        onSelect={() => void store.switchConversationAgent(sessionKey(session.runtime, session.id), entry.id)} />
+                    ))}
+                  </Submenu>}
                   {/* What a hand-off does is said once, over the group, rather
                       than repeated under every agent in it: the sentence is the
                       same for all of them, so N copies of it are N times the

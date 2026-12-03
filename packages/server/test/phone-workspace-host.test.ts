@@ -721,3 +721,25 @@ test('a stopped chat is not finished after a cold Host restart', async t => {
   assert.equal(reads, 0, 'the dashboard and work projection never ask the runtime for the body')
   assert.equal(cold.registry.all().length, 0, 'the dashboard did not load the conversations')
 })
+
+test('phone history controls preserve every segment of a switched conversation', async t => {
+  const { host, root, runtime } = await desk(t)
+  const target = new FakeRuntime({ id: runtimeId('next'), capabilities: { deleteHistory: 'trash' } })
+  host.register(target)
+  const source = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+  const line = await host.call('session/switchAgent', {
+    runtime: runtime.info.id, sessionId: source.id, targetRuntime: target.info.id, attemptId: 'phone-switch',
+  })
+  const list = await host.call('workspace/sessions/list', {})
+  const snapshot = await host.call('workspace/read', {})
+  for (const segment of line.segments) {
+    const id = `${segment.runtime}:${segment.sessionId}`
+    await assert.rejects(host.call('workspace/session/archive', { id, archived: true }), /history is kept/)
+    await assert.rejects(host.call('workspace/session/delete', { id }), /history is kept/)
+    for (const rows of [list.items, snapshot.items]) {
+      const row = rows.find(one => one.id === id)
+      assert.equal(row?.canDelete, false)
+      assert.equal(row?.canArchive, false)
+    }
+  }
+})

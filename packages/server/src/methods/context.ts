@@ -3,7 +3,7 @@ import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { McpStarts } from '../mcp-starts.js'
-import type { ConversationLoadouts } from '@harnessdesk/protocol'
+import type { ConfigOption, ConversationLoadouts } from '@harnessdesk/protocol'
 import type { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 import type {
   AgentEntry,
@@ -141,6 +141,14 @@ export interface HostContext {
   readonly transcripts: TranscriptStore
   readonly archive: SessionArchive
   /** Metadata only: the sidebar never consults an agent on this port. */
+  readonly conversations: {
+    handoffText(params: HostParams<'session/handoffText'>): HostResult<'session/handoffText'>
+    read(params: HostParams<'session/conversation'>): HostResult<'session/conversation'>
+    project<T extends Session>(session: T): T
+    switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>
+    recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
+    assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
+  }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     record(session: Session): void
@@ -419,6 +427,8 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
+    delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>
     coordinatedResume<U>(runtime: AgentRuntime, id: SessionId, options: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
       complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U>

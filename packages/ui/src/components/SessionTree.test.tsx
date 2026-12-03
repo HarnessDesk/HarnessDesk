@@ -3421,3 +3421,22 @@ it('allows explicit cleanup of a stopped protected Run from the Team menu only a
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run')!.click())
   expect(stopFlowExecution).toHaveBeenCalledExactlyOnceWith('protected-run', 'You stopped this Run. No further step starts.')
 })
+
+it('lists switched native sessions once under the original title and current agent', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const first = { runtime: runtimeId('first'), sessionId: sessionId('one') }
+  const last = { runtime: runtimeId('last'), sessionId: sessionId('two') }
+  const conversation = { conversationId: 'exchange', segments: [first, last] }
+  const rows = conversation.segments.map((segment, i): SessionSummary => ({ ...segment, id: segment.sessionId, conversation,
+    title: i ? 'Continuation' : 'Original question', cwd: '/project', createdAt: i, updatedAt: i, status: { type: 'idle' } }))
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: first.runtime, workspace: { path: '/project', name: 'project' },
+    runtimes: conversation.segments.map(({ runtime }) => ({ id: runtime, presentation: { name: runtime }, capabilities: {} })) })
+  const notify = (store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification
+  act(() => notify({ method: 'session/indexChanged', params: { upserted: rows, removed: [] } } as WireNotification))
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
+  const entries = container.querySelectorAll('[data-region="session-row"]')
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.getAttribute('data-session-key')).toBe(sessionKey(first.runtime, first.sessionId))
+  expect(entries[0]?.textContent).toContain('Original question')
+  expect(entries[0]?.querySelector('[aria-label="last"]')).not.toBeNull()
+})

@@ -495,6 +495,10 @@ const door = async (workspace: PhoneWorkspace, extra: Partial<HostContext> = {})
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-door-'))
   let attached: PhoneLinkControl | null = null
   const ctx = {
+    sessions: {
+      archive: (params: Parameters<HostContext['sessions']['archive']>[0]) => dispatch(ctx, 'session/archive', params),
+      delete: (params: Parameters<HostContext['sessions']['delete']>[0]) => dispatch(ctx, 'session/delete', params),
+    },
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
     phoneWorkspace: workspace,
@@ -966,7 +970,7 @@ for (const [verb, params] of [
     setPinned: (runtime, id, pinned) => f.index.setPinned(runtime, id, pinned),
     setTitle: (runtime, id, title) => f.index.setTitle(runtime, id, title),
     setArchived: (runtime, id, archived) => f.index.setArchived(runtime, id, archived),
-  } as HostContext['sessionIndex'], runtimes: {
+  } as HostContext['sessionIndex'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],

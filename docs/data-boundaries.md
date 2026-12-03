@@ -80,6 +80,15 @@ build exists, what a model costs, which agents the registry lists. None of
 them carries your work; each one is listed
 [below](#what-the-app-itself-asks-the-network-for).
 
+### Switching agents in a chat
+
+The desk stores the ordered native session references and a pending hand-off
+packet in its local session database. When the person switches agents, the next
+message to the selected agent carries bounded excerpts from the earlier chat.
+They can include the original request, recent messages, file names, commands
+and their output. The message follows the selected agent’s configured provider
+connection. Switching by itself does not send the packet.
+
 ### Optional native computer use
 
 Computer use is off until explicitly enabled. Its bundled helper communicates

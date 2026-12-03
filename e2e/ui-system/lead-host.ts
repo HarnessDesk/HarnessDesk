@@ -1,21 +1,7 @@
-import { execFile } from 'node:child_process'
-import { resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { expect, type Browser, type Page } from '@playwright/test'
 import { serve } from '../../packages/server/dist/src/index.js'
 import { createLeadRig } from '../../packages/server/dist/test/fixtures/lead-rig.js'
-
-export const buildLeadRenderer = async (directory: string) => {
-  await promisify(execFile)('pnpm', ['--filter', '@harnessdesk/ui', 'exec', 'vite', 'build', '--outDir', directory, '--emptyOutDir'], {
-    cwd: resolve(import.meta.dirname, '../..'), timeout: 90_000, maxBuffer: 1024 * 1024,
-  })
-}
-
-export const bounded = async <T>(label: string, operation: () => Promise<T>): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout>
-  try { return await Promise.race([operation(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 15_000) })]) }
-  finally { clearTimeout(timer!) }
-}
+import { bounded } from './host-renderer'
 
 /** Every window talks to the shipping host; only the rig's external services are synthetic. */
 export const openLeadHost = async (browser: Browser, uiRoot: string, options: Parameters<typeof createLeadRig>[0] = {}) => {

@@ -112,7 +112,9 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
     ...(options.processes ? { processes: { tag: id } } : {}),
   }) as unknown as AgentRuntime
 
-const contextWith = (overrides: object): HostContext => ({ logger: { warn: () => {} }, ...overrides }) as unknown as HostContext
+const contextWith = (overrides: object): HostContext => ({
+  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, ...overrides,
+}) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {
   for (const method of ['client/hello', 'client/subscribe']) {

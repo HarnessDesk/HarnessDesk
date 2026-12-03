@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deskContextContent, runtimeId, sessionId, splitContextContent, type RuntimeInfo, type SessionKey, wrapContext } from '@harnessdesk/protocol'
+import { deskContextContent, runtimeId, sessionId, sessionKey, splitContextContent, type RuntimeInfo, type SessionKey, wrapContext } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
 import { Drafts, NEW_SESSION_DRAFT_KEY } from '../state/drafts'
@@ -53,8 +53,8 @@ const calls = {
   runCommand: vi.fn(async () => true),
 }
 
-const mount = (paneId?: string, key: SessionKey | null = null): void => {
-  const snapshot: AppSnapshot = {
+const mount = (paneId?: string, key: SessionKey | null = null) => {
+  let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     runtimes: [runtime],
     activeRuntime: runtime.id,
@@ -70,8 +70,9 @@ const mount = (paneId?: string, key: SessionKey | null = null): void => {
       cwd: '/w',
     },
   }
+  const listeners = new Set<() => void>()
   const store = {
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
     transport: { request: vi.fn() },
@@ -91,6 +92,10 @@ const mount = (paneId?: string, key: SessionKey | null = null): void => {
       </StoreProvider>,
     )
   })
+  return { store, patch: (patch: Partial<AppSnapshot>) => act(() => {
+    snapshot = { ...snapshot, ...patch }
+    for (const listener of listeners) listener()
+  }) }
 }
 
 const textarea = (): HTMLTextAreaElement => {
@@ -293,4 +298,30 @@ it('fences an actual deferred handover when the same pane now belongs to a diffe
   await act(async () => { expect(await handOverToComposer({ paneId: 'owning-pane', sessionKey: 'fake:current', text: 'Current quote' })).toBe(true) })
   expect(container.querySelector('textarea')?.value).toBe('Current quote')
   vi.unstubAllGlobals()
+})
+
+it.each([false, true])('restores the conversation draft when lineage arrives after mounting the active segment (typed while opening: %s)', typed => {
+  const first = { runtime: runtime.id, sessionId: sessionId('first') }
+  const last = { runtime: runtimeId('next'), sessionId: sessionId('last') }
+  const originKey = sessionKey(first.runtime, first.sessionId), currentKey = sessionKey(last.runtime, last.sessionId)
+  const { store, patch } = mount('pane', currentKey)
+  const saved = 'Saved for this conversation', provisional = 'Typed while opening'
+  store.drafts.setLive(originKey, { text: saved, attachments: [] })
+  if (typed) type(provisional)
+  const lineage = { conversationId: 'one-chat', segments: [first, last] }
+  patch({ conversationLineages: new Map([[originKey, lineage], [currentKey, lineage]]) })
+  expect(textarea().value).toBe(typed ? provisional : saved)
+  expect(store.drafts.live(originKey)?.text).toBe(typed ? provisional : saved)
+  expect(store.drafts.live(currentKey)).toBeNull()
+  if (typed) expect(store.drafts.recoverable(currentKey)).toEqual([expect.objectContaining({ text: saved })])
+})
+
+it('keeps the draft editable while the chosen agent is opening', () => {
+  const key = sessionKey(runtime.id, sessionId('switching'))
+  const { patch } = mount('pane', key)
+  patch({ switchingConversations: new Set([key]) })
+  expect(textarea().placeholder).toContain('Switching agent')
+  type('For the new agent')
+  expect(textarea().value).toBe('For the new agent')
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled).toBe(true)
 })

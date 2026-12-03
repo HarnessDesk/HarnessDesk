@@ -1898,3 +1898,143 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).toContain('Limit reached')
   })
 })
+
+describe('agent switch history', () => {
+  const old = { runtime: runtimeId('first'), sessionId: sessionId('s-1') }
+  const middle = { runtime: runtimeId('second'), sessionId: sessionId('s-1') }
+  const current = { runtime: runtimeId('codex'), sessionId: sessionId('s-1') }
+  const transcript = (owner: typeof old, words: string) => session({
+    runtime: owner.runtime, id: owner.sessionId,
+    turns: [{ id: turnId('shared'), status: 'completed', items: [
+      { id: itemId('prompt'), type: 'userMessage', content: [{ type: 'text', text: words }] },
+      { id: itemId('answer'), type: 'assistantMessage', text: '[Source](src/file.ts:12)' },
+    ] }],
+  })
+  const switched = (active: Session, segments: (typeof old)[]) => {
+    const runtimes = [old, middle, current].map((segment, i) => ({
+      id: segment.runtime, name: 'Registry name', presentation: { name: ['First agent', 'Second agent', 'Current agent'][i] }, capabilities: {},
+    })) as unknown as AppSnapshot['runtimes']
+    const store = rig(active, new Map(), {
+      runtimes, conversationLineages: new Map([[KEY, { conversationId: 'chat', segments }]]),
+    }).store
+    const read = vi.fn<AppStore['readConversationSegment']>()
+    store.readConversationSegment = read
+    store.enterEditorFile = vi.fn()
+    return { store, read }
+  }
+
+  it('shows the amount before sending and lets the person inspect the handoff text', async () => {
+    const target = { ...current, handoff: { state: 'ready' as const, characters: 320, recentTurns: 1 } }
+    const { store, read } = switched(session(), [old, target])
+    read.mockResolvedValue(transcript(old, 'Prior request'))
+    store.readHandoffText = vi.fn().mockResolvedValue('The request: inspect <script>demo</script>')
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('With your next message')
+    expect([...container.querySelectorAll('[aria-live="polite"]')].some(one => one.textContent?.includes('With your next message'))).toBe(true)
+    expect(container.textContent).toContain('1 recent turn · 320 characters')
+    expect(store.readHandoffText).not.toHaveBeenCalled()
+    const preview = [...container.querySelectorAll('button')].find(b => b.textContent === 'View context')!
+    await act(async () => preview.click())
+    expect(store.readHandoffText).toHaveBeenCalledWith(target.runtime, target.sessionId)
+    expect(document.body.textContent).toContain('The request: inspect <script>demo</script>')
+    expect(document.querySelector('[role="dialog"] script')).toBeNull()
+  })
+
+  it('allows continuing without resending an unconfirmed active handoff from its preview', async () => {
+    const target = { ...current, handoff: { state: 'unconfirmed' as const, characters: 32 } }
+    const { store, read } = switched(session(), [old, target])
+    read.mockResolvedValue(transcript(old, 'Prior request'))
+    store.readHandoffText = vi.fn().mockResolvedValue('Earlier work')
+    store.recoverAgentSwitch = vi.fn().mockResolvedValue(undefined)
+    render(store)
+    await act(async () => {})
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"][aria-label="View context for Current agent"]')!.click())
+    const dismiss = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Continue without resending')
+    expect(store.recoverAgentSwitch).not.toHaveBeenCalled()
+    await act(async () => dismiss!.click())
+    expect(store.recoverAgentSwitch).toHaveBeenCalledWith({ ...current, action: 'skipHandoff' })
+  })
+
+  it('attributes segments in order, loads earlier segments on request, and isolates colliding native IDs', async () => {
+    const { store, read } = switched(transcript(current, 'Current question'), [old, middle, current])
+    read.mockImplementation(async (runtime) => runtime === old.runtime ? transcript(old, 'Original question') : transcript(middle, 'Middle question'))
+    render(store)
+    await act(async () => {})
+    const thread = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    expect(thread.textContent).toContain('Middle question')
+    expect(thread.textContent).not.toContain('Original question')
+    expect(read.mock.calls.map(([runtime]) => runtime)).toEqual([middle.runtime])
+    const earlier = [...thread.querySelectorAll('button')].find(button => button.textContent === 'Show earlier messages')!
+    await act(async () => earlier.click())
+    expect(document.activeElement?.textContent).toBe('Started with First agent')
+    const words = thread.textContent!
+    const positions = ['Started with First agent', 'Original question', 'Switched from First agent to Second agent', 'Middle question',
+      'Switched from Second agent to Current agent', 'Current question'].map(text => words.indexOf(text))
+    expect(positions.every((position, i) => position >= 0 && (i === 0 || position > positions[i - 1]!))).toBe(true)
+    expect(read.mock.calls.map(([runtime]) => runtime)).toEqual([middle.runtime, old.runtime])
+    expect(thread.querySelectorAll('[aria-label="Edit this message"]')).toHaveLength(1)
+    expect(thread.querySelector('[data-turn="shared"]')!.textContent).toContain('Current question')
+    const link = thread.querySelector<HTMLAnchorElement>('a[href="src/file.ts:12"]')!
+    act(() => link.click())
+    expect(store.enterEditorFile).not.toHaveBeenCalled()
+  })
+
+  it('clears a marked answer when the new agent reuses the previous turn and item IDs', async () => {
+    const previous = transcript(old, 'Previous question')
+    const previousKey = sessionKey(old.runtime, old.sessionId)
+    const { store, read } = switched(transcript(current, 'Different question'), [old, current])
+    read.mockResolvedValue(previous)
+    render(rig(previous, new Map(), {
+      runtimes: store.getSnapshot().runtimes, sessions: new Map([[previousKey, previous]]), activeSessionKey: previousKey,
+    }).store, previousKey)
+    const vote = container.querySelector<HTMLButtonElement>('[aria-label="Mark this response as poor"]')!
+    act(() => vote.click())
+    expect(container.textContent).toContain('Marked for review')
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Different question')
+    expect(container.textContent).not.toContain('Marked for review')
+  })
+
+  it('keeps history and the switch visible while the destination has no turns and retries a failed read', async () => {
+    const { store, read } = switched(session(), [old, current])
+    read.mockRejectedValueOnce(new Error('Saved history is offline')).mockResolvedValue(transcript(old, 'Restored question'))
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Switched from First agent to Current agent')
+    expect(container.textContent).toContain('Saved history is offline')
+    const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
+    await act(async () => retry.click())
+    expect(container.textContent).toContain('Restored question')
+    expect(container.textContent).not.toContain('Saved history is offline')
+    expect(container.querySelector('[data-slot="conversation-empty-state"]')).toBeNull()
+  })
+
+  it('explains an unavailable destination while keeping the previous messages readable', async () => {
+    const { store, read } = switched(session(), [old, current])
+    const before = store.getSnapshot()
+    const unavailable = { ...before, runtimes: before.runtimes.filter(one => one.id !== current.runtime) }
+    store.getSnapshot = () => unavailable
+    read.mockResolvedValue(transcript(old, 'Earlier reply'))
+    render(store)
+    await act(async () => {})
+    expect(container.textContent).toContain('Earlier reply')
+    expect(container.textContent).toContain('The current agent isn’t installed')
+    expect(container.textContent).toContain('Switched from First agent to an unavailable agent')
+  })
+
+  it('discards an outstanding history read after moving to an unrelated chat', async () => {
+    const { store, read } = switched(session(), [old, current])
+    let finish!: (value: Session) => void
+    read.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    render(store)
+    expect(container.textContent).toContain('Loading earlier messages')
+    const other = transcript({ runtime: current.runtime, sessionId: sessionId('unrelated') }, 'Unrelated question')
+    const key = sessionKey(other.runtime, other.id)
+    render(rig(other, new Map(), { sessions: new Map([[key, other]]), activeSessionKey: key }).store, key)
+    await act(async () => finish(transcript(old, 'Leaked question')))
+    expect(container.textContent).toContain('Unrelated question')
+    expect(container.textContent).not.toContain('Leaked question')
+  })
+})

@@ -334,7 +334,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const filePicker = useRef<HTMLInputElement>(null)
 
   const drafts = draftsOf(store)
-  const draftKey = key ?? NEW_SESSION_DRAFT_KEY
+  const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
+  const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? NEW_SESSION_DRAFT_KEY
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
   const recalled = useRef<SentPrompt | null>(null)
   const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
@@ -351,6 +352,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      declared before loading, so on a switch nothing is saved until the new
      conversation's own draft has been read in. */
   const draftOf = useRef(key)
+  const storedUnder = useRef(draftKey)
   const mounted = useRef(true)
   useLayoutEffect(() => {
     mounted.current = true
@@ -362,19 +364,31 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     const imagesWillBeLostOnReload =
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
     if (draftOf.current !== key || attachments.length || recalled.current?.text !== text) recalled.current = null
-    if (draftOf.current === key) {
+    if (draftOf.current === key && storedUnder.current === draftKey) {
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
     }
-  }, [drafts, key, text, attachments, imageReloadWarning])
+  }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
   useLayoutEffect(() => {
-    if (draftOf.current === key) return
+    if (draftOf.current === key && storedUnder.current === draftKey) return
+    let held = key ? drafts.live(draftKey) : null
+    // A deep link can reveal its lineage after the person starts typing.
+    // Keep those new words in the box and make an existing saved draft recoverable.
+    if (key && draftOf.current === key && storedUnder.current !== draftKey) {
+      const provisional = drafts.live(storedUnder.current)
+      if (provisional) {
+        if (held) drafts.addRecoverable(key, { ...held, reason: 'saved', detail: 'Saved before this conversation reopened.' })
+        drafts.setLive(storedUnder.current, { text: '', attachments: [] })
+        drafts.setLive(draftKey, provisional)
+        held = provisional
+      }
+    }
     draftOf.current = key
-    const held = key ? drafts.live(key) : null
+    storedUnder.current = draftKey
     setTrigger({ kind: 'none' })
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-  }, [drafts, key])
+  }, [drafts, key, draftKey])
   // Drag-and-drop: the counter survives the enter/leave pairs every child
   // fires as the pointer crosses it, so the highlight does not flicker.
   const dragDepth = useRef(0)
@@ -458,7 +472,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const canType = !record
   // A revealed key is not a conversation until its read succeeds. Keep the
   // draft editable, but never clear and submit it to a handle not yet open.
-  const awaitingConversation = key !== null && !session
+  const switchingAgent = key !== null && snapshot.switchingConversations.has(key)
+  const awaitingConversation = key !== null && (!session || switchingAgent)
   // A hand-off chip rides on the draft only; it leaves with the first message.
   const handoff = session ? null : draftHandoff
   /* What may be offered *here* — this conversation, its agent, this project.
@@ -1210,6 +1225,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
 
   const placeholder = useMemo(() => {
     if (record) return RECORD_REASON
+    if (switchingAgent) return 'Switching agent. You can keep typing.'
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
@@ -1222,7 +1238,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, session, stopping, waiting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping
@@ -1240,7 +1256,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     ? [health.message, health.remediation].filter(Boolean).join(' ')
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
   const sendTitle = readinessTitle ?? (awaitingConversation
-    ? 'Waiting for the conversation to open'
+    ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
     : !canSend
       ? undefined
       : busy

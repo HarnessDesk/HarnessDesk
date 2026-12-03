@@ -2,7 +2,9 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 11
+import { splitContext } from '@harnessdesk/protocol'
+
+const SCHEMA_VERSION = 14
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -152,6 +154,32 @@ export function openSessionDatabase(file: string): DatabaseSync {
         ALTER TABLE repos ADD COLUMN physical_path TEXT;
         ALTER TABLE repos ADD COLUMN folder_identity TEXT;
         PRAGMA user_version = 11;`)
+    })
+    if (version < 12) migrate(12, () => {
+      db.exec(`CREATE TABLE conversation_segments (
+          runtime TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+          position INTEGER NOT NULL, attempt_id TEXT UNIQUE, packet TEXT, scope TEXT, sending INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(runtime,id), UNIQUE(conversation_id,position));
+        CREATE TABLE conversation_restrictions (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
+        CREATE TABLE conversation_switches (
+          attempt_id TEXT PRIMARY KEY, runtime TEXT NOT NULL, id TEXT NOT NULL, target TEXT NOT NULL, allocated_id TEXT);
+        PRAGMA user_version = 12;`)
+    })
+    if (version < 13) migrate(13, () => {
+      db.exec(`ALTER TABLE conversation_segments ADD COLUMN handoff_state TEXT;
+        ALTER TABLE conversation_segments ADD COLUMN characters INTEGER;
+        ALTER TABLE conversation_segments ADD COLUMN recent_turns INTEGER;`)
+      // A v12 packet still on disk is pending or in flight. Cleared packets have no receipt.
+      const update = db.prepare('UPDATE conversation_segments SET handoff_state=?,characters=? WHERE runtime=? AND id=?')
+      for (const row of db.prepare('SELECT runtime,id,packet,sending FROM conversation_segments WHERE packet IS NOT NULL').iterate()) {
+        const body = splitContext(String(row.packet)).injections[0]?.text
+        if (body !== undefined) update.run(row.sending ? 'unconfirmed' : 'ready', [...body].length, row.runtime!, row.id!)
+      }
+      db.exec('PRAGMA user_version = 13')
+    })
+    if (version < 14) migrate(14, () => {
+      db.exec(`ALTER TABLE conversation_switches ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 14`)
     })
     return db
   } catch (error) { db.close(); throw error }

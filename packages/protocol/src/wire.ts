@@ -122,6 +122,7 @@ import type {
   InstallInfo,
 } from './runtime.js'
 import type {
+  ConversationLineage,
   RateLimits,
   RepoInfo,
   Session,
@@ -1704,6 +1705,28 @@ export interface HostMethods {
   'session/cache-snapshot': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: { readonly session: Session; readonly watermark: TranscriptWatermark; readonly identity: string } | null
+  }
+  /** Resolve any native segment to its conversation. Ordinary single-session chats have no record. */
+  'session/conversation': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: ConversationLineage | null
+  }
+  /** Fetch one immutable context body only when the person inspects its marker. */
+  'session/handoffText': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: string | null
+  }
+  'session/switchAgent': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly targetRuntime: RuntimeId; readonly attemptId: string }
+    result: ConversationLineage
+  }
+  /** Explicit recovery only. Neither decision creates a chat or resends a message. */
+  'session/switchRecovery': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId } & (
+      | { readonly action: 'releaseAllocation'; readonly attemptId: string }
+      | { readonly action: 'skipHandoff' }
+    )
+    result: ConversationLineage | null
   }
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
