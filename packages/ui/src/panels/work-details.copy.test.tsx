@@ -17,10 +17,10 @@ it('labels the displayed identity as Runtime until the seated Agent’s name is 
   const draw = () => act(() => root.render(<StoreProvider store={store}><ConversationDetails session={session} /></StoreProvider>))
   try {
     draw()
-    expect(host.querySelector('dt')?.textContent).toBe('Runtime')
+    expect(host.querySelector('[aria-label="Conversation facts"] dt')?.textContent).toBe('Runtime')
     name = 'Code reviewer'
     draw()
-    expect(host.querySelector('dt')?.textContent).toBe('Agent')
-    expect(host.querySelector('dd [data-slot="summary-value"]')?.textContent).toBe('Code reviewer')
+    expect(host.querySelector('[aria-label="Conversation facts"] dt')?.textContent).toBe('Agent')
+    expect(host.querySelector('[aria-label="Conversation facts"] [data-slot="summary-value"]')?.textContent).toBe('Code reviewer')
   } finally { act(() => root.unmount()); host.remove(); name = null }
 })

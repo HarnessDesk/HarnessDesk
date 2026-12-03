@@ -1,3 +1,4 @@
+import { teamChangesUnavailable } from '../lib/team-changes'
 import { overviewAttention } from '../lib/overview-attention'
 import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
@@ -105,7 +106,7 @@ import { FlowRunStatus } from './FlowRunStatus'
 import { RetryCheck } from './RetryCheck'
 import { WindowControls } from './WindowControls'
 import {
-  SeatList,
+  ListRow, ListRows, SeatList,
   ToolBody,
   ToolBodyControls,
   ToolSection,
@@ -1073,12 +1074,7 @@ export const TeamRoomPane = ({
     ? teamTriggerLabel(originStatus, triggerControl.view)
     : triggerControl.view?.reason ?? (triggerControl.ready ? undefined : triggerControl.problem ?? 'Trigger declaration is being read')
 
-  const teamRoot = goal?.goal.root ?? null
-  const target = goalRunOf(room, goal, snapshot.flowExecutions)?.target
-  const teamBranch = snapshot.worktrees.find(one => one.path === teamRoot)?.branch
-    ?? (snapshot.workspace?.path === teamRoot ? snapshot.workspace.git?.branch : null)
-  const teamChangesRefusal = !teamRoot || !teamBranch || !target?.base || !target.head
-    ? 'The Team branch and base are not recorded yet' : undefined
+  const teamChangesRefusal = teamChangesUnavailable(snapshot, room)
   const workOpen = open === 'overview' || open === 'run'
   const pendingReplies = attentionRows.filter(row => row.kind === 'request' && row.item.kind !== 'card').length
   const chatCount = held + pendingReplies
@@ -1106,10 +1102,12 @@ export const TeamRoomPane = ({
     ? [detailsRun.target.head, detailsRun.target.label].filter(Boolean).join(' on ') : detailsRun.target.label
     : (!detailsRun || detailsRun.id === flowExecution?.id) ? goal?.goal.at ?? null : null
   const detailsPullRequest = runPullRequest(detailsRun, snapshot.boardEvidence.get(room))
-  const detailsCosts = detailsRun ? runSeatCosts(detailsRun, allSeats.map(seat => ({
+  const earlierRun = !!detailsRun && detailsRun.id !== flowExecution?.id
+  const recorded = record || earlierRun
+  const detailsSeatCosts = detailsRun ? runSeatCosts(detailsRun, allSeats.map(seat => ({
     id: seat.record.id, cost: teamSeatCost({ team: room, report: report?.goal === room ? report : null }, seat.record.id,
       snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)?.capabilities.metered),
-  }))).summary : null
+  }))) : null
   const detailsInput: RunTimelineInput | null = detailsRun ? {
     execution: detailsRun, cards: intents, sessions: snapshot.sessions,
     evidence: snapshot.boardEvidence.get(room), findings: snapshot.findings.get(room)?.rows,
@@ -1117,17 +1115,24 @@ export const TeamRoomPane = ({
     origin: runOrigin(detailsRun, goal?.goal.origin.kind),
     attempts: checkAttempts.attempts, incompleteAttempts: checkAttempts.incomplete,
   } : null
-  const runChooser = runs.length > 1 ? <span aria-label="Choose a Run">
-    {runs.map((one, index) => <Button key={one.id} variant="choice" size="sm"
-      data-active={detailsRun?.id === one.id || undefined} onClick={() => setChosenRun(one.id)}>Run {index + 1}</Button>)}
-  </span> : undefined
+  const runChooser = runs.length > 1 ? <NativeSelect controlSize="compact" aria-label="Run in Details"
+    value={detailsRun?.id} onChange={event => setChosenRun(event.target.value)}>
+    {runs.map((one, index) => <option key={one.id} value={one.id}>Run {index + 1}</option>)}
+  </NativeSelect> : undefined
+  const historicalSeats = earlierRun ? (detailsSeatCosts?.ids ?? []).map(id => {
+    const seat = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === id)
+    const kept = goal?.receipt?.members?.find(one => one.seat === id)
+    const session = seat?.session ?? kept?.session ?? goal?.receipt?.answers.find(one => one.seat === id)?.session
+    const role = detailsRun.rounds.find(one => one.seats.includes(id))?.role
+    return { id, name: sanitizeText(seat?.agent?.name ?? kept?.agent ?? seat?.seatLabel ?? kept?.seatLabel ?? role ?? id),
+      key: session ? sessionKey(session.runtime, session.sessionId) : null }
+  }) : []
   const seatRows: SeatListRow[] = allSeats.map(seat => {
     const member = seat.key ? roster.find(one => one.key === seat.key) : undefined
     const key = seat.key
     const stopped = seat.record.closed != null
     const stoppedReason = stopped ? 'This Seat is stopped. Open its conversation to read the kept history.' : undefined
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable
-    const identity = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)
     const nickname = member?.peer.nickname ?? seat.name
     const name = compactSeatName(seat)
     const model = member ? seatModelName(member.peer.runtime, member.peer.model) : null
@@ -1142,7 +1147,7 @@ export const TeamRoomPane = ({
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
       ].filter(Boolean).map(one => ` · ${one}`).join('') : seat.role ?? 'Recorded Seat'),
-      state: stopped ? 'Stopped' : member && (snapshot.approvals.some(one => one.key === member.key) || snapshot.seatCarryOn.get(String(member.key))?.state === 'asked') ? 'Needs you' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
+      state: record ? 'Recorded' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
@@ -1152,24 +1157,45 @@ export const TeamRoomPane = ({
       removeRefusal: stoppedReason ?? (!goal ? 'This compatibility room is read-only' : undefined),
     }
   })
-  const filteredSeats = filter.trim() ? seatRows.filter(one => `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase())) : seatRows
+  const seatPriority = (row: SeatListRow) => row.state === 'Needs you' ? 0 : row.state === 'Working' ? 1 : 2
+  const filteredSeats = seatRows.filter(one => !needle || `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(needle))
+    .sort((a, b) => seatPriority(a) - seatPriority(b))
+  const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
+  const seatCount = earlierRun ? historicalSeats.length : seatRows.length
+  const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
+  const detailState = detailsRun && ({ running: 'Running', stalled: 'Needs you', settled: 'Done', stopped: 'Stopped' } as const)[detailsRun.state]
+  const sourceSubject = originStatus && originSubject(originStatus)
+  const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
+    : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
   useWorkDetails(mainOwner, <ToolBody>
-    <ToolSection label="Run" fold defaultOpen value={detailsRun ? ({ running: 'Running', stalled: 'Needs you', settled: 'Done', stopped: 'Stopped' } as const)[detailsRun.state] : 'No Run'}>
+    <ToolSection label="Run" fold defaultOpen value={detailsRun ? recorded ? 'Recorded' : runState?.label ?? detailState : 'No Run'}>
+      {attention && <ToolProse>{sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)}</ToolProse>}
       <TeamRunFacts input={detailsInput} number={detailsRun ? runs.findIndex(one => one.id === detailsRun.id) + 1 : 0}
         chooser={runChooser} at={detailsAt}
         continuesNumber={detailsRun?.continues ? runs.findIndex(one => one.id === detailsRun.continues) + 1 || undefined : undefined}
         flowFile={detailsRun && <RunFlowFile root={goal?.goal.root ?? null} name={detailsRun.document.flow.name} compact />}
-        originAction={originStatus?.url ? <Button variant="link" size="inline-link" onClick={() => void openExternal(originStatus.url!)}>Open</Button> : undefined}
-        originNote={originStatus ? originHoverWords(originStatus, triggerSourceTitle ?? 'Trigger') : undefined}
-        pullRequest={detailsPullRequest} cost={detailsCosts} trigger={triggerKind ? <>{teamTriggerLabel(originStatus, triggerControl.view)}{originStatus && <Text as="span" role="meta" ink="secondary"> · {originHoverWords(originStatus, triggerSourceTitle ?? 'Trigger')}</Text>}{triggerControl.view && <Text as="span" role="meta" title={triggerControl.view.reason ?? undefined}> · {triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused' : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state]}</Text>}{triggerControl.view?.reason && <Text as="span" role="meta"> · {triggerControl.view.reason}</Text>}{!detailsInput && originStatus?.url && <Button variant="link" size="inline-link" onClick={() => void openExternal(originStatus.url!)}>Open</Button>}</> : undefined} />
+        originNote={!earlierRun && originStatus ? originHoverWords(originStatus, triggerSourceTitle) : undefined}
+        originAction={!earlierRun && originStatus?.url ? <Button variant="link" size="inline-link" onClick={() => void openExternal(originStatus.url!)}>Open</Button> : undefined}
+        recordedResult={recorded ? detailState ?? undefined : undefined}
+        pullRequest={detailsPullRequest} cost={detailsSeatCosts?.summary}
+        trigger={!earlierRun && triggerKind ? <>
+          <span title={originStatus ? originHoverWords(originStatus, triggerSourceTitle) : triggerSourceTitle}>{teamTriggerLabel(originStatus, triggerControl.view, true)}</span>
+          {sourceSubject && <Text as="span" role="meta"> · {originStatus.source === 'pull-request' ? 'Pull request' : 'Issue'} {sourceSubject}</Text>}
+          {!recorded && triggerState && <Text as="span" role="meta"> · {triggerState}</Text>}
+          {!recorded && triggerControl.view?.reason && <Text as="span" role="meta"> · {sanitizeText(triggerControl.view.reason)}</Text>}
+          {originStatus?.url && <Button variant="link" size="inline-link" onClick={() => void openExternal(originStatus.url!)}>Open</Button>}
+        </> : undefined} />
     </ToolSection>
-    <ToolSection label="Seats" fold defaultOpen={seatRows.length > 0} value={seatRows.length} action={<Button variant="ghost" size="icon-sm" edge="end" aria-label="Seat an Agent in this Team"
-      disabled={record || !goal} title={record ? RECORD_REASON : !goal ? 'This compatibility room is read-only' : undefined}
-      onClick={() => setAdding(true)}><PlusIcon /></Button>}>
-      {roster.length > 4 && <ToolBodyControls><PanelFilter value={filter} onChange={setFilter} placeholder="Filter Seats" /></ToolBodyControls>}
-      {idleShared && <ToolProse variant="note">None of these agents has used the board yet.</ToolProse>}
-      {seatRows.length > 0 && filteredSeats.length === 0 && <EmptyState variant="inline" title={`No agent here matches “${filter.trim()}”.`} />}
-      <SeatList rows={filteredSeats} />
+    <ToolSection label="Seats" fold defaultOpen={seatCount > 0} value={recorded ? `${seatCount} · Read only` : seatCount}
+      action={!earlierRun && <Button variant="ghost" size={seatCount === 0 && goal && !record ? 'sm' : 'icon-sm'} edge="end" aria-label="Seat an Agent in this Team"
+        disabled={record || !goal} title={record ? RECORD_REASON : !goal ? 'This compatibility room is read-only' : undefined}
+        onClick={() => setAdding(true)}><PlusIcon />{seatCount === 0 && goal && !record ? 'Seat an agent' : null}</Button>}>
+      {(seatCount > 4 || needle) && <ToolBodyControls><PanelFilter value={filter} onChange={setFilter} placeholder="Filter Seats" /></ToolBodyControls>}
+      {!recorded && idleShared && <ToolProse variant="note">None of these agents has used the board yet.</ToolProse>}
+      {seatCount > 0 && (earlierRun ? filteredHistory : filteredSeats).length === 0 && <EmptyState variant="inline" title={`No seat matches “${filter.trim()}”.`} />}
+      {earlierRun ? <ListRows surface="panel">{filteredHistory.map(seat => <ListRow key={seat.id} size="sm"
+        lead={<AgentIcon />} title={seat.name} wrapTitle trail={seat.key ? <Button variant="link" size="inline-link"
+          onClick={() => show(seat.key!)}>Open</Button> : <Text role="meta">Recorded</Text>} />)}</ListRows> : <SeatList rows={filteredSeats} />}
     </ToolSection>
   </ToolBody>, Boolean(mainOwner))
 

@@ -152,9 +152,10 @@ const useFoot = (): readonly [readonly [string, string], ReportFoot] => {
   return [foot, onFoot]
 }
 
-export const ChangesView = () => {
+export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   const [query, setQuery] = useState('')
   const [empty, setEmpty] = useState(false)
+  useEffect(() => { if (turnReveal > 0) setQuery('') }, [turnReveal])
   // Staged and unstaged answer different questions — "what have I decided to
   // commit" versus "what else is there" — so the panel shows one at a time
   // rather than a merged diff that hides which is which.
@@ -184,7 +185,7 @@ export const ChangesView = () => {
         </>
       }
     >
-      <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} />
+      <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />
     </InspectorFrame>
   )
 }
@@ -258,7 +259,9 @@ const Changes = ({
   staged,
   onFoot,
   onEmptyChange,
+  turnReveal,
 }: {
+  turnReveal: number
   query: string
   staged: boolean
   onFoot: ReportFoot
@@ -393,6 +396,13 @@ const Changes = ({
       ),
     [turnDiff, needle],
   )
+  const turnHeading = useRef<HTMLSpanElement>(null), revealed = useRef(0)
+  useEffect(() => {
+    if (turnReveal === revealed.current || query || !turnHeading.current) return
+    revealed.current = turnReveal
+    turnHeading.current.scrollIntoView?.({ block: 'nearest' })
+    turnHeading.current.focus({ preventScroll: true })
+  }, [turnReveal, query, turnFiles.length])
   const locationForTurnPath = (path: string) => {
     const absolute = reportedAbsolutePath(path, session?.cwd)
     const endpoints = (turn?.items ?? []).flatMap(item => item.type === 'fileChange' ? item.changes.flatMap(change => {
@@ -466,7 +476,7 @@ const Changes = ({
     <>
       {turnFiles.length > 0 && (
         <>
-          <GroupLine left={`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
+          <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
           <DiffFilesView files={turnFiles} locationForPath={locationForTurnPath} />
         </>
       )}

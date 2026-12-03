@@ -53,7 +53,7 @@ test('the review scenes reopen the rail and open the folder actions menu', async
   await railToggle.click()
   await expect(railToggle).toHaveAttribute('aria-pressed', 'true')
   expect(await railShown()).toBe(true)
-  const branch = page.locator('[aria-label="Conversation facts"] [data-slot="summary-item"]')
+  const branch = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
     .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) })
   // A branch is said whole and wraps; its start and its end matter equally.
   await expect(branch.locator('[data-slot="summary-value"]')).toHaveText('feat/worktrees')

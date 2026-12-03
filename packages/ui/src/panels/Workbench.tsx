@@ -2,11 +2,13 @@ import { effectiveWindowMode } from '../editor'
 import { tileBrowserWorkbench } from '../lib/browser-tiles'
 import { PageRailHost, RailLeaveProvider, WorkDetailsOutlet, useRegisteredDetails, useRegisteredOwner } from './top-bar'
 import { useShellHosts } from './shell-hosts'
+import { WorkPaneTabs } from './WorkTools'
 import { RunDockProvider, RunDetailsView } from './run-dock'
 import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -15,8 +17,8 @@ import {
   type RefObject,
 } from 'react'
 
-import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
-import { CrossIcon, ExpandIcon, SettingsIcon, SwapIcon } from '../components/Icons'
+import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, EmptyState, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
+import { CrossIcon, ExpandIcon, PanelRightIcon, SettingsIcon, SwapIcon, TerminalIcon } from '../components/Icons'
 import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
@@ -350,7 +352,8 @@ const WorkToolBodies = ({ drawn }: { drawn: boolean }) => {
   const current = activeView(snapshot.workbench.right)
   const matching = entries.filter(entry => snapshot.workbench.toolOwners[entry.id] === subject &&
     toolOf(entry.view.kind) === selected?.tool && entry.view.kind === selected?.mode && supportsFixedTool(entry.view, snapshot.contributions))
-  const active = matching.find(entry => entry.id === current?.id)?.id ?? matching[0]?.id ?? null
+  const remembered = selected?.tabs?.find(tab => tab.mode === selected.mode)?.mount
+  const active = matching.find(entry => entry.id === remembered)?.id ?? matching.find(entry => entry.id === current?.id)?.id ?? matching[0]?.id ?? null
   const registered = useRegisteredOwner(owner)
   const open = Boolean(drawn && subject && focused && selected?.open)
   const editor = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor'
@@ -413,8 +416,10 @@ const RightPanel = () => {
   const min = dockLimits('right').min
   const subject = fixedSubject(workbench.main)
   const intent = subject ? workbench.frameTools[subject] : undefined
-  const terminal = intent?.tool === 'terminal'
-  const files = intent?.tool === 'files'
+  const empty = intent?.tabs?.length === 0
+  const terminal = !empty && intent?.tool === 'terminal'
+  const files = !empty && intent?.tool === 'files'
+  const panelId = useId()
   const adjacent = snapshot.adjacentSession
   const title = intent?.tool === 'changes' ? 'Changes' : terminal ? 'Terminal' : files ? 'Files' : intent?.tool === 'browser' ? 'Browser' : intent?.tool === 'simulator' ? 'Simulator' : intent?.tool === 'conversation' ? 'Conversation' : intent?.tool === 'activity' ? 'Trajectory' : 'Details'
   const max = Math.max(min, Math.min(dockLimits('right').max, snapshot.windowWidth -
@@ -423,21 +428,25 @@ const RightPanel = () => {
     {drawn && sized && <AreaSeam area="right" orientation="vertical" label="Resize the right panel" direction={-1} max={max} />}
     <FixedPanelFrame edge="right" open={drawn} className={styles.right} data-fixed-tool-frame="" style={{ width: '100%', height: '100%' }}
       onKeyDown={event => { if (adjacent && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); store.closeAdjacentSession() } }}
-      heading={adjacent ? 'Adjacent conversation' : title} actions={adjacent ? <Button variant="ghost" size="icon-sm" aria-label="Close adjacent conversation" title="Close adjacent conversation" onClick={() => store.closeAdjacentSession()}><CrossIcon size={16} /></Button> : <>
-        {intent?.tool === 'simulator' && <Button variant="ghost" size="icon-sm" aria-label="Simulator settings" title="Simulator settings"
+      heading={adjacent ? 'Adjacent conversation' : undefined} actions={adjacent &&
+        <Button variant="ghost" size="icon-sm" aria-label="Close adjacent conversation" title="Close adjacent conversation" onClick={() => store.closeAdjacentSession()}><CrossIcon size={16} /></Button>}
+      {...(noticeHost ? { 'data-notice-host': '' } : {})}>
+      {!adjacent && subject && drawn && <WorkPaneTabs subject={subject} panelId={panelId} actions={<>
+        {intent?.tool === 'simulator' && <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label="Simulator settings" title="Simulator settings"
           onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })}><SettingsIcon size={16} /></Button>}
-        <Button variant="ghost" size="icon-sm" aria-label={overlay ? 'Return to main' : 'Swap pane into main'} title={overlay ? 'Return to main' : 'Swap pane into main'}
+        <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label={overlay ? 'Return to main' : 'Swap pane into main'} title={overlay ? 'Return to main' : 'Swap pane into main'}
           onClick={() => overlay ? store.toggleWorkPanel() : store.swapWorkPane()}>{overlay ? <SwapIcon size={16} /> : <ExpandIcon size={16} />}</Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane" onClick={() => store.toggleWorkPanel()}><CrossIcon size={16} /></Button>
-      </>}
-       {...(noticeHost ? { 'data-notice-host': '' } : {})}>
+        <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane"
+          onClick={() => store.toggleWorkPanel()}><PanelRightIcon size={16} /></Button>
+      </>} />}
       {noticeHost && <NoticeStripOutlet host area="right" hostId="workbench:right" />}
       {noticeHost && <NoticeStripFallback area="right" />}
 
-      {adjacent ? <AdjacentPanel /> : <div data-shell-tool-bodies>
-        <div className={styles.layer} {...(terminal ? { 'data-hidden': '', inert: true } : {})}>
+      {adjacent ? <AdjacentPanel /> : <div data-shell-tool-bodies id={panelId} role={empty ? 'region' : 'tabpanel'} aria-label={empty ? 'Tools' : title} aria-labelledby={!empty && intent && drawn ? panelId + '-' + intent.tool : undefined}>
+        {empty && drawn && <EmptyState fill title="No open tabs"><Button variant="outline" size="sm" onClick={() => store.chooseWorkTool('terminal')}><TerminalIcon />Open Terminal</Button></EmptyState>}
+        <div className={styles.layer} {...(terminal || empty ? { 'data-hidden': '', inert: true } : {})}>
           {files && <DockPanel edge="bottom" data-shell-files-tree data-file-open={intent?.mode !== 'files'}><FilesPane /></DockPanel>}
-          <div data-shell-file-body {...(files && intent?.mode === 'files' ? { 'data-hidden': '', inert: true } : {})}><WorkToolBodies drawn={drawn && !terminal} /></div>
+          <div data-shell-file-body {...(files && intent?.mode === 'files' ? { 'data-hidden': '', inert: true } : {})}><WorkToolBodies drawn={drawn && !terminal && !empty} /></div>
         </div>
         <div className={styles.layer} {...(terminal && drawn ? {} : { 'data-hidden': '', inert: true })}><BottomPanel drawn={drawn && terminal} /></div>
       </div>}

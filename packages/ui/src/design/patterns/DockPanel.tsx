@@ -13,6 +13,7 @@ import { createElement, forwardRef } from 'react'
 import { CrossIcon } from '../../components/Icons'
 import { beginResize, endResize, markDragging } from '../../lib/resizing'
 import { cn } from '../../lib/utils'
+import railStyles from './DockPanel.module.css'
 import { ResizeHandle } from '../ui/resize-handle'
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs'
 
@@ -62,8 +63,8 @@ export const WorkbenchRail = forwardRef<HTMLElement, React.ComponentProps<'nav'>
   ({ as = 'div', cards = false, sheet = false, className, ...props }, ref) => createElement(as, {
     ref,
     'data-slot': 'workbench-rail',
-    className: cn(cards ? 'bg-transparent outline-none [&_[data-slot=tool-scroll]]:bg-transparent' : 'bg-(--hd-sidebar) outline-none data-[floating]:shadow-(--hd-shadow-lg)',
-      sheet && 'bg-(--hd-rail-sheet-fill) backdrop-filter-(--hd-rail-sheet-filter) rounded-(--hd-radius-matted) border border-(--hd-border) shadow-(--hd-shadow-lg)', className),
+    className: cn(cards && railStyles.activity, cards && !sheet && 'border-s border-(--hd-border)', cards ? 'bg-(--hd-background) outline-none [&_[data-slot=tool-scroll]]:bg-transparent' : 'bg-(--hd-sidebar) outline-none data-[floating]:shadow-(--hd-shadow-lg)',
+      sheet && 'rounded-(--hd-radius-matted) border border-(--hd-border) shadow-(--hd-shadow-lg)', className),
     ...props,
   }),
 )

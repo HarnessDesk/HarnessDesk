@@ -114,7 +114,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
     })
   }
-  test(`B7a actual Details disclosures and facts share the card inset in ${theme}`, async ({ page }) => {
+  test(`B7a activity labels and facts share the sheet inset and type hierarchy in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?frame-wall=conversation&theme=${theme}`)
@@ -127,8 +127,17 @@ for (const theme of ['light', 'dark'] as const) {
       const fact = element.querySelector('[data-slot="summary-item"] dt')!
       return [label, fact, fold].map(node => node.getBoundingClientRect().left - element.getBoundingClientRect().left)
     })
-    const rowEdge = FRAME.panel.pad + 1 + FRAME.panel.cardPadX
-    // The disclosure's hover plate stands 4px inside the card, 8px of air before the words (docs/design.md).
+    // One dock seam, the 4px outer gutter, then the standard row inset.
+    const rowEdge = 1 + 4 + FRAME.panel.cardPadX
+    const section = panel.locator('[data-slot="tool-section"]').first()
+    await expect(section).toHaveCSS('border-top-width', '0px')
+    const facts = panel.locator('[data-slot="summary-value"]').first()
+    await expect(facts).toHaveCSS('font-size', '14px')
+    await expect(facts).toHaveCSS('font-weight', '400')
+    const label = panel.locator('[data-group-surface="tool"] [data-role="row"]').first()
+    await expect(label).toHaveCSS('font-size', '13px')
+    await expect(label).toHaveCSS('font-weight', '500')
+    expect(await facts.evaluate(el => getComputedStyle(el).fontFamily)).toMatch(/^-apple-system/)
     expect(edges).toEqual([rowEdge, rowEdge, rowEdge - 8])
   })
   test(`B7a terminal carries its actual resource id and synthetic scrollback in ${theme}`, async ({ page }) => {
@@ -141,3 +150,26 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => terminal.innerText()).toContain('storefront')
   })
 }
+
+test('a hidden tool can regain keyboard focus and its shell survives closing the tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-tool=changes')
+  const strip = page.getByRole('tablist', { name: 'Open tools' })
+  const others = ['Terminal', 'Files', 'Browser', 'Simulator', 'Trajectory', 'Details']
+  let shell = ''
+  for (const name of others) {
+    await page.getByRole('button', { name: 'Add tool', exact: true }).click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
+    await expect(strip.getByRole('tab', { name, exact: true, selected: true })).toBeVisible()
+    if (name === 'Terminal') shell = await page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true }).innerText()
+  }
+  await page.getByRole('button', { name: 'More tabs' }).click()
+  await page.getByRole('menuitem', { name: 'Trajectory', exact: true }).click()
+  await expect(strip.getByRole('tab', { name: 'Trajectory', selected: true })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(strip.getByRole('tab', { name: 'Details', selected: true })).toBeFocused()
+  for (let i = 0; i < others.length + 1; i++) await page.getByRole('button', { name: 'Close selected tab' }).click()
+  await expect(page.getByText('No open tabs', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Open Terminal' }).click()
+  await expect(page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true })).toHaveText(shell)
+})

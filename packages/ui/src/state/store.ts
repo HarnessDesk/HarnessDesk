@@ -17,7 +17,7 @@ import { measureSessionFolders, missingSessionFolder, sessionFolderRecord } from
 import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { type TeamChatLayout, type TeamFramePage } from './layout'
 import { replaceTeamPayload } from './workbench'
-import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseTool, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
+import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
 import { transcriptFingerprint, transcriptSessionFingerprint } from './transcript-fingerprint'
@@ -6301,7 +6301,7 @@ export class AppStore {
         opened = { ...opened, toolOwners: { ...opened.toolOwners, [mount.id]: subject },
           frameSubjects: { ...opened.frameSubjects, [subject]: { paneId: origin.pane.id, view: origin.pane.view } },
           frameTools: { ...opened.frameTools, [subject]: { ...(openingDoor && (currentIntent?.tool !== 'terminal' || !currentIntent.open)
-            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseTool(currentIntent, 'terminal')), selectedTerminal: mount.id } } }
+            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
       this.#setWorkbench(opened)
     } catch (error) {
@@ -6632,7 +6632,7 @@ export class AppStore {
       if (next) this.#setWorkbench(next)
       return
     }
-    const intent = chooseTool(before.frameTools[subject], tool, mode, toggle)
+    const intent = chooseSubjectTool(before, subject, tool, mode, toggle)
     if (tool === 'terminal' && intent.open && !dockViews(before.bottom).some(one => one.view.kind === 'terminal' && (!before.toolOwners[one.id] || before.toolOwners[one.id] === subject))) {
       const pane = findPane(before.main, before.main.focused)!
       this.#setWorkbench({ ...before, frameTools: { ...before.frameTools, [subject]: intent },
@@ -6667,12 +6667,26 @@ export class AppStore {
       frameTools: { ...before.frameTools, [subject]: intent },
       frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } })
   }
+  selectWorkToolTab(tool: WorkTool): void {
+    const subject = this.workSubject()
+    if (subject) this.#setWorkbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+  }
+  closeWorkToolTab(): void {
+    const subject = this.workSubject()
+    if (subject) this.#setWorkbench(closeToolTab(this.#snapshot.workbench, subject, this.#snapshot.contributions))
+  }
   toggleWorkPanel(): void {
     if (this.#snapshot.adjacentSession) { this.closeAdjacentSession(); return }
     const subject = this.workSubject()
     if (!subject) return
     const before = this.#snapshot.workbench
     const current = before.frameTools[subject] ?? { tool: 'details', mode: 'details', open: false } as const
+    if (current.tabs?.length === 0) {
+      const before = this.#snapshot.workbench
+      this.#setWorkbench({ ...before, right: { ...before.right, collapsed: current.open },
+        frameTools: { ...before.frameTools, [subject]: { ...current, open: !current.open } } })
+      return
+    }
     this.chooseWorkTool(current.tool, current.mode, true)
   }
   toggleWorkRail(): void {
@@ -9819,6 +9833,9 @@ export class AppStore {
         ...(preferences['surface'] === 'cards' || preferences['surface'] === 'sheet'
           ? { surface: preferences['surface'] }
           : {}),
+        ...(preferences['typography'] === 'system' || preferences['typography'] === 'default'
+          ? { typography: preferences['typography'] }
+          : {}),
       })
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
@@ -10526,6 +10543,11 @@ export class AppStore {
   setSurface(surface: AppSnapshot['surface']): void {
     this.#patch({ surface })
     void this.#writePreference({ surface }, 'The surface')
+  }
+
+  setTypography(typography: AppSnapshot['typography']): void {
+    this.#patch({ typography })
+    void this.#writePreference({ typography }, 'The typography theme')
   }
 
   /** Choose application artwork independently; null is an explicit reset, never legacy fallback. */

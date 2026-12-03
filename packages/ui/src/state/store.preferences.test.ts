@@ -173,7 +173,7 @@ it('reports a refused diff preference write while preserving the visible choice'
   expect(store.getSnapshot().diffPrefs.wrap).toBe(false)
 })
 
-it('keeps the surface like every other appearance preference, and reads it back', async () => {
+it('keeps the surface and typography theme and reads them back independently', async () => {
   const stored: Record<string, unknown> = {}
   vi.mocked(store.transport.request).mockImplementation((async (method: string, params: unknown) => {
     if (method === 'app/state/set') Object.assign(stored, (params as { patch: Record<string, unknown> }).patch)
@@ -181,9 +181,12 @@ it('keeps the surface like every other appearance preference, and reads it back'
   }) as never)
 
   expect(store.getSnapshot().surface).toBe('cards')
+  expect(store.getSnapshot().typography).toBe('default')
+  store.setTypography('system')
   store.setSurface('sheet')
   expect(store.getSnapshot().surface).toBe('sheet')
   await vi.waitFor(() => expect(stored['surface']).toBe('sheet'))
+  await vi.waitFor(() => expect(stored['typography']).toBe('system'))
 
   const reread = async (): Promise<AppStore> => {
     const fresh = new AppStore('ws://localhost:0/')
@@ -193,6 +196,9 @@ it('keeps the surface like every other appearance preference, and reads it back'
     return fresh
   }
   expect((await reread()).getSnapshot().surface).toBe('sheet')
+  expect((await reread()).getSnapshot().typography).toBe('system')
+  stored['typography'] = 'unknown'
+  expect((await reread()).getSnapshot().typography).toBe('default')
   // A surface this build does not know is Cards, never a value put on the body.
   stored['surface'] = 'paper'
   expect((await reread()).getSnapshot().surface).toBe('cards')

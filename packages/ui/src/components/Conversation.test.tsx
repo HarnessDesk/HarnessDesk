@@ -405,7 +405,7 @@ it('draft and conversation keep the fixed browser door and More in the shell', (
 
 it('folder facts remain readable in Details when the shell title folds', () => {
   render(rig(session()).store)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
   expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('repo')
   expect(folder.getAttribute('title')).toBe('/repo')
@@ -529,23 +529,21 @@ it('a plain conversation’s header is unchanged, and asks nothing about an Agen
 
 it('Details reports the recorded held or asked ceiling, and leaves unknown facts unknown', () => {
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6', agent: 'reviewer', ceiling: { level: 'read', hold: 'held' }, ceilingNote: 'Read-only sandbox; anything past it asks you' } })).store)
-  const facts = () => container.querySelector('[aria-label="Conversation facts"]')!
-  const ceiling = () => [...facts().querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Ceiling')
-  const details = () => [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Conversation"] button')].find(one => one.textContent?.trim() === 'Details')!
+  const ceiling = () => [...container.querySelectorAll<HTMLButtonElement>('section[aria-label="Conversation"] [data-slot="tool-fold"] button')].find(one => /Held/i.test(one.textContent ?? ''))
   expect(ceiling()?.textContent).toContain('Read')
   expect(ceiling()?.textContent).toContain('Held')
   expect(ceiling()?.textContent).not.toContain('Asked')
-  expect(ceiling()?.querySelector('[title*="Read-only sandbox"]')).not.toBeNull()
-  expect(details().getAttribute('aria-expanded')).toBe('false')
+  expect(ceiling()?.title).toContain('Read-only sandbox')
+  expect(ceiling()!.getAttribute('aria-expanded')).toBe('false')
   expect(container.textContent).not.toContain('Read-only sandbox')
-  act(() => details().click())
+  act(() => ceiling()!.click())
   expect(container.textContent).toContain('Held: Read-only sandbox')
   expect(container.querySelector('header [data-ceiling]')).toBeNull()
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6', agent: 'writer', ceiling: { level: 'edit', hold: 'asked' } } })).store)
   expect(ceiling()?.textContent).toContain('Edit')
   expect(ceiling()?.textContent).toContain('Asked, not held')
-  expect(ceiling()?.querySelector('[title*="Asked, not held"]')).not.toBeNull()
-  if (details().getAttribute('aria-expanded') === 'false') act(() => details().click())
+  expect(ceiling()?.title).toContain('Asked, not held')
+  if (ceiling()!.getAttribute('aria-expanded') === 'false') act(() => ceiling()!.click())
   expect(container.textContent).toContain("The desk's own tools still refuse anything above it.")
   render(rig(session({ settings: { cwd: '/repo', model: 'gpt-5.6' } })).store)
   expect(ceiling()).toBeUndefined()
@@ -862,7 +860,7 @@ it('heads a recorded typed lookalike with its pasted first line', () => {
 
 it('Details names the conversation facts and keeps the fresh checkout branch', () => {
   render(rig(session({ git: { branch: 'main' } as Session['git'] })).store)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   expect(facts).not.toBeNull()
   expect(facts.textContent).toContain('Branchmain')
   expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
@@ -892,6 +890,9 @@ it('Details renders the latest recorded plan states and respects an explicit cle
   ] }
   render(rig(session({ turns: [old, latest] })).store)
   const plan = container.querySelector('[data-slot="tool-body"] [aria-label="Plan"]')!
+  const reveal = plan.querySelector('button')!
+  expect(reveal.textContent).toBe('Review <script>unsafe()</script> changes')
+  act(() => reveal.click())
   expect([...plan.querySelectorAll('[data-slot="checklist-item"]')].map(one => one.getAttribute('data-state'))).toEqual(['done', 'active', 'pending'])
   expect(plan.textContent).not.toContain('Old plan')
   expect(plan.querySelector('script')).toBeNull()
@@ -911,9 +912,9 @@ it('leaves no ceiling wrapper on the plain conversation path', () => {
   expect(container.querySelector('header [data-slot="ceiling-wrap"]')).toBeNull()
 })
 
-it('a draft with no folder has a truthful Details fact and no folder action', () => {
+it('a draft with no folder offers to open one and omits repository actions', () => {
   render(rig(null, new Map(), { workspace: null }).store, null)
-  expect(container.querySelector('[aria-label="Conversation facts"]')?.textContent).toContain('Not chosen')
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
   expect(container.querySelector('button[aria-label="Folder actions"]')).toBeNull()
   expect(container.textContent).not.toContain('reported for this draft')
   expect(container.querySelector('[aria-label="Plan"]')).toBeNull()
@@ -1433,7 +1434,7 @@ it('omits legacy history-source copy for multiple accounts', () => {
 
 it('draft Details names the folder by its last part, with its full path on hover (#1720)', () => {
   render(rig(null, new Map(), { workspace: { path: '/work/long/project/first-run-1720', name: 'first-run-1720' } as AppSnapshot['workspace'] }).store, null)
-  const facts = container.querySelector('[aria-label="Conversation facts"]')!
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
   const folder = [...facts.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Folder')!
   expect(folder.querySelector('[data-slot="summary-value"]')?.textContent).toBe('first-run-1720')
   expect(folder.querySelector('[data-slot="middle-truncate"]')).toBeNull()

@@ -74,6 +74,9 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 | token | value |
 | --- | --- |
 | `--hd-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
+| `--hd-font-activity` | `-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif` |
+| `--hd-activity-label-weight` | `500` |
+| `--hd-activity-label-ink` | `color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))` |
 | `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hdp-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
@@ -274,8 +277,6 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-bar-pad` | `12px` |
 | `--hd-bar-tool-gap` | `4px` |
 | `--hd-rail-inset` | `8px` |
-| `--hd-rail-sheet-fill` | `color-mix(in srgb, rgb(255, 255, 255) 88%, transparent)` |
-| `--hd-rail-sheet-filter` | `blur(12px)` |
 | `--hd-bar-ink` | `calc(8px + 8px + 1px)` |
 | `--hd-column` | `736px` |
 | `--hd-composer-notices-max-height` | `60dvh` |
@@ -551,6 +552,8 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-accent-dim` | `rgba(52, 88, 240, 0.12)` |
 | `--hd-accent-foreground` | `rgb(255, 255, 255)` |
 | `--hd-primary-foreground` | `rgb(255, 255, 255)` |
+| `--hd-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
+| `--hd-font-display` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-sidebar-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-selected-foreground` | `` |
 | `--hd-sidebar-selected-muted-foreground` | `` |
@@ -3079,6 +3082,13 @@ A row with nothing to read — no usage reported, a sign-in needed — passes
 `note` instead of a reading: the sentence takes the meter's, the figure's
 and the reset's columns, so it starts where the bars do in the rows above
 rather than straight after its name, and the name column stays one width.
+
+### `WorkToolTabBar`
+
+`packages/ui/src/design/patterns/WorkToolTabBar.tsx`
+
+The fixed tool pane's primary tabs. The terminal shells, browser pages and
+other tool-specific choices stay in a second row owned by the active tool.
 
 ### `LeadContract`
 

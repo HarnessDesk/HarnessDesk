@@ -23,7 +23,6 @@
 .top { grid-area: top; min-width: 0; }
 .main { grid-area: main; position: relative; min-width: 0; min-height: 0; }
 .rail { grid-area: rail; position: relative; min-width: 0; min-height: 0; overflow: auto; }
-/* The rail owns its material; its scroller cannot repaint the glass opaque. */
 .right { overflow: hidden; grid-area: right; position: relative; min-width: 0; min-height: 0; }
 .bottom { visibility: hidden; pointer-events: none; position: absolute; left: var(--frame-left); right: 0; bottom: 0; top: calc(100% - var(--frame-bottom-retained)); }
 .shell[data-rail-open='true'][data-rail-floats='false'] { --frame-rail: var(--frame-rail-width); }

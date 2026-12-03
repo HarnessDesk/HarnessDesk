@@ -83,14 +83,17 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
   </section>
 }
 /** The rest of a card behind one quiet line: "All facts", "Show all". */
-export const ToolFold = ({ label, children }: { label: string; children: ReactNode }) => {
+export const ToolFold = ({ label, title, icon, value, children }: { label: string; title?: string; icon?: ReactNode; value?: ReactNode; children: ReactNode }) => {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   return <div data-slot="tool-fold">
     <div className="flex min-h-(--hd-panel-row-h) items-center px-(--hd-inset-row)">
-      <Button variant="ghost" size="content-min" bordered={false} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
+      <Button variant="ghost" size="content-min" bordered={false} title={title} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
         className="hd-no-drag -mx-(--hd-space-2) min-w-0 flex-1 justify-start gap-(--hd-space-1) px-(--hd-space-2) text-left">
-        <Text role="muted" ink="secondary">{label}</Text><DisclosureChevron open={open} size="sm" placement="trailing" />
+        {icon && <span aria-hidden="true" className="me-(--hd-space-1) flex shrink-0 items-center text-(--hd-secondary-foreground) [&_svg]:size-4">{icon}</span>}
+        <Text role={icon ? 'prose' : 'muted'} ink={icon ? 'primary' : 'secondary'} className={icon ? 'min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]' : undefined}>{label}</Text>
+        {value != null && <Text role="muted" ink="secondary" className="ms-auto shrink-0">{value}</Text>}
+        <DisclosureChevron open={open} size="sm" placement="trailing" />
       </Button>
     </div>
     <div id={bodyId} hidden={!open}>{open && children}</div>

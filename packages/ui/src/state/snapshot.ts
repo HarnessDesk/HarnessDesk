@@ -746,6 +746,7 @@ export interface AppSnapshot {
    * design/foundation/tokens.sheet.css.
    */
   readonly surface: 'cards' | 'sheet'
+  readonly typography: 'default' | 'system'
   /**
    * Tasks the person reworded, by session key. The Tasks panel is a read of
    * the conversation, so an edit is the one thing in it the transcript does
@@ -1073,6 +1074,7 @@ const EMPTY: AppSnapshot = {
   faces: 'round',
   look: 'desk',
   surface: 'cards',
+  typography: 'default',
   planEdits: {},
   listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,

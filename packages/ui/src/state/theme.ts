@@ -22,7 +22,7 @@ export type ResolvedTheme = 'light' | 'dark'
 const query = (): MediaQueryList => window.matchMedia('(prefers-color-scheme: dark)')
 
 export const useTheme = (): ResolvedTheme => {
-  const { theme: preference, palette, accent, corners, faces, look, surface, preferencesLoaded, status } = useSnapshot()
+  const { theme: preference, palette, accent, corners, faces, look, surface, typography, preferencesLoaded, status } = useSnapshot()
   const faceStartup = useRef(document.body.hasAttribute('data-hd-faces-pending'))
   const [system, setSystem] = useState<ResolvedTheme>(() => (query().matches ? 'dark' : 'light'))
 
@@ -91,6 +91,11 @@ export const useTheme = (): ResolvedTheme => {
     if (surface === 'cards') document.body.removeAttribute('data-hd-surface')
     else document.body.setAttribute('data-hd-surface', surface)
   }, [surface])
+
+  useLayoutEffect(() => {
+    if (typography === 'system') document.body.setAttribute('data-hd-typography', 'system')
+    else document.body.removeAttribute('data-hd-typography')
+  }, [typography])
 
   useEffect(() => {
     setNativeTheme(preference)

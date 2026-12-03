@@ -101,7 +101,7 @@ test('a Goal a trigger opened names its source in Details, with no Intake data f
   const origin = runFact(await teamDetails(frame), 'Trigger')
   await expect(origin).toBeVisible()
   await expect(origin).toContainText('Pull request #12')
-  await expect(origin).toContainText(/started this Goal/i)
+  await expect(origin.getByTitle(/started this Goal/i)).toBeVisible()
   await expect(origin.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
   // The title never repeats the trigger's own id or source facts.
   await expect(frame.locator('[data-slot="top-bar"]')).not.toContainText('from trigger')

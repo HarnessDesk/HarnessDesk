@@ -390,7 +390,7 @@ it('Team publishes one shell row, four tools and persistent Run then Seats on Ov
   await act(async () => openRail())
   const sections = container.querySelectorAll('[data-slot="tool-body"] [data-slot="tool-section"]')
   expect([...sections].map(one => one.querySelector('[data-slot="tool-section-fold"]')?.getAttribute('aria-label'))).toEqual(['Run', 'Seats'])
-  expect([...sections].map(one => one.querySelector('[data-slot="tool-section-value"]')?.textContent)).toEqual(['Running', '2'])
+  expect([...sections].map(one => one.querySelector('[data-slot="tool-section-value"]')?.textContent)).toEqual(['Needs you', '2'])
   expect(container.querySelector('[aria-label="Team Run facts"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="tool-body"] [data-slot="summary-card"][data-surface="card"]')).toBeNull()
 })
@@ -593,7 +593,7 @@ it('Run again retains both original Runs and continuation in the real parent Det
   expect(store.getSnapshot().flowExecutions.size).toBe(2)
   expect(container.querySelector('[aria-label="Choose a Run"]')).not.toBeNull()
   await act(async () => openRail())
-  expect([...container.querySelectorAll('[aria-label="Choose a Run"] button')].map(one => one.textContent)).toEqual(['Run 1', 'Run 2'])
+  expect([...container.querySelectorAll('select[aria-label="Run in Details"] option')].map(one => one.textContent)).toEqual(['Run 1', 'Run 2'])
   expect([...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.textContent?.startsWith('Continues'))?.textContent).toContain('Run 1')
 })
 

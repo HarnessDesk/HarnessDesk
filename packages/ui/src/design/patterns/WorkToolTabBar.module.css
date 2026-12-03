@@ -1,0 +1,31 @@
+.bar { font-family: var(--hd-font-activity); background: var(--hd-sidebar); }
+.slot { position: relative; min-width: 0; flex: 1; overflow: hidden; }
+.heading { font-size: var(--hd-text-sm); font-weight: var(--hd-weight-medium); }
+.measure { position: absolute; inset-block-start: 0; inset-inline-start: 0; width: max-content; display: flex; gap: var(--hd-space-1); visibility: hidden; pointer-events: none; }
+.bar .list { width: 100%; justify-content: flex-start; height: var(--hd-tabs-h); overflow: hidden; gap: var(--hd-space-1); }
+.bar .list::-webkit-scrollbar { display: none; }
+.bar .tab {
+  display: inline-flex; align-items: center; white-space: nowrap; border: var(--hd-border-width) solid transparent;
+  -webkit-app-region: no-drag;
+  flex: none;
+  max-width: 100%;
+  height: var(--hd-control-h);
+  padding-inline: var(--hd-space-2);
+  gap: var(--hd-space-1);
+  border-radius: var(--hd-radius-md);
+  color: var(--hd-secondary-foreground);
+  font-size: var(--hd-text-sm);
+  font-weight: var(--hd-weight-normal);
+}
+.bar .tab span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .tab::after { display: none; }
+.list .tab:hover { background: var(--hd-hover); color: var(--hd-foreground); }
+.bar .list .tab[data-active] {
+  background: var(--hd-background);
+  border-color: var(--hd-border);
+  color: var(--hd-foreground);
+  font-weight: var(--hd-weight-medium);
+  box-shadow: var(--hd-shadow-sm);
+}
+.list .tab:active { background: var(--hd-muted); }
+.list .tab:focus-visible { outline-offset: calc(-1 * var(--hd-ring-width)); }

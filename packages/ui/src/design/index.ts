@@ -237,6 +237,7 @@ export {
 } from './patterns/ChannelMessage'
 export { AgentCard, MemberName, CardBand, CardCrest, CardCrestBody, CardShell, type AgentCardAction, type AgentCardCaution, type AgentCardSubject } from './patterns/AgentCard'
 export * from './patterns/DockPanel'
+export { WorkToolTabBar } from './patterns/WorkToolTabBar'
 export { TerminalShellTabs, type TerminalShellTab } from './patterns/TerminalShellTabs'
 export { Checklist, ChecklistItem, type ChecklistState } from './patterns/Checklist'
 export { QrCode } from './patterns/QrCode'

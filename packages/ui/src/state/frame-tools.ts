@@ -3,7 +3,15 @@ import { fixedSubject, dock, dockViews, replaceView, activate, activeView, focus
 import { findPane, sameView, type PaneView } from './layout'
 
 export type WorkTool = 'conversation' | 'details' | 'changes' | 'activity' | 'browser' | 'simulator' | 'terminal' | 'files'
+export interface WorkToolTab {
+  readonly mode: string
+  /** Exact resource that was showing when its tab moved to the background. */
+  readonly mount?: string
+}
+
 export interface ToolIntent {
+  /** Older layouts and single tools need only the selected tool and mode. */
+  readonly tabs?: readonly WorkToolTab[]
   readonly tool: WorkTool
   readonly mode: string
   readonly open: boolean
@@ -64,6 +72,86 @@ export const chooseTool = (before: ToolIntent | undefined, tool: WorkTool, mode 
   ...(before?.expanded === undefined ? {} : { expanded: toggle && before.open && before.tool === tool && before.mode === mode ? false : before.expanded }),
   tool, mode, open: !(toggle && before?.open && before.tool === tool && before.mode === mode),
 })
+/** A single-tool saved layout already describes its sole tab. */
+const intentTabs = (intent: ToolIntent | undefined): readonly WorkToolTab[] =>
+  intent?.tabs ?? (intent && (intent.mode !== 'details' || intent.open) ? [{ mode: intent.mode }] : [])
+
+/** A shared dock can be showing another subject. Preserve the selected
+ * resource when a tab could otherwise restore more than one document. */
+const rememberMount = (bench: Workbench, subject: string, intent: ToolIntent, mount: string | undefined): ToolIntent => {
+  if (!mount) return intent
+  const matches = dockViews(bench.right).filter(entry => bench.toolOwners[entry.id] === subject && entry.view.kind === intent.mode)
+  if (matches.length < 2 || !matches.some(entry => entry.id === mount)) return intent
+  return { ...intent, tabs: intentTabs(intent).map(tab => tab.mode === intent.mode ? { mode: tab.mode, mount } : tab) }
+}
+
+export const chooseSubjectTool = (before: Workbench, subject: string, tool: WorkTool, mode: string = tool, toggle = false): ToolIntent => {
+  const prior = before.frameTools[subject]
+  const intent = chooseTool(prior, tool, mode, toggle && prior?.tabs?.length !== 0)
+  const tabs = [...intentTabs(prior)]
+  const active = activeView(before.right)
+  if (prior && prior.tool !== tool && active && before.toolOwners[active.id] === subject && active.view.kind === prior.mode) {
+    const outgoing = tabs.findIndex(tab => toolOf(tab.mode) === prior.tool)
+    if (outgoing >= 0) tabs[outgoing] = { mode: prior.mode, mount: active.id }
+  }
+  const index = tabs.findIndex(tab => toolOf(tab.mode) === tool)
+  if (index < 0) tabs.push({ mode })
+  else tabs[index] = { mode }
+  return tabs.length > 1 ? { ...intent, tabs } : intent
+}
+
+/** A restored tab can never select another subject's retained mount. */
+export const workToolTabs = (before: Workbench, subject: string, contributions: readonly CapabilityContribution[] = []): readonly WorkToolTab[] => {
+  const entries = dockViews(before.right)
+  const intent = before.frameTools[subject]
+  return intentTabs(intent).filter(tab => {
+    if (tab.mode === 'conversation') return intent?.beforeEditor !== undefined || intent?.tool === 'conversation'
+    if (tab.mode === 'simulator' && subject.startsWith('team:')) return false
+    if (tab.mount) return entries.some(entry => entry.id === tab.mount && entry.view.kind === tab.mode
+      && before.toolOwners[entry.id] === subject && supportsFixedTool(entry.view, contributions))
+    if (['browser', 'file', 'preview', 'git', 'plugin', 'agents'].includes(tab.mode)) {
+      return entries.some(entry => entry.view.kind === tab.mode && before.toolOwners[entry.id] === subject && supportsFixedTool(entry.view, contributions))
+    }
+    return true
+  })
+}
+
+/** Switching and closing a tool tab are navigation. Resource lifetime belongs
+ * to the shell, document and browser controls inside their own tools. */
+export const selectWorkToolTab = (before: Workbench, subject: string, tool: WorkTool, contributions: readonly CapabilityContribution[]): Workbench => {
+  if (fixedSubject(before.main) !== subject) return before
+  const target = workToolTabs(before, subject, contributions).find(tab => toolOf(tab.mode) === tool)
+  if (!target) return before
+  const intent = chooseSubjectTool(before, subject, tool, target.mode)
+  const next = target.mount ? activate(before, 'right', target.mount) : before
+  return { ...next, focus: null, right: { ...next.right, collapsed: false },
+    frameTools: { ...next.frameTools, [subject]: rememberMount(next, subject, intent, target.mount) } }
+}
+
+export const closeWorkToolTab = (before: Workbench, subject: string, contributions: readonly CapabilityContribution[]): Workbench => {
+  const intent = before.frameTools[subject]
+  if (fixedSubject(before.main) !== subject || !intent?.open) return before
+  const tabs = workToolTabs(before, subject, contributions)
+  const index = tabs.findIndex(tab => toolOf(tab.mode) === intent.tool)
+  const remaining = tabs.filter(tab => toolOf(tab.mode) !== intent.tool)
+  const neighbor = remaining[Math.max(0, index - 1)]
+  const next = neighbor ? selectWorkToolTab(before, subject, toolOf(neighbor.mode)!, contributions) : before
+  const { tabs: _oldTabs, ...selected } = next.frameTools[subject]!
+  const updated = neighbor ? rememberMount(next, subject, { ...selected, ...(remaining.length > 1 ? { tabs: remaining } : {}) }, neighbor.mount)
+    : { ...selected, tool: 'details' as const, mode: 'details', open: before.navigation.current.kind === 'work', expanded: false, tabs: [] }
+  return { ...next, focus: null, right: { ...next.right, collapsed: !updated.open }, frameTools: { ...next.frameTools, [subject]: updated } }
+}
+
+const readTabs = (raw: unknown): readonly WorkToolTab[] | undefined => {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<WorkTool>()
+  return raw.flatMap(tab => {
+    const tool = typeof tab?.mode === 'string' ? toolOf(tab.mode) : null
+    if (!tool || seen.has(tool)) return []
+    seen.add(tool)
+    return [{ mode: tab.mode, ...(typeof tab.mount === 'string' ? { mount: tab.mount } : {}) }]
+  })
+}
 export const setToolOpen = (before: ToolIntent, open: boolean): ToolIntent => ({ ...before, open })
 export const readToolIntents = (raw: unknown): Readonly<Record<string, ToolIntent>> => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
@@ -76,17 +164,18 @@ export const readToolIntents = (raw: unknown): Readonly<Record<string, ToolInten
     const validMode = typeof record.mode === 'string' && toolOf(record.mode) === tool
     // The old Details pane is now the independent card rail. Explicit
     // plugin, Run inspection and Agents modes still select real pane bodies.
-    const pureDetails = tool === 'details' && record.mode === 'details'
+    const pureDetails = tool === 'details' && record.mode === 'details' && !(Array.isArray(record.tabs) && record.tabs.length === 0)
     const open = !pureDetails && record.open === true
     const rawPrior = record.beforeEditor as Record<string, unknown> | undefined
     const prior = rawPrior && typeof rawPrior === 'object' ? readToolIntents({ prior: {
       tool: rawPrior.tool, mode: rawPrior.mode, open: rawPrior.open,
       railOpen: rawPrior.railOpen, railWithTool: rawPrior.railWithTool, expanded: rawPrior.expanded,
-      selectedTerminal: rawPrior.selectedTerminal,
+      selectedTerminal: rawPrior.selectedTerminal, tabs: rawPrior.tabs,
     } }).prior : undefined
     const beforeEditor = prior && prior.tool !== 'conversation' ? { ...prior, ...(typeof rawPrior?.mount === 'string' ? { mount: rawPrior.mount } : {}) } : undefined
     return tool && validMode && typeof record.mode === 'string' && typeof record.open === 'boolean'
       ? [[key, { tool, mode: record.mode, open,
+        ...(Array.isArray(record.tabs) ? { tabs: readTabs(record.tabs) } : {}),
         ...(typeof record.railOpen === 'boolean' ? { railOpen: record.railOpen } : pureDetails ? { railOpen: record.open } : {}),
         ...(record.railWithTool === true ? { railWithTool: true } : {}),
         ...(typeof record.expanded === 'boolean' ? { expanded: record.expanded && open } : {}),
@@ -105,11 +194,11 @@ export const admitFixedTool = (before: Workbench, view: PaneView, toggle = false
     const mounted = dockViews(routed.bottom).find(one => sameView(one.view, view))!
     const pane = findPane(before.main, before.main.focused)!
     return { ...routed, toolOwners: { ...routed.toolOwners, [mounted.id]: subject },
-      frameTools: { ...routed.frameTools, [subject]: { ...chooseTool(before.frameTools[subject], 'terminal', 'terminal', toggle), selectedTerminal: mounted.id } },
+      frameTools: { ...routed.frameTools, [subject]: { ...chooseSubjectTool(before, subject, 'terminal', 'terminal', toggle), selectedTerminal: mounted.id } },
       frameSubjects: { ...routed.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } }
   }
   if (view.kind === 'conversation') {
-    const intent = chooseTool(before.frameTools[subject], tool, view.kind, toggle)
+    const intent = chooseSubjectTool(before, subject, tool, view.kind, toggle)
     const pane = findPane(before.main, before.main.focused)!
     return { ...before, ...(intent.open ? { focus: null } : {}), right: { ...before.right, collapsed: !intent.open },
       frameTools: { ...before.frameTools, [subject]: intent },
@@ -133,10 +222,11 @@ export const admitFixedTool = (before: Workbench, view: PaneView, toggle = false
   for (const one of dockViews(routed.right)) {
     if (!previousIds.has(one.id) || (owners[one.id] === subject && sameView(one.view, view))) owners[one.id] = subject
   }
-  const intent = chooseTool(before.frameTools[subject], tool, view.kind, toggle)
+  const intent = chooseSubjectTool(before, subject, tool, view.kind, toggle)
   const pane = findPane(before.main, before.main.focused)!
-  return { ...routed, right: { ...routed.right, collapsed: !intent.open }, toolOwners: owners,
-    frameTools: { ...routed.frameTools, [subject]: intent },
+  const owned = { ...routed, toolOwners: owners }
+  return { ...owned, right: { ...routed.right, collapsed: !intent.open },
+    frameTools: { ...routed.frameTools, [subject]: rememberMount(owned, subject, intent, activeView(routed.right)?.id) },
     frameSubjects: { ...routed.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } }
 }
 
@@ -152,7 +242,7 @@ export const revealFixedTool = (before: Workbench, id: string): Workbench | null
   }
   const next = focusView(activate({ ...before, main }, held.view.kind === 'terminal' ? 'bottom' : 'right', id), id)
   return { ...next, right: { ...next.right, collapsed: false },
-    frameTools: { ...next.frameTools, [owner]: chooseTool(next.frameTools[owner], tool, held.view.kind) } }
+    frameTools: { ...next.frameTools, [owner]: rememberMount(next, owner, chooseSubjectTool(before, owner, tool, held.view.kind), id) } }
 }
 
 /** The Conversation body moves; the subject and ordinary tool cache never do. */
@@ -183,7 +273,7 @@ export const settleConversationTool = (before: Workbench, editor: boolean, enter
       ...(current && next.toolOwners[current.id] === subject && current.view.kind === prior.mode ? { mount: current.id } : {}) }
       : { tool: 'details' as const, mode: 'details', open: false })
     next = { ...next, focus: null, frameTools: { ...next.frameTools, [subject]: {
-      tool: 'conversation', mode: 'conversation', open: true, beforeEditor,
+      ...chooseSubjectTool(before, subject, 'conversation'), beforeEditor,
       ...(prior?.railOpen === undefined ? {} : { railOpen: prior.railOpen }),
       ...(prior?.selectedTerminal === undefined ? {} : { selectedTerminal: prior.selectedTerminal }),
     } } }

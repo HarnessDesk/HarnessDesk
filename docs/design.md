@@ -32,10 +32,16 @@ re-vendored by [`script/vendor-fonts.mjs`](../script/vendor-fonts.mjs). One
 variable file per unicode range covers weights 400–600, so a weight change costs
 nothing in network requests.
 
-Every size in this document is drawn against Geist's metrics, so a row set in
-it occupies the space the layout was drawn for. Substituting a face that sets
-narrower or shorter makes the same nominal size arrive visibly smaller, and the
-whole scale reads denser than it was designed to.
+The activity rail and the work-tool tab strip use `--hd-font-activity`, the
+platform UI face with the same language fallbacks. An activity section heading
+uses secondary ink at 13px and weight 500. Its main reading, such as a folder
+name or the current plan step, uses 14px regular type on a 20px line. A single
+inset divider marks the next group. This keeps the reading prominent even in
+a narrow floating rail.
+
+Settings › Appearance › Typography extends the system face to the whole
+interface. Body text uses the regular 14px step. Headings and labels keep
+their roles, and the code editor uses its own font preference.
 
 `--hd-font-code` is `ui-monospace` first, then the platform's monospace. It
 never prefers a downloaded face: code should look the same on every machine,
