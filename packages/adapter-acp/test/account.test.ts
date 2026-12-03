@@ -98,6 +98,24 @@ test('an account with no status command keeps its browser methods', async () => 
   assert.deepEqual((await account.status()).accounts, [])
 })
 
+test('the fallback can identify an unnamed CLI sign-in or confirm that it signed out', async () => {
+  const query = (status: object) => ({
+    command: process.execPath, args: ['-e', 'process.stdout.write(process.argv[1])', JSON.stringify(status)],
+  })
+  const primary = { isAuthenticated: true, userInfo: null }
+  const named = { kind: 'cli', label: 'dev@example.com', email: 'dev@example.com' }
+  for (const [fallback, expected] of [
+    [{ isAuthenticated: true, userInfo: { email: 'dev@example.com' } }, [named]],
+    [{ loggedIn: true, email: 'dev@example.com' }, [named]],
+    [{ isAuthenticated: false, userInfo: { email: 'old@example.com' } }, []],
+    [{ isAuthenticated: true, userInfo: { email: '  ' } }, [{ kind: 'cli', label: 'Signed in' }]],
+    [{}, [{ kind: 'cli', label: 'Signed in' }]],
+  ] as const) {
+    const account = new CliAccount({ status: query(primary), statusFallback: query(fallback) }, 'fake-acp' as never, () => {})
+    assert.deepEqual(await account.status(), { accounts: expected, signInMethods: [] })
+  }
+})
+
 test('login returns the URL the CLI printed and completion arrives as an event', async () => {
   const runtime = make()
   await runtime.start()

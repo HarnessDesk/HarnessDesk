@@ -82,7 +82,8 @@ const jsonAccount = (output: string): AccountStatus['accounts'][number] | null |
   const record = value as Record<string, unknown>
   const signed = record['loggedIn'] ?? record['logged_in'] ?? record['authenticated'] ?? record['isAuthenticated']
   if (signed === false) return null
-  const identity = record['account'] ?? record['user']
+  // Grok Build's whoami and status both put the signed-in identity in userInfo.
+  const identity = record['account'] ?? record['user'] ?? (record['isAuthenticated'] === true ? record['userInfo'] : undefined)
   const fields = identity && typeof identity === 'object' && !Array.isArray(identity)
     ? identity as Record<string, unknown> : record
   const email = fields['email']
@@ -145,14 +146,18 @@ export class CliAccount {
     // prompt and potentially block waiting for a browser flow.
     if (!commands.status) return { accounts: [], signInMethods: methods }
     if (commands.statusFallback) {
+      let unnamed: AccountStatus['accounts'][number] | undefined
       for (const query of [commands.status, commands.statusFallback]) {
         try {
           const account = jsonAccount(await this.#run(query, true))
-          if (account !== undefined) return { accounts: account ? [account] : [], signInMethods: methods }
+          if (account === null) return { accounts: [], signInMethods: methods }
+          if (account?.email) return { accounts: [account], signInMethods: methods }
+          unnamed ??= account
         } catch {
           // An older build can lack either verb. CLI output may contain credential details.
         }
       }
+      if (unnamed) return { accounts: [unnamed], signInMethods: methods }
       return { accounts: [], signInMethods: methods, unchecked: true }
     }
     try {
@@ -809,7 +814,7 @@ const fromRecord = (record: Record<string, unknown>): { kind: string; label: str
   const loggedIn = record['loggedIn'] ?? record['logged_in']
   if (loggedIn === false) return null
   // An empty email names nobody: `"email": ""` was an account called nothing (review, round ten).
-  const email = typeof record['email'] === 'string' && record['email'] !== '' ? record['email'] : undefined
+  const email = typeof record['email'] === 'string' ? record['email'].trim() || undefined : undefined
   const plan = record['planType'] ?? record['plan'] ?? record['subscriptionType']
   if (loggedIn === true || email) {
     return {

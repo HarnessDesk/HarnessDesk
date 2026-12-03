@@ -33,14 +33,18 @@ switch (verb) {
     })
     break
   case 'whoami --format json':
-    // Simulate a build whose first query cannot describe this account.
     if (process.env.FAKE_ACCOUNT === 'out') {
-      console.log(JSON.stringify({ authenticated: false }))
+      console.log(JSON.stringify({ status: 'unauthenticated', isAuthenticated: false, userInfo: { email: 'old@example.com' } }))
       process.exitCode = 1
-    } else console.log('{}')
+    } else if (process.env.FAKE_ACCOUNT === 'fallback') {
+      // Older CLIs may lack whoami but still implement status.
+      console.error('unknown command whoami')
+      process.exitCode = 1
+    } else if (process.env.FAKE_ACCOUNT === 'unknown') console.log('{}')
+    else console.log(JSON.stringify({ status: 'authenticated', isAuthenticated: true, userInfo: { email: 'dev@example.com' } }))
     break
   case 'status --format json':
-    console.log(process.env.FAKE_ACCOUNT === 'unknown' ? '{}' : JSON.stringify({ loggedIn: true, email: 'dev@example.com' }))
+    console.log(process.env.FAKE_ACCOUNT === 'unknown' ? '{}' : JSON.stringify({ status: 'authenticated', isAuthenticated: true, userInfo: { email: 'fallback@example.com' } }))
     break
   case 'login --device-auth':
     console.log('Open https://example.com/device')

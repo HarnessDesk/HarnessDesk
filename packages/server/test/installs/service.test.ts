@@ -820,7 +820,8 @@ test('a saved Cursor seat drives the unified CLI, selects only advertised ACP au
   assert.equal(runtime.info.name, 'Grok Build')
   assert.deepEqual((await runtime.getAccount()).accounts.filter(account => account.kind === 'cli').map(account => account.label), ['dev@example.com'])
   assert.ok(!(await calls()).some(call => call.args?.join(' ') === 'agent stdio'), 'idle discovery never started ACP')
-  for (const status of ['out', 'unknown']) {
+  assert.ok(!(await calls()).some(call => call.args?.[0] === 'status'), 'whoami identified the account without a fallback')
+  for (const status of ['out', 'unknown', 'fallback']) {
     const renamed = new AcpRuntime({ ...config, ...profile, name: 'Work account', env: { ...config.env, FAKE_ACCOUNT: status,
       XAI_API_KEY: '', CURSOR_API_KEY: '', GROK_BUILD_API_KEY: '' },
       resolveLaunch: occasion => service.launchFor(config, occasion) })
@@ -828,7 +829,8 @@ test('a saved Cursor seat drives the unified CLI, selects only advertised ACP au
     assert.equal(renamed.info.name, 'Work account')
     assert.equal(renamed.info.presentation.brand, 'cursor')
     const read = await renamed.getAccount()
-    assert.deepEqual(read.accounts, [])
+    assert.deepEqual(read.accounts, status === 'fallback'
+      ? [{ kind: 'cli', label: 'fallback@example.com', email: 'fallback@example.com' }] : [])
     assert.equal(Boolean(read.unchecked), status === 'unknown')
     await renamed.dispose()
   }

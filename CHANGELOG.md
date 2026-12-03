@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **Existing Cursor seats can run the unified Grok Build CLI.** Add a runtime shows Grok Build once when both commands point to that install. Older Cursor installs still use the bundled bridge. Unified seats stop reading the Cursor IDE usage ledger. The Library shows skills and MCP servers from `~/.grok` (or `GROK_HOME`) as read-only. Sign in with a method the agent offers, a device code, or an API key.
+- **Existing Cursor seats can run the unified Grok Build CLI.** Add a runtime shows Grok Build once when both commands point to that install. Older Cursor installs still use the bundled bridge. Unified seats stop reading the Cursor IDE usage ledger. The Library shows skills and MCP servers from `~/.grok` (or `GROK_HOME`) as read-only. Sign in with a method the agent offers, a device code, or an API key. Settings shows the email reported by the signed-in CLI.
 
 ## 0.7.3 — 2026-11-26
 
