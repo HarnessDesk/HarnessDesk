@@ -5,6 +5,10 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **Existing Cursor seats can run the unified Grok Build CLI.** Add a runtime shows Grok Build once when both commands point to that install. Older Cursor installs still use the bundled bridge. Unified seats stop reading the Cursor IDE usage ledger. The Library shows skills and MCP servers from `~/.grok` (or `GROK_HOME`) as read-only. Sign in with a method the agent offers, a device code, or an API key.
+
 ## 0.7.3 — 2026-11-26
 
 A merge conflict can be settled block by block in Changes, and a conversation whose worktree was removed can put it back from its branch. The composer stops on Escape, shows when a long think is still going, and its menus are lists of names. CSV files preview as tables, and on a recent Claude Code a skill's shell commands ask before they run.

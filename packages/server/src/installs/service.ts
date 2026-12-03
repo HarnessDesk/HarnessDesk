@@ -13,9 +13,9 @@ import type {
 import type { InstallCopy, InstallInfo } from '@harnessdesk/protocol'
 
 import { isEnv } from '../acp-registry.js'
-import type { AgentRegistryStore } from '../agent-registry.js'
+import { bundledBridgePath, type AgentRegistryStore } from '../agent-registry.js'
 import { channelLabel } from './channels.js'
-import { KNOWN_AGENTS, knownAgent, knownAgentByCommand, type CommandSpec, type KnownAgent } from './known-agents.js'
+import { KNOWN_AGENTS, knownAgent, knownAgentByCommand, isUnifiedGrokVersion, unifiedGrokSignIn, type CommandSpec, type KnownAgent } from './known-agents.js'
 import { expandHome, findInstalls, judgeInstalls, realpathOrSelf, type JudgedInstall, type LocateOptions } from './locate.js'
 
 /**
@@ -171,10 +171,19 @@ export class InstallService {
         selfUpdate: known.publish.selfUpdate ?? null,
       },
     }
-    const found = await findInstalls(spec, this.#locateOptions(config, known))
+    const options = this.#locateOptions(config, known)
+    const configured = known.cli.unifiedAlias ? [
+      config.executable?.command,
+      config.env?.['CURSOR_ACP_COMMAND'],
+      ...(config.executable || ['npx', 'uvx', 'node', 'electron'].includes(commandName(config.command)) ? [] : [config.command]),
+    ].find(value => value && isPathAbsolute(value)) : undefined
+    const pin = this.#pinOf(config.id)
+    const also = [...(options.also ?? []), ...(configured ? [configured] : []), ...(pin && known.cli.unifiedAlias ? [pin] : [])]
+    const found = await findInstalls(spec, { ...options, also })
+    const preferred = pin ?? configured
     return judgeInstalls(found, {
       ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}),
-      pinnedPath: this.#pinOf(config.id),
+      pinnedPath: preferred && known.cli.unifiedAlias ? (options.realpath ?? realpathOrSelf)(preferred) : preferred ?? null,
     })
   }
 
@@ -254,6 +263,7 @@ export class InstallService {
     // Settings reads today's registry row. A runtime registered while its
     // download was deferred still launches with its original home override.
     const launchBaseEnv = this.#registrations.get(config.id)?.launchBaseEnv
+    const unified = known?.cli.unifiedAlias && isUnifiedGrokVersion(chosen?.version)
     const info: InstallInfo = {
       copies,
       chosen,
@@ -264,11 +274,13 @@ export class InstallService {
       registryUpdate: advisory && provenance?.version && isNewer(advisory.version, provenance.version) ? advisory : null,
       ...(known ? {
         home: {
-          path: known.home.path,
-          ...(known.home.env ? { env: known.home.env } : {}),
-          ...(known.home.note ? { note: known.home.note } : {}),
+          ...(unified ? { path: '~/.grok', env: 'GROK_HOME' } : {
+            path: known.home.path,
+            ...(known.home.env ? { env: known.home.env } : {}),
+            ...(known.home.note ? { note: known.home.note } : {}),
+          }),
         },
-        signIn: signInFor(known, {
+        signIn: unified ? { note: unifiedGrokSignIn } : signInFor(known, {
           ...(managed ? launchBaseEnv : config.env), ...managed?.env,
           ...(chosen && !known.acp.bridge ? known.acp.env : undefined),
         }),
@@ -347,7 +359,7 @@ export class InstallService {
     if (!owner || this.#registrations.get(config.id)?.owner !== owner) return null
     const known = this.knowledgeFor(config)
     const managed = this.options.store.managedLaunch(config.id)
-    if (!known || known.acp.bridge) {
+    if (!known || (known.acp.bridge && !known.cli.unifiedAlias)) {
       const cached = this.#last.get(config.id)
       // The bridge's own executable scan publishes the current selection.
       // A wrapper refresh may reuse a settled scan only for the pin it judged.
@@ -365,8 +377,7 @@ export class InstallService {
     const stillCurrent = () => pin === this.#pinOf(config.id) && isDeepStrictEqual(managed, this.options.store.managedLaunch(config.id))
     if (!stillCurrent()) return this.launchFor(config, occasion, owner)
     const { chosen, copies } = judged
-    const cli = chosen?.path ?? null
-    if (!cli) {
+    if (!chosen) {
       const fallback = this.#fallbackOf(current, copies)
       // Which fallbacks are worth running when nothing qualified.
       //
@@ -380,7 +391,8 @@ export class InstallService {
       // start went ahead on the very binary the floor exists to refuse.
       const rowNamesTheCli = matchesCommand(current.command, known.cli.commands)
       const rowWasJudged = this.#copyOf(current.command, copies) !== undefined
-      if (fallback && !rowNamesTheCli && !rowWasJudged) {
+      const ambiguousAgent = !isPathAbsolute(current.command) && matchesCommand(current.command, ['agent'])
+      if (fallback && !rowNamesTheCli && !rowWasJudged && !(known.cli.unifiedAlias && (known.acp.bridge || ambiguousAgent))) {
         void this.#describe(config, judged, owner)
         // A registry release carries its version even when the publisher
         // kept the same package command. A custom row still runs as written.
@@ -412,6 +424,51 @@ export class InstallService {
               message: `${known.name} is not installed on this machine.`,
               remediation: `Install it with \`${known.publish.installCommand}\`.`,
             },
+      }
+    }
+    const cli = chosen.path
+    const rowCwd = managed ? managed.cwd : config.cwd
+    const cwd = !managed || cli === this.#copyOf(managed.command, copies)?.path ? rowCwd : undefined
+    if (known.cli.unifiedAlias && isUnifiedGrokVersion(chosen.version)) {
+      void this.#describe(config, judged, owner)
+      return {
+        command: cli, args: ['agent', 'stdio'], version: chosen.version,
+        ...(managed?.env ? { env: managed.env } : {}),
+        ...(cwd ? { cwd } : {}),
+        unified: {
+          account: {
+            status: { command: cli, args: ['whoami', '--format', 'json'] },
+            statusFallback: { command: cli, args: ['status', '--format', 'json'] },
+            login: { command: cli, args: ['login', '--device-auth'], deviceCode: true },
+            logout: { command: cli, args: ['logout'] },
+          },
+          secrets: [
+            { env: 'XAI_API_KEY', label: 'xAI API key', optional: true },
+            { env: 'CURSOR_API_KEY', label: 'Cursor API key', optional: true },
+            { env: 'GROK_BUILD_API_KEY', label: 'Grok Build API key', optional: true },
+          ],
+        },
+      }
+    }
+    if (known.acp.bridge) {
+      void this.#describe(config, judged, owner)
+      if (matchesCommand(current.command, ['agent']) && !isPathAbsolute(current.command)) return { blocked: { reason: 'unknown', message: 'Configure the Cursor bridge or a unified CLI executable.' } }
+      const executable = { path: cli, version: chosen.version }
+      // A row can name the CLI itself, including a configured path. Calendar builds
+      // speak the old command protocol and always need a bridge in front of them.
+      const dateVersion = /^\d{4}[.-]\d{2}[.-]\d{2}/.test(chosen.version ?? '')
+      if (matchesCommand(current.command, known.cli.commands) || (dateVersion && this.#copyOf(current.command, copies))) {
+        const bridge = bundledBridgePath(known.acp.bridge.command)
+        if (!bridge) return { blocked: { reason: 'notInstalled', message: 'This build does not carry the legacy Cursor bridge.' } }
+        return {
+          command: process.execPath, args: [bridge], version: null, executable,
+          ...(process.versions.electron ? { env: { ...managed?.env, ELECTRON_RUN_AS_NODE: '1' } } : managed?.env ? { env: managed.env } : {}),
+          ...(rowCwd ? { cwd: rowCwd } : {}),
+        }
+      }
+      return {
+        ...(managed ?? { command: config.command, args: config.args ?? [], version: null, ...(config.cwd ? { cwd: config.cwd } : {}) }),
+        executable,
       }
     }
     const withCli = (spec: CommandSpec): CommandSpec =>
@@ -454,8 +511,6 @@ export class InstallService {
       }
     }
     void this.#describe(config, judged, owner)
-    const rowCwd = managed ? managed.cwd : config.cwd
-    const cwd = !managed || cli === this.#copyOf(managed.command, copies)?.path ? rowCwd : undefined
     return {
       command: cli,
       args: extendedArgs(known.acp.args, current.args),
@@ -473,6 +528,12 @@ export class InstallService {
   async executableFor(config: AcpAgentConfig, spec: AcpExecutableSpec, owner: object): Promise<ResolvedExecutable | null> {
     if (!owner || this.#registrations.get(config.id)?.owner !== owner) return null
     const known = this.knowledgeFor(config)
+    if (known?.cli.unifiedAlias) {
+      const judged = await this.#judge({ ...config, executable: spec }, known)
+      if (this.#registrations.get(config.id)?.owner !== owner) return null
+      void this.#describe(config, judged, owner)
+      return judged.chosen ? { path: judged.chosen.path, version: judged.chosen.version } : null
+    }
     const found = await findInstalls(
       {
         commands: known && matchesCommand(spec.command, known.cli.commands) ? known.cli.commands : [spec.command],
@@ -534,7 +595,8 @@ export class InstallService {
    * what the add page asks before offering a download, and what the
    * template rows say beside their names.
    */
-  async installedCopyOf(known: KnownAgent): Promise<JudgedInstall | null> {
+  async installedCopyOf(known: KnownAgent, configured?: AcpAgentConfig): Promise<JudgedInstall | null> {
+    if (configured) return (await this.#judge(configured, known)).chosen
     const found = await findInstalls(known.cli, { managedDir: this.#managedDir, ...this.options.locate })
     return judgeInstalls(found, { ...(known.cli.minVersion ? { minVersion: known.cli.minVersion } : {}) }).chosen
   }

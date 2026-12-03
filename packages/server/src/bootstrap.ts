@@ -21,7 +21,7 @@ import { ACP_REGISTRY_URL, AcpRegistry } from './acp-registry.js'
 import { applyLoginShellPath } from './installs/shell-path.js'
 import { developerToolsEnvironment, type DeveloperToolsOptions } from './installs/developer-tools.js'
 import { knowledgeOverlay } from './installs/overlay.js'
-import type { KnownAgent } from './installs/known-agents.js'
+import { isUnifiedGrokVersion, type KnownAgent } from './installs/known-agents.js'
 import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
 import { CredentialBroker } from './credentials.js'
@@ -968,12 +968,16 @@ export const localUsageFor = (
   switch (named ? commandName(named) : null) {
     case 'claude':
       return { meter: new ClaudeFileMeter(claudeAccountFile(env['CLAUDE_CONFIG_DIR']?.trim() || home)), ...records('claude') }
-    case 'cursor-agent':
+    case 'cursor-agent': {
       // Cursor keeps no local transcript (rule 3): its tokens, requests and
       // Value come from its own account-wide usage events, not a corpus. Its
       // events carry no turn boundary at all — a request is not a turn — so
       // turns are the desk's own transcript instead (`deskTurns`).
-      return { meter: new CursorMeter(), remote: new CursorEventsSource(agent.id), deskTurns: true }
+      // The unified binary may use a different sign-in from the Cursor IDE.
+      // Preserve legacy usage through an inconclusive probe or before first launch.
+      const usesCursorAccount = () => !isUnifiedGrokVersion(launchedVersion?.(agent.id))
+      return { meter: new CursorMeter({ usesCursorAccount }), remote: new CursorEventsSource(agent.id, { usesCursorAccount }), deskTurns: true }
+    }
     case 'gemini':
       // A Code Assist sign-in has a quota to read; an API key has none, and
       // what its calls cost is in the chat logs either way.

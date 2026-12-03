@@ -56,6 +56,8 @@ export interface UsageMeter {
    * signed out. Null is not an error and produces no card content of its own.
    */
   read(): Promise<MeterReading | null>
+  /** False when a runtime switched credential stores and this account's entire usage report is inapplicable. */
+  readonly appliesToAccount?: () => boolean
   /** Files whose change means a re-read. Watched instead of polled. */
   watchPaths(): readonly string[]
 }

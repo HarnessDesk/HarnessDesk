@@ -6,6 +6,7 @@ import { tempDir } from './scratch.js'
 
 import { isSilentUsage, runtimeId, trackedUsage, type AgentRuntime, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
 
+import { localUsageFor } from '../src/bootstrap.js'
 import { UsageService } from '../src/usage/service.js'
 import { MeterAuthError, type MeterReading, type UsageMeter } from '../src/usage/meter.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -62,6 +63,41 @@ test('file-only reads push changed observations, not identical rewrites', async 
     await new Promise(resolve => setImmediate(resolve))
   }
   assert.deepEqual(pushed.map(report => report.lanes[0]?.usedPercent), [99, 100])
+})
+
+test('a missing version retains the Cursor quota and ledger until the peer reports a unified build', async t => {
+  let version: string | null = null
+  const config = { id: METERED, name: 'Fixture', command: 'cursor-agent' }
+  const bound = localUsageFor(config, undefined, undefined, () => version)
+  const appliesToAccount = bound?.meter?.appliesToAccount
+  assert.ok(appliesToAccount)
+  const removed: RuntimeId[] = []
+  const agent = runtime(METERED)
+  const usage = new UsageService({
+    runtimes: () => [agent],
+    meters: new Map([[METERED, { ...meter, appliesToAccount }]]),
+    spend: { spendFor: () => money(42) },
+    now: () => 1_000,
+    onReport: () => {},
+    onRemoved: id => removed.push(id),
+  })
+  t.after(() => usage.dispose())
+  assert.equal((await usage.reports())[0]?.spend?.windowCost, 42)
+  assert.equal(usage.cached(METERED)?.lanes.length, 1)
+  version = '2026.12.01-abc123'
+  assert.equal((await usage.refresh())[0]?.lanes.length, 1)
+  version = null
+  assert.equal(usage.cached(METERED)?.lanes.length, 1)
+  await usage.settleLedger()
+  assert.equal((await usage.reports())[0]?.spend?.windowCost, 42)
+  assert.deepEqual(removed, [])
+  version = '2.0.6 [unified]'
+  assert.deepEqual(await usage.reports(), [])
+  assert.equal(usage.cached(METERED), null)
+  assert.equal(await usage.limitsFor(agent), null)
+  await usage.settleLedger()
+  assert.deepEqual(await usage.refresh(), [])
+  assert.deepEqual(removed, [METERED])
 })
 
 test('legacy limits prefer a newer fresh observation for the same account', async t => {

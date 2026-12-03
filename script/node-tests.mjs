@@ -22,11 +22,15 @@
  * end to say which it was. With `HD_NODE_TEST_SECONDS=<file>` it also writes
  * each file's measured seconds there, which `--refresh` folds into the table.
  *
+ * For a full local run on a shared host, HD_NODE_TEST_CONCURRENCY limits
+ * simultaneous files. Each group's deadline and serial requirements still apply.
+ *
  * Nothing here needs an install: CI plans before it installs.
  */
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -189,15 +193,21 @@ export const plan = (files = testFiles(), seconds = readSeconds(), jobs = JOBS) 
   return out
 }
 
-const invocation = (group, files, record) => {
+export const invocation = (group, files, record, workerLimit) => {
+  let concurrency = group.concurrency
+  if (workerLimit !== undefined) {
+    const limit = Number(workerLimit)
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('HD_NODE_TEST_CONCURRENCY must be a positive integer')
+    concurrency = Math.min(limit, concurrency ?? Math.max(1, availableParallelism() - 1))
+  }
   const args = ['--test', `--test-timeout=${group.timeout}`]
-  if (group.concurrency) args.push(`--test-concurrency=${group.concurrency}`)
+  if (concurrency) args.push(`--test-concurrency=${concurrency}`)
   args.push('--test-reporter=spec', '--test-reporter-destination=stdout')
   if (record) args.push(`--test-reporter=${join(ROOT, 'script/lib/test-seconds-reporter.mjs')}`, `--test-reporter-destination=${record}`)
   return [...args, ...files]
 }
 
-const execute = (runs, { record } = {}) => {
+const execute = (runs, { record, workerLimit } = {}) => {
   let failed = 0
   for (const [index, { group: name, files }] of runs.entries()) {
     const group = GROUPS.find(one => one.name === name)
@@ -211,7 +221,7 @@ const execute = (runs, { record } = {}) => {
     console.log(`\n▶ ${name}: ${files.length} file${files.length === 1 ? '' : 's'}, ${group.timeout / 1000}s per file`)
     const out = record ? resolve(ROOT, `${record}.${index}.json`) : null
     if (out) mkdirSync(dirname(out), { recursive: true })
-    const result = spawnSync(process.execPath, invocation(group, files, out), { cwd: ROOT, stdio: 'inherit' })
+    const result = spawnSync(process.execPath, invocation(group, files, out, workerLimit), { cwd: ROOT, stdio: 'inherit' })
     if (result.status !== 0) failed = 1
   }
   return failed
@@ -250,7 +260,9 @@ if (isMain) {
     const measured = rest.map(file => JSON.parse(readFileSync(file, 'utf8')))
     writeFileSync(join(ROOT, DURATIONS), `${JSON.stringify(refresh(readSeconds(), measured), null, 2)}\n`)
   } else if (flag === undefined) {
-    process.exit(execute(grouped().map(group => ({ group: group.name, files: group.files })), { record }))
+    process.exit(execute(grouped().map(group => ({ group: group.name, files: group.files })), {
+      record, workerLimit: process.env.HD_NODE_TEST_CONCURRENCY,
+    }))
   } else {
     console.error(`Unknown argument ${flag}. See the comment at the top of script/node-tests.mjs.`)
     process.exit(1)

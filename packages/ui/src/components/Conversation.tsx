@@ -878,6 +878,8 @@ export const Conversation = ({
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
           <FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />
+        ) : session?.continueFromCopy && key ? (
+          <ComposerDock><ReadingMeasure><Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button></ReadingMeasure></ComposerDock>
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ComposerDock><ReadingMeasure><Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text></ReadingMeasure></ComposerDock>) : (
           <Composer onChooseProject={onChooseProject} />
         )}

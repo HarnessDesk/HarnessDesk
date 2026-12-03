@@ -110,6 +110,11 @@ export class SessionFolderGoneError extends SessionGoneError {
   }
 }
 
+/** The agent refused this id, but the saved transcript can start a fresh conversation. */
+export class SessionContinuationAvailableError extends Error {
+  readonly wireCode = 'sessionContinuationAvailable'
+}
+
 export const isSessionGone = (error: unknown): boolean => {
   const code = wireCodeOf(error)
   return code === 'sessionGone' || code === 'sessionFolderGone'

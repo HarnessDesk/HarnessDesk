@@ -6957,3 +6957,24 @@ one: a session branch pushed for review would then read as merged when main
 has none of it. The archive setting never forces.
 - **The conflict bar is raised by the tree, not only by a verb (#2442).** History found a checkout mid-merge and said nothing, because the bar came only from the pane's own merge call and a re-read could only withdraw it. A read now raises it from `git/status`: conflicted files, or a merge, cherry-pick or revert waiting for its commit. To offer **Abort merge** for a merge it did not start, the pane needs the merge's commit, which the abort is pinned to, so `GitStatus` gained `mergeHead` (`MERGE_HEAD`, `null` otherwise) rather than a second request. A verb's own words stay while its conflicts do; past them the tree's words take over. A dismissal is remembered per operation and merge commit, so the ten-second re-read does not undo it. Rejected: a separate `git/stoppedMerge` read — one more round trip on every refresh for a field the status read already sits next to.
 - **Changes can be pointed at a folder, and only for the session (#2442).** Open Changes from History opened the focused conversation's folder, which is the wrong checkout when History shows another worktree. The changes view takes an optional `root`; `sameView` ignores it, so there is still one Changes per subject, and opening it again re-points the one on screen (as a plugin's payload is replaced). Opening Changes without a folder points it back at the conversation. The folder is not saved in the layout: after a reload, which History was showing is gone too, and a Changes left on another checkout with nothing on screen to say why is worse than one that follows the conversation. A pointed Changes leaves out the conversation's turn, which is about its own folder.
+
+## Cursor seats and the unified Grok Build CLI
+
+The 2.0.6 install measured on 2026-12-02 advertises `[unified]` in its version
+line. Its `cursor-agent` and `grok` entry points speak ACP through
+`agent stdio`. The legacy bridge opens a chat with `create-chat`, a
+subcommand the unified binary has removed. The install probe therefore selects
+the transport independently of the runtime ID saved in a Team or conversation.
+The desk resolves a vendor-specific command or a configured executable path.
+
+The native session owns model and reasoning choices, tool permissions and
+per-session MCP declarations. An older model-only peer can still accept
+`session/set_model`. The host reads the native account status, and only a
+person's sign-in action can initiate ACP authentication. The legacy IDE
+dashboard describes a different credential store and cannot establish usage
+for a unified account.
+
+A saved Cursor chat first gets a chance to load by its existing ID. If the
+agent cannot open that ID, the desk keeps its recorded transcript and uses
+that history as context when the person continues in a new chat. A successful
+native load keeps the original conversation.

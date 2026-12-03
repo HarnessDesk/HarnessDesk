@@ -47,6 +47,8 @@ export interface KnownAgent {
   readonly cli: {
     /** Names it answers to on PATH; the first is the canonical one. */
     readonly commands: readonly string[]
+    /** A second command name that is compatible only when it reports the unified build. */
+    readonly unifiedAlias?: string
     /** Where installers put it when PATH does not say; `~` is the home. */
     readonly paths?: readonly string[]
     /** Vendor release folders, each holding the canonical command. */
@@ -493,7 +495,8 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     tagline: "xAI's Grok Build, speaking ACP over its stdio agent.",
     cli: {
       commands: ['grok'],
-      paths: ['~/.grok/bin/grok'],
+      unifiedAlias: 'cursor-agent',
+      paths: ['~/.grok/bin/grok', '~/.local/bin/grok', '~/.local/bin/cursor-agent'],
       versionArgs: ['version'],
     },
     acp: { args: ['agent', 'stdio'] },
@@ -698,7 +701,8 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     tagline: "Cursor's CLI agent, through HarnessDesk's cursor-acp bridge.",
     cli: {
       commands: ['cursor-agent'],
-      paths: ['~/.local/bin/cursor-agent'],
+      unifiedAlias: 'grok',
+      paths: ['~/.local/bin/cursor-agent', '~/.grok/bin/grok', '~/.local/bin/grok'],
       versionDirectory: '~/.local/share/cursor-agent/versions',
     },
     acp: { args: [], bridge: { command: 'cursor-acp', args: [], executableEnv: 'CURSOR_ACP_COMMAND' } },
@@ -791,6 +795,11 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     },
   },
 ]
+
+export const isUnifiedGrokVersion = (version: string | null | undefined): boolean =>
+  /(?:^|\s)\[unified\](?:\s|$)/i.test(version ?? '')
+
+export const unifiedGrokSignIn = 'Use the sign-in method offered by the agent, a device code, or an API key.'
 
 export const knownAgent = (id: string): KnownAgent | undefined =>
   KNOWN_AGENTS.find((agent) => agent.id === id)

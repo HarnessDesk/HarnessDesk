@@ -216,7 +216,7 @@ Measured across runtime CLIs, installer packages, and help outputs on
 | GitHub Copilot | `copilot --acp` | — | brew cask `copilot-cli`, npm `@github/copilot`; `copilot update` | `~/.copilot` (`COPILOT_HOME`) | `copilot login` in terminal; accepts `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` |
 | Antigravity | `agy_acp_server` | — | Registry download from dl.google.com | `~/.gemini/antigravity-acp` (`GEMINI_HOME`); token in the macOS keychain | Google browser sign-in, its own — not the IDE's, not `agy`'s; driven over ACP's `authenticate` and `logout` |
 | Claude Code | `claude-acp` bridge | — | npm `@anthropic-ai/claude-code`, `~/.local/bin/claude`; `claude update` | `~/.claude` (`CLAUDE_CONFIG_DIR`) | `claude auth login` in browser |
-| Cursor | `cursor-acp` bridge | — | `~/.local/bin/cursor-agent`; `cursor-agent update` | `~/.cursor` | `cursor-agent login` (with `NO_OPEN_BROWSER=1`) |
+| Cursor (legacy CLI) | `cursor-acp` bridge | — | `~/.local/bin/cursor-agent`; `cursor-agent update` | `~/.cursor` | `cursor-agent login` (with `NO_OPEN_BROWSER=1`) |
 | Codex | `codex app-server` | 0.145.0 | brew `codex`, npm `@openai/codex`, `~/.local/bin/codex` | `~/.codex` (`CODEX_HOME`) | Browser sign-in, device code, or `codex login --with-api-key` |
 | Devin † | `devin acp` | — | install script from devin.ai → `~/.local/bin/devin` or `~/.devin/bin/devin`; `devin update` | `~/.devin` | `devin auth login` in browser |
 
@@ -227,6 +227,20 @@ a sitting, and that entry is where it is kept current.
 *(Note: DeepSeek Harness is a template on its own ACP server, `dsh --profile
 acp`, and reads its key from `~/.dsh/.credentials.yaml`. See
 `docs/decisions.md#deepseek-runs-on-dshs-own-acp-server-and-its-tools-arrive-with-the-session`.)*
+
+**Unified Grok Build (2.0.6).** A saved `cursor` or `grok-build` row can run
+the unified CLI. Add a runtime shows one Grok Build offer with the Cursor mark
+when the two commands resolve to the same unified executable. Searching for
+Cursor finds the offer. Either existing row can still be selected by its ID.
+Both commands use the account in the selected CLI home. A seat configured
+with its own `GROK_HOME` reads that home’s account and inventory.
+
+Sign in offers the methods the agent advertises over ACP. Device sign-in uses
+the selected executable with `login --device-auth`. Its status commands are
+`whoami --format json` and `status --format json`. The unified CLI also accepts
+`XAI_API_KEY`, `CURSOR_API_KEY` and `GROK_BUILD_API_KEY`. The Library reads
+skills and MCP declarations from the unified agent’s home and project
+configuration. The host passes its own MCP servers in the ACP session request.
 
 In DeepSeek Harness 0.2.2-rc.5, automatic web search uses server-side search on
 DeepSeek's official and account model routes. That search is billed in model

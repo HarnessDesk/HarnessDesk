@@ -196,7 +196,7 @@ export class UsageService {
   async limitsFor(runtime: AgentRuntime): Promise<RateLimits | null> {
     const own = await runtime.getRateLimits().catch(() => null)
     if (own?.planLimitsUnavailable) return own
-    const cached = this.#cache.get(runtime.info.id)
+    const cached = this.cached(runtime.info.id)
     const newer = own?.fetchedAt !== undefined && cached && own.account !== undefined &&
       (own.account ?? '') === (cached.account ?? '') && !cached.error && usageIsFresh(cached, this.#now()) &&
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
@@ -233,9 +233,20 @@ export class UsageService {
     return this.#asked.has(runtime)
   }
 
+  /** A seat may start using another credential store while a reading is cached or in flight. */
+  #canReport(id: RuntimeId): boolean {
+    if (this.#options.meters.get(id)?.appliesToAccount?.() !== false) return true
+    const previous = this.#cache.get(id) ?? this.#historicalShell.get(id)
+    this.#cache.delete(id)
+    this.#historicalShell.delete(id)
+    this.#historical.delete(id)
+    if (previous && !this.#disposed) this.#options.onRemoved?.(id, previous.account)
+    return false
+  }
+
   /** The last reading for one agent, without asking anyone. */
   cached(runtime: RuntimeId): UsageReport | null {
-    return this.#cache.get(runtime) ?? null
+    return this.#canReport(runtime) ? this.#cache.get(runtime) ?? null : null
   }
 
   /**
@@ -244,7 +255,8 @@ export class UsageService {
    * fee/budget, when the host supplies one) is applied exactly once and
    * never skipped on one path while another remembers it.
    */
-  async #finish(id: RuntimeId, report: UsageReport, deduplicate = false): Promise<UsageReport> {
+  async #finish(id: RuntimeId, report: UsageReport, deduplicate = false): Promise<UsageReport | null> {
+    if (!this.#canReport(id)) return null
     let complete = report
     const balances = this.#options.balances
     if (balances) {
@@ -277,6 +289,7 @@ export class UsageService {
       }
     }
     const overlaid = this.#options.overlay ? await this.#options.overlay(complete) : complete
+    if (!this.#canReport(id)) return null
     const previous = this.#cache.get(id)
     if (deduplicate && previous && isDeepStrictEqual(previous, overlaid)) return previous
     this.#cache.set(id, overlaid)
@@ -302,6 +315,7 @@ export class UsageService {
   async settleLedger(): Promise<void> {
     for (const runtime of this.#options.runtimes()) {
       const id = runtime.info.id
+      if (!this.#canReport(id)) continue
       const spend = this.#options.spend?.spendFor(id) ?? null
       const cached = this.#cache.get(id)
       if (!cached) {
@@ -368,6 +382,7 @@ export class UsageService {
 
   async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
     const id = runtime.info.id
+    if (!this.#canReport(id)) return null
     const force = reason !== 'poll'
     const explicit = reason === 'refresh'
     const cached = this.#cache.get(id)
@@ -390,7 +405,7 @@ export class UsageService {
     // gathers with Promise.all, and one rejection there left the screen with no readings and nothing asked.
     this.#readFailed.delete(id)
     const epoch = this.#history?.epoch(id) ?? ''
-    const historyAllowed = () => this.#options.historyAllowed?.(id) !== false && !this.#disposed
+    const historyAllowed = () => this.#options.historyAllowed?.(id) !== false && !this.#disposed && this.#canReport(id)
     let historyToken: string | null = null
     const first = !this.#asked.has(id)
     const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
@@ -445,7 +460,8 @@ export class UsageService {
    * or a report with nothing but the failure, which every surface reads as Unknown. Cached and pushed directly, not
    * through `#finish`, since the overlay there may be what threw.
    */
-  #failed(id: RuntimeId, cause: unknown): UsageReport {
+  #failed(id: RuntimeId, cause: unknown): UsageReport | null {
+    if (!this.#canReport(id)) return null
     const previous = this.#cache.get(id) ?? null
     // A throw says nothing about sign-in, so the last thing the meter said about it stands: a carried-on turn reads needsSignIn to pass over an account.
     const error = {

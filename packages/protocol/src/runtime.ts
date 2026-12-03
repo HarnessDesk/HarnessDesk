@@ -1094,7 +1094,15 @@ export interface SessionReopenFolder {
   verify(): Promise<void>
 }
 
+/** Filesystem layout of the selected CLI when it differs from its display brand. */
+export interface RuntimeInventoryProfile {
+  readonly brand: string
+  /** Absolute vendor data directory, when overridden by the launch environment. */
+  readonly home?: string
+}
+
 export interface AgentRuntime {
+  readonly inventoryProfile?: RuntimeInventoryProfile | undefined
   /** Restore last live observations before starting a process. */
   restoreObservations?(observations: RuntimeObservations): void
   /** Answers already learned; taking this snapshot never opens a probe. */
@@ -1295,6 +1303,8 @@ export interface AgentRuntime {
    * finishes in another application, and polling for it is what this avoids.
    */
   login?(method: string): Promise<LoginStart>
+  /** A method delivered to the running agent requires the host to wake it first. */
+  loginRequiresStart?(method: string): boolean
   /** Abandons a sign-in in progress. Unknown ids are not an error. */
   cancelLogin?(loginId: string): Promise<void>
   /**
@@ -1313,7 +1323,11 @@ export interface AgentRuntime {
   listSessions(query?: ListSessionsQuery): Promise<Page<SessionSummary>>
   searchSessions(query: string): Promise<Page<SessionSummary>>
   /** For runtimes that reopen a conversation to read it, including history previews. */
-  setReopenFolderResolver?(resolve: (id: SessionId) => SessionReopenFolder | undefined): void
+  setReopenFolderResolver?(
+    resolve: (id: SessionId) => SessionReopenFolder | undefined,
+    /** A pre-binding conversation's checkout, from the Seat or the durable transcript. */
+    recordedCwd?: (id: SessionId) => Promise<string | undefined>,
+  ): void
   /** Load a transcript without making the session live. */
   readSession(id: SessionId): Promise<Session>
   /** Metadata only; null when no source can be named. Never reads the body. */

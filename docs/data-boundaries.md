@@ -492,9 +492,11 @@ last good copy, or nothing, in its place.
   never refreshed or written back. The credential goes only to the vendor that
   issued it; what comes back is a quota or a balance, kept on this machine. For
   Cursor, whose dashboard is the only record of per-request usage, the ledger
-  also reads those events from the same account. A reading is asked for after
-  that agent finishes a turn and when the last one has gone stale; an agent
-  with no credential to read is asked nothing. Removing the agent stops it.
+  also reads those events from the same account. Those IDE credential reads apply
+  to the legacy CLI. When that seat switches to unified Grok Build, the host
+  retires its cached dashboard reading and stops reading the IDE account.
+  For supported meters, a completed turn or a stale reading triggers a refresh.
+  Removing the agent stops it.
   (`packages/server/src/usage/`)
 - **Claude Code's structured usage.** When a visible usage surface asks, or a completed turn invalidates the
   reading, the host can ask an already-running Claude Code query for the structured data behind `/usage`,

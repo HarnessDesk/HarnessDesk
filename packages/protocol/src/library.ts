@@ -142,7 +142,7 @@ export interface LibraryCopy {
    * copy, which has nothing to digest.
    */
   readonly digest: string | null
-  /** Shipped by an agent rather than installed by anyone. Never a write target. */
+  /** The library can inspect this copy but cannot change it. */
   readonly readOnly: boolean
   /**
    * Where a skill installed from a public repository came from, as recorded

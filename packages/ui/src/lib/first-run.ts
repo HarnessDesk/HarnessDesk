@@ -8,6 +8,7 @@ import { isBlocking, readinessOfRuntime } from './readiness'
 export interface InstalledOffer {
   readonly key: string
   readonly name: string
+  readonly brand?: string
   readonly source: 'template' | 'registry'
 }
 
@@ -86,13 +87,14 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key))
+  const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
-    ...fromTemplates.map(template => ({ key: template.key, name: template.name, source: 'template' as const })),
+    ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
     ...registry
-      .filter(agent => agent.installed && !agent.registered
+      .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
         && !runtimes.some(runtime => runtime.id === agent.id)
         && !fromTemplates.some(template => template.key === agent.id))
-      .map(agent => ({ key: agent.id, name: agent.name, source: 'registry' as const })),
+      .map(agent => ({ key: agent.id, name: agent.name, ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
 
   const add = async (key: string) => {
@@ -110,10 +112,12 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
         if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
-        scans.get(store)?.added.add(key)
+        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
+        const scan = scans.get(store)
+        for (const id of ids) scan?.added.add(id)
         if (mounted.current) {
-          setTemplates(current => current.filter(template => template.key !== key))
-          setRegistry(current => current.filter(agent => agent.id !== key))
+          setTemplates(current => current.filter(template => !ids.has(template.key)))
+          setRegistry(current => current.filter(agent => !ids.has(agent.id)))
         }
       }
     } finally {

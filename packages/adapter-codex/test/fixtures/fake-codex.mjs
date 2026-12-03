@@ -1374,6 +1374,7 @@ const callDeclaredToolAsDeepChild = (count) => {
     notify('thread/started', { thread: thread({ id: child, parentThreadId: parent, preview: 'A sub-agent.' }) })
     parent = child
   }
+  notify('warning', { threadId: THREAD, message: 'CHILD_REGISTRATIONS_SENT' })
   send({
     id: ++approvalRequestId,
     method: 'item/tool/call',

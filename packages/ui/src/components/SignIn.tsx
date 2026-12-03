@@ -319,8 +319,7 @@ export const SignIn = ({
         {registryRows.length > 0 && (
           <div role="group" aria-label="From the ACP registry" className={own.group}>
             <SectionHead level="label" name="From the ACP registry" />
-            {/* Two agents need no finding aid; forty do. */}
-            {registryRows.length > 8 && (
+            {(registryRows.length > 8 || registryRows.some(agent => agent.catalogAliases?.length)) && (
               <Search
                 className={own.railFilter}
                 value={registryQuery}
@@ -339,7 +338,7 @@ export const SignIn = ({
                 selected={agent.id === fromRegistry?.id}
                 onClick={() => setSelected(agent.id)}
                 lead={<RuntimeMark
-                    runtime={{ id: agent.id, presentation: { name: agent.name } }}
+                    runtime={{ id: agent.id, presentation: agent }}
                     size={16}
                   />}
                 title={<Text role="row" ink={agent.available ? 'primary' : 'muted'}>{agent.name}</Text>}
@@ -933,7 +932,7 @@ const RegistryAgent = ({
   return (
     <>
       <CardHead
-        mark={<RuntimeMark runtime={{ id: agent.id, presentation: { name: agent.name } }} size={20} />}
+        mark={<RuntimeMark runtime={{ id: agent.id, presentation: agent }} size={20} />}
         name={agent.name}
         meta={meta}
       >

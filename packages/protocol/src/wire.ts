@@ -765,6 +765,8 @@ export interface WorkspaceEntry {
  * code, which is the same bargain `RuntimePresentation` makes.
  */
 export interface AgentTemplateInfo {
+  /** Names for the same installed program. The add page searches these and folds matching registry rows. */
+  readonly catalogAliases?: readonly string[]
   /** Stable template key; also the runtime id a registration will get. */
   readonly key: string
   readonly name: string
@@ -802,6 +804,9 @@ export interface AgentTemplateInfo {
  * this platform), and false always comes with `reason`.
  */
 export interface AcpRegistryAgentInfo {
+  /** Presentation of the locally installed program, when it differs from the registry's. */
+  readonly brand?: string
+  readonly catalogAliases?: readonly string[]
   /** The registry's own id; also the runtime id a registration will get. */
   readonly id: string
   readonly name: string

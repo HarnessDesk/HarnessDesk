@@ -25,10 +25,10 @@ export const registryOrder = (
   )
 
 /** Whether typed text finds this entry — its name, its id, or its sentence. */
-export const registryMatches = (agent: AcpRegistryAgentInfo, query: string): boolean => {
+export const registryMatches = (agent: Pick<AcpRegistryAgentInfo, 'id' | 'name' | 'description' | 'catalogAliases'>, query: string): boolean => {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  return [agent.name, agent.id, agent.description ?? '']
+  return [agent.name, agent.id, agent.description ?? '', ...(agent.catalogAliases ?? [])]
     .some((word) => word.toLowerCase().includes(needle))
 }
 

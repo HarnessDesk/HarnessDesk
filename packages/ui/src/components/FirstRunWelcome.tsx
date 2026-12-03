@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from 'react'
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { useInstalledAgents } from '../lib/first-run'
+import { useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
@@ -23,11 +23,12 @@ export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, a
 export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
 
 /** An offer is not a runtime yet: its face is drawn from its key and name, as the Add a runtime page draws one. */
-const OfferFace = ({ id, name }: { id: string; name: string }) => (
-  <IconTile shape="face" tint={runtimeTint({ id: runtimeId(id), presentation: { name } })}>
-    <RuntimeMark runtime={{ id, presentation: { name } }} size={16} />
+const OfferFace = ({ offer }: { offer: InstalledOffer }) => {
+  const runtime = { id: runtimeId(offer.key), presentation: offer }
+  return <IconTile shape="face" tint={runtimeTint(runtime)}>
+    <RuntimeMark runtime={runtime} size={16} />
   </IconTile>
-)
+}
 
 const sentence = (parts: readonly string[]): string => {
   const joined = parts.join(', or ')
@@ -129,7 +130,7 @@ export const FirstRunWelcome = ({
               )
             })}
             {installed.offers.map(offer => (
-              <Row key={`offer:${offer.key}`} face={<OfferFace id={offer.key} name={offer.name} />} title={offer.name} desc="Installed on this Mac."
+              <Row key={`offer:${offer.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
                 control={(
                   <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
                     disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>

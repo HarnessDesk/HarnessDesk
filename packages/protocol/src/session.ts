@@ -528,6 +528,8 @@ export interface Session {
   readonly worktreeWarning?: string
   /** Served from the desk because the agent’s own record is unavailable. */
   readonly deskCopy?: boolean
+  /** The original cannot reopen; a fresh chat can carry this retained body. */
+  readonly continueFromCopy?: boolean
   /** A faithful retained view while recent activity has not been safely saved. */
   readonly historyPending?: boolean
   readonly itemsLoaded: boolean

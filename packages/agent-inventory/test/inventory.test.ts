@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -12,7 +12,7 @@ import {
   type ReachState,
 } from '@harnessdesk/protocol'
 
-import { detectSkillActivations, readLibrary, type InventoryAgent } from '../src/index.js'
+import { detectSkillActivations, readDefinition, readLibrary, type InventoryAgent } from '../src/index.js'
 import { insideReadOnlyRoot, insideRoots, isInsideRoot } from '../src/locations.js'
 
 /**
@@ -85,6 +85,41 @@ test('a skill in an agent’s own directory reaches it', async () => {
     await skill(join(home, '.claude/skills'), 'commit', '---\nname: commit\n---\nBody')
     const library = await readLibrary([agent('claudecode')], { home })
     assert.equal(stateFor(library, 'commit', 'claudecode'), 'reaches')
+  })
+})
+
+test('a unified seat reads its Grok home and project, independently of the Cursor mark and legacy Cursor seats', async () => {
+  await withHome(async home => {
+    const cwd = join(home, 'workspace')
+    const data = join(home, 'isolated')
+    const cursor = agent('cursor')
+    const grok = { id: runtimeId('saved-seat'), brand: 'cursor', inventoryProfile: { brand: 'grok', home: data } }
+    for (const [root, name] of [[join(home, '.cursor'), 'legacy'], [join(home, '.grok'), 'default'], [data, 'private'], [join(cwd, '.grok'), 'project']] as const) {
+      await skill(join(root, 'skills'), name, `---\nname: ${name}\n---\nInstructions`)
+      await writeFile(join(root, 'config.toml'), `[models]\ndefault = "other-settings"\n[mcp_servers.${name}-mcp]\ncommand = "example"\n`)
+    }
+    await appendFile(join(data, 'config.toml'), '[mcp_servers.shared]\ncommand = "same"\n')
+    await writeFile(join(home, '.cursor/mcp.json'), JSON.stringify({ mcpServers: { 'legacy-mcp': { command: 'example' }, shared: { command: 'same' } } }))
+    const library = await readLibrary([cursor, grok], { home, cwd })
+    const readers = (name: string) => library.entries.find(entry => entry.name === name)?.copies[0]?.readBy
+    for (const name of ['private', 'project', 'private-mcp', 'project-mcp']) assert.deepEqual(readers(name), [grok.id])
+    for (const name of ['legacy', 'legacy-mcp']) assert.deepEqual(readers(name), [cursor.id])
+    const shared = library.entries.find(entry => entry.name === 'shared')!
+    assert.equal(new Set(shared.copies.map(copy => copy.digest)).size, 1)
+    assert.equal(readers('default'), undefined)
+    assert.equal(readers('default-mcp'), undefined)
+    assert.equal(library.locations.filter(location => location.runtime === grok.id).some(location => location.path.includes('.cursor')), false)
+
+    const ordinary = await readLibrary([{ ...grok, inventoryProfile: { brand: 'grok' } }], { home })
+    assert.deepEqual(ordinary.entries.map(entry => entry.name).sort(), ['default', 'default-mcp'])
+
+    const read = (kind: 'skill' | 'mcp', name: string, path: string) =>
+      readDefinition({ kind, name, path }, { home, cwd, profiles: [grok.inventoryProfile] })
+    assert.match(read('skill', 'private', join(data, 'skills/private'))?.text ?? '', /Instructions/)
+    assert.equal(read('mcp', 'private-mcp', join(data, 'config.toml'))?.text, '[mcp_servers.private-mcp]\ncommand = "example"')
+    assert.equal(read('mcp', 'missing', join(data, 'config.toml')), null)
+    assert.equal(read('skill', 'private', join(data, 'config.toml')), null)
+    assert.equal(read('mcp', 'default-mcp', join(home, '.grok/config.toml')), null)
   })
 })
 

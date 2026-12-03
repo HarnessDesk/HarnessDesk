@@ -557,10 +557,11 @@ export const decodeMcpEntry = (
   format: 'json' | 'toml',
   key: string,
   name: string,
-  dialect: McpDialect,
+  dialect: McpDialect | null,
 ): McpServerSpec | null => {
   if (text === null) return null
   if (format === 'json') {
+    if (dialect === null) return null
     try {
       const parsed = JSON.parse(text) as Record<string, unknown>
       if (!parsed || typeof parsed !== 'object' || !Object.hasOwn(parsed, key)) return null
@@ -573,7 +574,10 @@ export const decodeMcpEntry = (
   }
   try {
     const raw = readTomlEntry(text, key, name, true)
-    return raw === null ? null : decodeTomlEntry(name, raw)
+    const spec = raw === null ? null : decodeTomlEntry(name, raw)
+    // A read-only TOML profile can compare the shared command, args, env
+    // and URL spelling. env_vars belongs to the established Codex dialect.
+    return dialect === null && spec?.envVars ? null : spec
   } catch {
     return null
   }

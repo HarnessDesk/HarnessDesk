@@ -365,6 +365,8 @@ for (const [mode, expected] of [
     t.after(async () => { await runtime.dispose(); await kernel.dispose() })
     const session = await runtime.createSession({ cwd: '/w' })
     await session.send([{ type: 'text', text: 'delegate it' }])
+    // In the eviction case 2,001 registrations precede the tool request on the wire.
+    await waitFor(() => notices(events).includes('CHILD_REGISTRATIONS_SENT'), 'the child registrations', 30_000)
     await waitFor(() => notices(events).some((message) => message.startsWith('TOOL_ANSWER')), 'the tool answer')
     const answer = notices(events).find((message) => message.startsWith('TOOL_ANSWER')) ?? ''
     if (expected === 'scoped') {

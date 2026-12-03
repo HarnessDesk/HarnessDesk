@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { tempDir } from './scratch.js'
 
 import { CopilotMeter, copilotToken, isPlaceholderQuota } from '../src/usage/copilot.js'
+import { CursorEventsSource } from '../src/usage/cursor-events.js'
 import { CursorMeter, cursorCookie, cursorPercentUsed } from '../src/usage/cursor.js'
 import { GeminiMeter, geminiLanes } from '../src/usage/gemini.js'
 
@@ -90,6 +91,40 @@ test('a Cursor session is read from its own store, and an expired one is not use
   assert.equal(cursorCookie(dead), null, 'an expired token is not sent anywhere')
   assert.equal(cursorCookie('not-a-jwt'), null)
   assert.equal(cursorCookie(jwt({ sub: 'user|../../etc' })), null, 'and a subject that is not an id is refused')
+})
+
+test('a seat that changes to the unified CLI stops using the legacy editor account', async () => {
+  let legacy = true
+  const options = {
+    databasePath: cursorDatabase(jwt({ sub: 'auth0|abc', exp: Math.floor((Date.now() + HOUR) / 1000) })),
+    usesCursorAccount: () => legacy,
+    fetch: answering(200, SUMMARY),
+  }
+  const meter = new CursorMeter(options)
+  const events = new CursorEventsSource('cursor', options)
+  const file = await events.resolveFile()
+  assert.ok(file)
+  assert.ok(await meter.read())
+  legacy = false
+  assert.equal(await meter.read(), null)
+  assert.equal(await events.resolveFile(), null)
+  assert.equal(await events.sync({ from: 0, to: HOUR }, file), null)
+})
+
+test('switching accounts during the dashboard reply skips the legacy quota endpoint', async () => {
+  let legacy = true
+  const requests: string[] = []
+  const meter = new CursorMeter({
+    databasePath: cursorDatabase(jwt({ sub: 'auth0|abc', exp: Math.floor((Date.now() + HOUR) / 1000) })),
+    usesCursorAccount: () => legacy,
+    fetch: async url => {
+      requests.push(String(url))
+      legacy = false
+      return Response.json(SUMMARY)
+    },
+  })
+  assert.equal(await meter.read(), null)
+  assert.equal(requests.length, 1)
 })
 
 test('Cursor turns one plan into one lane, with its billing cycle and its balance', async () => {

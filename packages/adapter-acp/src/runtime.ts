@@ -75,6 +75,7 @@ import {
   OptionRefusedError,
   SessionFolderGoneError,
   SessionGoneError,
+  SessionContinuationAvailableError,
   openingOf,
   laneEnvironmentOf,
   withoutCompaction,
@@ -128,10 +129,10 @@ import {
   type AcpDelegationUsage,
 } from '@harnessdesk/transport-acp'
 
-import { CliAccount, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
+import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAuthRefusal, isRejectedApiKey, limitRefusalWords, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -232,6 +233,10 @@ export type AcpLaunchDecision =
       readonly args: readonly string[]
       readonly cwd?: string
       readonly env?: Readonly<Record<string, string>>
+      /** A native unified build answers for both its presentation and its selected CLI's auth. */
+      readonly unified?: { readonly account: AcpAccountCommands; readonly secrets: readonly AcpSecretSpec[] }
+      /** A bridge selection resolved in the same scan as its launch decision. */
+      readonly executable?: ResolvedExecutable
       /** The version of what will run, when the host read one. */
       readonly version: string | null
     }
@@ -392,6 +397,8 @@ export interface AcpAgentConfig {
    * out. ACP cannot answer any of that; the CLI can. See `account.ts`.
    */
   readonly account?: AcpAccountCommands
+  /** Account verbs depend on the installed CLI generation. Resolve before performing an account action. */
+  readonly accountDependsOnLaunch?: boolean
   /**
    * How to list the agent's MCP servers. ACP carries no extension plane; the
    * CLI behind the agent does. When present, `runtime/mcp/list` returns the
@@ -820,7 +827,7 @@ export const whereSecretLives = (
     }
   }
   if (typeof resolve?.(secret.env) === 'string') return { kind: 'apiKey', detail: 'API key' }
-  const inherited = process.env[secret.env]
+  const inherited = agentEnv?.[secret.env] ?? process.env[secret.env]
   if (typeof inherited === 'string' && inherited !== '') {
     return { kind: 'externalKey', detail: `the ${secret.env} in HarnessDesk's environment` }
   }
@@ -936,8 +943,11 @@ export class AcpRuntime implements AgentRuntime {
   readonly #config: AcpAgentConfig
   #reopenFolder?: (id: SessionId) => SessionReopenFolder | undefined
 
-  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined): void {
+  #recordedCwd?: (id: SessionId) => Promise<string | undefined>
+
+  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined, recordedCwd?: (id: SessionId) => Promise<string | undefined>): void {
     this.#reopenFolder = resolve
+    this.#recordedCwd = recordedCwd
   }
 
   #searchListing: { readonly rows: readonly AcpSessionRow[]; readonly expiresAt: number } | null = null
@@ -1068,7 +1078,86 @@ export class AcpRuntime implements AgentRuntime {
   #executable: ResolvedExecutable | null = null
   /** What the host last decided to run, when it decides at all. */
   #launch: AcpLaunchDecision | null = null
-  readonly #account: CliAccount | null
+  readonly #cliAccount: CliAccount
+  #discoveredLaunch: AcpLaunchDecision | null | undefined
+  #transportChanged = false
+  #readyRecheck?: { health: RuntimeHealth; result: Promise<AcpLaunchDecision | null | undefined> }
+
+  // A running peer keeps its handshake. A different transport on disk cannot
+  // serve that peer's account commands or launch the next turn on its behalf.
+  #recheckLaunch(): Promise<AcpLaunchDecision | null | undefined> {
+    const health = this.#health
+    if (health.state !== 'ready') return Promise.resolve(this.#config.resolveLaunch?.('recheck'))
+    if (this.#readyRecheck?.health === health) return this.#readyRecheck.result
+    const result = boundedProgramLookup(Promise.resolve().then(() => this.#config.resolveLaunch?.('recheck'))).then(decision => {
+      if (this.#disposed || this.#health !== health) return undefined
+      if (decision && 'command' in decision) {
+        const changed = this.isUnifiedGrok !== Boolean(decision.unified)
+        if (changed !== this.#transportChanged) {
+          this.#transportChanged = changed
+          this.#lastAccount = null
+          for (const listener of this.#infoListeners) listener()
+          this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+        }
+      }
+      return decision
+    }).finally(() => {
+      if (this.#readyRecheck?.result === result) this.#readyRecheck = undefined
+    })
+    this.#readyRecheck = { health, result }
+    return result
+  }
+
+  assertTransportCurrent(): void {
+    if (this.#transportChanged) throw new Error(TRANSPORT_RESTART)
+  }
+
+  get #selectedLaunch() {
+    const chosen = this.#discoveredLaunch === undefined ? this.#launch : this.#discoveredLaunch
+    return chosen && 'command' in chosen ? chosen : null
+  }
+  get isUnifiedGrok(): boolean {
+    return this.#selectedLaunch?.unified !== undefined || (
+      this.#discoveredLaunch === undefined && !this.#launch && this.#restored?.launchedVersion?.endsWith(' [unified]') === true
+    )
+  }
+  get inventoryProfile(): { readonly brand: 'grok'; readonly home?: string } | undefined {
+    if (!this.isUnifiedGrok) return undefined
+    const env = this.#programEnvironment(this.#selectedLaunch)
+    const home = env['GROK_HOME'] ?? process.env['GROK_HOME']
+    if (home && isAbsolute(home)) return { brand: 'grok', home }
+    const seatHome = env['HOME']
+    return { brand: 'grok', ...(seatHome && isAbsolute(seatHome) ? { home: join(seatHome, '.grok') } : {}) }
+  }
+  get #accountConfig(): AcpAccountCommands | undefined {
+    if (this.#config.accountDependsOnLaunch && !this.#selectedLaunch) return undefined
+    return this.#selectedLaunch?.unified?.account ?? this.#config.account
+  }
+  get #account(): CliAccount | null { return this.#accountConfig ? this.#cliAccount : null }
+  get #secrets(): readonly AcpSecretSpec[] { return this.#selectedLaunch?.unified?.secrets ?? this.#config.secrets ?? [] }
+  get #name(): string {
+    return this.isUnifiedGrok && ['Cursor', 'Cursor Agent'].includes(this.#config.name) ? 'Grok Build' : this.#config.name
+  }
+
+  /** A cached handshake or account from the other CLI generation describes a different agent. */
+  #forgetReplacedPeer(next: AcpLaunchDecision | null | undefined): void {
+    if (!next || !('command' in next) || this.isUnifiedGrok === Boolean(next.unified)) return
+    this.#idleInfo = null
+    this.#restored = null
+    this.#lastAccount = null
+    this.#signIn = { state: 'unknown' }
+    this.#initialized = null
+    this.#historyCache = null
+    this.#catalogKnown = false
+    this.#catalog = []
+    this.#commandsKnown = false
+    this.#commands = []
+    this.#probeOptions = null
+    this.#folderOptions.clear()
+    this.#folderDefaultModels.clear()
+  }
+
+
   /** Sign-ins started over ACP that nobody has cancelled; see `#authenticateOverAcp`. */
   readonly #acpLogins = new Set<string>()
   readonly #acpLoginTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -1135,14 +1224,12 @@ export class AcpRuntime implements AgentRuntime {
       }
     }
     this.#providerRead = this.#refreshProvider()
-    this.#account = config.account
-      ? new CliAccount(
-          () => this.#accountCommands(),
-          runtimeId(config.id),
-          (event) => this.#accountEvent(event),
-          (message, details) => config.logger?.debug?.(message, details),
-        )
-      : null
+    this.#cliAccount = new CliAccount(
+      () => this.#accountCommands(),
+      runtimeId(config.id),
+      (event) => this.#accountEvent(event),
+      (message, details) => config.logger?.debug?.(message, details),
+    )
     this.extensions = config.mcp
       ? new AcpExtensions(new CliMcp(config.mcp, (msg, details) => config.logger?.debug?.(msg, details)))
       : undefined
@@ -1159,14 +1246,14 @@ export class AcpRuntime implements AgentRuntime {
       // the app started must reach the next process without a restart.
       env: () => {
         const keys = Object.fromEntries(
-          (config.secrets ?? [])
+          this.#secrets
             .map((secret) => [secret.env, config.resolveSecret?.(secret.env)])
             .filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
         )
         if (!worker) this.#handedKeys = new Set(Object.keys(keys))
         return {
           ...this.#programEnvironment(this.#launch, keys),
-          ...(config.executable ? executableEnvironment(config.executable, this.#executable) : undefined),
+          ...(!this.isUnifiedGrok && config.executable ? executableEnvironment(config.executable, this.#executable) : undefined),
         }
       },
       onNotification: (method, params) => this.#onNotification(connection, method, params),
@@ -1191,7 +1278,12 @@ export class AcpRuntime implements AgentRuntime {
   #programEnvironment(decision: AcpLaunchDecision | null | undefined, secrets?: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
     const launch = decision && 'command' in decision ? decision : null
     const base = launch ? this.launchBaseEnv : this.#config.env
-    return { ...base, ...launch?.env, ...secrets }
+    const env = { ...base, ...launch?.env, ...secrets }
+    if (launch?.unified) {
+      delete env['CURSOR_ACP_COMMAND']
+      delete env['ELECTRON_RUN_AS_NODE']
+    }
+    return env
   }
 
   readonly #workers = new Set<AcpConnection>()
@@ -1311,21 +1403,23 @@ export class AcpRuntime implements AgentRuntime {
 
   get info(): RuntimeInfo {
     if (this.#health.state !== 'ready' && this.#idleInfo) return this.#idleInfo
+    const tagline = this.#transportChanged ? TRANSPORT_RESTART
+      : this.isUnifiedGrok ? 'Grok Build over native ACP.' : this.#config.tagline
     const selfVersion = this.#initialized?.agentInfo?.version ?? null
     const effectiveVersion =
-      !this.#config.executable && (selfVersion === null || /^(?:0\.0\.0(?:-dev)?|dev|unknown)$/i.test(selfVersion.trim()))
+      (!this.#config.executable || this.isUnifiedGrok) && (selfVersion === null || /^(?:0\.0\.0(?:-dev)?|dev|unknown)$/i.test(selfVersion.trim()))
         ? this.launchedVersion ?? selfVersion
         : selfVersion
 
     return {
       id: runtimeId(this.#config.id),
-      name: this.#config.name,
+      name: this.#name,
       // The bridge's own version, as it introduced itself; the CLI it drives
       // is reported separately, because that is the one that decides which
       // models exist. When a direct CLI agent reports no version or a placeholder,
       // fall back to the probed CLI version launched by the host (#354).
       version: effectiveVersion,
-      drives: this.#config.executable
+      drives: !this.isUnifiedGrok && this.#config.executable
         ? this.#executable
           ? { command: this.#config.executable.command, version: this.#executable.version }
           : null
@@ -1339,11 +1433,11 @@ export class AcpRuntime implements AgentRuntime {
       // runtime has actually shaken hands: "what a runtime may claim before
       // it has observed anything" is nothing.
       ...(this.#initialized
-        ? { attachments: toAttachmentSupport(this.#attachmentCapability, this.#config.id, effectiveVersion ?? '', this.#config.name) }
+        ? { attachments: toAttachmentSupport(this.#attachmentCapability, this.#config.id, effectiveVersion ?? '', this.#name) }
         : {}),
       provider: this.#provider,
       presentation: {
-        name: this.#config.name,
+        name: this.#name,
         coAuthor: this.#config.coAuthor ?? null,
         ...(this.#config.perToolMcpApproval
           ? { boardToolApproval: { ...this.#config.perToolMcpApproval, sessionOptionLabel: 'Allow for this session', onceOptionLabel: 'Allow once' } }
@@ -1353,8 +1447,8 @@ export class AcpRuntime implements AgentRuntime {
         // and some are `/compact`. The page says both rather than filing
         // half the list under the wrong word.
         skillsLabel: 'Skills & commands',
-        ...(this.#config.brand ? { brand: this.#config.brand } : {}),
-        ...(this.#config.tagline ? { tagline: this.#config.tagline } : {}),
+        ...(this.isUnifiedGrok ? { brand: 'cursor' } : this.#config.brand ? { brand: this.#config.brand } : {}),
+        ...(tagline ? { tagline } : {}),
         ...(this.#config.installCommand || this.#config.package
           ? {
               install: {
@@ -1393,7 +1487,7 @@ export class AcpRuntime implements AgentRuntime {
       // agent's own answers have shown the state, a session that opened or
       // one it refused for want of a sign-in.
       account:
-        this.#account !== null || this.#config.identityIsStatus === true || (this.#config.secrets?.length ?? 0) > 0 || this.#signIn.state !== 'unknown',
+        this.#account !== null || this.#config.identityIsStatus === true || this.#secrets.length > 0 || this.#signIn.state !== 'unknown',
       ...(shaken
         ? {
             resume:
@@ -1457,6 +1551,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   async #initializeConnection(connection: AcpConnection): Promise<AcpInitializeResult> {
+    this.assertTransportCurrent()
     const result = await connection.request<AcpInitializeResult>('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {
@@ -1483,7 +1578,7 @@ export class AcpRuntime implements AgentRuntime {
     })
     if (result?.protocolVersion !== PROTOCOL_VERSION) {
       await connection.stop()
-      throw new AcpError(`HarnessDesk requires ACP protocol version ${PROTOCOL_VERSION}. Check that the configured command starts ${this.#config.name} in ACP mode.`)
+      throw new AcpError(`HarnessDesk requires ACP protocol version ${PROTOCOL_VERSION}. Check that the configured command starts ${this.#name} in ACP mode.`)
     }
     return result
   }
@@ -1508,13 +1603,13 @@ export class AcpRuntime implements AgentRuntime {
     // decision and the CLI's `--version`, and a shutdown is no time to start
     // either. Refusing here also leaves a disposed runtime's health as it
     // was, rather than reporting a runtime that is gone as `starting`.
-    if (this.#disposed) throw shutDown(this.#config.name)
+    if (this.#disposed) throw shutDown(this.#name)
     this.#setHealth({ state: 'starting' })
     // A fresh process is a fresh question: what the last one showed about
     // its sign-in may be the very thing that changed between the two.
     this.#signIn = { state: 'unknown' }
     if (!(await this.#decideLaunch())) {
-      throw new Error(`${this.#config.name} will not start: ${(this.#health as { message?: string }).message ?? 'blocked'}`)
+      throw new Error(`${this.#name} will not start: ${(this.#health as { message?: string }).message ?? 'blocked'}`)
     }
     await this.#pointAtExecutable()
     // Waits, when a previous generation is still being seen out: the bridge
@@ -1528,7 +1623,7 @@ export class AcpRuntime implements AgentRuntime {
          the person to reinstall a CLI sitting on their disk, working. The
          difference between "did not start" and "is not there" is the whole of
          what this branch exists to keep. */
-      const message = `${this.#config.name} was stopped while it was starting.`
+      const message = `${this.#name} was stopped while it was starting.`
       this.#setHealth({ state: 'unavailable', reason: 'unknown', message })
       throw new Error(message)
     }
@@ -1585,8 +1680,8 @@ export class AcpRuntime implements AgentRuntime {
     } catch (error) {
       const cleanExit = error instanceof AcpError && error.exitCode === 0
       const message = cleanExit
-        ? `${this.#config.name} exited cleanly before completing the ACP handshake. Check its command and configuration.`
-        : `${this.#config.name} did not answer the ACP handshake: ${describeAcp(error)}`
+        ? `${this.#name} exited cleanly before completing the ACP handshake. Check its command and configuration.`
+        : `${this.#name} did not answer the ACP handshake: ${describeAcp(error)}`
       this.#setHealth(
         cleanExit
           ? {
@@ -1643,7 +1738,7 @@ export class AcpRuntime implements AgentRuntime {
          path, which is why this is tidiness rather than a fix; two reviewers
          found the inconsistency independently, which is why it is worth the
          three lines. */
-      const refusal = shutDown(this.#config.name)
+      const refusal = shutDown(this.#name)
       this.#setHealth({ state: 'unavailable', reason: 'unknown', message: refusal.message })
       throw refusal
     }
@@ -1676,8 +1771,8 @@ export class AcpRuntime implements AgentRuntime {
    */
   async #pointAtExecutable(): Promise<void> {
     const spec = this.#config.executable
-    if (!spec) return
-    this.#executable = await this.#resolveExecutable(spec)
+    if (this.isUnifiedGrok || !spec) { this.#executable = null; return }
+    this.#executable = this.#selectedLaunch?.executable ?? await this.#resolveExecutable(spec)
     if (this.#executable) {
       this.#config.logger?.info?.('driving the installed agent CLI', {
         agent: this.#config.id,
@@ -1704,9 +1799,8 @@ export class AcpRuntime implements AgentRuntime {
    * run as written, as it always was. Stored keys stay out: only the agent's
    * own process is handed them, at spawn.
    */
-  #accountCommands(): AcpAccountCommands {
-    const { account = {} } = this.#config
-    const launch = this.#launch && !('blocked' in this.#launch) ? this.#launch : null
+  #accountCommands(launch = this.#selectedLaunch): AcpAccountCommands {
+    const account = launch?.unified?.account ?? (this.#config.accountDependsOnLaunch && !launch ? undefined : this.#config.account) ?? {}
     const env = this.#programEnvironment(launch)
     const place = <T extends AcpCommandSpec>(spec: T): T => ({
       ...spec,
@@ -1715,6 +1809,7 @@ export class AcpRuntime implements AgentRuntime {
     })
     return {
       ...(account.status ? { status: place(account.status) } : {}),
+      ...(account.statusFallback ? { statusFallback: place(account.statusFallback) } : {}),
       ...(account.login ? { login: place(account.login) } : {}),
       ...(account.logout ? { logout: place(account.logout) } : {}),
     }
@@ -1728,7 +1823,8 @@ export class AcpRuntime implements AgentRuntime {
     // for the agent itself.
     if (launch && name === cliName(launch.command)) return launch.command
     const executable = this.#config.executable
-    if (executable && this.#executable && name === cliName(executable.command)) return this.#executable.path
+    const driven = launch?.executable ?? this.#executable
+    if (executable && driven && !launch?.unified && name === cliName(executable.command)) return driven.path
     return command
   }
 
@@ -1754,8 +1850,12 @@ export class AcpRuntime implements AgentRuntime {
         agent: this.#config.id,
         error: String(error),
       })
-      decision = null
+      decision = this.#config.accountDependsOnLaunch
+        ? { blocked: { reason: 'unknown', message: 'The installed agent CLI could not be identified.' } } : null
     }
+    this.#forgetReplacedPeer(decision)
+    this.#discoveredLaunch = undefined
+    this.#transportChanged = false
     this.#launch = decision
     if (decision && 'blocked' in decision) {
       this.#setHealth({
@@ -1780,7 +1880,10 @@ export class AcpRuntime implements AgentRuntime {
 
   /** The version of what is running, as the host read it — for a direct agent, the CLI's own. */
   get launchedVersion(): string | null {
-    if (this.#launch) return 'blocked' in this.#launch ? null : this.#launch.version
+    if (this.#discoveredLaunch !== undefined || this.#launch) {
+      const chosen = this.#selectedLaunch
+      return chosen?.executable?.version ?? chosen?.version ?? null
+    }
     // Not launched in this process yet: the last process's version, so a read
     // taken before the agent starts is judged as the one after it will be.
     return this.#restored?.launchedVersion ?? null
@@ -1808,12 +1911,12 @@ export class AcpRuntime implements AgentRuntime {
 
   /** Stop only the helper process; the host keeps the session and catalogue records. */
   async stopForIdle(released?: AgentSession): Promise<boolean> {
-    if (this.#health.state !== 'ready' || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
+    if (this.#health.state !== 'ready' || this.#acpLogins.size > 0 || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
     const live = [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id) && !this.#transientReads.has(session.id))
     if (live.length > 0 || live.some((session) => session.busy)) return false
     if (this.#probe) this.#probeOptionsAt = this.#probe.settings().cwd
     this.#probeOptions = this.#probe?.options() ?? this.#probeOptions
-    this.#idleInfo = this.info
+    this.#idleInfo = this.#transportChanged ? null : this.info
     // Publish both the state and the entire cleanup barrier before yielding.
     // Host callers then join start(), which waits for this stop to finish.
     const owners = [...this.#resumeOwners.entries()]
@@ -1846,6 +1949,10 @@ export class AcpRuntime implements AgentRuntime {
    * whatever the agent knows then.
    */
   async refreshCatalog(): Promise<CatalogRefresh> {
+    if (this.#health.state === 'ready' && this.#config.accountDependsOnLaunch) {
+      await this.#recheckLaunch()
+      if (this.#transportChanged) return { refreshed: false, reason: TRANSPORT_RESTART }
+    }
     const done = await this.#restartIfIdle('refresh')
     if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}) }
     this.emit({ type: 'catalog/changed', runtime: runtimeId(this.#config.id) })
@@ -1860,9 +1967,10 @@ export class AcpRuntime implements AgentRuntime {
    */
   async #checkLaunch(): Promise<InstallationCheck | null> {
     if (!this.#config.resolveLaunch) return null
-    let decision: AcpLaunchDecision | null
+    let decision: AcpLaunchDecision | null | undefined
     try {
-      decision = await this.#config.resolveLaunch('recheck')
+      decision = await this.#recheckLaunch()
+      if (decision === undefined) return null
     } catch {
       return null
     }
@@ -1872,6 +1980,7 @@ export class AcpRuntime implements AgentRuntime {
     const same = isDeepStrictEqual(runnable, was)
     if (same || (decision && 'blocked' in decision)) return null
     const report = { changed: true as const, from: was?.version ?? null, to: runnable?.version ?? null }
+    if (this.#transportChanged) return { ...report, restarted: false }
     const { restarted } = await this.#restartIfIdle('a different install of the agent should answer')
     if (restarted) this.emit({ type: 'catalog/changed', runtime: runtimeId(this.#config.id) })
     return { ...report, restarted }
@@ -1888,7 +1997,7 @@ export class AcpRuntime implements AgentRuntime {
     const launchCheck = await this.#checkLaunch()
     if (launchCheck) return launchCheck
     const spec = this.#config.executable
-    if (!spec) return { changed: false }
+    if (!spec || this.#selectedLaunch?.unified || this.#selectedLaunch?.executable) return { changed: false }
     const found = await this.#resolveExecutable(spec)
     const before = this.#executable
     const same =
@@ -1929,6 +2038,7 @@ export class AcpRuntime implements AgentRuntime {
     // Explicit refresh is also recovery from a peer that never answered a
     // probe. Stop will reject those requests; automatic restarts still wait.
     // The real-session guards below must pass before any helper is stopped.
+    if (this.#acpLogins.size > 0) return { restarted: false, reason: 'A sign-in is in progress.' }
     if (this.#sessionOpens > 0 || this.#closing.size > 0) return { restarted: false, reason: 'A conversation is opening or closing.' }
     if (this.#optionReads > 0 && why !== 'refresh') return { restarted: false, reason: 'Session options are being read.' }
     const crashed = this.#health.state === 'unavailable' && this.#health.reason === 'crashed'
@@ -1995,11 +2105,11 @@ export class AcpRuntime implements AgentRuntime {
    * start, and means it.
    */
   async reloadSecrets(): Promise<SecretReload> {
-    if ((this.#config.secrets?.length ?? 0) === 0) return 'unsupported'
+    if (this.#secrets.length === 0) return 'unsupported'
     // Whatever happens below, the next handshake is the one that hands the
     // changed key over, so that is when the agent is told to use it.
-    if (this.#config.secrets?.some((secret) => secret.acpMethod)) this.#keyAuthPending = true
-    if (this.#health.state !== 'ready') return 'deferred'
+    if (this.#secrets.some((secret) => secret.acpMethod)) this.#keyAuthPending = true
+    if (this.#health.state !== 'ready' || this.#transportChanged) return 'deferred'
     const busy = [...this.#sessions.values()].some(
       (session) => !this.#isProbe(session.id) && session.busy,
     )
@@ -2036,17 +2146,19 @@ export class AcpRuntime implements AgentRuntime {
 
   async discoverProgram(): Promise<void> {
     const before = this.#health
-    if (this.#disposed || before.state !== 'idle') return
+    const ready = before.state === 'ready' && this.#config.accountDependsOnLaunch
+    if (this.#disposed || (!ready && before.state !== 'idle')) return
     let failure: RuntimeHealth | null = null
     let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let discoveredLaunch: AcpLaunchDecision | null | undefined
     try {
+      if (ready) { await this.#recheckLaunch(); return }
       // 'recheck' runs the host's install scan: a --version probe per copy
       // found, and possibly a registry version lookup. It skips start-only
       // preflight checks. Bound the whole ask, including a required CLI's
       // existing resolver, without changing what the connection will spawn.
       const lookup = async (): Promise<RuntimeHealth | null> => {
-        const decision = await this.#config.resolveLaunch?.('recheck')
+        const decision = discoveredLaunch = await this.#config.resolveLaunch?.('recheck')
         if (decision && 'blocked' in decision) return { state: 'unavailable', ...decision.blocked }
         const command = decision?.command ?? this.#config.command
         const env = { ...process.env, ...this.#programEnvironment(decision) }
@@ -2055,36 +2167,35 @@ export class AcpRuntime implements AgentRuntime {
         if (!whichOnPath(command, { env })) {
           return this.#missingProgramFailure(
             command,
-            `${this.#config.name}'s program could not be found or executed: ${command}.`,
+            `${this.#name}'s program could not be found or executed: ${command}.`,
           )
         }
         const spec = this.#config.executable
-        if (this.#config.cliRequired && spec && !(await this.#resolveExecutable(spec))) {
+        if (this.#config.cliRequired && spec && !decision?.unified && !decision?.executable && !(await this.#resolveExecutable(spec))) {
           // The resolver answers null for a copy below the version floor as
           // well as for an absent one, so the message may not claim which:
           // "missing" alone reads an installed-but-too-old CLI as absent.
-          return this.#programFailure(`${this.#config.name}'s required CLI is missing or not a usable version: ${spec.command}.`)
+          return this.#programFailure(`${this.#name}'s required CLI is missing or not a usable version: ${spec.command}.`)
         }
         return null
       }
-      failure = await Promise.race([
-        lookup(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Program lookup timed out after 10 seconds.')), 10_000)
-        }),
-      ])
+      failure = await boundedProgramLookup(lookup())
       settled = true
     } catch (error) {
       // An inconclusive scan says nothing about whether the program exists.
       this.#config.logger?.warn?.('runtime program discovery did not complete', {
         agent: this.#config.id, error: describeAcp(error),
       })
-    } finally {
-      clearTimeout(timer)
     }
     // An unfinished scan keeps whatever an earlier discovery found, and a
     // start or quit while the lookup was running owns the newer answer.
     if (!settled || this.#disposed || this.#health !== before) return
+    if (this.#config.accountDependsOnLaunch) {
+      this.#forgetReplacedPeer(discoveredLaunch)
+      this.#discoveredLaunch = discoveredLaunch
+      this.#transportChanged = false
+      for (const listener of this.#infoListeners) listener()
+    }
     this.#discoveredFailure = failure
     for (const listener of this.#healthListeners) listener(this.health())
   }
@@ -2223,13 +2334,13 @@ export class AcpRuntime implements AgentRuntime {
     this.#catalogKnown = true
     const configOptions = flatConfigOptions(result.configOptions)
     const modelOption = configOptions.find((option) => option.id === 'model' && option.type === 'select')
-    const models: readonly AcpModel[] = result.models?.availableModels ??
-      (modelOption?.options ?? []).map((option) => ({
-        modelId: option.value,
-        name: option.name,
-        ...(option.description ? { description: option.description } : {}),
-        ...(option._meta ? { _meta: option._meta as AcpModel['_meta'] } : {}),
-      }))
+    const choices = modelOption?.options?.map((option) => ({
+      modelId: option.value,
+      name: option.name,
+      ...(option.description ? { description: option.description } : {}),
+      ...(option._meta ? { _meta: option._meta as AcpModel['_meta'] } : {}),
+    }))
+    const models = this.isUnifiedGrok && choices ? choices : result.models?.availableModels ?? choices ?? []
     if (models.length === 0) return
     const shared = levelsOfOptions(configOptions)
     // The declared config control is authoritative, as it is in options()
@@ -2268,7 +2379,7 @@ export class AcpRuntime implements AgentRuntime {
 
   /** One sign-in method per declared secret; the id names the variable. */
   #keyMethods(): AuthMethod[] {
-    return (this.#config.secrets ?? []).map((secret) => ({
+    return this.#secrets.map((secret) => ({
       id: `apiKey:${secret.env}`,
       label: secret.label,
       flow: 'apiKey' as const,
@@ -2283,12 +2394,13 @@ export class AcpRuntime implements AgentRuntime {
   getAccount(): Promise<AccountStatus> { return this.#accountStatus(false) }
 
   async #accountStatus(background: boolean): Promise<AccountStatus> {
+    if (this.#transportChanged) return { accounts: [], signInMethods: [], unchecked: true }
     const request = ++this.#accountRead
     const world = this.#authGeneration
     // A stored key is an account: it is what "signed in" means for an agent
     // that authenticates with one, and the label never carries the value.
-    const keyAccounts: Account[] = (this.#config.secrets ?? []).flatMap((secret) => {
-      const where = whereSecretLives(secret, this.#config.resolveSecret, this.#programEnvironment(this.#launch), this.launchedVersion)
+    const keyAccounts: Account[] = this.#secrets.flatMap((secret) => {
+      const where = whereSecretLives(secret, this.#config.resolveSecret, this.#programEnvironment(this.#selectedLaunch), this.launchedVersion)
       return where
         ? [{
             kind: where.kind,
@@ -2303,6 +2415,7 @@ export class AcpRuntime implements AgentRuntime {
     const canLift = this.#config.identityIsStatus && keyAccounts.length === 0 && this.#signingOut === 0 &&
       this.#signIn.state === 'required' && this.#signIn.signedOut
     if (canLift) await this.#liftSignOut(background)
+    if (this.#transportChanged) return { accounts: [], signInMethods: [], unchecked: true }
     let seen = this.#signIn
     const refusal = this.#refusalGeneration
     const status = await this.#readAccount(keyAccounts, background, () => {
@@ -2311,14 +2424,15 @@ export class AcpRuntime implements AgentRuntime {
       seen = { state: 'observed' }
       this.#noteSignIn(seen, undefined, 'account-read')
     })
-    if (!status || !this.#currentAuthWorld(world) || this.#signIn !== seen || this.#refusalGeneration !== refusal) return this.#accountStatus(background)
+    if (this.#transportChanged || !status || !this.#currentAuthWorld(world) || this.#signIn !== seen || this.#refusalGeneration !== refusal) return this.#accountStatus(background)
     if (request < this.#publishedAccountRead && this.#lastAccount) return this.#lastAccount
     this.#publishedAccountRead = request
     return this.#lastAccount = status
   }
 
   async #readAccount(keyAccounts: Account[], background: boolean, confirmSignIn: () => void): Promise<AccountStatus | null> {
-    const keyMethods = this.#keyMethods()
+    const methods = (cli: readonly AuthMethod[], observed: readonly AuthMethod[]): readonly AuthMethod[] =>
+      this.isUnifiedGrok ? [...this.#declaredMethods(), ...cli, ...this.#keyMethods()] : [...cli, ...this.#keyMethods(), ...observed]
     const saved = this.#lastAccount ?? this.#restored?.account
     // Key presence and precedence are local reads, even while the agent is
     // idle. Refresh them before returning observations from an older cache;
@@ -2333,56 +2447,50 @@ export class AcpRuntime implements AgentRuntime {
       return {
         ...rest,
         accounts,
-        signInMethods: [
-          ...(this.#config.account?.login ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }] : []),
-          ...keyMethods, ...observed.signInMethods,
-        ],
+        signInMethods: methods(cliSignInMethods(this.#accountConfig?.login), observed.signInMethods),
         // The saved answer stands where it was one: a status command's, or a
         // refusal. An empty one without either is what an agent nobody had
         // asked yet left behind — written before the flag existed, too.
-        ...(accounts.length === 0 && observed.unchecked && !saved.refusal && (saved.unchecked || !this.#config.account?.status)
+        ...(accounts.length === 0 && observed.unchecked && !saved.refusal && (saved.unchecked || !this.#accountConfig?.status)
           ? { unchecked: true }
           : {}),
       }
     }
-    if (this.#account && this.#health.state === 'ready') {
+    if (this.#account && (this.#health.state === 'ready' || (this.#health.state === 'idle' && this.#selectedLaunch?.unified))) {
       const authGeneration = this.#authGeneration
       const beforeStatus = this.#signIn
       const refusalGeneration = this.#refusalGeneration
       // Publish a newer session refusal before asking the CLI again. Its
       // credential file may still describe the sign-in the session rejected.
       const pendingSignOut = beforeStatus.state === 'required' && beforeStatus.signedOut && this.#signingOut > 0
-      const freshRefusal = this.#config.account?.status && beforeStatus.state === 'required' && (pendingSignOut || this.#statusObservation !== refusalGeneration)
+      const freshRefusal = this.#accountConfig?.status && beforeStatus.state === 'required' && (pendingSignOut || this.#statusObservation !== refusalGeneration)
       const status = freshRefusal
-        ? { accounts: [], signInMethods: this.#config.account?.login ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }] : [] }
+        ? { accounts: [], signInMethods: cliSignInMethods(this.#accountConfig?.login) }
         : await this.#account.status()
       if (!this.#currentAuthWorld(authGeneration)) return null
       if (!pendingSignOut) this.#statusObservation = refusalGeneration
-      if (!freshRefusal && this.#config.account?.status && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
+      if (!freshRefusal && this.#accountConfig?.status && (!this.isUnifiedGrok || status.accounts.length > 0) && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
         confirmSignIn()
       }
       // An interactive-only CLI has no safe status probe. In that case the
       // ACP session observation is the sign-in proof, while the CLI commands
       // remain the source of the driveable sign-in/sign-out methods.
-      const observed = this.#config.account?.status && this.#signIn.state !== 'required'
+      const observed = this.#accountConfig?.status && this.#signIn.state !== 'required'
         ? { accounts: [], signInMethods: [] }
         : await this.#observedAccount(keyAccounts.length > 0, background)
       const accounts = observed.refusal ? [] : [...status.accounts, ...keyAccounts, ...observed.accounts]
       return {
         accounts,
-        signInMethods: [...status.signInMethods, ...keyMethods, ...observed.signInMethods],
+        signInMethods: methods(status.signInMethods, observed.signInMethods),
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
-        ...(accounts.length === 0 && observed.unchecked ? { unchecked: true } : {}),
+        ...(accounts.length === 0 && (observed.unchecked || status.unchecked) ? { unchecked: true } : {}),
       }
     }
     const observed = await this.#observedAccount(keyAccounts.length > 0, background)
     const accounts = [...keyAccounts, ...observed.accounts]
     return {
       accounts,
-      signInMethods: [
-        ...(this.#config.account?.login ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }] : []),
-        ...keyMethods, ...observed.signInMethods,
-      ],
+      signInMethods: methods(cliSignInMethods(this.#accountConfig?.login), observed.signInMethods),
       ...(observed.refusal ? { refusal: observed.refusal } : {}),
       ...(accounts.length === 0 && observed.unchecked ? { unchecked: true } : {}),
     }
@@ -2404,7 +2512,7 @@ export class AcpRuntime implements AgentRuntime {
   async #authenticateWithStoredKey(): Promise<void> {
     if (!this.#keyAuthPending) return
     const declared = new Set((this.#initialized?.authMethods ?? []).map((method) => method.id))
-    const told = (this.#config.secrets ?? []).filter((one) => one.acpMethod !== undefined && declared.has(one.acpMethod))
+    const told = this.#secrets.filter((one) => one.acpMethod !== undefined && declared.has(one.acpMethod))
     const secret = told.find((one) => this.#handedKeys.has(one.env))
     if (!secret?.acpMethod) {
       // A key stored after this process was spawned waits for the next one.
@@ -2437,7 +2545,7 @@ export class AcpRuntime implements AgentRuntime {
    * what no button here can give is a step to take, in the desk's sentence.
    */
   #declaredMethods(): AuthMethod[] {
-    const byKey = new Set((this.#config.secrets ?? []).flatMap((secret) => (secret.acpMethod ? [secret.acpMethod] : [])))
+    const byKey = new Set(this.#secrets.flatMap((secret) => (secret.acpMethod ? [secret.acpMethod] : [])))
     const notes = this.#config.authMethodNotes ?? {}
     return (this.#initialized?.authMethods ?? [])
       .filter((method) => !byKey.has(method.id))
@@ -2455,13 +2563,35 @@ export class AcpRuntime implements AgentRuntime {
       })
   }
 
+  async #resolveAccountAction(): Promise<AcpAccountCommands> {
+    const health = this.#health
+    if (health.state === 'starting') throw new Error('The agent is still starting.')
+    const decision = await this.#recheckLaunch()
+    if (this.#health !== health) throw new Error('The agent changed during the account check. Try again.')
+    if (this.#health.state === 'idle' || this.#health.state === 'unavailable') {
+      this.#forgetReplacedPeer(decision)
+      this.#discoveredLaunch = decision
+      this.#transportChanged = false
+    }
+    this.assertTransportCurrent()
+    if (this.#disposed) throw shutDown(this.#name)
+    if (!decision || 'blocked' in decision) throw new Error(decision?.blocked.message ?? 'The installed agent CLI could not be identified.')
+    return this.#accountCommands(decision)
+  }
+
+  loginRequiresStart(method: string): boolean { return method.startsWith(ACP_METHOD) }
+
   async login(method: string): Promise<LoginStart> {
+    const commands = this.#config.accountDependsOnLaunch ? await this.#resolveAccountAction() : this.#accountCommands()
+    if (this.isUnifiedGrok && method.startsWith(ACP_METHOD) && !this.#declaredMethods().some(one => one.id === method)) {
+      throw new Error('The agent has not advertised this sign-in method.')
+    }
     if (method.startsWith(ACP_METHOD)) return this.#authenticateOverAcp(method.slice(ACP_METHOD.length))
-    if (!this.#account) throw new Error(`${this.#config.name} declares no sign-in command.`)
+    if (!commands.login) throw new Error(`${this.#name} declares no sign-in command.`)
     const generation = this.#authGeneration
     let started: string | undefined
     try {
-      return await this.#account.login((id) => { started = id; this.#cliLoginGenerations.set(id, generation) })
+      return await this.#cliAccount.login((id) => { started = id; this.#cliLoginGenerations.set(id, generation) }, commands.login)
     } catch (error) {
       if (started) this.#cliLoginGenerations.delete(started)
       throw error
@@ -2539,7 +2669,7 @@ export class AcpRuntime implements AgentRuntime {
       })
       return
     }
-    await this.#account?.cancel(loginId)
+    await this.#cliAccount.cancel(loginId)
   }
 
   /**
@@ -2575,11 +2705,12 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   async logout(): Promise<void> {
+    const commands = this.#config.accountDependsOnLaunch ? await this.#resolveAccountAction() : this.#accountCommands()
     // The CLI first where the registry named one: it is the explicit
     // instruction, and it works with the agent stopped. ACP's own is the
     // fallback for an agent whose CLI cannot be asked.
-    const overAcp = !this.#config.account?.logout && this.#logsOutOverAcp()
-    if (!overAcp && !this.#account) throw new Error(`${this.#config.name} declares no sign-out command.`)
+    const overAcp = !commands.logout && this.#logsOutOverAcp()
+    if (!overAcp && !this.#account) throw new Error(`${this.#name} declares no sign-out command.`)
     const modeOrdinal = ++this.#modeOperationClock
     const process = overAcp ? this.#controlProcessGeneration : undefined
     const before = this.#signIn
@@ -2610,13 +2741,14 @@ export class AcpRuntime implements AgentRuntime {
     this.#signingOut++
     try {
       if (baseline instanceof Promise) await baseline
+      this.assertTransportCurrent()
       if (overAcp) {
         await this.#connection.request(ACP_LOGOUT, {})
         if (process !== this.#controlProcessGeneration) throw new Error('The agent connection retired during sign-out.')
         // CliAccount announces its own; this path has nobody else to do it.
         this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
       } else {
-        await this.#account!.logout()
+        await this.#cliAccount.logout(commands.logout)
       }
       this.#applyAuthMode({ mode: 'other', ordinal: modeOrdinal, process })
       // Receipts completed inside this successful barrier must not become
@@ -2747,7 +2879,7 @@ export class AcpRuntime implements AgentRuntime {
       // list. Answered with what was read, or with the live sessions alone, it
       // was taken for the whole one: the sidebar replaced the list it had with
       // it, and the archive counted the agent as having answered.
-      throw new Error(`${this.#config.name} could not list its conversations (${describeAcp(error)}).`)
+      throw new Error(`${this.#name} could not list its conversations (${describeAcp(error)}).`)
     }
   }
 
@@ -3029,7 +3161,7 @@ export class AcpRuntime implements AgentRuntime {
         void this.#stopWorker(opening.connection).catch(error => this.#config.logger?.warn?.('a worker could not stop', { agent: this.#config.id, error: describeAcp(error) }))
       }
       void work.then(() => this.#discardReopened(id, opening.connection ?? connection, session), () => {})
-      const message = `${this.#config.name} could not reopen this conversation after it was stopped: ${describeAcp(error)}`
+      const message = `${this.#name} could not reopen this conversation after it was stopped: ${describeAcp(error)}`
       this.#config.logger?.warn?.('the agent could not reopen a stopped session', { agent: this.#config.id, error: describeAcp(error) })
       if (this.#disposed || this.#sessions.get(id) !== session) return false
       this.#retireBridge(session)
@@ -3149,7 +3281,7 @@ export class AcpRuntime implements AgentRuntime {
    * the mark rather than asking. Left as a guard, not as a feature.
    */
   async archiveSession(_id: SessionId, _archived: boolean): Promise<void> {
-    throw new Error(`${this.#config.name} keeps no archive of its own.`)
+    throw new Error(`${this.#name} keeps no archive of its own.`)
   }
 
   /**
@@ -3162,7 +3294,7 @@ export class AcpRuntime implements AgentRuntime {
    */
   async deleteSession(id: SessionId): Promise<SessionDeletion> {
     if (!this.#canDelete) {
-      throw new Error(`${this.#config.name} cannot delete a stored conversation.`)
+      throw new Error(`${this.#name} cannot delete a stored conversation.`)
     }
     const live = this.#sessions.get(id)
     if (live) {
@@ -3219,7 +3351,7 @@ export class AcpRuntime implements AgentRuntime {
 
   /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
   async #freshSessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
-    if (this.#health.state === 'idle') throw new Error(`${this.#config.name}'s session options cannot be read while idle.`)
+    if (this.#health.state === 'idle') throw new Error(`${this.#name}'s session options cannot be read while idle.`)
     this.#optionReads++
     let probe: AcpSession | undefined
     try {
@@ -3254,7 +3386,7 @@ export class AcpRuntime implements AgentRuntime {
     const idle = this.#health.state === 'idle'
     const cached = restored ?? this.#folderOptions.get(where) ?? (elsewhere(this.#probeOptionsAt) ? undefined : this.#probeOptions ?? undefined)
     if (idle && !cached && cwd !== undefined && (this.#probeOptions !== null || this.#restored?.sessionOptions)) {
-      throw new Error(`${this.#config.name}'s session options for this folder cannot be read while idle.`)
+      throw new Error(`${this.#name}'s session options for this folder cannot be read while idle.`)
     }
     if (idle || this.#health.state !== 'ready' && restored) {
       let options = [...(cached ?? [])]
@@ -3272,7 +3404,7 @@ export class AcpRuntime implements AgentRuntime {
         }
         if (rankOptionId(id) < 2) {
           throw new OptionRefusedError(
-            option ? refusal : `${this.#config.name} has no session option named ${JSON.stringify(id)}.`,
+            option ? refusal : `${this.#name} has no session option named ${JSON.stringify(id)}.`,
             id,
             value,
             !option,
@@ -3335,7 +3467,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       if (rankOptionId(id) < 2) {
         throw new OptionRefusedError(
-          option ? refusal : `${this.#config.name} has no session option named ${JSON.stringify(id)}.`,
+          option ? refusal : `${this.#name} has no session option named ${JSON.stringify(id)}.`,
           id,
           value,
           !option,
@@ -3774,11 +3906,12 @@ export class AcpRuntime implements AgentRuntime {
     const forking = method === 'session/fork'
     const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
     if (!canOpen()) throw new Error('The reopen was given up.')
+    this.assertTransportCurrent()
     let connection = forking ? this.connectionFor(makeSessionId(params['sessionId'] as string)) : this.#connection
     let ownsWorker = false
     if (!forking && (steering || !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess)) {
       ownsWorker = true
-      if (this.#disposed) throw shutDown(this.#config.name)
+      if (this.#disposed) throw shutDown(this.#name)
       connection = this.#makeConnection(true)
       if (track) track.connection = connection
       if (this.#launch && !('blocked' in this.#launch)) {
@@ -3787,7 +3920,7 @@ export class AcpRuntime implements AgentRuntime {
       if (steering) connection.withEnv(steering)
       this.#workers.add(connection)
       try {
-        if (!(await connection.start()) || this.#disposed) throw shutDown(this.#config.name)
+        if (!(await connection.start()) || this.#disposed) throw shutDown(this.#name)
         if (!canOpen()) throw new Error('The reopen was given up.')
         await this.#initializeConnection(connection)
         if (!canOpen()) throw new Error('The reopen was given up.')
@@ -3834,12 +3967,13 @@ export class AcpRuntime implements AgentRuntime {
         await folder.verify()
         if (!canOpen()) throw new Error('The reopen was given up.')
       }
+      this.assertTransportCurrent()
       if (track) track.effectStarted = true
       try {
         return await connection.request<T>(method, extend({ ...params, mcpServers }))
       } catch (error) {
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
-          throw new AcpError(`${this.#config.name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
+          throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
         }
         throw error
       }
@@ -4038,7 +4172,7 @@ export class AcpRuntime implements AgentRuntime {
     }
     if (seen.state === 'observed') {
       // A session may open before a required key is checked on the first prompt.
-      if (hasKey || this.#config.secrets?.some(secret => !secret.optional)) return { accounts: [], signInMethods: [] }
+      if (hasKey || this.#secrets.some(secret => !secret.optional)) return { accounts: [], signInMethods: [] }
       return {
         accounts: [(await this.#identity()) ?? { kind: 'agent', label: 'Signed in', anonymous: true }],
         signInMethods: [],
@@ -4054,7 +4188,7 @@ export class AcpRuntime implements AgentRuntime {
     }
     // Not asked yet. A stored key already answers; so does the absence of
     // one for an agent whose only way in is that key.
-    const secrets = this.#config.secrets ?? []
+    const secrets = this.#secrets
     if (hasKey || secrets.some((secret) => !secret.optional)) return { accounts: [], signInMethods: [] }
     const declared = this.#declaredMethods()
     // An agent that has answered the handshake, declared no way in and takes
@@ -4261,7 +4395,7 @@ export class AcpRuntime implements AgentRuntime {
     // The draft probe is a session the agent counts, and no conversation.
     // Handed out by its id it was held as one, and its folder opened with it;
     // a turn sent to it would vanish into a session that never speaks.
-    if (this.#isProbe(id)) throw new SessionGoneError(`${this.#config.name} has no conversation ${id}.`)
+    if (this.#isProbe(id)) throw new SessionGoneError(`${this.#name} has no conversation ${id}.`)
     const inFlight = this.#resuming.get(id)
     if (inFlight) {
       await inFlight
@@ -4315,7 +4449,7 @@ export class AcpRuntime implements AgentRuntime {
       const capabilities = this.#initialized?.agentCapabilities
       if (!capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) {
         throw new SessionGoneError(
-          `${this.#config.name} cannot resume ${id}: the agent keeps no session store.`,
+          `${this.#name} cannot resume ${id}: the agent keeps no session store.`,
         )
       }
       // The load replays the whole conversation as session/update notifications
@@ -4342,7 +4476,7 @@ export class AcpRuntime implements AgentRuntime {
         // with somewhere to go afterwards, and the interface offers that by the
         // code rather than by recognising the words. See `SessionFolderGoneError`.
         throw new SessionFolderGoneError(
-          `${this.#config.name} cannot open this conversation: its folder no longer exists (${source}).`,
+          `${this.#name} cannot open this conversation: its folder no longer exists (${source}).`,
           source,
         )
       }
@@ -4391,6 +4525,11 @@ export class AcpRuntime implements AgentRuntime {
         if (opening.effectStarted) await session.close().catch(() => {})
         if (this.#sessions.get(id) === session) this.#sessions.delete(id)
         this.#sessionConnections.delete(id)
+        // The unified peer can reject old identities with an opaque RPC error.
+        // A failure before the load, including the worker handshake, is separate.
+        if (this.isUnifiedGrok && verb === 'session/load' && opening.effectStarted && refusedUnifiedLoad(error)) {
+          throw new SessionContinuationAvailableError(describeAcp(error))
+        }
         throw error
       }
     })()
@@ -4418,17 +4557,18 @@ export class AcpRuntime implements AgentRuntime {
    * the agent does not vouch for is a refusal instead, one that names the
    * conversation. Claude Code's listing leaves out a conversation its own store
    * has no folder for. Gemini CLI keeps no listing at all, so only what it
-   * accepted in `session/new` here says where one works (`#openedIn`). Where a
-   * listing exists it is the agent's word now, and the only one asked.
+   * accepted in `session/new` here says where one works (`#openedIn`). Unified
+   * agents can omit pre-migration chats; only the original recorded folder may
+   * stand in for a missing row.
    */
   async #cwdOf(id: SessionId): Promise<string> {
-    const name = this.#config.name
+    const name = this.#name
     if (!this.#initialized?.agentCapabilities?.sessionCapabilities?.list) {
       // No listing to ask, so the folder it accepted when this process opened
       // the conversation, or none. See `#openedIn`.
       const opened = this.#openedIn.get(id)
       if (opened !== undefined) return opened
-      throw new SessionGoneError(
+      return this.#unlistedCwd(id,
         `${name} keeps no list of its conversations, and conversation ${id} has not been opened since HarnessDesk started, so the folder it worked in is not known.`,
       )
     }
@@ -4445,7 +4585,7 @@ export class AcpRuntime implements AgentRuntime {
       )
     }
     if (!row) {
-      throw new SessionGoneError(`${name} does not list conversation ${id}, so the folder it worked in is not known.`)
+      return this.#unlistedCwd(id, `${name} does not list conversation ${id}, so the folder it worked in is not known.`)
     }
     // ACP says it is absolute. One that is not would be read — by the folder
     // check in `resumeSession` and by the agent's own load — against the
@@ -4454,6 +4594,13 @@ export class AcpRuntime implements AgentRuntime {
     throw new SessionGoneError(
       `${name} lists conversation ${id} as working in ${JSON.stringify(row.cwd ?? '')}, which is not an absolute path.`,
     )
+  }
+
+  async #unlistedCwd(id: SessionId, message: string): Promise<string> {
+    if (!this.isUnifiedGrok || !this.#initialized?.agentCapabilities?.loadSession) throw new SessionGoneError(message)
+    const recorded = await this.#recordedCwd?.(id) ?? this.#openedIn.get(id)
+    if (recorded && isAbsolute(recorded)) return recorded
+    throw new SessionContinuationAvailableError(message)
   }
 
   /**
@@ -4521,7 +4668,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   async forkSession(id: SessionId, options: Partial<SessionOptions> = {}): Promise<AgentSession> {
-    if (!this.info.capabilities.fork) throw new Error(`${this.#config.name} does not support forking a session.`)
+    if (!this.info.capabilities.fork) throw new Error(`${this.#name} does not support forking a session.`)
     const source = await this.#resumeSession(id)
     if (source.busy) throw new Error('Wait for the running turn to finish before forking this conversation.')
     const history = source.snapshot()
@@ -4591,7 +4738,7 @@ export class AcpRuntime implements AgentRuntime {
     if (!intended) throw new Error(`${session} was never given attachments to load.`)
     const raw = await this.connectionFor(session).request<unknown>(ACP_ATTACHMENT_RECEIPT, { sessionId: String(session), key: intended.key })
     const validated = validateAttachmentReceipt(raw, intended)
-    if (!validated) throw new Error(`${this.#config.name} answered an attachment receipt this desk will not trust.`)
+    if (!validated) throw new Error(`${this.#name} answered an attachment receipt this desk will not trust.`)
     return validated
   }
 
@@ -4607,7 +4754,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   get agentName(): string {
-    return this.#config.name
+    return this.#name
   }
 
   /** Where this agent keeps its own count of usage, when it puts none on the wire. */
@@ -4662,7 +4809,7 @@ export class AcpRuntime implements AgentRuntime {
     return {
       state: 'unavailable',
       reason: 'notInstalled',
-      message: `${this.#config.name} needs ${command} (${provider}), which could not be found or executed.`,
+      message: `${this.#name} needs ${command} (${provider}), which could not be found or executed.`,
       remediation: `Install ${provider}, which provides ${command}.`,
     }
   }
@@ -4672,7 +4819,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#setHealth({
       state: 'unavailable',
       reason: 'crashed',
-      message: `${this.#config.name} exited${code !== null ? ` with code ${code}` : ''}.`,
+      message: `${this.#name} exited${code !== null ? ` with code ${code}` : ''}.`,
       remediation: 'Select the runtime again to restart it.',
     })
     for (const session of this.#sessions.values()) {
@@ -5100,6 +5247,18 @@ type SignInObservation =
    */
   | { readonly state: 'required'; readonly message: string; readonly signedOut?: true }
 
+async function boundedProgramLookup<T>(lookup: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([lookup, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Program lookup timed out after 10 seconds.')), 10_000)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const TRANSPORT_RESTART = 'The installed agent now uses a different transport. Restart the runtime to use it. Close its conversations, then choose Recycle under Process resources.'
 /**
  * What a sign-in method id gets so the desk can tell an ACP method from a
  * CLI's or a stored key's. `#observedAccount` mints them and `login()` reads
@@ -5671,7 +5830,10 @@ class AcpSession implements AgentSession {
         })),
       })
     }
-    for (const option of this.#configOptions) {
+    for (const wireOption of this.#configOptions) {
+      // Saved Seats address the desk's effort control; the peer names its wire id.
+      const option = this.#host.isUnifiedGrok && wireOption.id === 'reasoning_effort' && !declared.has('effort')
+        ? { ...wireOption, id: 'effort', category: 'thought_level' } : wireOption
       // The agent says where its control belongs; an unfamiliar or absent
       // category lands under "More", which is what `other` means.
       const category = acpCategory(option.id, option.category)
@@ -5755,7 +5917,9 @@ class AcpSession implements AgentSession {
     // A config option takes precedence over ACP's v1 modes when both expose
     // the same id. `options()` already follows that rule; route the write
     // through the same source the composer displayed.
-    const declared = this.#configOptions.find((entry) => entry.id === id)
+    const declared = this.#configOptions.find((entry) => entry.id === id) ??
+      (this.#host.isUnifiedGrok && id === 'effort' ? this.#configOptions.find(entry => entry.id === 'reasoning_effort') : undefined)
+    const configId = declared?.id ?? id
     if (id === 'mode' && this.#modes && !declared) {
       await this.#host.connectionFor(this.id).request('session/set_mode', {
         sessionId: this.id,
@@ -5812,16 +5976,16 @@ class AcpSession implements AgentSession {
         // ACP's field is `configId` (SessionConfigId); the SDK's validator
         // rejects anything else with "Invalid params". Boolean options also
         // carry their ACP-native type so the official SDK accepts the value.
-        configId: id,
+        configId,
         ...(declared?.type === 'boolean' ? { type: 'boolean' as const } : {}),
         value,
       })
       const answered = response?.configOptions ? flatConfigOptions(response.configOptions) : null
       if (answered) this.#configOptions = overlaid(this.#configOptions, answered)
-      const said = this.#announced.options !== before || (answered?.some((entry) => entry.id === id) ?? false)
+      const said = this.#announced.options !== before || (answered?.some((entry) => entry.id === configId) ?? false)
       if (!said) {
         this.#configOptions = this.#configOptions.map((entry) =>
-          entry.id === id ? { ...entry, currentValue: value as string | boolean } : entry,
+          entry.id === configId ? { ...entry, currentValue: value as string | boolean } : entry,
         )
       }
     }
@@ -5857,6 +6021,7 @@ class AcpSession implements AgentSession {
     if (this.#reopening) await this.#reopening
     // Nothing is awaited from here to the prompt going out: a send withdrawn before it starts sends nothing.
     if (opts?.signal?.aborted) throw opts.signal.reason
+    this.#host.assertTransportCurrent()
     if (this.#openingProblem) throw new Error(this.#openingProblem)
     if (this.busy) {
       throw new Error(

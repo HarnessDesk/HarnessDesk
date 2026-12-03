@@ -17,35 +17,39 @@ import type { MethodsUnder } from './context.js'
  * are held to.
  */
 export const libraryMethods = {
-  'library/sources/check': (ctx, params) => ctx.libraryUpdates().check(ctx.runtimes.inventory(), params.names),
+  'library/sources/check': async (ctx, params) => ctx.libraryUpdates().check(await ctx.runtimes.inventory(), params.names),
 
   'library/source/file': (ctx, params) => ctx.librarySources().file(params),
 
   'library/source/fetch': (ctx, params) => ctx.librarySources().fetch(params),
 
-  'library/read': (ctx, params) => {
+  'library/read': async (ctx, params) => {
     assertAbsoluteCwd(params)
-    return ctx.libraryUpdates().read(ctx.runtimes.inventory(), params)
+    return ctx.libraryUpdates().read(await ctx.runtimes.inventory(), params)
   },
 
-  'library/definition': (ctx, params) => {
+  'library/definition': async (ctx, params) => {
     assertAbsoluteCwd(params)
     // Synchronous and small: one file and a bounded directory listing.
     // It is not worth a worker, and the sheet that asked for it wants it
     // in the same frame it opened in.
     return readDefinition(
       { kind: params.kind, name: params.name, path: params.path },
-      params.cwd !== undefined ? { cwd: params.cwd } : {},
+      {
+        home: ctx.libraryUpdates().home,
+        cwd: params.cwd,
+        profiles: (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? []),
+      },
     )
   },
 
-  'library/plan': (ctx, params) => {
+  'library/plan': async (ctx, params) => {
     assertAbsoluteCwd(params)
     // Plan touches nothing; what it answers with is the evidence the
     // person confirms. The same brand-deduped roster as the read, so a
     // column and its install target can never disagree about which
     // runtime an agent is.
-    return planLibrary(ctx.runtimes.inventory(), params.intents, {
+    return planLibrary(await ctx.runtimes.inventory(), params.intents, {
       libraryDir: join(ctx.state.directory, 'library'),
       cwd: params.cwd,
     })

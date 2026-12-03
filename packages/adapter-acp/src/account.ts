@@ -39,6 +39,8 @@ export interface AcpCommandSpec {
 
 /** A sign-in command, and what it prints when it wants a code pasted into it. */
 export interface AcpLoginSpec extends AcpCommandSpec {
+  /** Print a verification URL and a one-time code for the browser. */
+  readonly deviceCode?: boolean
   /**
    * The words the command prints when it waits on its input for a code the
    * browser page shows — matched literally, as the command prints them
@@ -60,9 +62,32 @@ export interface AcpLoginSpec extends AcpCommandSpec {
 export interface AcpAccountCommands {
   /** Prints who is signed in: JSON (`loggedIn`, `email`) or `Logged in as …`. */
   readonly status?: AcpCommandSpec
+  /** Alternate JSON account query when the first verb is unavailable or inconclusive. */
+  readonly statusFallback?: AcpCommandSpec
   /** Starts the browser sign-in; prints its URL; exits 0 when signed in. */
   readonly login?: AcpLoginSpec
   readonly logout?: AcpCommandSpec
+}
+
+export const cliSignInMethods = (login: AcpLoginSpec | undefined): AccountStatus['signInMethods'] =>
+  !login ? [] : login.deviceCode
+    ? [{ id: 'cli-device', label: 'Sign in with a device code', flow: 'deviceCode' }]
+    : [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' }]
+
+/** A machine-readable account query is allowed to answer "unknown". Never infer a plan from the provider. */
+const jsonAccount = (output: string): AccountStatus['accounts'][number] | null | undefined => {
+  let value: unknown
+  try { value = JSON.parse(output) } catch { return undefined }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const signed = record['loggedIn'] ?? record['logged_in'] ?? record['authenticated'] ?? record['isAuthenticated']
+  if (signed === false) return null
+  const identity = record['account'] ?? record['user']
+  const fields = identity && typeof identity === 'object' && !Array.isArray(identity)
+    ? identity as Record<string, unknown> : record
+  const email = fields['email']
+  if (signed !== true && (typeof email !== 'string' || !email.trim())) return undefined
+  return fromRecord({ ...record, ...fields, loggedIn: true })
 }
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>]+/
@@ -114,13 +139,22 @@ export class CliAccount {
 
   async status(): Promise<AccountStatus> {
     const commands = this.#commands
-    const methods = commands.login
-      ? [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' as const }]
-      : []
+    const methods = cliSignInMethods(commands.login)
     // Some CLIs expose authentication only through their interactive prompt.
     // They can still drive login/logout, but probing status would start that
     // prompt and potentially block waiting for a browser flow.
     if (!commands.status) return { accounts: [], signInMethods: methods }
+    if (commands.statusFallback) {
+      for (const query of [commands.status, commands.statusFallback]) {
+        try {
+          const account = jsonAccount(await this.#run(query, true))
+          if (account !== undefined) return { accounts: account ? [account] : [], signInMethods: methods }
+        } catch {
+          // An older build can lack either verb. CLI output may contain credential details.
+        }
+      }
+      return { accounts: [], signInMethods: methods, unchecked: true }
+    }
     try {
       const stdout = await this.#run(commands.status)
       const parsed = parseStatus(stdout)
@@ -137,8 +171,7 @@ export class CliAccount {
     }
   }
 
-  async login(onStarted?: (loginId: string) => void): Promise<LoginStart> {
-    const spec = this.#commands.login
+  async login(onStarted?: (loginId: string) => void, spec = this.#commands.login): Promise<LoginStart> {
     if (!spec) throw new Error('This agent declares no sign-in command.')
     const loginId = randomUUID()
     onStarted?.(loginId)
@@ -224,6 +257,8 @@ export class CliAccount {
     })
 
     let url: string | null = null
+    let deviceText = ''
+    let deviceCode: string | undefined
     let resolveUrl: ((url: string) => void) | null = null
     const sawUrl = new Promise<string>((resolve) => {
       resolveUrl = resolve
@@ -294,7 +329,7 @@ export class CliAccount {
       })
     }
     const take = (found: string): void => {
-      if (url !== null || settled) return
+      if (url !== null || settled || (spec.deviceCode && !deviceCode)) return
       url = found
       resolveUrl?.(url)
     }
@@ -305,7 +340,15 @@ export class CliAccount {
       tail.push(text)
       if (tail.length > 40) tail.shift()
       if (url !== null) return
-      heard += text
+      let codeEndsChunk = false
+      if (spec.deviceCode) {
+        deviceText = (deviceText + text).slice(-16_384)
+        // Read both fields across pipe chunks, in either order. Do not publish a partial code.
+        const code = /\bcode\s*[:=]\s*([a-z0-9]{3,8}-[a-z0-9]{3,8}|[a-z0-9]{6,12})(?=\s|$)|^\s*([a-z0-9]{3,8}-[a-z0-9]{3,8})(?=\s|$)/im.exec(deviceText)
+        deviceCode = code?.[1] ?? code?.[2]
+        codeEndsChunk = code !== null && code.index + code[0].length === deviceText.length
+        heard = deviceText
+      } else heard += text
       const match = URL_PATTERN.exec(heard)
       if (!match) {
         // Only the end can still become a URL, a scheme cut after `https:/`.
@@ -314,7 +357,7 @@ export class CliAccount {
       }
       clearTimeout(settleTimer)
       const found = match[0]
-      if (match.index + found.length < heard.length) {
+      if (!codeEndsChunk && match.index + found.length < heard.length) {
         take(found)
         return
       }
@@ -342,7 +385,7 @@ export class CliAccount {
          round seven). Everything up to the URL is the prompt: one over two
          lines left its first line as the error (round eleven). Read before
          the flow is forgotten, which forgets the codes they are cleaned of. */
-      const said = code === 0 ? null : lastWords(tail, url, clean) || stoppedBy(code, signal)
+      const said = code === 0 ? null : (!spec.deviceCode && lastWords(tail, url, clean)) || stoppedBy(code, signal)
       forget()
       if (handedOut) {
         this.emit({
@@ -357,7 +400,7 @@ export class CliAccount {
            URL printed — is `login()`'s to report. It used to be reported here
            as well, as a completion for an id nobody held: two endings for one
            flow. */
-        ending = said ?? (lastWords(tail, url, clean) || 'The sign-in command finished before its URL could be opened.')
+        ending = said ?? ((!spec.deviceCode && lastWords(tail, url, clean)) || 'The sign-in command finished before its URL could be opened.')
       }
       // Signed in or not, the account may have changed under the desk.
       if (code === 0) this.emit({ type: 'account/changed', runtime: this.runtime })
@@ -385,6 +428,7 @@ export class CliAccount {
          state should not rest on that. Review asked. */
       if (settled) throw new Error(ending ?? 'The sign-in command stopped before its URL could be opened.')
       handedOut = true
+      if (spec.deviceCode && deviceCode) return { type: 'deviceCode', loginId, url: outcome.found, code: deviceCode }
       return { type: 'browser', loginId, url: outcome.found, ...(asked ? { pasteCode: true } : {}) }
     }
     forget()
@@ -405,6 +449,7 @@ export class CliAccount {
        how it ended: an exit with code 1 is not "printed no URL" (review,
        round ten). That sentence is for the one ending it is true of, the
        timeout. */
+    if (spec.deviceCode) throw new Error('The agent did not provide a verification URL and device code.')
     if (outcome.kind === 'exit') {
       throw new Error(
         outcome.code === 0
@@ -453,22 +498,22 @@ export class CliAccount {
     child.once('exit', () => clearTimeout(timer))
   }
 
-  async logout(): Promise<void> {
-    const spec = this.#commands.logout
+  async logout(spec = this.#commands.logout): Promise<void> {
     if (!spec) throw new Error('This agent declares no sign-out command.')
     await this.#run(spec)
     this.emit({ type: 'account/changed', runtime: this.runtime })
   }
 
-  #run(spec: AcpCommandSpec): Promise<string> {
+  #run(spec: AcpCommandSpec, allowSignedOutStatus = false): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         spec.command,
         [...(spec.args ?? [])],
         { timeout: 20_000, env: { ...process.env, ...spec.env } },
         (error, stdout, stderr) => {
-          if (error) reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))
-          else resolve(stdout)
+          if (error && !(allowSignedOutStatus && jsonAccount(stdout) === null)) {
+            reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))
+          } else resolve(stdout)
         },
       )
     })

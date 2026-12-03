@@ -842,7 +842,8 @@ test('inventory walks nested repository folders in parallel', async (t) => {
   }
 })
 
-describe('inventory handles large ignored listings and clean indexes', { concurrency: false }, () => {
+// The setup and both sequential cases each have a two-minute deadline.
+describe('inventory handles large ignored listings and clean indexes', { concurrency: false, timeout: 360_000 }, () => {
   let repo: string
   let state: string
   let made: Awaited<ReturnType<typeof add>>
@@ -856,13 +857,17 @@ describe('inventory handles large ignored listings and clean indexes', { concurr
     made = await add(repo, 'holding', { kind: 'new', branch: 'holding' }, state)
     await writeFile(join(made.path, '.gitignore'), 'cache/\n')
     await mkdir(join(made.path, directory), { recursive: true })
-    const seed = join(made.path, 'cache', 'seed.bin')
-    await writeFile(seed, '')
     const count = 22_000
     let bytes = 0
     for (let start = 0; start < count; start += 64) {
+      // Spread the entries across directories so fixture setup does not contend
+      // on a single directory and inode for all 22,000 links.
+      const batch = `${directory}/${start}`
+      await mkdir(join(made.path, batch))
+      const seed = join(made.path, batch, 'seed')
+      await writeFile(seed, '')
       await Promise.all(Array.from({ length: Math.min(64, count - start) }, async (_, offset) => {
-        const file = `${directory}/f${String(start + offset).padStart(5, '0')}-${'x'.repeat(170)}`
+        const file = `${batch}/f${String(start + offset).padStart(5, '0')}-${'x'.repeat(170)}`
         bytes += Buffer.byteLength(file) + 1
         await link(seed, join(made.path, file))
       }))

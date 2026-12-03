@@ -2,6 +2,7 @@ import { OpenUnavailableError } from './open-coordinator.js'
 import {
   isFolderGone,
   isSessionGone,
+  SessionContinuationAvailableError,
   type AgentRuntime,
   type AgentSession,
   type SessionId,
@@ -24,9 +25,9 @@ export const resumeSeatSession = async (
     try {
       return await runtime.resumeSession(id, { ...options, knownCwd: recordedCwd })
     } catch (retryError) {
-      // A missing Seat folder is the actionable news. Other retry failures
-      // retain the original listing refusal, as the direct resume always did.
-      if (isFolderGone(retryError)) throw retryError
+      // The second attempt reached the saved id in its own checkout. Keep
+      // an actionable folder or transcript-continuation result from that attempt.
+      if (isFolderGone(retryError) || retryError instanceof SessionContinuationAvailableError) throw retryError
       throw error
     }
   }

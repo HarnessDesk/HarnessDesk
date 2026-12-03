@@ -107,6 +107,7 @@ import {
   refuseOptionValue,
   reopenRefusedByAgent,
   SessionGoneError,
+  SessionContinuationAvailableError,
   SessionBusyError,
   RuntimeFileTooLargeError,
   WORKSPACE_BINARY_LIMIT_BYTES,
@@ -3041,7 +3042,10 @@ export class Host {
     if (this.#runtimes.has(id)) {
       throw new Error(`A runtime with id ${id} is already registered. Await unregister before registering it again.`)
     }
-    runtime.setReopenFolderResolver?.(session => this.#sessionWorktrees.reopenFolder(id, session))
+    runtime.setReopenFolderResolver?.(session => this.#sessionWorktrees.reopenFolder(id, session), async session => {
+      if (this.#sessionIndex.isRemoved(id, session)) return undefined
+      return this.#evidence.seats.latestOf(id, session)?.checkout.cwd ?? (await this.#transcripts.readSummary(id, session))?.cwd
+    })
     this.options.installs?.register?.(String(id), runtime)
     // These async surfaces belong to the same process as the runtime verbs.
     // Keep their receiver (including private fields) and share its lifecycle.
@@ -8976,8 +8980,8 @@ export class Host {
   }
 
   /** Task 1's catalog for one Agent, over this desk's runtimes and Library home — the one resolution every attachment surface shares. */
-  #attachmentDeclarations(entry: AgentEntry, root: string): ReturnType<typeof resolveAttachmentDeclarations> {
-    return resolveAttachmentDeclarations(entry, root, this.#inventoryAgents(), this.options.libraryHome ?? homedir())
+  async #attachmentDeclarations(entry: AgentEntry, root: string): ReturnType<typeof resolveAttachmentDeclarations> {
+    return resolveAttachmentDeclarations(entry, root, await this.#inventoryAgents(), this.options.libraryHome ?? homedir())
   }
 
   /** What this runtime build can do with a Seat's attachments — unsupported until it is actually measured. */
@@ -9901,7 +9905,7 @@ export class Host {
          for exactly those, and on the record when there is one — where a
          fresh attach and a runtime restart already clear it, which is the
          behaviour wanted. */
-      if (agent?.health().state === 'ready' && !isSessionBusy(error) && !isRuntimeDown(error)) {
+      if (agent?.health().state === 'ready' && !(error instanceof SessionContinuationAvailableError) && !isSessionBusy(error) && !isRuntimeDown(error)) {
         const gone = isSessionGone(error)
         const refusals =
           (record ? record.reopenRefusals : (this.#teamRefusals.get(key) ?? 0)) +
@@ -10345,7 +10349,7 @@ export class Host {
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
       // conversation that the running agent refused to reopen.
-      if (isRuntimeDown(error)) throw error
+      if (isRuntimeDown(error) || error instanceof SessionContinuationAvailableError) throw error
       // The sentence is the same either way; what differs is whether asking
       // again could help. The adapter's own "gone", or the agent answering
       // that the id names nothing, settles it — and keeps its code, so a
@@ -12249,15 +12253,26 @@ export class Host {
    * the runtime that can be asked what it loaded; measured beats mapped,
    * whoever is signed in.
    */
-  #inventoryAgents(): InventoryAgent[] {
+  async #inventoryAgents(): Promise<InventoryAgent[]> {
+    // Startup discovers idle programs in the background. Read the layout of
+    // the selected program after that work, without starting an idle agent.
+    await Promise.all([...this.#runtimes.values()].map(async runtime => {
+      if (!('inventoryProfile' in runtime)) return
+      const id = String(runtime.info.id)
+      await this.#discoveringRuntimes.get(id)
+      if (this.#runtimes.get(id) === runtime && this.#startingRuntimes.has(id)) await this.#startOne(runtime)
+    }))
     const byBrand = new Map<string, InventoryAgent>()
     for (const runtime of this.#runtimes.values()) {
-      const brand =
+      const profile = runtime.inventoryProfile
+      const brand = profile?.brand ??
         runtime.info.presentation.brand ??
         runtime.info.presentation.name.toLowerCase().replace(/\s+/g, '')
-      const kept = byBrand.get(brand)
+      const key = JSON.stringify([brand, profile?.home ?? null, Boolean(profile)])
+      const kept = byBrand.get(key)
       if (kept && (kept.listSkills || !runtime.listSkills)) continue
-      byBrand.set(brand, {
+      byBrand.set(key, {
+        ...(profile ? { inventoryProfile: profile } : {}),
         id: runtime.info.id,
         brand,
         ...(runtime.listSkills ? { listSkills: runtime.listSkills.bind(runtime) } : {}),

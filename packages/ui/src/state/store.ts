@@ -4868,7 +4868,10 @@ export class AppStore {
           if (docked) this.#setWorkbench(undockIn(this.#snapshot.workbench, docked.mounted.id))
         }
       }
-      if (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable') {
+      if (readSucceeded && painted?.itemsLoaded && !painted.partialHistory &&
+          error instanceof Error && (error as { code?: unknown }).code === 'sessionContinuationAvailable') {
+        this.#setSession({ ...painted, deskCopy: true, continueFromCopy: true })
+      } else if (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable') {
         // The transcript's continuation line owns this persistent refusal.
       } else if (keptIdentity) {
         // The selected pane carries the saved identity and an inline reason.

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentEntry, AuthoringDocument, AuthoringSavePreview, AuthoringSaveResult, WorkspaceEntry } from '@harnessdesk/protocol'
-import { readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from '../src/workspace.js'
+import { measureWorkspaceFolder, readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from '../src/workspace.js'
 import { evidenceDesk, writeAgent } from './fixtures/evidence-desk.js'
 
 for (const operation of ['Agent start preflight', 'Agent seating'] as const) {
@@ -21,23 +20,24 @@ for (const operation of ['Agent start preflight', 'Agent seating'] as const) {
       await host.call('workspace/forget', { path: repo.dir })
     }
     const scope = { project: selected, expectedFolder: await readWorkspaceFolder(selected) }
-    const active = new AsyncLocalStorage<boolean>()
+    // Join any fast read started by workspace/open before simulating a slow volume.
+    assert.equal((await measureWorkspaceFolder(selected)).settled, 'value')
     const files = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
     const stat = files.stat
     const slow = t.mock.method(files, 'stat', async (...args: Parameters<typeof stat>) => {
-      if (active.getStore() && args[0] === selected && args[1]?.bigint) await delay(WORKSPACE_FOLDER_TIMEOUT_MS + 150)
+      if (args[0] === selected && args[1]?.bigint) await delay(WORKSPACE_FOLDER_TIMEOUT_MS + 150)
       return stat(...args)
     })
     syncBuiltinESMExports()
     try {
       if (operation === 'Agent start preflight') {
-        await assert.rejects(active.run(true, () => host.call('agent/seat/dry', { ...scope, ids: ['scout'] })), /volume did not answer in time/)
+        await assert.rejects(host.call('agent/seat/dry', { ...scope, ids: ['scout'] }), /volume did not answer in time/)
         const request = { ...scope, ids: ['scout'], intent: 'start' as const }
-        const plans = await active.run(true, () => host.call('agent/seat/dry', request))
+        const plans = await host.call('agent/seat/dry', request)
         assert.equal(plans[0]?.winner, 0)
         assert.equal(runtime.sessions.size, 0)
       } else {
-        const session = await active.run(true, () => host.call('agent/seat', { ...scope, cwd: root, id: 'scout' }))
+        const session = await host.call('agent/seat', { ...scope, cwd: root, id: 'scout' })
         assert.equal(session.cwd, root)
         assert.equal(session.settings?.agent, 'scout')
       }

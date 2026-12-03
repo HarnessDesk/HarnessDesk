@@ -91,6 +91,24 @@ describe('the hand-off packet', () => {
     expect(packet).toContain('OpenAI Codex answered: The board is drawn.')
   })
 
+  it('retains a refused native conversation and builds its first replacement prompt from the kept body', async () => {
+    const kept = { ...conversation(), deskCopy: true }
+    vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName) => {
+      if (method === 'session/resume') throw Object.assign(new Error('Unknown session id'), { code: 'sessionContinuationAvailable' })
+      if (method === 'session/read') return kept
+      return answers[method] ?? null
+    }) as never)
+    expect(await store.openSession(ID, { runtime: SOURCE })).toBe(true)
+    expect(store.getSnapshot().sessions.get(KEY)).toMatchObject({ id: ID, continueFromCopy: true, turns: kept.turns })
+    expect(store.transport.request).not.toHaveBeenCalledWith('session/new', expect.anything())
+    await store.handOff(SOURCE, 'transcript', KEY)
+    const handoff = store.getSnapshot().draftHandoff
+    expect(handoff).toMatchObject({ runtime: SOURCE, sessionId: ID, carry: 'transcript', cwd: '/w' })
+    const packet = await store.handoffPacket(handoff!)
+    expect(packet).toContain('Build pong')
+    expect(packet).toContain('The board is drawn.')
+  })
+
   it('has nothing to say when neither the agent nor the window has the conversation', async () => {
     refused['session/read'] = 'no stored session s-1'
     expect(await store.handoffPacket(handoff())).toBeNull()

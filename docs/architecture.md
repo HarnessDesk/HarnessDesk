@@ -97,7 +97,10 @@ enough:
   --output-format stream-json` (the npm `cursor-agent-acp` is a stub that
   ends every turn immediately). It decomposes Cursor's model catalogue into
   families × dimensions, exposes Max mode as a toggle, and keeps a session
-  index so conversations survive the process.
+  index so conversations survive the process. This bridge drives date-versioned
+  Cursor releases. When the chosen executable reports `[unified]`, the host
+  launches that same executable with `agent stdio`. The saved runtime ID still
+  owns its seats, Teams and transcript. See [the Grok Build decision](decisions.md#cursor-seats-and-the-unified-grok-build-cli).
 
 **DeepSeek Harness joins here too, not deeper.** Its SDK protocol streams
 richer events than ACP but has no cancel and no approvals, so a native adapter

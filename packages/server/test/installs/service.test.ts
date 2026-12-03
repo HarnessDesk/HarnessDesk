@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
+import { readLibrary } from '@harnessdesk/agent-inventory'
 
+import { localUsageFor } from '../../src/bootstrap.js'
+import { Host, Logger, StateStore } from '../../src/index.js'
 import { AcpRegistry } from '../../src/acp-registry.js'
 import { AgentDirectory, AgentRegistryStore } from '../../src/agent-registry.js'
+import { knowledgeOverlay } from '../../src/installs/overlay.js'
 import { InstallService as BaseInstallService, matchesCommand, type InstallServiceOptions } from '../../src/installs/service.js'
 
 class InstallService extends BaseInstallService {
@@ -726,4 +730,191 @@ test('executableFor recognizes Windows executable paths with extensions (#464)',
   })
   assert.equal(resolved?.path, 'C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd')
   assert.equal(resolved?.version, '2.1.258')
+})
+
+const UNIFIED_VERSION = 'grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]'
+
+test('Cursor and Grok rows prefer the unified CLI under either name and respect configured or pinned copies', async t => {
+  const store = await tempStore(t, [
+    { id: 'cursor', name: 'Cursor', command: 'node', args: ['bridge'], executable: { command: 'cursor-agent', env: 'CURSOR_ACP_COMMAND' } },
+    { id: 'grok-build', name: 'Grok Build', command: 'grok' },
+    { id: 'custom', name: 'Custom', agent: 'grok-build', command: '/work/custom-cli' },
+  ])
+  const cursor = '/usr/bin/cursor-agent', grok = '/opt/homebrew/bin/grok'
+  const files = { [cursor]: '2026.12.01-abc123', [grok]: UNIFIED_VERSION, '/work/custom-cli': UNIFIED_VERSION }
+  const service = new InstallService({ stateDir: STATE, store, locate: machine(files) })
+  const [cursorRow, grokRow, custom] = store.configs()
+  const unified = await service.launchFor(cursorRow!)
+  assert.ok(unified && 'command' in unified && unified.unified)
+  assert.equal(unified.command, grok)
+  service.pin(cursorRow!.id, cursor)
+  const legacy = await service.launchFor(cursorRow!)
+  assert.ok(legacy && 'command' in legacy)
+  assert.equal(legacy.command, 'node')
+  assert.deepEqual(legacy.args, ['bridge'])
+  assert.deepEqual(legacy.executable, { path: cursor, version: '2026.12.01-abc123' })
+  assert.equal(legacy.unified, undefined)
+  const native = await service.launchFor(grokRow!)
+  assert.ok(native && 'command' in native && native.unified)
+  assert.equal(native.command, grok)
+  const configured = await service.launchFor(custom!)
+  assert.ok(configured && 'command' in configured && configured.unified)
+  assert.equal(configured.command, '/work/custom-cli')
+  files[cursor] = UNIFIED_VERSION
+  files[grok] = 'grok 1.0.46'
+  const upgraded = await service.launchFor(grokRow!, 'recheck')
+  assert.ok(upgraded && 'command' in upgraded && upgraded.unified)
+  assert.equal(upgraded.command, cursor)
+  service.pin(grokRow!.id, grok)
+  const oldGrok = await service.launchFor(grokRow!, 'recheck')
+  assert.ok(oldGrok && 'command' in oldGrok)
+  assert.equal(oldGrok.command, grok)
+  assert.equal(oldGrok.unified, undefined)
+})
+
+test('a configured path to the legacy Cursor CLI launches the bundled bridge', async t => {
+  const path = '/work/calendar-cli'
+  const store = await tempStore(t, [{ id: 'cursor', name: 'Cursor', command: path }])
+  const service = new InstallService({ stateDir: STATE, store, locate: machine({ [path]: '2026.12.01-abc123' }) })
+  const decision = await service.launchFor(store.configs()[0]!)
+  assert.ok(decision && 'command' in decision)
+  assert.equal(decision.command, process.execPath)
+  assert.match(decision.args[0] ?? '', /cursor-acp.*main\.js$/)
+  assert.equal(decision.executable?.path, path)
+})
+
+test('a saved Cursor seat drives the unified CLI, selects only advertised ACP auth and offers headless fallbacks', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-unified-'))
+  const binary = join(dir, 'grok')
+  await copyFile(new URL('../../../test/fixtures/unified-grok.mjs', import.meta.url), binary)
+  await chmod(binary, 0o755)
+  await writeFile(binary + '.version', UNIFIED_VERSION)
+  // A colliding program must never even receive a version probe.
+  await copyFile(binary, join(dir, 'agent'))
+  await writeFile(join(dir, 'agent.version'), '9999.0.0')
+  const store = await tempStore(t, [
+    { id: 'cursor', name: 'Cursor', command: 'node', args: ['bridge'], executable: { command: 'cursor-agent', env: 'CURSOR_ACP_COMMAND' },
+      env: { GROK_HOME: dir }, account: { login: { command: 'cursor-agent', args: ['login'] } } },
+  ])
+  const service = new InstallService({ stateDir: dir, store, locate: { env: { PATH: dir }, home: dir } })
+  const config = store.configs()[0]!
+  const profile = knowledgeOverlay(config, service.knowledgeFor(config))
+  const runtime = new AcpRuntime({ ...config, ...profile, resolveLaunch: occasion => service.launchFor(config, occasion),
+    resolveExecutable: () => { throw new Error('a direct launch does not resolve a bridge CLI') },
+    resolveSecret: name => name === 'XAI_API_KEY' ? 'fixture' : undefined,
+  })
+  let host: Host | undefined
+  t.after(async () => {
+    if (host) await host.dispose()
+    else await runtime.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const calls = async (): Promise<{ binary?: string; args?: string[]; method?: string; methodId?: string; keyPresent?: boolean; bridgeEnv?: string | null }[]> =>
+    (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  runtime.restoreObservations({
+    launchedVersion: '2026.12.01-abc123',
+    account: { accounts: [{ kind: 'cli', label: 'Previously signed in' }], signInMethods: [] },
+  })
+  await runtime.discoverProgram()
+  assert.equal(runtime.launchedVersion, '2.0.6 [unified]')
+  assert.equal(runtime.info.name, 'Grok Build')
+  assert.deepEqual((await runtime.getAccount()).accounts.filter(account => account.kind === 'cli').map(account => account.label), ['dev@example.com'])
+  assert.ok(!(await calls()).some(call => call.args?.join(' ') === 'agent stdio'), 'idle discovery never started ACP')
+  for (const status of ['out', 'unknown']) {
+    const renamed = new AcpRuntime({ ...config, ...profile, name: 'Work account', env: { ...config.env, FAKE_ACCOUNT: status,
+      XAI_API_KEY: '', CURSOR_API_KEY: '', GROK_BUILD_API_KEY: '' },
+      resolveLaunch: occasion => service.launchFor(config, occasion) })
+    await renamed.discoverProgram()
+    assert.equal(renamed.info.name, 'Work account')
+    assert.equal(renamed.info.presentation.brand, 'cursor')
+    const read = await renamed.getAccount()
+    assert.deepEqual(read.accounts, [])
+    assert.equal(Boolean(read.unchecked), status === 'unknown')
+    await renamed.dispose()
+  }
+  // From idle, a stale Sign in button must use the headless method of the resolved CLI.
+  const { loginId, ...flow } = await runtime.login('cli-browser')
+  assert.deepEqual(flow, { type: 'deviceCode', url: 'https://example.com/device', code: 'ABCD-EFGH' })
+  await runtime.cancelLogin(loginId)
+  await runtime.start()
+  assert.equal(runtime.info.id, 'cursor')
+  assert.equal(runtime.info.name, 'Grok Build')
+  assert.equal(runtime.info.presentation.brand, 'cursor')
+  assert.equal(runtime.info.drives, null)
+  assert.deepEqual(runtime.inventoryProfile, { brand: 'grok', home: dir })
+  const account = await runtime.getAccount()
+  assert.equal(account.accounts[0]?.email, 'dev@example.com')
+  assert.equal(account.accounts[0]?.planType, undefined)
+  assert.deepEqual(account.signInMethods.map(method => method.id), [
+    'acp:grok.com', 'cli-device', 'apiKey:XAI_API_KEY', 'apiKey:CURSOR_API_KEY', 'apiKey:GROK_BUILD_API_KEY',
+  ])
+  await t.test('unified sign-in choices, read-only Library and IDE ledger use follow the same selected CLI', async () => {
+    assert.deepEqual(new Set(account.signInMethods.map(method => method.flow)), new Set(['browser', 'deviceCode', 'apiKey']))
+    const usage = localUsageFor(config, service.knowledgeFor(config), undefined, () => runtime.launchedVersion)
+    assert.equal(usage?.meter?.appliesToAccount?.(), false)
+    assert.equal(await usage?.remote?.resolveFile(), null)
+    await writeFile(join(dir, 'config.toml'), '[mcp_servers.sample]\ncommand = "sample"\n')
+    const skills = join(dir, 'skills', 'sample-skill')
+    await mkdir(skills, { recursive: true })
+    await writeFile(join(skills, 'SKILL.md'), '---\nname: sample-skill\n---\nSample instructions.')
+    const library = await readLibrary([{ id: runtime.info.id, brand: 'cursor', inventoryProfile: runtime.inventoryProfile }], { home: dir })
+    for (const name of ['sample', 'sample-skill']) {
+      assert.equal(library.entries.find(entry => entry.name === name)?.copies[0]?.readOnly, true, name)
+    }
+  })
+  assert.ok((await calls()).some(call => call.keyPresent && call.bridgeEnv === null))
+  assert.ok(!(await calls()).some(call => call.method === 'authenticate'))
+  await assert.rejects(runtime.login('acp:unadvertised'), /not advertised/)
+  const completion = new Promise<void>(resolve => {
+    const unsub = runtime.subscribe(e => {
+      if (e.type === 'account/loginCompleted') { unsub(); resolve() }
+    })
+  })
+  host = new Host({ logger: new Logger('test', { console: false }), state: new StateStore(join(dir, 'state.json')), version: '1.0.0' })
+  host.register(runtime)
+  assert.equal(await runtime.stopForIdle(), true)
+  const idle = await runtime.getAccount()
+  assert.equal(idle.signInMethods[0]?.id, 'acp:grok.com')
+  assert.equal(runtime.health().state, 'idle')
+  await host.call('runtime/login', { runtime: runtime.info.id, method: 'acp:grok.com' })
+  assert.equal(await runtime.stopForIdle(), false, 'the peer must stay alive during its sign-in')
+  await writeFile(join(dir, 'signed-in'), '')
+  await completion
+  assert.equal(runtime.health().state, 'ready')
+  const recorded = await calls()
+  assert.ok(recorded.filter(call => call.args).every(call => call.binary === 'grok'))
+  assert.equal(recorded.filter(call => call.methodId === 'grok.com').length, 1)
+  assert.ok(recorded.filter(call => call.args).every(call => [
+    '--version', 'version', 'agent stdio', 'whoami --format json', 'status --format json', 'login --device-auth',
+  ].includes(call.args!.join(' '))))
+})
+
+test('a configured and a pinned symlink retain their selected release after real-path deduplication', async t => {
+  const preferred = '/work/pinned/grok'
+  const old = '/usr/bin/grok', current = '/opt/homebrew/bin/grok'
+  const store = await tempStore(t, [{ id: 'grok-build', name: 'Grok Build', command: preferred }])
+  const config = store.configs()[0]!
+  const service = new InstallService({ stateDir: STATE, store, locate: machine({
+    [old]: '2.0.5 [unified]', [current]: '2.0.6 [unified]', [preferred]: '2.0.5 [unified]',
+  }, { [preferred]: old }) })
+  const configured = await service.launchFor(config)
+  assert.ok(configured && 'command' in configured)
+  assert.equal(configured.command, old)
+  service.pin(config.id, preferred)
+  const pinned = await service.launchFor({ ...config, command: 'grok' })
+  assert.ok(pinned && 'command' in pinned)
+  assert.equal(pinned.command, old)
+})
+
+test('neither unified runtime resolves a bare agent row from PATH', async t => {
+  const store = await tempStore(t, ['grok-build', 'cursor'].map(id => ({ id, name: id, command: 'agent' })))
+  const locate = machine({ '/usr/bin/agent': UNIFIED_VERSION })
+  const service = new InstallService({ stateDir: STATE, store, locate: {
+    ...locate, probe: async () => { throw new Error('The colliding agent binary was probed.') },
+  } })
+  for (const row of store.configs()) {
+    const decision = await service.launchFor(row)
+    assert.ok(decision && 'blocked' in decision)
+    assert.equal(decision.blocked.reason, 'notInstalled')
+  }
 })

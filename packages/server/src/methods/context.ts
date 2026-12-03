@@ -414,7 +414,7 @@ export interface HostContext {
     /** The runtime's filesystem view, or the host's own when it has none. */
     files(runtime: RuntimeId | undefined): RuntimeFiles
     /** Brand-deduped, for the library engine. */
-    inventory(): InventoryAgent[]
+    inventory(): Promise<InventoryAgent[]>
     register(runtime: AgentRuntime): void
     unregister(id: RuntimeId): Promise<void>
     resources(): Promise<readonly import('@harnessdesk/protocol').RuntimeResources[]>

@@ -91,6 +91,38 @@ test('host wire checks the source only on request, then library/read carries the
   assert.equal(calls, 1)
 })
 
+test('host inventory separates same-mark runtimes by their actual data directories', async t => {
+  const { Client, start, stop } = await import('./fixtures/harness.js')
+  const { FakeRuntime } = await import('./fixtures/fake-runtime.js')
+  const home = await mkdtemp(join(tmpdir(), 'hd-library-grok-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const makeRuntime = (id: string, root: string) => Object.assign(
+    new FakeRuntime({ id: runtimeId(id), brand: 'cursor' }),
+    { inventoryProfile: { brand: 'grok', home: root } },
+  )
+  const primary = makeRuntime('saved-cursor', join(home, 'first'))
+  const rig = await start({ libraryHome: home }, undefined, primary)
+  t.after(() => stop(rig))
+  rig.host.register(makeRuntime('same-home', join(home, 'first')))
+  rig.host.register(makeRuntime('other-home', join(home, 'second')))
+  rig.host.register(new FakeRuntime({ id: runtimeId('legacy'), brand: 'cursor' }))
+  for (const name of ['first', 'second']) {
+    await mkdir(join(home, name), { recursive: true })
+    await writeFile(join(home, name, 'config.toml'), `[mcp_servers.${name}]\ncommand = "example"\n`)
+  }
+
+  const client = await Client.connect(rig.server)
+  t.after(() => client.close())
+  const library = await client.call('library/read', {}) as import('@harnessdesk/protocol').Library
+  assert.deepEqual(library.runtimes, ['saved-cursor', 'other-home', 'legacy'])
+  assert.deepEqual(library.entries.find(entry => entry.name === 'first')?.copies[0]?.readBy, ['saved-cursor'])
+  assert.deepEqual(library.entries.find(entry => entry.name === 'second')?.copies[0]?.readBy, ['other-home'])
+  const definition = await client.call('library/definition', {
+    kind: 'mcp', name: 'first', path: join(home, 'first/config.toml'),
+  }) as import('@harnessdesk/protocol').LibraryDefinition
+  assert.equal(definition.text, '[mcp_servers.first]\ncommand = "example"')
+})
+
 test("library/read carries each copy's recorded origin without calling a throwing source", async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-library-copy-origins-'))
   t.after(() => rm(home, { recursive: true, force: true }))

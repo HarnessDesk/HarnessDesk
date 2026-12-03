@@ -37,9 +37,11 @@ export const isRejectedApiKey = (error: unknown): boolean =>
 /** Whether an agent refused for want of a sign-in, in its own words. */
 export const isAuthRefusal = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false
-  const text = said(error)
-  return AUTH_REQUIRED_WORDS.test(text) || MISSING_API_KEY.test(text) || INVALID_API_KEY.test(text)
+  return authRefusalWords(said(error))
 }
+
+const authRefusalWords = (text: string): boolean =>
+  AUTH_REQUIRED_WORDS.test(text) || MISSING_API_KEY.test(text) || INVALID_API_KEY.test(text)
 
 /** JSON-RPC's codes for a request the agent could not read or does not serve. */
 const PROTOCOL_CODES = new Set([-32700, -32600, -32601, -32602])
@@ -48,6 +50,36 @@ const REQUEST_CANCELLED = -32800
 
 /** What the transport says when the agent's process is gone or never started. */
 const PROCESS_GONE = /^(?:the agent is not running|agent failed to start|the agent exited)/i
+
+const AUTH_FAILURE = /\b401\b|unauthori[sz]ed|invalid api key|not logged in/i
+const NETWORK_FAILURE = /econnrefused|econnreset|enotfound|etimedout|eai_again|network (?:error|is unreachable)|fetch failed|socket hang up/i
+
+const ACCESS_REFUSAL = /\b(?:403|forbidden|EACCES|EPERM|(?:access|permission) denied)\b/i
+const FOLDER_REFUSAL = /\b(?:ENOTDIR|chdir)\b|\b(?:invalid|missing|inaccessible|unavailable|unknown|no such) (?:working )?(?:directory|cwd|folder|workspace)\b|\b(?:directory|cwd|folder|workspace)\b[^,:{}\n]{0,200}\b(?:not found|does not exist|no longer exists|not (?:absolute|accessible|available)|must be absolute|is (?:missing|invalid)|was (?:removed|deleted))\b/i
+const TRANSPORT_REFUSAL = /\b(?:disconnect(?:ed)?|timed?\s*out|cancelled|canceled|broken pipe|EPIPE)\b|\b(?:connection|transport|socket|stream|pipe) (?:was |is )?(?:lost|closed|reset|refused|terminated|error|failure)\b/i
+
+// RPC data can put a diagnostic code beside its display message or inside a cause.
+// Inspect only diagnostic fields. Request metadata such as the cwd can contain any words.
+const LOAD_DIAGNOSTIC_FIELDS = ['message', 'details', 'reason', 'code', 'errno', 'type', 'kind', 'name', 'syscall',
+  'status', 'statusCode', 'status_code', 'httpStatus', 'error', 'cause', 'data', 'response'] as const
+const loadDiagnostic = (data: unknown, depth = 0): string => {
+  if (typeof data === 'string' || typeof data === 'number') return String(data).slice(0, 2_000)
+  if (!data || typeof data !== 'object' || depth >= 4) return ''
+  const record = data as Record<string, unknown>
+  return LOAD_DIAGNOSTIC_FIELDS.filter(key => Object.hasOwn(record, key))
+    .map(key => loadDiagnostic(record[key], depth + 1)).join('\n')
+}
+
+/** Unified peers do not promise an error code or message for a saved chat they cannot open. */
+export const refusedUnifiedLoad = (error: unknown): boolean => {
+  if (!(error instanceof AcpError) || typeof error.code !== 'number' || error.code === REQUEST_CANCELLED || error.exitCode !== undefined) return false
+  const data = error.data === undefined ? error.details : loadDiagnostic(error.data)
+  // Structured codes often spell the same diagnostic with underscores or dashes.
+  const words = `${error.code}\n${error.message}\n${data ?? ''}`
+  const diagnostic = `${words}\n${words.replace(/[_-]/g, ' ')}`
+  return !authRefusalWords(diagnostic) && !AUTH_FAILURE.test(diagnostic) && !ACCESS_REFUSAL.test(diagnostic) &&
+    !FOLDER_REFUSAL.test(diagnostic) && !NETWORK_FAILURE.test(diagnostic) && !TRANSPORT_REFUSAL.test(diagnostic)
+}
 
 /**
  * Words that name one kind of failure and nothing else. Read in this order:
@@ -59,11 +91,11 @@ const PROCESS_GONE = /^(?:the agent is not running|agent failed to start|the age
  */
 const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/requires a newer version/i, 'versionGate'],
-  [/\b401\b|unauthori[sz]ed|invalid api key|not logged in/i, 'auth'],
+  [AUTH_FAILURE, 'auth'],
   [/insufficient[_ ]quota|exceeded your current quota|out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing/i, 'credits'],
   [/\b429\b|rate[- ]?limit|too many requests/i, 'rateLimit'],
   [/quota|usage limit|spend cap/i, 'credits'],
-  [/econnrefused|econnreset|enotfound|etimedout|eai_again|network (?:error|is unreachable)|fetch failed|socket hang up/i, 'network'],
+  [NETWORK_FAILURE, 'network'],
 ]
 
 /**

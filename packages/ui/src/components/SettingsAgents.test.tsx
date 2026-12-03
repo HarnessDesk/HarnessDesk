@@ -297,6 +297,20 @@ it('keeps third-party entries behind Browse more and explains the group once', a
   expect(document.body.textContent?.split('Third-party entries from the ACP registry. HarnessDesk has not reviewed them.')).toHaveLength(2)
 })
 
+it('finds an installed program by its former name and shows the shared executable once', async () => {
+  await mount([...CATALOG, {
+    key: 'new-agent', name: 'New Agent', available: true, registered: false,
+    catalogAliases: ['old-agent', 'new-agent'],
+  }], ['new-agent', 'old-agent'].map(id => ({
+    id, name: 'Registry copy', available: true, registered: false, version: '2', run: 'binary',
+  })))
+  await act(async () => button('Browse more…')!.click())
+  expect(container.textContent).not.toContain('Registry copy')
+  type('input[aria-label="Search runtimes"]', 'OLD-agent')
+  expect(container.textContent).toContain('New Agent')
+  expect(container.textContent).not.toContain('Agent One')
+})
+
 it('renders the registry with the same honesty per row', async () => {
   await mount(CATALOG, REGISTRY)
   await act(async () => button('Browse more…')!.click())
@@ -357,7 +371,7 @@ it('keeps Try again when a search is still typed and the re-read after an add fa
   ]
   const { acpRegistry } = await mount(CATALOG, many)
   await act(async () => button('Browse more…')!.click())
-  type('input[aria-label="Search the ACP registry"]', 'extensible')
+  type('input[aria-label="Search runtimes"]', 'extensible')
   acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
   await act(async () => {
     button('Download')?.click()
@@ -382,7 +396,7 @@ it('search appears with the long list and narrows it to the words a person knows
   await mount(CATALOG, many)
   await act(async () => button('Browse more…')!.click())
 
-  type('input[aria-label="Search the ACP registry"]', 'extensible')
+  type('input[aria-label="Search runtimes"]', 'extensible')
   expect(document.body.textContent).toContain('goose')
   expect(document.body.textContent).not.toContain('fast-agent')
   expect(document.body.textContent).not.toContain('Filler 3')

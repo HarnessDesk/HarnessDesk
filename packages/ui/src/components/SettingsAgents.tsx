@@ -1417,9 +1417,14 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     }
   }
 
-  const registryListed = registryOrder(registry?.agents ?? []).filter((agent) =>
-    registryMatches(agent, registryQuery),
+  const aliases = new Set(templates?.flatMap(template => template.catalogAliases ?? []))
+  const matchingTemplates = (templates ?? []).filter(template =>
+    registryMatches({ id: template.key, name: template.name, description: template.tagline ?? '', catalogAliases: template.catalogAliases ?? [] }, registryQuery),
   )
+  const registryListed = registryOrder(registry?.agents ?? []).filter(agent =>
+    !aliases.has(agent.id) && registryMatches(agent, registryQuery),
+  )
+  const searchVisible = aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
 
   return (
@@ -1427,8 +1432,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       <DestinationBar place="Add a runtime" />
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
       <PageExplanation>A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.</PageExplanation>
+      {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
       <Rows>
-        {(templates ?? []).map((template) => (
+        {matchingTemplates.map((template) => (
           <Row
             key={template.key}
             /* A runtime wears the face shape, here and on the list it comes
@@ -1512,9 +1518,6 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       {browsing && <>
       <SectionHead level="label" name="From the ACP registry" />
       <MenuNote>Third-party entries from the ACP registry. HarnessDesk has not reviewed them.</MenuNote>
-      {(registry?.agents.length ?? 0) > 8 && (
-        <PageControls search={{label:"Search the ACP registry",placeholder:"Search the registry",value:registryQuery,change:setRegistryQuery}}/>
-      )}
       {/* A catalogue of forty is a grid of compact cells, not forty rows —
           each carries its sentence in full, and a blocked entry's sentence is
           the reason, so nothing is grey without saying why. A binary entry's
@@ -1522,7 +1525,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       {registryListed.length > 0 && (
         <Rows>
           {registryListed.map(agent => <Row key={agent.id} kind="record"
-            mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: { name: agent.name } })}><RuntimeMark runtime={{id:agent.id,presentation:{name:agent.name}}} size={16}/></IconTile>}
+            mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
             title={agent.name} desc={registrySentence(agent)}
             titleChip={agent.run==='binary' && agent.integrity==='none' && !agent.installed
               ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}

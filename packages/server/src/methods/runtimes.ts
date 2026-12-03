@@ -95,6 +95,7 @@ export const runtimeMethods = {
   'runtime/login': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     if (!runtime.login) throw new Error(signInUnavailable(runtime))
+    if (runtime.loginRequiresStart?.(params.method)) await ctx.runtimes.ensureStarted(runtime)
     await ctx.usage().forgetHistory(runtime.info.id)
     return runtime.login(params.method)
   },

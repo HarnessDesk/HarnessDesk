@@ -202,7 +202,7 @@ it('Source keeps local provenance honest and lists copy paths, readers, hollow a
   expect(text).toContain('~/.one/skills/review')
   expect(text).toContain('Read by Runtime 1.')
   expect(text).toContain('No definition inside — the name lists and nothing loads.')
-  expect(text).toContain('Shipped by the runtime.')
+  expect(text).toContain('Read-only in the library.')
   expect(text).not.toContain('pinned at')
 })
 it('Files shows bundle sizes, folds long lists and keeps the count beyond the read cap', async () => {

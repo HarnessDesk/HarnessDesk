@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AgentRuntime, RuntimeHealth } from '@harnessdesk/protocol'
+import { sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
 
 import { AcpRuntime, type AcpLaunchDecision } from '../src/index.js'
 
@@ -395,4 +395,107 @@ test('a bridge with an embedded CLI stays idle without resolving an optional exe
 
   assert.deepEqual(runtime.health(), { state: 'idle' })
   assert.deepEqual(runtime.resourceProcessIds(), [])
+})
+
+for (const check of ['checkInstallation', 'refreshCatalog', 'discoverProgram'] as const) {
+  test(`a ready legacy peer detects a transport change on ${check} and requires a restart`, async t => {
+    const cwd = await folder(t)
+    const cliLog = join(cwd, 'cli.log')
+    const login = { command: process.execPath, args: ['-e', "require('fs').appendFileSync(process.argv[1], 'called')", cliLog] }
+    const legacy = { command: process.execPath, args: [FAKE], version: '2026.10.01' }
+    const unifiedPeer = fileURLToPath(new URL('./fixtures/fake-unified-grok.mjs', import.meta.url))
+    const unified = { command: process.execPath, args: [unifiedPeer, 'agent', 'stdio'], version: '2.0.6 [unified]',
+      unified: { account: {}, secrets: [] } }
+    let selected: AcpLaunchDecision = legacy
+    const runtime = new AcpRuntime({
+      id: 'cursor', name: 'Cursor', command: process.execPath, accountDependsOnLaunch: true,
+      account: { status: login, login, logout: login }, secrets: [{ env: 'FIXTURE_KEY', label: 'Fixture key' }],
+      resolveLaunch: async () => selected,
+      env: { FAKE_ACP_AUTH_METHODS: JSON.stringify([{ id: 'legacy', name: 'Legacy sign-in' }]) },
+    })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const session = await runtime.createSession({ cwd })
+    const pids = runtime.resourceProcessIds()
+    selected = unified
+    await runtime[check]()
+    assert.match(runtime.info.presentation.tagline ?? '', /restart/i)
+    const refresh = await runtime.refreshCatalog()
+    assert.equal(refresh.refreshed, false)
+    assert.match(refresh.reason ?? '', /restart/i)
+    assert.deepEqual(await runtime.checkInstallation(), { changed: true, from: legacy.version, to: unified.version, restarted: false })
+    assert.deepEqual(runtime.resourceProcessIds(), pids)
+    assert.deepEqual((await runtime.getAccount()).signInMethods, [])
+    await assert.rejects(runtime.login('acp:legacy'), /restart/i)
+    await assert.rejects(runtime.login('cli-browser'), /restart/i)
+    await assert.rejects(runtime.login('cli-device'), /restart/i)
+    assert.equal(await runtime.reloadSecrets(), 'deferred')
+    await assert.rejects(runtime.logout(), /restart/i)
+    await assert.rejects(runtime.createSession({ cwd }), /restart/i)
+    await assert.rejects(session.send([{ type: 'text', text: 'Hello' }]), /restart/i)
+    await assert.rejects(readFile(cliLog), { code: 'ENOENT' })
+
+    selected = legacy
+    await runtime.checkInstallation()
+    assert.doesNotMatch(runtime.info.presentation.tagline ?? '', /restart/i)
+    assert.ok((await runtime.getAccount()).signInMethods.some(method => method.id === 'cli-browser'))
+
+    selected = unified
+    await runtime.checkInstallation()
+    await session.close()
+    await runtime.stopForIdle()
+    assert.equal(runtime.health().state, 'idle')
+    await runtime.start()
+    assert.equal(runtime.info.presentation.name, 'Grok Build')
+    assert.ok((await runtime.getAccount()).signInMethods.some(method => method.id === 'acp:grok.com'))
+    assert.equal((await runtime.createSession({ cwd })).settings().model, 'auto')
+  })
+}
+
+test('a ready peer retries a timed-out transport recheck and ignores the retired scan', async t => {
+  const legacy = { command: process.execPath, args: [FAKE], version: '2026.10.01' }
+  const pending = deferred<AcpLaunchDecision>()
+  let onDisk = pending.promise
+  const runtime = new AcpRuntime({
+    id: 'cursor', name: 'Cursor', command: process.execPath, accountDependsOnLaunch: true,
+    resolveLaunch: occasion => occasion === 'start' ? Promise.resolve(legacy) : onDisk,
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const first = runtime.discoverProgram()
+  t.mock.timers.tick(10_000)
+  await first
+  onDisk = Promise.resolve({ ...legacy, unified: { account: {}, secrets: [] } })
+  const second = runtime.discoverProgram()
+  pending.resolve(legacy)
+  await second
+  t.mock.timers.reset()
+  assert.match(runtime.info.presentation.tagline ?? '', /restart/i)
+})
+
+test('a saved session waiting on its folder never sends load after a transport swap', async t => {
+  const cwd = await folder(t)
+  const log = join(cwd, 'requests.jsonl')
+  const peer = fileURLToPath(new URL('./fixtures/fake-unified-grok.mjs', import.meta.url))
+  const id = sessionId('known-chat')
+  const unified = { command: process.execPath, args: [peer, 'agent', 'stdio'], version: '2.0.6 [unified]', unified: { account: {}, secrets: [] } }
+  let onDisk: AcpLaunchDecision = unified
+  const runtime = new AcpRuntime({ id: 'cursor', name: 'Cursor', command: process.execPath, accountDependsOnLaunch: true,
+    resolveLaunch: async () => onDisk, env: { FAKE_UNIFIED_LOG: log, FAKE_KNOWN_CHAT: id } })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const entered = deferred<void>()
+  const release = deferred<void>()
+  let verifies = 0
+  runtime.setReopenFolderResolver(() => ({ path: cwd, historyCwd: cwd, verify: async () => {
+    if (++verifies === 2) { entered.resolve(); await release.promise }
+  } }))
+  const reopening = runtime.resumeSession(id)
+  await entered.promise
+  onDisk = { command: process.execPath, args: [FAKE], version: '2026.10.01' }
+  await runtime.checkInstallation()
+  release.resolve()
+  await assert.rejects(reopening, /restart/i)
+  assert.doesNotMatch(await readFile(log, 'utf8'), /"session\/load"/)
 })

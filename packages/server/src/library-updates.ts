@@ -19,7 +19,7 @@ export class LibraryUpdates {
 
   async check(agents: readonly InventoryAgent[], names?: readonly string[]): Promise<readonly LibrarySkillUpdate[]> {
     // The disk scan establishes which manifest copies are still installed.
-    const library = await readLibrary(agents.map(({ id, brand }) => ({ id, brand })), { home: this.home })
+    const library = await readLibrary(agents.map(({ id, brand, inventoryProfile }) => ({ id, brand, ...(inventoryProfile ? { inventoryProfile } : {}) })), { home: this.home })
     const manifest = await LibraryManifest.load(this.libraryDir)
     const results: LibrarySkillUpdate[] = []
     const checked = new Map<string, ReturnType<LibrarySources['check']>>()

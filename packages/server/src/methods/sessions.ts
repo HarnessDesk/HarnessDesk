@@ -10,6 +10,7 @@ import {
   isSessionBusy,
   isSessionGone,
   sessionId as makeSessionId,
+  SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionGoneError,
   type AgentRuntime,
@@ -355,7 +356,7 @@ export const sessionMethods = {
       } catch (error) {
         // The scoped path reopens through the host, which has already worded the
         // refusal and kept its code; wording it again says the sentence twice.
-        if (scoped || error instanceof OpenUnavailableError) throw error
+        if (scoped || error instanceof OpenUnavailableError || error instanceof SessionContinuationAvailableError) throw error
         // A conversation held by another writer is not a failure to explain
         // but a place to be sent; it keeps its own sentence and its code.
         if (isSessionBusy(error)) {

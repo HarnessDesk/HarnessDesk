@@ -929,6 +929,19 @@ it('shows one quiet copy notice using the agent presentation name', () => {
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('Kept answer')
 })
 
+it('continues a refused chat with its retained transcript on the same runtime', async () => {
+  const one = session({ deskCopy: true, continueFromCopy: true, turns: [{ id: turnId('old-turn'), status: 'completed',
+    items: [{ id: itemId('old-answer'), type: 'assistantMessage', text: 'Saved work' }] }] })
+  const { store } = rig(one)
+  store.handOff = vi.fn(async () => {})
+  render(store)
+  const action = [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue in a new chat')
+  expect(container.textContent).toContain('Saved work')
+  expect(action).toBeDefined()
+  await act(async () => action!.click())
+  expect(store.handOff).toHaveBeenCalledWith(one.runtime, 'transcript', KEY)
+})
+
 it('shows pending history with its retained answer and one quiet saving note', () => {
   const one = session({ turns: [{ id: turnId('pending-turn'), status: 'completed', items: [{ id: itemId('pending-answer'), type: 'assistantMessage', text: 'Retained answer' }] }], ...({ historyPending: true } as Partial<Session>) })
   render(rig(one).store)
@@ -1796,6 +1809,15 @@ describe('the first-run welcome (#2346)', () => {
     await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
     expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
     expect(welcome()?.textContent).toContain('Working in repo')
+  })
+
+  it('uses the installed template’s brand on a first-run offer', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('grok-build', 'Grok Build'), brand: 'cursor' }])
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.querySelector('button[aria-label="Add Grok Build"]')).not.toBeNull()
+    expect(welcome()?.querySelector('.brand-cursor')).not.toBeNull()
   })
 
   it('an example fills the composer and sends nothing', async () => {

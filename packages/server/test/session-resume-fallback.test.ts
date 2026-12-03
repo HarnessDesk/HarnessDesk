@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   runtimeId,
   sessionId,
+  SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionGoneError,
   type AgentRuntime,
@@ -235,4 +236,11 @@ test('a second, different refusal from the Seat-cwd retry falls through to the o
       return true
     },
   )
+})
+
+test('a plain resume preserves an offer to continue the saved transcript', async () => {
+  const ctx = contextFor({ seatCwd: null, resumeSession: async () => {
+    throw new SessionContinuationAvailableError('The saved conversation could not be loaded.')
+  } })
+  await assert.rejects(sessionMethods['session/resume'](ctx, { runtime: RUNTIME, sessionId: SESSION }), SessionContinuationAvailableError)
 })
