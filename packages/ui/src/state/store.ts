@@ -4662,8 +4662,10 @@ export class AppStore {
        * nobody had opened this run — which it now does, deliberately — and
        * clicking it mounted a transcript with no session behind it.
        */
-      readonly preserveLayoutOnReadFailure?: boolean
       readonly reveal?: boolean
+      readonly preserveLayoutOnReadFailure?: boolean
+      /** Runs on the selected pane after the host has resolved its active segment. */
+      readonly onTranscriptReady?: (key: SessionKey) => void
     },
   ): Promise<boolean> {
     const { runtime } = options
@@ -4744,6 +4746,7 @@ export class AppStore {
       if (options.reveal !== false || sessionVisible(this.#snapshot, key)) void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
       await followFolder(session)
+      if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
         ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })

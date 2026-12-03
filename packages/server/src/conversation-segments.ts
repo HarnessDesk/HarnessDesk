@@ -153,7 +153,7 @@ export class ConversationSegments {
     const [expected] = splitContextContent([deskContextContent(String(row.packet))]).injections
     if (!expected || !turns.some(turn => turn.status === 'completed' && turn.items.some(item => item.type === 'userMessage' &&
       [...(item.context ?? []), ...splitContextContent(item.content).injections].some(block => block.label === expected.label && block.text === expected.text)))) {
-      throw new SwitchAgentError('handoffUnconfirmed', 'The agent has not confirmed the first message after switching. Check its history before sending another message, or explicitly skip the unconfirmed handoff.')
+      throw new SwitchAgentError('handoffUnconfirmed', 'The agent has not confirmed the first message after switching. Check its history. To send a fresh message, open View context and choose Continue without resending.')
     }
     this.acceptSend(at)
   }

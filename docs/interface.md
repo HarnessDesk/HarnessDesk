@@ -1547,7 +1547,9 @@ without resending** to write a fresh message. If the target chat could not be
 confirmed, check its history and choose **Clear attempt** before trying again.
 Opening a transcript search result reveals the matching segment. Older switches
 show only the details the host still has. Earlier messages remain readable when you
-reopen the chat, and rewind operates within the current agent’s segment.
+reopen the chat, and rewind operates within the current agent’s segment. Rewinding
+its first message also removes the handoff from the agent’s context. The switch
+marker keeps the original delivery receipt and preview.
 The title and pin belong to the original sidebar entry. Archive, Remove and
 Delete are unavailable for linked chats. **Hand off to** creates a separate
 draft with its own lifecycle.

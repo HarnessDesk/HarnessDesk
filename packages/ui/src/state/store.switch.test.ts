@@ -680,6 +680,22 @@ describe('switching the agent in an open conversation', () => {
     expect(calls.map(call => call.method)).not.toContain('turn/queue')
   })
 
+  it('delivers a palette destination only after a cold read resolves the active segment', async () => {
+    await seat()
+    answerSessions()
+    let finish!: (result: Session) => void
+    const coldRead = new Promise<Session>(resolve => { finish = resolve })
+    answers['session/read'] = ({ runtime }: { runtime: string }) => runtime === CODEX
+      ? coldRead : { ...conversation(), runtime: CLAUDE, id: nextId }
+    const onTranscriptReady = vi.fn()
+    const opening = store.openSession(ID, { runtime: CODEX, onTranscriptReady })
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    expect(onTranscriptReady).not.toHaveBeenCalled()
+    finish({ ...conversation(), conversation: lineage })
+    expect(await opening).toBe(true)
+    expect(onTranscriptReady.mock.calls).toEqual([[nextKey]])
+  })
+
   it('reopens a bookmarked former session on the active segment after restart', async () => {
     await seat()
     answerSessions()

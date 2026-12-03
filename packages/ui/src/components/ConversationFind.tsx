@@ -134,8 +134,8 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, segmentKeys, ac
     const onFind = (event: Event): void => {
       const asked = (event as CustomEvent<FindRequest | null>).detail
       if (asked?.key) {
-        if (!accepts.includes(asked.key)) return
-        takeFindRequestFor(accepts)
+        if ((asked.pane && asked.pane !== sessionKey) || !accepts.includes(asked.key)) return
+        takeFindRequestFor(accepts, sessionKey)
         owed.current = true
         owedSegment.current = asked.key === sessionKey ? null : asked.key
         setDestination(owedSegment.current)
@@ -161,7 +161,7 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, segmentKeys, ac
   }, [sessionKey])
 
   useEffect(() => {
-    const request = takeFindRequestFor(JSON.parse(keys))
+    const request = takeFindRequestFor(JSON.parse(keys), sessionKey)
     if (!request) return
     owed.current = true
     owedSegment.current = request.key === sessionKey ? null : request.key

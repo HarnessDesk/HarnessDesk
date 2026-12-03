@@ -20,21 +20,21 @@ export const FIND_EVENT = 'harnessdesk:find'
  * found it. Held until that conversation is on screen, since opening is
  * asynchronous and the request can come first; one request, taken once.
  */
-export interface FindRequest { readonly key: string; readonly query: string }
+export interface FindRequest { readonly key: string; readonly query: string; readonly pane?: string }
 let pending: FindRequest | null = null
 
-export const askFindIn = (key: string, query: string): void => {
-  pending = { key, query }
-  window.dispatchEvent(new CustomEvent(FIND_EVENT, { detail: { key, query } }))
+export const askFindIn = (key: string, query: string, pane?: string): void => {
+  pending = { key, query, pane }
+  window.dispatchEvent(new CustomEvent(FIND_EVENT, { detail: pending }))
 }
 
 export const takeFindFor = (key: string | null): string | null => {
-  return key ? takeFindRequestFor([key])?.query ?? null : null
+  return key ? takeFindRequestFor([key], key)?.query ?? null : null
 }
 
 /** Keep the native destination while the pane follows its logical conversation. */
-export const takeFindRequestFor = (keys: readonly string[]): FindRequest | null => {
-  if (!pending || !keys.includes(pending.key)) return null
+export const takeFindRequestFor = (keys: readonly string[], pane: string | null): FindRequest | null => {
+  if (!pending || (pending.pane && pending.pane !== pane) || !keys.includes(pending.key)) return null
   const request = pending
   pending = null
   return request

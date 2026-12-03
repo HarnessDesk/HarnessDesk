@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { itemId, sessionId, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
+import { itemId, sessionId, splitSessionKey, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -164,6 +164,22 @@ it('and when the conversation is already open', () => {
   act(() => askFindIn(KEY, 'zebra'))
   expect(box()?.value).toBe('zebra')
   expect(count()).toBe('1/3')
+})
+
+it('keeps the search pending while the old native pane is still mounted during a redirect', async () => {
+  const store = rig()
+  render(store, false, OTHER)
+  act(() => askFindIn(OTHER, 'zebra', KEY))
+  expect(box()).toBeNull()
+  const segments = [OTHER, KEY].map(key => {
+    const { runtime, id } = splitSessionKey(key)
+    return { runtime, sessionId: id }
+  })
+  Object.assign(store.getSnapshot(), { conversationLineages: new Map([[KEY, { conversationId: 'chat', segments }]]) })
+  store.readConversationSegment = vi.fn(async () => session())
+  render(store, false, KEY)
+  await act(async () => {})
+  expect(box()?.value).toBe('zebra')
 })
 
 it('leaves a request for another conversation alone', () => {
