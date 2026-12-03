@@ -157,7 +157,7 @@ describe('Sidebar readiness with active runtime (#382)', () => {
     act(() => container.querySelector<HTMLButtonElement>('button[title="More ways to start"]')!.click())
     const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.startsWith('New worktree…'))!
     expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('data-disabled')).toBe(true)
-    expect(row.textContent).toContain('Worktrees need a git repository.')
+    expect(row.textContent).toContain('Requires a Git repository.')
     expect(row.textContent).not.toContain('Its own checkout')
   })
 

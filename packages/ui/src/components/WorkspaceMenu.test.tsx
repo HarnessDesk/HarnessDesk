@@ -90,7 +90,7 @@ it('keeps folder actions unavailable on an unresolved recent even when an earlie
   })
   expect(store.refreshWorkspaceGit).not.toHaveBeenCalled()
   expect(document.querySelector('[role="menu"]')?.textContent?.match(/Open the workspace to confirm/g)).toHaveLength(1)
-  for (const label of ['New session here', 'New worktree…', 'Open terminal here', 'Project settings']) {
+  for (const label of ['New session', 'New worktree…', 'Open terminal', 'Project settings']) {
     expect(row(label).getAttribute('aria-disabled')).toBe('true')
   }
   expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('History')
@@ -144,7 +144,7 @@ it('announces a move up as a place in the arranged run', async () => {
 
 it('moves the last project back into automatic order from the Move flyout', async () => {
   const store = mount(['/a', '/b'], group('/b', 'billing'))
-  const back = await moveRow('Back to automatic order')
+  const back = await moveRow('Restore automatic order')
   act(() => back.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(store.moveProject).toHaveBeenCalledWith('/b', -1)
   expect(said()).toBe('billing is back in automatic order')
@@ -181,8 +181,8 @@ it('groups project choices by task and puts movement in the Move flyout', async 
   const menu = document.querySelector('[role="menu"]')!
   const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim())
   expect(labels).toEqual([
-    'New session here', 'New worktree…',
-    'Open workspace', 'Open terminal here', 'History', 'Copy path', 'Project settings',
+    'New session', 'New worktree…',
+    'Open workspace', 'Open terminal', 'History', 'Copy path', 'Project settings',
     'Unpin', 'Move',
     'Archive 1 session…', 'Remove project…',
   ])
@@ -192,7 +192,7 @@ it('groups project choices by task and puts movement in the Move flyout', async 
   const allLabels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim())
   expect(allLabels).toContain('Move up')
   expect(allLabels).toContain('Move down')
-  expect(allLabels).toContain('Back to automatic order')
+  expect(allLabels).toContain('Restore automatic order')
 })
 
 it('uses a move glyph before the Move flyout chevron', () => {
@@ -309,8 +309,8 @@ it('reads the project’s own capture, wherever it is homed, and not a clone’s
 
 it('distinguishes resetting order from moving a project down', async () => {
   mount(['/a', '/b', '/c'], group('/b', 'billing'))
-  const back = await moveRow('Back to automatic order')
-  expect(back.querySelector('[data-menu-label]')?.textContent).toBe('Back to automatic order')
+  const back = await moveRow('Restore automatic order')
+  expect(back.querySelector('[data-menu-label]')?.textContent).toBe('Restore automatic order')
   expect(row('Move down').querySelector('[data-menu-label]')?.textContent).toBe('Move down')
   expect(back.querySelector('[data-menu-icon]')).not.toBeNull()
   expect(row('Move down').querySelector('[data-menu-icon]')).not.toBeNull()
@@ -332,7 +332,7 @@ it.each([true, false])('keeps New worktree visible for a saved repository withou
 it('keeps New worktree visible with a reason for a non-repository folder', () => {
   mount([], group('/notes', 'notes'))
   expect(row('New worktree…').getAttribute('aria-disabled')).toBe('true')
-  expect(row('New worktree…').textContent).toContain('Worktrees need a git repository.')
+  expect(row('New worktree…').textContent).toContain('Requires a Git repository.')
 })
 
 it('offers Commit for an open project before its first revision', () => {

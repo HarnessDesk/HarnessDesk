@@ -320,6 +320,7 @@ export const Search = ({
   className,
   autoFocus,
   clear,
+  collapsed = false,
   size = 'default',
   icon = 'search',
   title,
@@ -336,6 +337,8 @@ export const Search = ({
   label?: string
   className?: string
   autoFocus?: boolean
+  /** An icon-only filter expands to the full field when focused. */
+  collapsed?: boolean
   size?: 'default' | 'compact' | 'bare'
   /** A filter field is still a search input, but its resting glyph says what it narrows. */
   icon?: 'search' | 'filter' | 'none'
@@ -369,8 +372,8 @@ export const Search = ({
       spellCheck={false}
       variant={size === 'bare' ? 'bare' : size === 'compact' ? 'quiet' : 'default'}
       controlSize={size === 'bare' ? 'bare' : size === 'compact' ? 'compact' : 'default'}
-      className={size === 'compact' ? styles.searchCompactInput : size === 'default' ? styles.input : undefined}
-      placeholder={placeholder}
+      className={collapsed ? 'px-0' : size === 'compact' ? styles.searchCompactInput : size === 'default' ? styles.input : undefined}
+      placeholder={collapsed ? '' : placeholder}
       aria-label={label ?? placeholder}
       value={value}
       autoFocus={autoFocus}
@@ -587,6 +590,7 @@ export const NoteList = ({ className, ...props }: ComponentProps<'ul'>) => (
  * An unavailable answer takes a disabled reason, kept in its hover title.
  */
 export const Segmented = <T extends string>({
+  look,
   options,
   value,
   onChange,
@@ -596,8 +600,10 @@ export const Segmented = <T extends string>({
   value: T
   onChange: (next: T) => void
   label: string
+  look?: 'underline'
 }) => (
   <RadioGroup
+    data-look={look}
     variant="choice"
     className={`group/toggle-group flex w-fit items-center rounded-md ${switcherTrack}`}
     aria-label={label}
@@ -702,9 +708,9 @@ export const SectionHead = ({
 
 const TEXT_ROLE = {
   wordmark: 'font-(family-name:--hd-font-heading) text-(length:--hd-heading) leading-(--hd-line-heading) font-semibold tracking-(--hd-tracking-heading)',
-  page: 'font-(family-name:--hd-font-heading) text-(length:--hd-heading) leading-(--hd-line-heading) font-semibold tracking-(--hd-tracking-heading)',
+  page: 'font-(family-name:--hd-font-heading) text-(length:--hd-page-title-size) leading-(--hd-page-title-line) font-semibold tracking-(--hd-tracking-heading)',
   // A page band's heading, below the page title and above a subject.
-  section: 'text-(length:--hd-text-lg) leading-(--hd-line-lg) font-semibold',
+  section: 'text-(length:--hd-section-title-size) leading-(--hd-section-title-line) font-semibold',
   subject: 'text-base leading-(--hd-line) font-medium',
   // The name of someone — an agent at work or a person — wherever a face is
   // drawn: a chat's sender, a member named inside a sentence. The foundation
@@ -720,8 +726,8 @@ const TEXT_ROLE = {
   // inheritance would otherwise pick up the moment it sat inside one.
   meta: 'text-xs leading-(--hd-line-xs) font-normal font-(family-name:--hd-font-family)',
   figure:
-    'text-(length:--hd-display) leading-(--hd-line-display) font-semibold tracking-[-0.025em] tabular-nums',
-  metric: 'text-lg leading-none font-semibold tracking-[-0.015em] tabular-nums',
+    'text-(length:--hd-figure-size) leading-(--hd-figure-line) font-semibold tracking-[-0.025em] tabular-nums',
+  metric: 'text-lg leading-(--hd-metric-line) font-semibold tracking-[-0.015em] tabular-nums',
   value: 'text-base leading-(--hd-line) font-normal tabular-nums',
   /* A sentence at the reading size: `value`'s step and weight, without the
      tabular figures a value lines up by — a reason, a summary, a notice. */

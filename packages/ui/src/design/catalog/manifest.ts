@@ -317,6 +317,7 @@ const VARIANTS: Readonly<Record<string, readonly CatalogVariant[]>> = {
   UsageMeterRow: ['default', 'barless'],
   SidebarMenuState: ['default'],
   SettingsRowMenu: ['default'],
+  DisclosureDivider: ['default'],
   LeftColumn: ['light', 'dark'],
   ComposerTrack: ['default'],
   'menu-row': ['default'],
@@ -468,6 +469,7 @@ const STATES: Readonly<Record<string, readonly CatalogState[]>> = {
   PlanCard: ['empty', 'derived', 'populated', 'warning', 'error'],
   UsageMeterRow: ['default', 'warning', 'error', 'unknown'],
   SettingsRowMenu: ['closed', 'open'],
+  DisclosureDivider: ['collapsed', 'expanded'],
   LeftColumn: ['default', 'selected', 'disabled', 'long-title'],
   ComposerTrack: ['default', 'folded-state'],
   'menu-row': ['default'],
@@ -496,10 +498,12 @@ Object.assign(SIZES, {
   textarea: ['default', 'compact', 'composer', 'paragraphs'],
   'toggle-group': ['default', 'sm', 'lg'],
   sidebar: ['sm', 'default', 'lg'],
+  DisclosureDivider: ['default'],
   LeftColumn: ['default'],
 } satisfies Partial<Record<string, readonly CatalogSize[]>>)
 
 const PATTERN_CONSUMER: Readonly<Record<string, string>> = {
+  DisclosureDivider: 'packages/ui/src/components/Sidebar.tsx',
   CustomizeTabs: 'packages/ui/src/panels/customize-navigation.tsx',
   LeadWorking: 'packages/ui/src/components/LeadPage.tsx',
   'LeadAvatar': 'packages/ui/src/components/LeadPage.tsx',
@@ -652,6 +656,7 @@ const PATTERN_EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
   PlanCard: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   UsageMeterRow: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   SettingsRowMenu: 'packages/ui/src/design/explorer/boards.tsx',
+  DisclosureDivider: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   LeftColumn: 'packages/ui/src/design/explorer/boards-compositions.tsx',
 }
 Object.assign(PATTERN_EXAMPLE_CONSUMER, { ComposerTrack: 'packages/ui/src/preview/composer-slots-content.tsx' })
@@ -693,7 +698,7 @@ const UI_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'delta': ['Delta'],
   'dialog': ['Dialog', 'DialogClose', 'DialogContent', 'DialogDescription', 'DialogOverlay', 'DialogPopup', 'DialogPortal', 'DialogTitle', 'DialogViewport'],
   'disclosure-chevron': ['DisclosureChevron'],
-  'dropdown-menu': ['DropdownMenu', 'DropdownMenuCheckboxControl', 'DropdownMenuCheckboxItem', 'DropdownMenuContent', 'DropdownMenuItem', 'DropdownMenuPopup', 'DropdownMenuPortal', 'DropdownMenuPositioner', 'DropdownMenuSeparator', 'DropdownMenuSub', 'DropdownMenuSubContent', 'DropdownMenuSubControl', 'DropdownMenuSubTrigger', 'DropdownMenuTrigger'],
+  'dropdown-menu': ['DropdownMenu', 'DropdownMenuCheckboxControl', 'DropdownMenuCheckboxItem', 'DropdownMenuContent', 'DropdownMenuItem', 'DropdownMenuPopup', 'DropdownMenuPortal', 'DropdownMenuPositioner', 'DropdownMenuSeparator', 'DropdownMenuShortcut', 'DropdownMenuSub', 'DropdownMenuSubContent', 'DropdownMenuSubControl', 'DropdownMenuSubTrigger', 'DropdownMenuTrigger'],
   'empty-state': ['EmptyState'],
   'field': ['Field'],
   'flow-step': ['FlowBaton', 'FlowDoingLine', 'FlowRouteLabel', 'FlowStepSurface'],
@@ -792,7 +797,8 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'InboxMenu': ['InboxMenu'],
   'InfoCard': ['InfoCard', 'InfoCardBody'],
   'InspectorPanel': ['Counts', 'GroupLine', 'PanelBody', 'PanelEmpty', 'PanelFilter', 'PanelFooter', 'PanelFrame', 'PanelRow', 'RowTime', 'RunDot'],
-  'LeftColumn': ['LeftColumnBulkBar', 'LeftColumn', 'LeftColumnBody', 'LeftColumnEmpty', 'LeftColumnExplorerFoot', 'LeftColumnExplorerHead', 'LeftColumnGroup', 'LeftColumnHead', 'LeftColumnList', 'LeftColumnListOptions', 'LeftColumnModeHead', 'LeftColumnNavigation', 'LeftColumnProjectsHead', 'LeftColumnRename', 'LeftColumnRow', 'LeftColumnSeats', 'LeftColumnSeat', 'LeftColumnSettings', 'LeftColumnTop'],
+  'DisclosureDivider': ['DisclosureDivider'],
+  'LeftColumn': ['LeftColumnLayout', 'LeftColumnSectionHead', 'LeftColumnBulkBar', 'LeftColumn', 'LeftColumnBody', 'LeftColumnEmpty', 'LeftColumnExplorerFoot', 'LeftColumnExplorerHead', 'LeftColumnGroup', 'LeftColumnHead', 'LeftColumnList', 'LeftColumnListOptions', 'LeftColumnModeHead', 'LeftColumnNavigation', 'LeftColumnProjectsHead', 'LeftColumnRename', 'LeftColumnRow', 'LeftColumnSeats', 'LeftColumnSeat', 'LeftColumnSettings', 'LeftColumnTop'],
   'LibraryMatrix': ['LibraryMatrix'],
   'Lightbox': ['Lightbox'],
   'MainDestination': ['DestinationBody', 'MainDestination'],
@@ -1039,6 +1045,7 @@ export const CANONICAL_PATTERN_MODULES = [
   ['PaneColumn', 'conversation', 'The reading column\'s inset, shared by the transcript and the room stream, plus the bars strip, the jobs strip and the rail'],
   ['PlanCard', 'plan-card', 'A plan\'s price and a key or metered account\'s monthly budget, set once from a suggested price'],
   ['UsageMeterRow', 'usage-meter-row', 'A shared name, remaining meter, percentage and reset countdown'],
+  ['DisclosureDivider', 'left-column', 'A divider that expands and collapses a group of navigation actions'],
   ['LeftColumn', 'left-column', 'One column row, group edge, top mode switch, Explorer tree and seat in both modes'],
   ['ComposerTrack', 'composer', 'Content-sized selected-value tracks that fold with the composer toolbar'],
 ] as const satisfies readonly ModuleSeed[]

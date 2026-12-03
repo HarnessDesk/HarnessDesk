@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
-import { PaneColumn } from './PaneColumn'
+import { PaneColumn, ReadingMeasure } from './PaneColumn'
 import { ComposerDock, ComposerShell } from '../ui/composer'
 import { Message } from '../ui/message'
 import { Bubble } from '../ui/bubble'
@@ -111,11 +111,15 @@ export const ConversationDock = forwardRef<HTMLDivElement, ComponentProps<'div'>
 /** Assistant prose has one rendering frame, shared with Items. */
 export const TranscriptAssistantMessage = ({ children, muted = false }: { readonly children: ReactNode; readonly muted?: boolean }) => <Message align="start" rhythm="transcript"><Bubble variant="ghost"><Text as="div" role="prose" {...(muted ? { ink: 'secondary' as const } : {})}>{children}</Text></Bubble></Message>
 
-/** One composer frame; notices and attachments keep their existing DOM positions. */
-export const ConversationComposerFrame = ({ children, before, after, form, shell }: {
+/** A read-only conversation puts its recovery action on the same rails as its editable composer. */
+export const ConversationComposerFrame = (props: {
+  readonly replacement: ReactNode
+} | {
   readonly children: ReactNode; readonly before?: ReactNode; readonly after?: ReactNode
   readonly form?: ComponentProps<'form'>; readonly shell?: ComponentProps<typeof ComposerShell>
 }) => {
+  if ('replacement' in props) return <ComposerDock><ReadingMeasure>{props.replacement}</ReadingMeasure></ComposerDock>
+  const { children, before, after, form, shell } = props
   const content = <ComposerShell reading {...shell}>{children}</ComposerShell>
   return <ComposerDock>{before}{form ? <form {...form}>{content}</form> : content}{after}</ComposerDock>
 }

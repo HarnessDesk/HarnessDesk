@@ -835,3 +835,29 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 }
+
+test('compact sidebar sections share their rhythm and keep the resting filter inside its target', async ({ page }) => {
+  await page.goto('/preview.html?frame-wall=left-work&collaboration=on&reading-study=on')
+  const rail = page.locator('[data-left-column]:visible').first()
+  const navigation = rail.getByRole('button', { name: 'Page navigation', exact: true })
+  const pinned = rail.locator('[data-sidebar-band="pinned"] [data-section-rhythm]')
+  const projects = rail.locator('[data-left-projects-head]')
+  const folder = rail.locator('[data-project-root]').first().locator('[data-left-project]').first()
+  const filter = projects.getByRole('searchbox')
+  for (const open of [true, false]) {
+    await expect(navigation).toHaveAttribute('aria-expanded', String(open))
+    const pinBox = await box(pinned)
+    const projectBox = await box(projects)
+    expect(pinBox.x).toBe(projectBox.x)
+    expect(pinBox.height).toBe(projectBox.height)
+    expect((await box(folder)).y).toBeCloseTo(projectBox.y + projectBox.height)
+    expect(await projects.locator('[data-slot="search"]').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    if (open) await navigation.click()
+  }
+  await filter.focus()
+  await expect(filter).toHaveAttribute('placeholder', 'Filter by title')
+  await filter.fill('retry')
+  await filter.press('Escape')
+  await expect(filter).toHaveValue('')
+  await expect(projects.getByText('Projects', { exact: true })).toBeVisible()
+})

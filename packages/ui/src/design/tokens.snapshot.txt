@@ -177,6 +177,8 @@
 --hd-field-h = 32px
 --hd-field-name-width = 220px
 --hd-field-path-width = 280px
+--hd-figure-line = 40px
+--hd-figure-size = 36px
 --hd-file-bar-h = 38px
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
@@ -232,6 +234,8 @@
 --hd-menu-row-h = 30px
 --hd-menu-row-radius = calc(10px - 6px)
 --hd-menu-search-h = 28px
+--hd-menu-value-max = 60%
+--hd-metric-line = 1
 --hd-mode-switch-cell-h = 24px
 --hd-mode-switch-cell-w = 26px
 --hd-motion-rise = 4px
@@ -248,6 +252,8 @@
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
 --hd-page-stack = 16px
+--hd-page-title-line = 28px
+--hd-page-title-size = 20px
 --hd-page-wide = 1320px
 --hd-panel-card-border = rgba(9, 12, 17, 0.12)
 --hd-panel-card-fill = rgb(255, 255, 255)
@@ -291,10 +297,14 @@
 --hd-scrollbar-inset-hover = 1px
 --hd-scrollbar-width = 8px
 --hd-secondary-foreground = rgb(49, 49, 49)
+--hd-section-title-line = 24px
+--hd-section-title-size = 16px
 --hd-seg-pad = 2px
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
+--hd-settings-nav-line = 20px
+--hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
 --hd-shadow-lg = 0 24px 60px rgba(0, 0, 0, 0.3)
 --hd-shadow-notice = 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)
@@ -342,6 +352,7 @@
 --hd-space-6 = 24px
 --hd-space-8 = 32px
 --hd-space-px = 1px
+--hd-stat-size = 20px
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -782,6 +793,8 @@
 --hd-field-h = 32px
 --hd-field-name-width = 220px
 --hd-field-path-width = 280px
+--hd-figure-line = 40px
+--hd-figure-size = 36px
 --hd-file-bar-h = 38px
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
@@ -837,6 +850,8 @@
 --hd-menu-row-h = 30px
 --hd-menu-row-radius = calc(10px - 6px)
 --hd-menu-search-h = 28px
+--hd-menu-value-max = 60%
+--hd-metric-line = 1
 --hd-mode-switch-cell-h = 24px
 --hd-mode-switch-cell-w = 26px
 --hd-motion-rise = 4px
@@ -853,6 +868,8 @@
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
 --hd-page-stack = 16px
+--hd-page-title-line = 28px
+--hd-page-title-size = 20px
 --hd-page-wide = 1320px
 --hd-panel-card-border = rgba(255, 255, 255, 0.16)
 --hd-panel-card-fill = rgb(24, 24, 24)
@@ -896,10 +913,14 @@
 --hd-scrollbar-inset-hover = 1px
 --hd-scrollbar-width = 8px
 --hd-secondary-foreground = rgb(208, 208, 208)
+--hd-section-title-line = 24px
+--hd-section-title-size = 16px
 --hd-seg-pad = 2px
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(231, 231, 231) 12%, transparent)
+--hd-settings-nav-line = 20px
+--hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
 --hd-shadow-lg = 0 24px 60px rgba(0, 0, 0, 0.3)
 --hd-shadow-notice = 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)
@@ -947,6 +968,7 @@
 --hd-space-6 = 24px
 --hd-space-8 = 32px
 --hd-space-px = 1px
+--hd-stat-size = 20px
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -1388,6 +1410,8 @@
 --hd-field-h = 32px
 --hd-field-name-width = 220px
 --hd-field-path-width = 280px
+--hd-figure-line = 40px
+--hd-figure-size = 36px
 --hd-file-bar-h = 38px
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
@@ -1444,6 +1468,8 @@
 --hd-menu-row-h = 30px
 --hd-menu-row-radius = calc(10px - 6px)
 --hd-menu-search-h = 28px
+--hd-menu-value-max = 60%
+--hd-metric-line = 1
 --hd-mode-switch-cell-h = 24px
 --hd-mode-switch-cell-w = 26px
 --hd-motion-rise = 4px
@@ -1461,6 +1487,8 @@
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
 --hd-page-stack = 16px
+--hd-page-title-line = 28px
+--hd-page-title-size = 20px
 --hd-page-wide = 1320px
 --hd-panel-card-border = rgba(9, 12, 17, 0.12)
 --hd-panel-card-fill = rgb(255, 255, 255)
@@ -1504,10 +1532,14 @@
 --hd-scrollbar-inset-hover = 1px
 --hd-scrollbar-width = 8px
 --hd-secondary-foreground = rgb(49, 49, 49)
+--hd-section-title-line = 24px
+--hd-section-title-size = 16px
 --hd-seg-pad = 2px
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
+--hd-settings-nav-line = 20px
+--hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
 --hd-shadow-lg = 0 24px 60px rgba(0, 0, 0, 0.3)
 --hd-shadow-notice = 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)
@@ -1557,6 +1589,7 @@
 --hd-space-6 = 24px
 --hd-space-8 = 32px
 --hd-space-px = 1px
+--hd-stat-size = 20px
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -1998,6 +2031,8 @@
 --hd-field-h = 32px
 --hd-field-name-width = 220px
 --hd-field-path-width = 280px
+--hd-figure-line = 40px
+--hd-figure-size = 36px
 --hd-file-bar-h = 38px
 --hd-file-document-w = 720px
 --hd-file-tabs-h = 36px
@@ -2054,6 +2089,8 @@
 --hd-menu-row-h = 30px
 --hd-menu-row-radius = calc(10px - 6px)
 --hd-menu-search-h = 28px
+--hd-menu-value-max = 60%
+--hd-metric-line = 1
 --hd-mode-switch-cell-h = 24px
 --hd-mode-switch-cell-w = 26px
 --hd-motion-rise = 4px
@@ -2071,6 +2108,8 @@
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
 --hd-page-stack = 16px
+--hd-page-title-line = 28px
+--hd-page-title-size = 20px
 --hd-page-wide = 1320px
 --hd-panel-card-border = rgba(255, 255, 255, 0.16)
 --hd-panel-card-fill = rgb(24, 24, 24)
@@ -2114,10 +2153,14 @@
 --hd-scrollbar-inset-hover = 1px
 --hd-scrollbar-width = 8px
 --hd-secondary-foreground = rgb(208, 208, 208)
+--hd-section-title-line = 24px
+--hd-section-title-size = 16px
 --hd-seg-pad = 2px
 --hd-seg-text = 12px
 --hd-seg-trim = calc(2px * 2)
 --hd-selected = color-mix(in srgb, rgb(231, 231, 231) 12%, transparent)
+--hd-settings-nav-line = 20px
+--hd-settings-nav-size = 14px
 --hd-shadow = 0 6px 24px rgba(0, 0, 0, 0.16)
 --hd-shadow-lg = 0 24px 60px rgba(0, 0, 0, 0.3)
 --hd-shadow-notice = 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)
@@ -2167,6 +2210,7 @@
 --hd-space-6 = 24px
 --hd-space-8 = 32px
 --hd-space-px = 1px
+--hd-stat-size = 20px
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)

@@ -245,7 +245,7 @@ const WorkspaceRows = ({
       {needsOpen && <MenuNote>Open the workspace to confirm which folder to use.</MenuNote>}
       <MenuItem
         icon={<PlusIcon size={14} />}
-        label="New session here"
+        label="New session"
         hint={current || needsOpen ? undefined : 'Switches to this folder first.'}
         disabled={needsOpen || !ready}
         onSelect={() => void store.startSessionIn(actualRoot)}
@@ -255,7 +255,7 @@ const WorkspaceRows = ({
           icon={<BranchIcon size={14} />}
           label="New worktree…"
           title={needsOpen ? undefined : 'Its own checkout on its own branch.'}
-          disabled={needsOpen || (gitUnavailable ? 'Git status could not be read.' : 'Worktrees need a git repository.')}
+          disabled={needsOpen || (gitUnavailable ? 'Git status could not be read.' : 'Requires a Git repository.')}
           onSelect={() => onNewWorktree(actualRoot)}
         />
       ) : git?.branch && git.sha === null ? (
@@ -266,7 +266,7 @@ const WorkspaceRows = ({
           icon={<BranchIcon size={14} />}
           label="New worktree…"
           title="Its own checkout on its own branch."
-          disabled={!ready ? 'Connect a runtime to work in a worktree.' : false}
+          disabled={!ready ? 'Connect a runtime first.' : false}
           onSelect={() => onNewWorktree(actualRoot)}
         />}
       <MenuSeparator />
@@ -289,7 +289,7 @@ const WorkspaceRows = ({
       )}
       <MenuItem
         icon={<TerminalIcon size={14} />}
-        label="Open terminal here"
+        label="Open terminal"
         disabled={needsOpen || !ready}
         onSelect={() => void store.openTerminal({ cwd: actualRoot })}
       />
@@ -366,7 +366,7 @@ const WorkspaceRows = ({
         />
         <MenuItem
           icon={<ResetIcon size={14} />}
-          label="Back to automatic order"
+          label="Restore automatic order"
           keepOpen
           disabled={!pinned ? 'Already in automatic order.' : false}
           onSelect={() => move(-1)}

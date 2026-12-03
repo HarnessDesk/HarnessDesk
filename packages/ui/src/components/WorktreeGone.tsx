@@ -32,7 +32,7 @@ export const WorktreeGoneCard = ({
   readonly onChoose: (choice: WorktreeGoneChoice) => void
 }) => (
   <DecisionNotice
-    message="This conversation's worktree was removed"
+    message="This conversation's worktree was removed."
     detail={<>Its branch <CodeText>{branch}</CodeText> still has every commit.</>}
     choices={CHOICES}
     busy={busy}

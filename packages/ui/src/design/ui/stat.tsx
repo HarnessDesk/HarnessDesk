@@ -94,7 +94,7 @@ const Stat = ({
         >
           {label}
         </div>
-        <div className="mt-1 text-xl leading-none font-semibold tabular-nums">{value}</div>
+        <div className="mt-1 text-(length:--hd-stat-size) leading-(--hd-metric-line) font-semibold tabular-nums">{value}</div>
       </div>
       {icon != null && (
         <span

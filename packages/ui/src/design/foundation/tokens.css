@@ -350,6 +350,17 @@ body {
   --hd-line-heading: 28px;
   --hd-line-title: 30px;
   --hd-line-display: 40px;
+  /* Named type roles choose a size and line from the same scale across surfaces. */
+  --hd-page-title-size: var(--hd-heading);
+  --hd-page-title-line: var(--hd-line-heading);
+  --hd-section-title-size: var(--hd-text-lg);
+  --hd-section-title-line: var(--hd-line-lg);
+  --hd-figure-size: var(--hd-display);
+  --hd-figure-line: var(--hd-line-display);
+  --hd-metric-line: 1;
+  --hd-stat-size: var(--hd-heading);
+  --hd-settings-nav-size: var(--hd-text);
+  --hd-settings-nav-line: var(--hd-line);
   /* Prose uses a ratio so its leading follows the reading size. */
   --hd-leading-reading: 1.625;
 
@@ -1700,6 +1711,7 @@ body {
 :root {
   --hd-menu-row-h: 30px;
   --hd-menu-label-line: 18px;
+  --hd-menu-value-max: 60%;
   --hd-menu-search-h: 28px;
   --hd-info-card-key: 96px;
 }

@@ -19,6 +19,7 @@ import {
   LeftColumnList,
   LeftColumnRename,
   LeftColumnGroup,
+  LeftColumnSectionHead,
   LeftColumnListOptions,
   LeftColumnEmpty,
   LeftColumnRow,
@@ -235,6 +236,7 @@ const SessionRow = memo(({
   const current = summary.conversation?.segments.at(-1)
   const currentSummary = current ? { ...summary, id: current.sessionId, runtime: current.runtime } : summary
   const agentName = runtime?.presentation.name ?? 'This conversation’s runtime'
+  const onlyCopy = deskCopy || runtime?.capabilities.readableHistory === false
   /* The index carries names chosen for runtimes that cannot store them. A live
      read can still carry that runtime's older title, so an indexed title wins;
      live titles fill in only before the index has one. */
@@ -334,8 +336,8 @@ const SessionRow = memo(({
         />
         <MenuItem
           icon={<CopyIcon size={13} />}
-          label="Copy"
-          value="⌘C"
+          label="Copy title"
+          shortcut="⌘C"
           onSelect={() => void navigator.clipboard?.writeText(label).catch(() => {})}
         />
         <MenuSeparator />
@@ -350,8 +352,8 @@ const SessionRow = memo(({
           icon={<TrashIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
-          title={summary.conversation ? 'Linked sessions are kept together.' : deskCopy || runtime?.capabilities.readableHistory === false
-            ? "HarnessDesk's copy is the only record" : `${agentName} keeps its own copy`}
+          hint={onlyCopy ? 'This is the only copy.' : undefined}
+          title={summary.conversation ? 'Linked sessions are kept together.' : runtime && !onlyCopy ? `${agentName} keeps its own copy` : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -362,7 +364,7 @@ const SessionRow = memo(({
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
           title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
-              ? `${agentName} keeps no way to delete one.` : undefined}
+              ? `${agentName} doesn’t support deletion.` : undefined}
           onSelect={() => onDelete(summary)}
         />
       </ContextMenu>
@@ -400,8 +402,8 @@ export const SessionListControls = ({ searching = false }: { searching?: boolean
                 "I cannot see the list for the list" — the state everything
                 below is a refinement of. ⌥-click on any project's chevron
                 does the same thing without opening this. */}
-            <MenuLabel>Projects</MenuLabel>
-            <Submenu label="Sort projects" value={prefs.sort === 'recency' ? 'Recency' : 'Name'} wide icons="none">
+            <MenuLabel>{roots.length === 1 ? '1 project' : `${roots.length} projects`}</MenuLabel>
+            <Submenu label="Sort by" value={prefs.sort === 'recency' ? 'Recency' : 'Name'} wide icons="none">
               <MenuItem
                 icon={<ClockIcon size={14} />}
                 selected={prefs.sort === 'recency'}
@@ -415,7 +417,7 @@ export const SessionListControls = ({ searching = false }: { searching?: boolean
                 onSelect={() => store.setListPrefs({ sort: 'name' })}
               />
             </Submenu>
-            <Submenu label="Show runtimes" value={prefs.agent === null ? 'All runtimes' : agentGroups(snapshot.runtimes).find(({ info }) => agentKey(info) === prefs.agent)?.info.presentation.name ?? 'All runtimes'} wide icons="none">
+            <Submenu label="Runtime" value={prefs.agent === null ? 'All' : agentGroups(snapshot.runtimes).find(({ info }) => agentKey(info) === prefs.agent)?.info.presentation.name ?? 'All'} wide icons="none">
               <MenuItem
                 icon={<EveryoneIcon size={14} />}
                 selected={prefs.agent === null}
@@ -439,14 +441,13 @@ export const SessionListControls = ({ searching = false }: { searching?: boolean
             <MenuItem
               icon={<CollapseAllIcon size={14} />}
               label="Collapse all"
-              value={roots.length === 1 ? '1 project' : `${roots.length} projects`}
-              disabled={openCount === 0 ? 'Every project is already folded.' : false}
+              disabled={!roots.length ? 'No projects.' : openCount === 0 ? 'Already collapsed.' : false}
               onSelect={() => store.setProjectsCollapsed(roots, true)}
             />
             <MenuItem
               icon={<ExpandAllIcon size={14} />}
               label="Expand all"
-              disabled={openCount === roots.length ? 'Every project is already open.' : false}
+              disabled={!roots.length ? 'No projects.' : openCount === roots.length ? 'Already expanded.' : false}
               onSelect={() => store.setProjectsCollapsed(groups.flatMap((group) => group.folders), false)}
             />
           </Menu>
@@ -1485,7 +1486,8 @@ const projectDragHandlers = (
 
 const useSetOthersOpen = (store: AppStore) => useCallback((open: boolean) => store.setOthersOpen(open), [store])
 
-export const SessionTree = ({ now, searching = false, filter = '', searchEmptyState = null, suppressSelection = false }: {
+export const SessionTree = ({ now, searching = false, filter = '', searchEmptyState = null, suppressSelection = false, projectsHead }: {
+  projectsHead?: ReactNode
   now: number
   searching?: boolean
   filter?: string
@@ -1499,14 +1501,17 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [navigationTarget, setNavigationTarget] = useState<{ root: string; index: number } | null>(null)
   const lastReveal = useRef<string | null>(null)
   const [expandedTeams, setExpandedTeams] = useState<ReadonlyMap<string, boolean>>(() => new Map())
-  // Default expansion becomes session state, so leaving a Team does not fold it.
+  const openRoomIds = useMemo(() => new Set(panes(snapshot.layout.root)
+    .flatMap(pane => pane.view.kind === 'room' ? [pane.view.room] : [])), [snapshot.layout.root])
+  const compactTeams = projectsHead != null
+  // In the project list the room stays compact until its members are opened.
   useEffect(() => {
-    const selected = panes(snapshot.layout.root).flatMap(pane => pane.view.kind === 'room' ? [pane.view.room] : [])
+    if (compactTeams) return
     setExpandedTeams(current => {
-      const missing = selected.filter(id => !current.has(id))
+      const missing = [...openRoomIds].filter(id => !current.has(id))
       return missing.length > 0 ? new Map([...current, ...missing.map(id => [id, true] as const)]) : current
     })
-  }, [snapshot.layout.root])
+  }, [compactTeams, openRoomIds])
   const filterKey = JSON.stringify([searching ? filter.trim() : null, snapshot.listPrefs.agent])
   const [filterExpansion, setFilterExpansion] = useState<{ key: string; teams: ReadonlyMap<string, boolean> }>(() => ({ key: filterKey, teams: new Map() }))
   useEffect(() => {
@@ -1607,7 +1612,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const held = rows.find((row) => row === document.activeElement)
     const active = rows.find((row) => row.hasAttribute('aria-current'))
     tree.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
-      if (!button.closest('[role="toolbar"]') && button.tabIndex !== -1) button.tabIndex = -1
+      if (!button.closest('[role="toolbar"], [data-left-projects-head]') && button.tabIndex !== -1) button.tabIndex = -1
     })
     const entry = held ?? active ?? rows[0]
     if (entry && entry.tabIndex !== 0) entry.tabIndex = 0
@@ -1787,7 +1792,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                     .map(seat => seat.record.id)
               }
               const revealing = Boolean(matching?.length)
-              const storedOpen = expandedTeams.get(row.room.id) ?? selected
+              const storedOpen = expandedTeams.get(row.room.id) ?? (compactTeams ? activeTeam?.id === row.room.id : selected)
               const open = revealing ? (filterExpansion.key === filterKey ? filterExpansion.teams.get(row.room.id) : undefined) ?? true : storedOpen
               return <RoomRow
                 key={row.room.id}
@@ -1852,22 +1857,28 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }
   }
 
+  const pinnedBand = pinnedRows.length > 0 && (
+    <div data-sidebar-band="pinned">
+      <LeftColumnGroup heading={!compactTeams} label={compactTeams ? 'Pinned' : `Pinned · ${pinnedRows.length}`}>
+        {compactTeams && <LeftColumnSectionHead label="Pinned" />}
+        {pinnedRows.map(summary => <SessionRow key={`p-${summary.runtime}-${summary.id}`} summary={summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(summary.runtime, summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} />)}
+        {!compactTeams && <Separator />}
+      </LeftColumnGroup>
+    </div>
+  )
+
   const tree = (
-    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={onTreeKeyDown} onFocusCapture={(event) => {
+    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={event => {
+      if (!(event.target as HTMLElement).closest('[data-left-projects-head]')) onTreeKeyDown(event)
+    }} onFocusCapture={(event) => {
       const target = event.target as HTMLElement
       if (!target.matches('[data-slot="sidebar-menu-button"]') || target.closest('[data-nested="true"]')) return
       const row = target.closest<HTMLElement>('[data-virtual-index]')
       const root = row?.closest<HTMLElement>('[data-navigation-root]')?.dataset.navigationRoot
       if (root && row) setNavigationTarget({ root, index: Number(row.dataset.virtualIndex) })
     }} role="group" aria-label="Conversations" data-region="session-tree">
-      {pinnedRows.length > 0 && (
-        <div data-sidebar-band="pinned">
-          <LeftColumnGroup label={`Pinned · ${pinnedRows.length}`}>
-            {pinnedRows.map(summary => <SessionRow key={`p-${summary.runtime}-${summary.id}`} summary={summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(summary.runtime, summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} />)}
-            <Separator />
-          </LeftColumnGroup>
-        </div>
-      )}
+      {pinnedBand}
+      {projectsHead}
       {nearContent}
       {far.length > 0 && (
         <div>

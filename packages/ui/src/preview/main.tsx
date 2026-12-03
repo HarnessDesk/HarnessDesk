@@ -84,12 +84,14 @@ import { SignIn } from '../components/SignIn'
 
 import { SIGN_IN_SCENES, SIGN_IN_SELECTED, accountPoolSeed, runtimesSeed, signInSeed, type SignInScene } from './signin-fixture'
 import { RemoveWorktree } from './../components/RemoveWorktree'
-import { Sidebar } from '../components/Sidebar'
+import { CollaborationSidebar, Sidebar } from '../components/Sidebar'
+import { GoalBudgetDetail } from '../components/SessionBars'
+import '../design/foundation/tokens.reading.css'
 import { BoardListFrames } from './frames-board-list'
 import { FinishedBoardFrames } from './frames-finished-board'
 import { TeamBoardPane } from '../components/TeamBoardPane'
 import { TeamFramePreview } from './TeamFramePreview'
-import { ApprovalDialog, ApprovalReason, EmptyState, NativeSelect, PaneColumn, ToolSection } from '../design'
+import { ApprovalDialog, ApprovalReason, EmptyState, LeftColumnLayout, NativeSelect, PaneColumn, ToolSection } from '../design'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
 import { SignInMode } from '../components/SignInMode'
@@ -1415,12 +1417,20 @@ const SceneSteps = () => {
   return null
 }
 
+const previewQuery = new URLSearchParams(window.location.search)
+const readingStudy = previewQuery.get('reading-study') === 'on'
+const collaboration = readingStudy || previewQuery.get('collaboration') === 'on'
+if (readingStudy) document.body.dataset.hdReading = 'compact'
+
 installOverlayScrollbarTracking()
 createRoot(container).render(
   <StrictMode>
     <PreviewGuides />
     <SceneSteps />
     <StoreProvider store={store}>
+      <LeftColumnLayout.Provider value={readingStudy ? 'stacked' : 'standard'}>
+      <CollaborationSidebar.Provider value={collaboration}>
+      <GoalBudgetDetail.Provider value={readingStudy}>
       <SignInMode.Provider value="embedded">
         {SHOW_NARROW_OVERVIEW ? <TeamOverviewPreview /> : new URLSearchParams(window.location.search).has('desk-account') ? <HarnessDeskAccountPreview /> : new URLSearchParams(window.location.search).has('lead-synthetic') ? <LeadFrames />
           : new URLSearchParams(window.location.search).has('lead-chat') ? <LeadChatFrames />
@@ -1542,6 +1552,9 @@ createRoot(container).render(
           : new URLSearchParams(window.location.search).has('flow-overlay') ? <FlowOverlayFrames />
           : ['run-shapes', 'run-view', 'run-again', 'run-ending-rig', 'run-dock'].some(one => new URLSearchParams(window.location.search).has(one)) ? <RunPreview /> : new URLSearchParams(window.location.search).has('isolate') ? <IsolatedPreview /> : <Preview />}
       </SignInMode.Provider>
+      </GoalBudgetDetail.Provider>
+      </CollaborationSidebar.Provider>
+      </LeftColumnLayout.Provider>
     </StoreProvider>
   </StrictMode>,
 )

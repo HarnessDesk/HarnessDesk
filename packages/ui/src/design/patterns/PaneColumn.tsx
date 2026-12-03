@@ -36,14 +36,16 @@ import { forwardRef, useEffect, useState, type ComponentProps, type RefCallback,
  */
 
 type ReadingInset = 'reading'
-type StaticInset = 'bars' | 'jobs' | 'rail' | 'canvas'
+type StaticInset = 'bars' | 'docked' | 'jobs' | 'rail' | 'canvas'
 export type PaneColumnInset = ReadingInset | StaticInset
 
 /** Each inset's own inline (left/right) padding. Never a screen's prop — the
  *  point of naming the shape is that no caller spells out a pixel value. */
+const dockGutter = 'calc(var(--hd-space-6) + var(--hd-scrollbar-width, 8px))'
 const INLINE: Record<PaneColumnInset, string> = {
   reading: 'var(--hd-space-6)',
-  bars: 'calc(var(--hd-space-6) + var(--hd-scrollbar-width, 8px))',
+  bars: dockGutter,
+  docked: dockGutter,
   jobs: 'var(--hd-space-3)',
   rail: 'var(--hd-rail-inset)',
   canvas: 'var(--hd-space-2)',
@@ -55,6 +57,7 @@ const INLINE: Record<PaneColumnInset, string> = {
  *  always sets `clearComposer`, which computes its own vertical pair. */
 const VERTICAL: Partial<Record<PaneColumnInset, string>> = {
   reading: 'var(--hd-space-2)',
+  docked: 'var(--hd-space-2)',
   canvas: 'var(--hd-space-2)',
 }
 

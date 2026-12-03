@@ -21,3 +21,34 @@
 .track[data-look='quiet'] .item.item { height: var(--hd-control-h); padding: 0 var(--hd-space-2); font-weight: var(--hd-weight-normal); }
 .track[data-look='quiet'] .item.item:hover { color: var(--hd-foreground); }
 .track[data-look='quiet'] .item:is([data-active], [data-pressed]) { background: var(--hd-muted); color: var(--hd-foreground); box-shadow: none; }
+
+.track.track[data-look='flat'],
+.track[data-look='flat'] .item.item {
+  border-radius: var(--hd-radius-sm);
+}
+.track[data-look='flat'] .item[aria-pressed='true'] {
+  box-shadow: none;
+  background: var(--hd-selected);
+}
+
+.track.track[data-look='underline'] {
+  width: 100%;
+  justify-content: start;
+  padding: 0;
+  gap: var(--hd-space-3);
+  border: 0;
+  border-bottom: var(--hd-border-width) solid var(--hd-border);
+  border-radius: 0;
+  background: transparent;
+}
+.track[data-look='underline'] .item.item {
+  border-radius: 0;
+  padding-inline: var(--hd-space-1);
+  min-height: var(--hd-icon-target);
+  line-height: var(--hd-line-sm);
+}
+.track[data-look='underline'] .item[data-pressed] {
+  color: var(--hd-foreground);
+  background: transparent;
+  box-shadow: inset 0 calc(-1 * var(--hd-space-0-5)) var(--hd-foreground);
+}

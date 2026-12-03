@@ -154,7 +154,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
           const title = sessionLabel(row.title, row.preview)
           const deletable = info?.capabilities.deleteHistory === 'trash'
           const deleteReason = !info ? 'This conversation’s runtime is unavailable.' : info.capabilities.deleteHistory === 'erase'
-            ? `${info.presentation.name} erases it for good, so delete it there` : !deletable ? `${info.presentation.name} keeps no way to delete one.` : undefined
+            ? `${info.presentation.name} erases it for good, so delete it there` : !deletable ? `${info.presentation.name} doesn’t support deletion.` : undefined
           return <TableRow aria-rowindex={index + 2} key={`${row.runtime}:${row.id}`} interactive onClick={() => open(row)}>
             <TableCell lead={info && <RuntimeFace runtime={info} size="navigation" />}><Text as="span" role="row">
               <Button variant="link" size="content" title={title}><Clipped>{title}</Clipped></Button>

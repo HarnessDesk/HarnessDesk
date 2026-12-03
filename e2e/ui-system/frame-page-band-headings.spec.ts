@@ -166,3 +166,25 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 }
+
+for (const query of ['frame-wall=teams', 'frame-wall=agents', 'frame-wall=dashboard', 'frame-wall=settings', 'flows-page=list']) {
+  test(`compact reading foundation propagates through shared headings in ${query}`, async ({ page }) => {
+    await openFrame(page, query + '&reading-study=on', 'light')
+    const titles = page.locator('[data-role="page"]:visible')
+    await expect(titles.first()).toBeVisible()
+    for (const role of ['page', 'section'] as const) {
+      // Changing a foundation role must reach every visible instance, including
+      // nested headings; a destination-specific selector would mask the change.
+      const elements = page.locator(`[data-role="${role}"]:visible`)
+      const token = role === 'page' ? 'page-title' : 'section-title'
+      await page.evaluate(name => {
+        document.body.style.setProperty(`--hd-${name}-size`, '23px')
+        document.body.style.setProperty(`--hd-${name}-line`, '31px')
+      }, token)
+      for (const heading of await elements.all()) {
+        await expect(heading).toHaveCSS('font-size', '23px')
+        await expect(heading).toHaveCSS('line-height', '31px')
+      }
+    }
+  })
+}

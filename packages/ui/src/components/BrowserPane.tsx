@@ -1622,20 +1622,20 @@ const BrowserPaneContent = () => {
               <MenuSeparator />
               <MenuToggle
                 label="Open links in Browser pane"
-                hint="Otherwise a page's new windows leave for the system browser."
+                hint="When off, new windows open in your default browser."
                 checked={prefs.linksInPane}
                 onChange={(next) => store.setBrowserPrefs({ linksInPane: next })}
               />
               <MenuToggle
                 label="Persist sessions"
-                hint={prefs.persistSession ? 'Cookies and logins survive a restart.' : 'Nothing is kept; pages reload signed out.'}
+                hint={prefs.persistSession ? 'Keeps cookies and logins after restart.' : 'Clears session data on restart.'}
                 checked={prefs.persistSession}
                 onChange={(next) => store.setBrowserPrefs({ persistSession: next })}
               />
               <MenuItem
                 icon={<TrashIcon size={14} />}
                 label="Clear browsing data"
-                hint="Cookies, storage and caches for the pane's pages."
+                hint="Clears cookies, storage and cache for this pane."
                 danger
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={() => {

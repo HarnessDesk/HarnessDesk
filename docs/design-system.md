@@ -221,6 +221,16 @@ Two default running sizes: 13px for chrome and 14px for reading. 12px carries me
 | `--hd-line-heading` | `28px` |
 | `--hd-line-title` | `30px` |
 | `--hd-line-display` | `40px` |
+| `--hd-page-title-size` | `20px` |
+| `--hd-page-title-line` | `28px` |
+| `--hd-section-title-size` | `16px` |
+| `--hd-section-title-line` | `24px` |
+| `--hd-figure-size` | `36px` |
+| `--hd-figure-line` | `40px` |
+| `--hd-metric-line` | `1` |
+| `--hd-stat-size` | `20px` |
+| `--hd-settings-nav-size` | `14px` |
+| `--hd-settings-nav-line` | `20px` |
 | `--hd-leading-reading` | `1.625` |
 | `--hd-weight-normal` | `400` |
 | `--hd-weight-medium` | `400` |
@@ -634,6 +644,7 @@ App-frame row leading and height are independent of navigation density. The fact
 | --- | --- |
 | `--hd-menu-row-h` | `30px` |
 | `--hd-menu-label-line` | `18px` |
+| `--hd-menu-value-max` | `60%` |
 | `--hd-menu-search-h` | `28px` |
 | `--hd-info-card-key` | `96px` |
 
@@ -1519,7 +1530,7 @@ Assistant prose has one rendering frame, shared with Items.
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-One composer frame; notices and attachments keep their existing DOM positions.
+A read-only conversation puts its recovery action on the same rails as its editable composer.
 
 ### `CopyButton`
 
@@ -1688,6 +1699,12 @@ Compact rows, a radio beside each title and every description under its
 title in the hint step, so nothing moves when the answer changes. For two to
 four answers a word each, use `Segmented` or a `NativeSelect`; for several
 members at once, checkboxes.
+
+### `DisclosureDivider`
+
+`packages/ui/src/design/patterns/DisclosureDivider.tsx`
+
+A full-width disclosure between persistent actions and the list below.
 
 ### `WorkbenchCanvas`
 
@@ -2118,6 +2135,12 @@ Its compact cells use the shared switcher appearance.
 
 A quiet account row closes the column beneath a full-width hairline.
 An optional notice above it uses the column's shared inset.
+
+### `LeftColumnSectionHead`
+
+`packages/ui/src/design/patterns/LeftColumn.tsx`
+
+Navigation sections share their label line whether or not it carries tools.
 
 ### `LeftColumnExplorerHead`
 

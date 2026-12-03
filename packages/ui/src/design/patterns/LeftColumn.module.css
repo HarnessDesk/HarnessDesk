@@ -9,8 +9,7 @@
 .label { font-weight: var(--hd-weight-medium); display: block; padding-inline-start: var(--hd-space-2); margin-block: var(--hd-space-2); }
 .row { position: relative; height: var(--hd-left-row-h); min-width: 0; display: flex; align-items: center; }
 .row .button { box-sizing: border-box; border: 0; padding-block: 0; height: var(--hd-sidebar-highlight-h); min-height: var(--hd-sidebar-highlight-h); padding-inline: var(--hd-space-2); gap: var(--hd-left-menu-gap); border-radius: var(--hd-nav-radius); font-size: var(--hd-text-sm); line-height: var(--hd-line-sm); font-weight: var(--hd-weight-normal); }
-/* The Settings menu reads one step larger than the sidebar (14 / 20); its row sizes are the [data-left-settings] tokens. */
-:global([data-left-settings]) .row .button { font-size: var(--hd-text); line-height: var(--hd-line); }
+:global([data-left-settings]) .row .button { font-size: var(--hd-settings-nav-size); line-height: var(--hd-settings-nav-line); }
 .row + .row { margin-block-start: var(--hd-left-row-gap); }
 .row .button[data-active='true'] { background: var(--hd-selected); color: var(--hd-foreground); }
 .button [data-slot='sidebar-menu-label'] { padding-inline-end: var(--hd-icon-target); }
@@ -91,7 +90,8 @@
 .head:has([data-left-group-text]) { padding-block-start: calc(var(--left-head-space, var(--hd-space-4)) - (var(--hd-icon-target) - var(--hd-line-sm)) / 2); }
 /* Foldable group names start at the ordinary icon edge. The disclosure follows
    the visible name, inside the label's reserved space beside the end action. */
-.row[data-left-project] { margin-block-start: calc(var(--hd-sidebar-group-space) - (var(--hd-left-row-h) - var(--hd-line-sm)) / 2); }
+[data-section-rhythm] + [data-project-root] { --first-project-gap: var(--hd-space-0); }
+.row[data-left-project] { margin-block-start: var(--first-project-gap, calc(var(--hd-sidebar-group-space) - (var(--hd-left-row-h) - var(--hd-line-sm)) / 2)); }
 :where(.row:not([data-left-disclosable])) .button[aria-expanded] { color: var(--hd-secondary-foreground); font-weight: var(--hd-weight-medium); }
 .button[aria-expanded]:has([data-left-fold-name]) [data-slot='sidebar-menu-label-content'] { display: flex; width: fit-content; max-width: 100%; align-items: center; gap: var(--hd-space-1-5); }
 .foldName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,3 +146,16 @@
 .settingsList { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
 .settingsList::-webkit-scrollbar { display: none; }
 .settingsList > [data-left-group]:first-of-type .label { margin-block-start: var(--hd-space-5); }
+
+.explorerHead[data-layout='stacked'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding-block: var(--hd-space-3) var(--hd-space-2);
+}
+.explorerHead[data-layout='stacked'] .explorerName {
+  font-size: var(--hd-text);
+  line-height: var(--hd-line);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

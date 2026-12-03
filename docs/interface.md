@@ -543,7 +543,7 @@ A folder that no longer exists, or was replaced by a file, is not listed as a
 project. Its conversations are kept and stay findable through search and the
 archive; a pinned conversation still appears in Pinned with its gone-folder mark.
 If a project's symlink is removed or points somewhere new, its open window
-continues to use the original directory for **New session** and **Open terminal here**.
+continues to use the original directory for **New session** and **Open terminal**.
 This also works before the first conversation. Explicitly opening the link again
 selects its new destination in that window. Existing conversations with a recorded
 directory stay grouped with their original project and open a terminal there.
@@ -586,11 +586,11 @@ filed under the checkout its folder belongs to, or under its Team. The active ro
 scrolled into view when it changes: a list long enough to hold a month of
 rooms kept it thousands of pixels below the fold.
 
-The **Projects** row also carries display controls: **Sort projects** opens
-Recency and Name, **Density** opens Comfortable and Compact, and **Show runtimes**
-opens All runtimes and one row per runtime. Collapse all and Expand all follow after
-a separator, with the unavailable action's reason on its title. The folder
-browse button stays beside them. The funnel
+The **Projects** row also carries display controls. **Sort by** offers Recency
+and Name. **Runtime** shows the current filter and opens All runtimes and one
+row per runtime. Collapse all and Expand all follow a separator, with the
+unavailable action's reason on its second line. The folder browse button stays
+beside them. The funnel
 is the row's own field — one click opens it to full width and the label steps
 aside, because a 200px sidebar has room for the word or for a field you can
 read what you typed in, not both. It stays open while it holds a query even
@@ -601,10 +601,11 @@ missing data.
 
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
-Back to automatic order. Copy path shows a home-shortened path and copies the
+Restore automatic order. Copy path shows a home-shortened path and copies the
 absolute path. Conversation actions are Rename and Pin, then Open on the right,
-Branch from here and Copy, then Archive and Remove from HarnessDesk. Delete everywhere follows below a
-separator; its disabled reason stays on the tooltip.
+Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
+the desk holds the only copy, the removal row says so. Delete everywhere follows
+a separator and shows the reason when unavailable.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row
 is your identity — the signed-in HarnessDesk account name and picture, or the

@@ -66,7 +66,7 @@ import {
   Chip,
   Dot, Dialog, Field, FormStack, Input, ActionError,
   ConfirmDialog,
-  ComposerDock, ConversationShell, ConversationThread, ConversationDock,
+  ConversationComposerFrame, ConversationShell, ConversationThread, ConversationDock,
   ConversationEmptyState, ConversationEmptyAside,
   InlineParts,
   Menu,
@@ -763,7 +763,7 @@ export const Conversation = ({
             data-transcript
             data-live-transcript
           >
-            {session.worktreeWarning && <Banner tone="neutral" compact>{session.worktreeWarning}</Banner>}
+            {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
             {!hasRealTurn && !lineage && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
@@ -871,16 +871,16 @@ export const Conversation = ({
           <GoalBar />
           <MessageQueue />
         </PaneColumn>
-        <PaneColumn inset="reading"><Approvals placement="docked" gatewayOnly /></PaneColumn>
+        <PaneColumn inset="docked"><ReadingMeasure><Approvals placement="docked" gatewayOnly /></ReadingMeasure></PaneColumn>
         {/* The composer, or the reason there is not one. A conversation whose
             folder has been deleted cannot be added to by anybody — so the box
             that implies it can is replaced by the note saying so, rather than
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
-          <FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />
+          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
         ) : session?.continueFromCopy && key ? (
-          <ComposerDock><ReadingMeasure><Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button></ReadingMeasure></ComposerDock>
-        ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ComposerDock><ReadingMeasure><Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text></ReadingMeasure></ComposerDock>) : (
+          <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
+        ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
           <Composer onChooseProject={onChooseProject} />
         )}
       </ConversationDock>}

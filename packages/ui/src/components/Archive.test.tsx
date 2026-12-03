@@ -158,7 +158,7 @@ it('offers Restore to everyone and Delete only where it is real', async () => {
   const refused = document.body.querySelector<HTMLElement>('[role="menuitem"]')!
   expect(refused.getAttribute('aria-disabled')).toBe('true')
   expect(refused.hasAttribute('data-disabled')).toBe(true)
-  expect(refused.title).toBe('DeepSeek Harness keeps no way to delete one.')
+  expect(refused.title).toBe('DeepSeek Harness doesn’t support deletion.')
   expect(refused.getAttribute('aria-describedby')).toBeNull()
   await act(async () => refused.click())
   expect(document.querySelector('[role="dialog"]')).toBeNull()

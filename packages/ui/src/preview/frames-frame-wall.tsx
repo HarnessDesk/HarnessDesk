@@ -1,3 +1,4 @@
+import { leadSceneProjection } from './lead-fixture'
 import { createLeadFixtureStore } from './frames-lead'
 import { installSkillPageFixture } from './skill-page-fixture'
 import { README_RUNTIME_NAMES } from './readme-names'
@@ -270,6 +271,10 @@ export const FrameWall = () => {
         ? frameDestinationStore(showing(libraryAuditFixtureStore(query.get('frame-library-state') as 'autopilot' | 'import'), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
       : destination === 'settings' && query.has('frame-features') ? createLeadFixtureStore('settings-configured')
       : frameDestinationStore(storeFor(destination), { workspaceOutsideGit: true })
+    if (destination === 'left-work' && query.has('collaboration')) {
+      Object.assign(next.getSnapshot(), { leadAvailable: true })
+      next.lead.changed({ method: 'lead/changed', params: leadSceneProjection('empty') })
+    }
     const featureScene = query.get('frame-features')
     if (featureScene) {
       const features = featureScene === 'problem'
@@ -325,6 +330,15 @@ export const FrameWall = () => {
     // Additional Details states for the same real frame; all data is synthetic.
     const detailsCase = query.get('frame-details-case')
     const snapshot = next.getSnapshot()
+    const recovery = query.get('frame-recovery')
+    if (destination === 'conversation' && (recovery === 'worktree' || recovery === 'folder')) {
+      const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)!
+      const worktree = recovery === 'worktree' ? { path: session.cwd, branch: 'harnessdesk/checkout-retry', state: 'removed' as const } : undefined
+      Object.assign(snapshot, {
+        foldersGone: new Map([[session.cwd, 'The folder no longer exists.']]),
+        history: [{ ...session, worktree, folderGone: true }, ...snapshot.history.filter(row => sessionKey(row.runtime, row.id) !== PREVIEW_SESSION_KEY)],
+      })
+    }
     // Settings › Runtimes with the Dashboard's kept reading and pacing note (#2094, Q15).
     if (destination === 'settings-runtimes' && query.get('frame-paced') === '1') Object.assign(snapshot, { usage: pacedUsage(snapshot.usage, Date.now()) })
     // A tracked agent nothing answered for, by its name (frame-silent=Alpha): its readings are dropped wherever the
