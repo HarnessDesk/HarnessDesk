@@ -1283,6 +1283,14 @@ const usePickSession = (
   }, [store, clearSelection])
 }
 
+const setTreeTabStop = (tree: HTMLElement, entry?: HTMLButtonElement) => {
+  tree.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
+    if (button.closest('[role="toolbar"], [data-left-projects-head]')) return
+    const tabIndex = button === entry ? 0 : -1
+    if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex
+  })
+}
+
 const useSessionTreeKeyDown = (
   setSelection: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>,
   anchor: { current: string | null },
@@ -1293,8 +1301,9 @@ const useSessionTreeKeyDown = (
   setNavigationTarget: React.Dispatch<React.SetStateAction<{ root: string; index: number } | null>>,
 ) => {
   return useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape') { setSelection(new Set()); anchor.current = null; return }
     const target = event.target
+    if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('[data-left-projects-head]')) return
+    if (event.key === 'Escape') { setSelection(new Set()); anchor.current = null; return }
     if (!(target instanceof HTMLButtonElement) || !target.matches('[data-slot="sidebar-menu-button"]')) return
     if (event.key === ' ' && (event.shiftKey || event.metaKey || event.ctrlKey)) {
       const key = target.closest<HTMLElement>('[data-session-key]')?.dataset.sessionKey
@@ -1308,8 +1317,7 @@ const useSessionTreeKeyDown = (
     if (index < 0) return
     const focus = (row: HTMLButtonElement | undefined) => {
       if (!row) return false
-      treeRef.current?.querySelectorAll<HTMLButtonElement>('button').forEach((entry) => { if (!entry.closest('[role="toolbar"]')) entry.tabIndex = -1 })
-      row.tabIndex = 0
+      if (treeRef.current) setTreeTabStop(treeRef.current, row)
       row.focus()
       row.scrollIntoView?.({ block: 'nearest' })
       return true
@@ -1611,11 +1619,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const rows = [...tree.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
     const held = rows.find((row) => row === document.activeElement)
     const active = rows.find((row) => row.hasAttribute('aria-current'))
-    tree.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
-      if (!button.closest('[role="toolbar"], [data-left-projects-head]') && button.tabIndex !== -1) button.tabIndex = -1
-    })
-    const entry = held ?? active ?? rows[0]
-    if (entry && entry.tabIndex !== 0) entry.tabIndex = 0
+    setTreeTabStop(tree, held ?? active ?? rows[0])
   })
 
   const onTreeKeyDown = useSessionTreeKeyDown(setSelection, anchor, picks, pickSession, treeRef, typeahead, setNavigationTarget)
@@ -1868,9 +1872,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   )
 
   const tree = (
-    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={event => {
-      if (!(event.target as HTMLElement).closest('[data-left-projects-head]')) onTreeKeyDown(event)
-    }} onFocusCapture={(event) => {
+    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={onTreeKeyDown} onFocusCapture={(event) => {
       const target = event.target as HTMLElement
       if (!target.matches('[data-slot="sidebar-menu-button"]') || target.closest('[data-nested="true"]')) return
       const row = target.closest<HTMLElement>('[data-virtual-index]')
