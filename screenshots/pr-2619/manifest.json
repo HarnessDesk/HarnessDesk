@@ -31,6 +31,20 @@
       "width": 1520,
       "height": 792,
       "sha256": "b88a0591e557ce1358ee9d74f0b22448f23bc02471eb09888669d517ead6e876"
+    },
+    {
+      "path": "after/switch-disclosure.png",
+      "head": "edaca4afeaa69ad4213a46cc9e9f27abcbc0cadf",
+      "width": 328,
+      "height": 78,
+      "sha256": "22b482e88653428c810cb1641d3c0ce4ebbebac8e8911c84d03db3f0c6e9cc25"
+    },
+    {
+      "path": "after/unconfirmed.png",
+      "head": "edaca4afeaa69ad4213a46cc9e9f27abcbc0cadf",
+      "width": 520,
+      "height": 608,
+      "sha256": "ae354e352d532254f83435548f01c0217e8f1f6dc0d6661c97799a332c27ff52"
     }
   ]
 }
