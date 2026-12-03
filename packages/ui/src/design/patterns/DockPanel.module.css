@@ -1,8 +1,7 @@
-/* The activity rail is one surface. Its existing controls keep their own
-   layout and focus geometry inside each section. */
+/* Both surfaces share their type. Cards use the standard ToolSection chrome. */
 .activity { font-family: var(--hd-font-activity); }
-.activity [data-slot='tool-scroll'] { gap: 0; padding: 0 var(--hd-space-1); }
-.activity [data-slot='tool-section'] {
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-scroll'] { gap: 0; padding: 0 var(--hd-space-1); }
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-section'] {
   position: relative;
   border: 0;
   border-radius: 0;
@@ -10,7 +9,7 @@
   box-shadow: none;
   padding-block: var(--hd-space-3);
 }
-.activity [data-slot='tool-section'] + [data-slot='tool-section']::before {
+:global(body[data-hd-surface='sheet']) .activity [data-slot='tool-section'] + [data-slot='tool-section']::before {
   content: '';
   position: absolute;
   inset: 0 var(--hd-inset-row) auto;

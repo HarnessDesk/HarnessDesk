@@ -35,8 +35,8 @@ nothing in network requests.
 The activity rail and the work-tool tab strip use `--hd-font-activity`, the
 platform UI face with the same language fallbacks. An activity section heading
 uses secondary ink at 13px and weight 500. Its main reading, such as a folder
-name or the current plan step, uses 14px regular type on a 20px line. A single
-inset divider marks the next group. This keeps the reading prominent even in
+name or the current plan step, uses 14px regular type on a 20px line. Sheet uses one inset divider between groups. Cards gives each
+group a border and follows the chosen corner radius. This keeps the reading prominent even in
 a narrow floating rail.
 
 Settings › Appearance › Typography extends the system face to the whole

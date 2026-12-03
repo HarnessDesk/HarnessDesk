@@ -117,7 +117,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`B7a activity labels and facts share the sheet inset and type hierarchy in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
-    await page.goto(`/preview.html?frame-wall=conversation&theme=${theme}`)
+    await page.goto(`/preview.html?frame-wall=conversation&surface=sheet&theme=${theme}`)
     const panel = page.locator('[data-frame-region="rail"]')
     await expect(panel).toBeVisible()
     const edges = await panel.evaluate(element => {
@@ -173,3 +173,22 @@ test('a hidden tool can regain keyboard focus and its shell survives closing the
   await page.getByRole('button', { name: 'Open Terminal' }).click()
   await expect(page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true })).toHaveText(shell)
 })
+
+for (const surface of ['cards', 'sheet'] as const) {
+  test(`system typography respects the ${surface} surface and round corners`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/preview.html?frame-wall=settings&frame-section=appearance&theme=light')
+    await page.getByRole('combobox', { name: 'Typography theme' }).selectOption('system')
+    await page.getByRole('combobox', { name: 'Surface', exact: true }).selectOption(surface)
+    await page.getByRole('combobox', { name: 'Corners', exact: true }).selectOption('round')
+    await page.getByRole('navigation', { name: 'Settings navigation' }).getByRole('button', { name: 'Back' }).click()
+    const section = page.locator('[data-frame-region="rail"]:visible [data-slot="tool-section"]').nth(1)
+    await expect(section).toBeVisible()
+    await expect(page.locator('body')).toHaveAttribute('data-hd-typography', 'system')
+    await expect(page.locator('body')).toHaveAttribute('data-hd-corners', 'round')
+    await expect(section).toHaveCSS('border-top-width', surface === 'cards' ? '1px' : '0px')
+    await expect(section).toHaveCSS('border-top-left-radius', surface === 'cards' ? '12px' : '0px')
+    const divider = await section.evaluate(el => getComputedStyle(el, '::before').borderTopWidth)
+    expect(divider).toBe(surface === 'cards' ? '0px' : '1px')
+  })
+}
