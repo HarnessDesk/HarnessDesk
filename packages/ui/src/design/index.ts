@@ -104,6 +104,7 @@ export {
   SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from './ui/sidebar'
 export { DisclosureChevron } from './ui/disclosure-chevron'
+export { DisclosureDivider } from './patterns/DisclosureDivider'
 export { Input } from './ui/input'
 export { Textarea } from './ui/textarea'
 export { Switch } from './ui/switch'
@@ -266,7 +267,7 @@ export { LeftColumnSettings, LeftColumnBulkBar, LeftColumn, LeftColumnBody, Left
 
 export type { LeftColumnMenu } from './patterns/LeftColumn'
 
-export { LeftColumnSeats, LeftColumnList, LeftColumnRename, LeftColumnNavigation, LeftColumnProjectsHead, LeftColumnListOptions, LeftColumnEmpty } from './patterns/LeftColumn'
+export { LeftColumnSeats, LeftColumnList, LeftColumnRename, LeftColumnNavigation, LeftColumnSectionHead, LeftColumnProjectsHead, LeftColumnListOptions, LeftColumnEmpty } from './patterns/LeftColumn'
 import './ui/popup.css'
 export { MenuPresentation, MenuRowContent, MenuListboxOption, menuRowAttributes, useMenuPresentation, type MenuRowData, type MenuIcons } from './ui/menu-row'
 
@@ -300,7 +301,7 @@ export { BoardCard as CompactBoardCard, BoardCardGrid as CompactBoardCardGrid } 
 export { LibraryMatrix, type LibraryMatrixColumn, type LibraryMatrixCell, type LibraryMatrixRow, type LibraryMatrixFooter } from './patterns/LibraryMatrix'
 export { SignInRail } from './patterns/SignInRail'
 
-export { LeftColumnExplorerHead, LeftColumnExplorerFoot } from './patterns/LeftColumn'
+export { LeftColumnLayout, LeftColumnExplorerHead, LeftColumnExplorerFoot } from './patterns/LeftColumn'
 
 export { SelectionAction } from './patterns/SelectionAction'
 

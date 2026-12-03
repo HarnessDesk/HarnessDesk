@@ -1,0 +1,20 @@
+/* Desktop reading foundation. Components consume the same roles at every destination. */
+:root body[data-hd-reading="compact"] {
+  --hd-page-title-size: var(--hd-text-lg);
+  --hd-page-title-line: var(--hd-line-lg);
+  --hd-section-title-size: var(--hd-text);
+  --hd-section-title-line: var(--hd-line);
+  --hd-figure-size: var(--hd-text-lg);
+  --hd-figure-line: var(--hd-line-lg);
+  --hd-metric-line: var(--hd-line-lg);
+  --hd-stat-size: var(--hd-text-lg);
+  --hd-settings-nav-size: var(--hd-text-sm);
+  --hd-settings-nav-line: var(--hd-line-sm);
+  --hd-sidebar-highlight-h: calc(var(--hd-space-6) + var(--hd-space-1));
+  --hd-sidebar-group-space: var(--hd-space-4);
+  --hd-page-stack: var(--hd-space-5);
+}
+
+:root body[data-hd-reading="compact"] [data-left-column] {
+  --hd-bar-gap: var(--hd-space-1);
+}

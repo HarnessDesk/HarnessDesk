@@ -3612,8 +3612,12 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'left-column', title: 'Left column', about: 'Aligned rows with one trailing slot and long titles.', render: LeftColumnBoard },
 ]
 
-import { LeftColumnBulkBar, LeftColumnSeats, LeftColumn, LeftColumnTop, LeftColumnBody, LeftColumnRow, LeftColumnGroup, LeftColumnSeat, LeftColumnExplorerHead, LeftColumnExplorerFoot } from ".."
+import { DisclosureDivider, LeftColumnBulkBar, LeftColumnSeats, LeftColumn, LeftColumnTop, LeftColumnBody, LeftColumnRow, LeftColumnGroup, LeftColumnSeat, LeftColumnExplorerHead, LeftColumnExplorerFoot } from ".."
 import { BellIcon, UserIcon, FileIcon } from '../../components/Icons'
+
+export const DISCLOSUREDIVIDER_CATALOG_VARIANTS = ['default'] as const
+export const DISCLOSUREDIVIDER_CATALOG_SIZES = ['default'] as const
+export const DISCLOSUREDIVIDER_CATALOG_STATES = ['collapsed', 'expanded'] as const
 
 export const LEFTCOLUMN_CATALOG_VARIANTS = ['light', 'dark'] as const
 export const LEFTCOLUMN_CATALOG_SIZES = ['default'] as const
@@ -3628,7 +3632,7 @@ export function LeftColumnBoard() {
     modeSwitch={{ value: mode, onChange: setMode, disabled: false, disabledTitle: "Editor mode opens a conversation's files" }} />}
   head={mode === 'editor' ? <LeftColumnExplorerHead name="storefront" path="/work/storefront" filter="changed" changes={4} onFilter={() => {}} /> : null} body={<LeftColumnBody>
   {mode === 'editor' && <><LeftColumnRow label="src" icon={<FolderIcon size={16} />} tree={{ depth: 0, expanded: true }} onClick={() => {}} /><LeftColumnRow label="checkout.ts" icon={<FileIcon size={16} />} tree={{ depth: 1, letter: 'M' }} trailing={{ kind: 'mark', icon: 'M', label: 'Modified' }} selected onClick={() => {}} /></>}
-  {mode === 'conversation' && <LeftColumnGroup label="Conversations" heading={false}><LeftColumnRow label="Teams" icon={<TeamIcon size={16} />} onClick={() => {}} />
+  {mode === 'conversation' && <LeftColumnGroup label="Conversations" heading={false}><DisclosureDivider label="Page navigation" defaultOpen><LeftColumnRow label="Teams" icon={<TeamIcon size={16} />} onClick={() => {}} /></DisclosureDivider>
   <LeftColumnGroup label="Projects">
     <LeftColumnRow label="Release notes for checkout retry · 長い会話名" icon={<FolderIcon size={16} />}
       title={'Release notes for checkout retry\nThe folder is gone; the transcript remains readable.'}

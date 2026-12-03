@@ -1382,7 +1382,7 @@ it('keeps an open project menu when only the conversation’s original alias dis
   const selector = `[data-project-root="${real}"]`
   const project = view.container.querySelector<HTMLElement>(selector)!
   act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
-  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
   expect(terminal).toBeTruthy()
   const missing = { ...chat, folderGone: true, availableProjectFolder: real }
   view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
@@ -1424,7 +1424,7 @@ it('uses the verified package for current project actions before and after its o
   act(() => plus.click())
   expect(startSessionIn).toHaveBeenLastCalledWith(real)
   act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
-  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
   await act(async () => terminal.click())
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
 })
@@ -1440,7 +1440,7 @@ it('keeps an empty project actionable after only its alias disappears and remove
   act(() => row.querySelector<HTMLButtonElement>('[aria-label^="New session in "]')!.click())
   expect(startSessionIn).toHaveBeenCalledExactlyOnceWith(real)
   act(() => row.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
-  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal here')!
+  const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
   await act(async () => terminal.click())
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
   view.update({ unavailableWorkspaceFolder: real })
@@ -1464,7 +1464,7 @@ it.each([
   expect(project?.textContent).toContain('notes')
   act(() => project.querySelector<HTMLButtonElement>('[aria-label="New session in alpha"]')!.click())
   const heading = project.querySelector<HTMLButtonElement>('button[data-draggable]')!
-  for (const label of ['Open terminal here', 'Open workspace']) {
+  for (const label of ['Open terminal', 'Open workspace']) {
     act(() => heading.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.querySelector('[data-menu-label]')?.textContent === label)!
     await act(async () => action.click())
@@ -2140,15 +2140,15 @@ it('renames an inactive session without opening it or changing active session (#
   expect([...menu.querySelectorAll<HTMLElement>('[data-menu-row]')].every(item => item.querySelector('[data-menu-icon]'))).toBe(true)
   expect([...menu.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]')]
     .map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim()))
-    .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
+    .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy title', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
   const deleteOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((item) => item.textContent?.includes('Delete everywhere…'))!
   expect(deleteOption.getAttribute('aria-disabled')).toBe('true')
   expect(deleteOption.hasAttribute('data-danger')).toBe(true)
   expect(deleteOption.querySelector('[data-menu-icon]')).not.toBeNull()
-  expect(deleteOption.getAttribute('title')).toBe('Agent keeps no way to delete one.')
-  expect(deleteOption.querySelector('[data-menu-hint]')?.textContent).toBe('Agent keeps no way to delete one.')
+  expect(deleteOption.getAttribute('title')).toBe('Agent doesn’t support deletion.')
+  expect(deleteOption.querySelector('[data-menu-hint]')?.textContent).toBe('Agent doesn’t support deletion.')
 
   // Click Rename in context menu
   const renameOption = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
@@ -2625,12 +2625,12 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
   expect(item('Archive').title).toBe('Hide it from the sidebar; find it in Archive')
-  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? 'This conversation’s runtime keeps its own copy' : 'Agent keeps its own copy')
+  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? '' : 'Agent keeps its own copy')
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
   expect(deletion.title).toBe(disposition === 'erase' ? 'Agent erases it for good, so delete it there'
-    : disposition === false ? 'Agent keeps no way to delete one.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
+    : disposition === false ? 'Agent doesn’t support deletion.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
   if (disposition !== 'trash' && disposition !== 'erase') {
     expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe(deletion.title)
   }
@@ -2647,8 +2647,8 @@ it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, r
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Only copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe("HarnessDesk's copy is the only record")
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('This is the only copy.')
 })
 
 it('keeps the agent-copy tooltip for an unlisted agent with readable history', () => {

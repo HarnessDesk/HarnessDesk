@@ -2,7 +2,7 @@ import type { MenuIcons } from '../ui/menu-row'
 import { Popover } from './Popover'
 import { NoticeHost } from '../primitives/Banner'
 import { CaretIcon } from '../../components/Icons'
-import { forwardRef, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, forwardRef, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
 import { Bar } from '../ui/bar'
 import { Button } from '../ui/button'
 import { SidebarMenu, SidebarMenuButton } from '../ui/sidebar'
@@ -12,6 +12,8 @@ import { Text, Search, Chip, NavigationGroupHeader, Segmented } from './Settings
 import { ArrowLeftIcon, ArrowRightIcon, MoreIcon, CrossIcon, PlusIcon, SettingsIcon, SidebarIcon, CommentIcon, EditorIcon, SearchIcon } from '../../components/Icons'
 import { switcherTrack, switcherItem } from '../ui/switcher'
 import styles from './LeftColumn.module.css'
+
+export const LeftColumnLayout = createContext<'standard' | 'stacked'>('standard')
 
 export type LeftColumnTrail =
   | { readonly kind: 'count'; readonly value: number; readonly label: string }
@@ -139,34 +141,37 @@ export interface LeftColumnTopProps {
  * floating drawer keeps it in its own second row.
  * Its compact cells use the shared switcher appearance.
  */
-export const LeftColumnTop = (props: LeftColumnTopProps) => <div data-left-top data-floating={props.floating || undefined} className={styles.top}>
-  <Bar inset="rail" corner className="hd-drag">
-    <div className={styles.lead}>
-      <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`}
-        aria-label={props.shown ? 'Hide sidebar' : 'Show sidebar'} title={props.shown ? 'Hide the sidebar' : 'Show the sidebar'}
-        onClick={props.toggle}><SidebarIcon size={16} /></Button>
-      {!props.settings && <div className={`${styles.topActions} hd-no-drag`}>{props.search}</div>}
-      {!props.settings && <span data-left-history className={styles.history}>
-        <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`} disabled={!props.back}
-          aria-label="Back" title="Back" onClick={props.goBack}><ArrowLeftIcon size={16} /></Button>
-        <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`} disabled={!props.forward}
-          aria-label="Forward" title="Forward" onClick={props.goForward}><ArrowRightIcon size={16} /></Button>
-      </span>}
-    </div>
-    {!props.settings && props.modeSwitch && <div data-mode-switch data-size="mode" role="group" aria-label="Window mode"
-      aria-disabled={props.modeSwitch.disabled}
-      className={`${switcherTrack} hd-no-drag`}>
-      <Button variant="ghost" size="pattern" data-stretched className={switcherItem}
-        aria-label="Conversation mode" aria-pressed={props.modeSwitch.value === 'conversation'} aria-keyshortcuts="Meta+G"
-        disabled={props.modeSwitch.disabled} title="Conversation mode (⌘G)"
-        onClick={() => props.modeSwitch?.onChange('conversation')}><CommentIcon size={14} /></Button>
-      <Button variant="ghost" size="pattern" data-stretched className={switcherItem}
-        aria-label="Editor mode" aria-pressed={props.modeSwitch.value === 'editor'} aria-keyshortcuts="Meta+G"
-        disabled={props.modeSwitch.disabled} title={props.modeSwitch.disabled ? props.modeSwitch.disabledTitle : 'Editor mode (⌘G)'}
-        onClick={() => props.modeSwitch?.onChange('editor')}><EditorIcon size={14} /></Button>
-    </div>}
-  </Bar>
-</div>
+export const LeftColumnTop = (props: LeftColumnTopProps) => {
+  const layout = useContext(LeftColumnLayout)
+  return <div data-left-top data-floating={props.floating || undefined} className={styles.top}>
+    <Bar inset="rail" corner className="hd-drag">
+      <div className={styles.lead}>
+        <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`}
+          aria-label={props.shown ? 'Hide sidebar' : 'Show sidebar'} title={props.shown ? 'Hide the sidebar' : 'Show the sidebar'}
+          onClick={props.toggle}><SidebarIcon size={16} /></Button>
+        {!props.settings && <div className={`${styles.topActions} hd-no-drag`}>{props.search}</div>}
+        {!props.settings && <span data-left-history className={styles.history}>
+          <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`} disabled={!props.back}
+            aria-label="Back" title="Back" onClick={props.goBack}><ArrowLeftIcon size={16} /></Button>
+          <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`} disabled={!props.forward}
+            aria-label="Forward" title="Forward" onClick={props.goForward}><ArrowRightIcon size={16} /></Button>
+        </span>}
+      </div>
+      {!props.settings && props.modeSwitch && <div data-mode-switch data-look={layout === 'stacked' ? 'flat' : undefined} data-size="mode" role="group" aria-label="Window mode"
+        aria-disabled={props.modeSwitch.disabled}
+        className={`${switcherTrack} hd-no-drag`}>
+        <Button variant="ghost" size="pattern" data-stretched className={switcherItem}
+          aria-label="Conversation mode" aria-pressed={props.modeSwitch.value === 'conversation'} aria-keyshortcuts="Meta+G"
+          disabled={props.modeSwitch.disabled} title="Conversation mode (⌘G)"
+          onClick={() => props.modeSwitch?.onChange('conversation')}><CommentIcon size={14} /></Button>
+        <Button variant="ghost" size="pattern" data-stretched className={switcherItem}
+          aria-label="Editor mode" aria-pressed={props.modeSwitch.value === 'editor'} aria-keyshortcuts="Meta+G"
+          disabled={props.modeSwitch.disabled} title={props.modeSwitch.disabled ? props.modeSwitch.disabledTitle : 'Editor mode (⌘G)'}
+          onClick={() => props.modeSwitch?.onChange('editor')}><EditorIcon size={14} /></Button>
+      </div>}
+    </Bar>
+  </div>
+}
 /** A quiet account row closes the column beneath a full-width hairline.
  * An optional notice above it uses the column's shared inset. */
 export const LeftColumnSeat = ({ above, menu, notifications, settingsOpen, onSettings }: {
@@ -202,19 +207,27 @@ export const LeftColumnRename = ({ input }: { readonly input: ReactNode }) =>
   <div data-left-rename className={styles.row}>{input}</div>
 export const LeftColumnNavigation = ({ children }: { readonly children: ReactNode }) =>
   <nav className={`${styles.navigation} ${styles.inset}`} aria-label="Workspace actions">{children}</nav>
+/** Navigation sections share their label line whether or not it carries tools. */
+export const LeftColumnSectionHead = ({ label, children, ...props }: Omit<ComponentProps<typeof NavigationGroupHeader>, 'inset'>) => {
+  const compact = useContext(LeftColumnLayout) === 'stacked'
+  return <NavigationGroupHeader {...props} data-left-head data-section-rhythm={compact || undefined} inset="action"
+    className={compact
+      ? `${styles.projectsHead} mt-(--hd-sidebar-group-space) min-h-(--hd-icon-target) py-0`
+      : `${styles.head} ${styles.projectsHead}`}
+    label={<span className={styles.projectsLabel} data-left-group-text>{label}</span>}>{children}</NavigationGroupHeader>
+}
 export const LeftColumnProjectsHead = ({ value, onChange, focused, onFocusChange, options, onBrowseFolders }: {
   readonly value: string; readonly onChange: (value: string) => void; readonly focused: boolean
   readonly onFocusChange: (focused: boolean) => void; readonly options: ReactNode; readonly onBrowseFolders: () => void
 }) => {
   const filtering = focused || value.length > 0
-  return <NavigationGroupHeader data-left-head data-left-projects-head inset="action" filtering={filtering}
-    data-filtered={value ? '' : undefined} className={`${styles.head} ${styles.projectsHead}`}
-    label={<span className={styles.projectsLabel} data-left-group-text>Projects</span>}>
+  return <LeftColumnSectionHead data-left-projects-head filtering={filtering}
+    data-filtered={value ? '' : undefined} label="Projects">
     {value && <span className={styles.filtered}><Chip tone="neutral" label="Filtered" />
       <Button variant="ghost" size="icon-xs" aria-label="Clear list filter" title="Clear list filter"
         onClick={() => onChange('')}><CrossIcon size={16} /></Button></span>}
     <div className={styles.projectFilter}>
-      <Search size="compact" icon="filter" placeholder="Filter by title" label="Filter this list" title="Filter this list"
+      <Search size="compact" icon="filter" collapsed={!filtering} placeholder="Filter by title" label="Filter this list" title="Filter this list"
         value={value} onChange={onChange} onFocus={() => onFocusChange(true)} onBlur={() => onFocusChange(false)}
         onKeyDown={event => { if (event.key === 'Escape') {
           if (value) event.preventDefault()
@@ -224,7 +237,7 @@ export const LeftColumnProjectsHead = ({ value, onChange, focused, onFocusChange
     {options}
     <Button variant="muted" size="icon-xs" edge="end" aria-label="Open a project folder" title="Open a project folder"
       onClick={onBrowseFolders}><PlusIcon size={16} /></Button>
-  </NavigationGroupHeader>
+  </LeftColumnSectionHead>
 }
 export const LeftColumnListOptions = ({ filtered, children }: { filtered: boolean; children: ReactNode }) =>
   <span className={styles.options} data-filtered={filtered ? '' : undefined}>{children}</span>
@@ -238,11 +251,14 @@ export const LeftColumnModeHead = ({ hidden, children }: { hidden: boolean; chil
 export const LeftColumnExplorerHead = ({ name, path, filter, changes, onFilter }: {
   readonly name: string; readonly path: string; readonly filter: 'all' | 'changed'
   readonly changes: number | null; readonly onFilter: (filter: 'all' | 'changed') => void
-}) => <div data-explorer-head className={styles.explorerHead}>
-  <span className={styles.explorerName} title={path}>{name}</span>
-  {changes !== null && <Segmented label="Explorer filter" value={filter} onChange={onFilter}
-    options={[{ value: 'all', label: 'All' }, { value: 'changed', label: `Changed ${changes}` }]} />}
-</div>
+}) => {
+  const layout = useContext(LeftColumnLayout)
+  return <div data-explorer-head data-layout={layout} className={styles.explorerHead}>
+    <span className={styles.explorerName} title={path}>{name}</span>
+    {changes !== null && <Segmented look={layout === 'stacked' ? 'underline' : undefined} label="Explorer filter" value={filter} onChange={onFilter}
+      options={[{ value: 'all', label: 'All' }, { value: 'changed', label: `Changed ${changes}` }]} />}
+  </div>
+}
 export const LeftColumnExplorerFoot = ({ onClick }: { readonly onClick: () => void }) =>
   <div data-explorer-foot className={styles.explorerFoot}><Button variant="muted" size="sm" className={styles.fileSearch}
     aria-label="Go to file" title="Go to file (⌘P)" aria-keyshortcuts="Meta+P" onClick={onClick}>

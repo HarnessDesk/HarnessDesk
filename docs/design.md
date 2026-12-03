@@ -608,6 +608,12 @@ mode, permissions, work-in, and sort/show menus. Agent and account lists show
 each entry's mark or avatar. A group label never gets an icon. A menu has no
 duplicate labels at one level.
 
+In a project or session menu, the trigger supplies the object: **New session**
+and **Open terminal** act on that project. Name the object when it distinguishes
+actions (**Copy title**, **Copy path**). The trailing column carries the current
+value, shortcut or selection mark on the label line, even above a wrapped hint.
+Rows without metadata give the space back to the label.
+
 The top bar's **More** button appears only when its current page, view or folded
 controls provide at least one row. A page with no applicable action has no
 button to open an empty menu. The shell derives this from the current slots, so

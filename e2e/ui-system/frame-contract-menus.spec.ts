@@ -14,7 +14,7 @@ test('R10.28 Projects keeps submenu values and chevrons inside the popup', async
   await page.getByTitle('How this list is shown', { exact: true }).click()
   const menu = page.locator('[data-popup-kind="menu"]:visible').last()
   await expectMenuGeometry(menu)
-  for (const value of ['Recency', 'All runtimes']) {
+  for (const value of ['Recency', 'All']) {
     const row = menu.locator('[data-menu-row]').filter({ hasText: value }).first()
     const trailing = row.locator('[data-menu-trailing]')
     const geometry = await trailing.evaluate((node, wanted) => {
@@ -82,13 +82,13 @@ test('S17 New session menu uses a branch for worktrees and the neutral open plat
   expect(colors.actual).toBe(colors.expected)
 })
 
-test('S17 Projects keeps Show runtimes values on one line', async ({ page }) => {
+test('S17 Projects keeps Runtime values on one line', async ({ page }) => {
   await openFrame(page, 'frame-wall=left-work', 'light', 1100)
   await applyLeftColumnActions(page, { leftOpen: true })
   await page.getByTitle('How this list is shown', { exact: true }).click()
   const menu = page.locator('[data-popup-kind="menu"]:visible').last()
   await expectMenuGeometry(menu)
-  const show = menu.locator('[data-menu-row]').filter({ hasText: 'Show runtimes' })
+  const show = menu.locator('[data-menu-row]').filter({ hasText: 'Runtime' })
   expect(await show.locator('[data-menu-trailing]').evaluate(node => getComputedStyle(node).whiteSpace)).toBe('nowrap')
 })
 
@@ -103,12 +103,12 @@ test('S17 disabled destructive session actions use the shared disabled ink', asy
     const probe = document.createElement('span'); probe.style.color = 'var(--hd-disabled-foreground)'; el.append(probe)
     const disabled = getComputedStyle(probe).color; probe.remove()
     return { disabled, row: getComputedStyle(el).color, icon: getComputedStyle(el.querySelector('[data-menu-icon]')!).color,
-      label: getComputedStyle(el.querySelector('[data-menu-label]')!).color, trailing: getComputedStyle(el.querySelector('[data-menu-trailing]')!).color }
+      label: getComputedStyle(el.querySelector('[data-menu-label]')!).color, trailing: el.querySelector('[data-menu-trailing]') !== null }
   })
   expect(colors.row).toBe(colors.disabled)
   expect(colors.icon).toBe(colors.disabled)
   expect(colors.label).toBe(colors.disabled)
-  expect(colors.trailing).toBe(colors.disabled)
+  expect(colors.trailing).toBe(false)
 })
 
 test('S17 conversation More keeps one Terminal row with its shortcut', async ({ page }) => {
@@ -165,7 +165,7 @@ for (const theme of WALL_THEMES) {
     const rows = await disabledRows.evaluateAll(nodes => nodes.map(node => {
       const color = (selector: string) => getComputedStyle(node.querySelector(selector)!).color
       return {
-        label: color('[data-menu-label]'), icon: color('[data-menu-icon]'), trailing: color('[data-menu-trailing]'),
+        label: color('[data-menu-label]'), icon: color('[data-menu-icon]'), trailing: node.querySelector('[data-menu-trailing]') ? color('[data-menu-trailing]') : null,
         reason: color('[data-menu-hint]'), reasonExists: node.querySelector('[data-menu-hint]') !== null,
       }
     }))
@@ -173,7 +173,7 @@ for (const theme of WALL_THEMES) {
     for (const [index, row] of rows.entries()) {
       expect(row.label).toBe(menuTokens.disabled)
       expect(row.icon).toBe(row.label)
-      expect(row.trailing).toBe(row.label)
+      if (row.trailing !== null) expect(row.trailing).toBe(row.label)
       expect(row.reasonExists).toBe(true)
       expect(row.reason).toBe(menuTokens.secondary)
       const disabledContrast = contrastRatio(row.label, menuTokens.background)

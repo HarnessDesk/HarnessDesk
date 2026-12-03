@@ -108,7 +108,8 @@ export const expectRefusedMenuRow = async (row: Locator) => {
       reason: el.querySelector('[data-menu-hint]') ? getComputedStyle(el.querySelector('[data-menu-hint]')!).color : null,
     }
   })
-  expect(colors.tracks.length).toBe(4)
+  await expect(row.locator('[data-menu-label]')).toHaveCount(1)
+  expect(colors.tracks.length).toBe(3 + await row.locator('[data-menu-trailing]').count())
   for (const color of colors.tracks) expect(color).toBe(colors.disabled)
   if (colors.reason !== null) expect(colors.reason).toBe(colors.secondary)
   const icon = row.locator('[data-menu-icon] svg')

@@ -72,10 +72,16 @@
 [data-menu-account-name] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-menu-label]:has([data-menu-account-name]) [data-menu-badge] { flex: none; }
 [data-menu-row][data-selected] { background: var(--hd-hover); }
-[data-menu-hint] { font-size: var(--hd-text-xs); line-height: var(--hd-line-xs); color: var(--hd-secondary-foreground); white-space: normal; overflow-wrap: normal; word-break: normal; }
+[data-menu-hint] { font-size: var(--hd-text-xs); line-height: var(--hd-line-xs); color: var(--hd-secondary-foreground); white-space: normal; overflow-wrap: anywhere; word-break: normal; }
 [data-menu-badge] { display: inline-flex; min-width: 0; max-width: calc(100% - var(--hd-space-2)); margin-left: var(--hd-space-2); vertical-align: top; }
 [data-menu-trailing] { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--hd-space-2); white-space: nowrap; color: var(--hd-muted-foreground); font-variant-numeric: tabular-nums; }
 [data-slot='dropdown-menu-sub-trigger'] [data-menu-trailing] > svg { flex: none; width: var(--hd-space-4); height: var(--hd-space-4); color: inherit; }
+/* Keep metadata on the label line when a refusal or path wraps underneath. */
+[data-has-hint] > [data-menu-trailing] { align-self: flex-start; min-height: var(--hd-menu-label-line); }
+[data-menu-check] { display: inline-flex; width: var(--hd-space-4); justify-content: center; }
+[data-slot='dropdown-menu-shortcut'] { font-size: var(--hd-text-xs); line-height: var(--hd-menu-label-line); color: inherit; }
+[data-slot='dropdown-menu-sub-trigger'] [data-menu-trailing] { min-width: 0; max-width: var(--hd-menu-value-max); }
+[data-menu-value] { overflow: hidden; text-overflow: ellipsis; }
 [data-menu-trailing] > [data-slot='text'] { line-height: var(--hd-menu-label-line); }
 [data-menu-group], [data-menu-note], [data-menu-footer] { padding: var(--hd-space-1) var(--hd-space-2-5); }
 [data-menu-group] { color: var(--hd-secondary-foreground); font-size: var(--hd-text-xs); line-height: var(--hd-line-xs); font-weight: var(--hd-weight-medium); }

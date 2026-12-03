@@ -24,6 +24,7 @@ import {
   DropdownMenuPopup,
   DropdownMenuPortal,
   DropdownMenuPositioner,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubControl,
@@ -326,7 +327,11 @@ export const MenuItem = ({
       hintId={reason ? reasonId : hintId}
       badge={typeof badge === 'string' ? <Chip size="sm" tone="neutral">{badge}</Chip> : badge}
       meter={meter}
-      trailing={trailing ?? <>{value}{shortcut}{selected !== undefined && <span aria-hidden="true" className="inline-flex">{selected && <CheckIcon size={16} />}</span>}</>}
+      trailing={trailing ?? (value != null || shortcut || selected !== undefined ? <>
+        {value}
+        {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
+        {selected !== undefined && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
+      </> : undefined)}
       disabled={Boolean(disabled)}
       title={reason ?? title}
       closeOnClick={!keepOpen}
@@ -449,7 +454,7 @@ export const Submenu = ({
   onOpenChange?: (open: boolean) => void
 }) => {
   const reason = typeof disabled === 'string' ? disabled : undefined
-  const data = { icon, label, hint: reason ?? hint, trailing: <>{value}<ChevronIcon size={16} /></> }
+  const data = { icon, label, hint: reason ?? hint, trailing: <>{typeof value === 'string' ? <span data-menu-value="" title={value}>{value}</span> : value}<ChevronIcon size={16} /></> }
   const row = useRef<HTMLButtonElement>(null)
   const flyout = useRef<HTMLDivElement | null>(null)
   const closedBy = useRef<string | null>(null)

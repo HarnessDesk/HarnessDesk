@@ -2,12 +2,17 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { App } from './app/App'
+import { GoalBudgetDetail } from './components/SessionBars'
+import { CollaborationSidebar } from './components/Sidebar'
+import { LeftColumnLayout } from './design'
 import { installPanelComponent } from './slots/PanelBlocks'
 import { AppStore } from './state/store'
 import { StoreProvider } from './state/context'
 import { installOverlayScrollbarTracking } from './styles/overlay-scrollbars'
 import './styles/app.css'
+import './design/foundation/tokens.reading.css'
 
+document.body.dataset.hdReading = 'compact'
 installPanelComponent()
 installOverlayScrollbarTracking()
 
@@ -34,7 +39,13 @@ if (!container) throw new Error('#root is missing from index.html')
 createRoot(container).render(
   <StrictMode>
     <StoreProvider store={store}>
-      <App />
+      <LeftColumnLayout.Provider value="stacked">
+        <CollaborationSidebar.Provider value={true}>
+          <GoalBudgetDetail.Provider value={true}>
+            <App />
+          </GoalBudgetDetail.Provider>
+        </CollaborationSidebar.Provider>
+      </LeftColumnLayout.Provider>
     </StoreProvider>
   </StrictMode>,
 )

@@ -1,7 +1,7 @@
 import { Menu as DropdownMenuPrimitive } from '@base-ui/react/menu'
 import * as React from 'react'
 
-import { CheckIcon, BulletIcon, ChevronIcon } from '@/components/Icons'
+import { CheckIcon, ChevronIcon } from '@/components/Icons'
 import { DialogFormContext } from '@/lib/dialog-form'
 import { cn } from '@/lib/utils'
 import { floatingMotion } from './motion'
@@ -101,7 +101,7 @@ const DropdownMenuRadioGroup = ({
 )
 
 const DropdownMenuRadioItem = ({ children, icon, hint, ...props }: Omit<React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>, 'children' | 'className' | 'style'> & { children?: React.ReactNode; icon?: React.ReactNode; hint?: React.ReactNode }) => {
-  const data = { label: children, icon, hint, trailing: <DropdownMenuPrimitive.RadioItemIndicator><BulletIcon size={16} /></DropdownMenuPrimitive.RadioItemIndicator> }
+  const data = { label: children, icon, hint, trailing: <DropdownMenuPrimitive.RadioItemIndicator><CheckIcon size={16} /></DropdownMenuPrimitive.RadioItemIndicator> }
   return <DropdownMenuPrimitive.RadioItem {...props} data-slot="dropdown-menu-radio-item" {...menuRowAttributes(data)}><MenuRowContent {...data} /></DropdownMenuPrimitive.RadioItem>
 }
 
@@ -113,7 +113,7 @@ const DropdownMenuSeparator = (props: Omit<React.ComponentProps<typeof DropdownM
 const DropdownMenuShortcut = ({ className, ...props }: React.ComponentProps<'span'>) => (
   <span
     data-slot="dropdown-menu-shortcut"
-    className={cn('text-muted-foreground ml-auto text-xs tracking-widest', className)}
+    className={className}
     {...props}
   />
 )

@@ -51,7 +51,7 @@ it.each(['unlisted', 'alias'])('refreshes the project menu independently of rece
     // A folder outside Git keeps the row, disabled with its reason (#1635).
     const outside = [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.startsWith('New worktree'))
     expect(outside?.getAttribute('aria-disabled')).toBe('true')
-    expect(document.body.textContent).toContain('Worktrees need a git repository.')
+    expect(document.body.textContent).toContain('Requires a Git repository.')
     expect(document.body.textContent).not.toContain('Make a first commit to work in a worktree')
     expect(store.getSnapshot().workspaces).toEqual(kind === 'alias' ? [other, { ...alias, git: null }] : [other])
     expect(store.getSnapshot().workspace).toBeNull()
@@ -80,8 +80,8 @@ it.each([true, false, null])('uses the folder binding for ordinary actions when 
       expect(item).toBeDefined()
       return item!.getAttribute('aria-disabled') === 'true'
     }
-    expect(disabled('New session here')).toBe(available !== true)
-    expect(disabled('Open terminal here')).toBe(available !== true)
+    expect(disabled('New session')).toBe(available !== true)
+    expect(disabled('Open terminal')).toBe(available !== true)
     expect(disabled('Project settings')).toBe(available !== true)
     expect(disabled('New worktree')).toBe(true)
     expect(document.body.textContent?.includes('Open the workspace to confirm')).toBe(available !== true)

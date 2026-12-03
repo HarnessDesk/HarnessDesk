@@ -611,7 +611,7 @@ it('starts HarnessDesk sign-in from the top row without changing agent sign-in',
   click(row())
   const you = document.querySelector('[role="menu"] [role="menuitem"]')!
   expect(you.textContent).toContain('Sign in to HarnessDesk…')
-  expect(you.textContent).toContain('Open this desk from your phone')
+  expect(you.querySelector('[data-menu-hint]')).toBeNull()
   await act(async () => click(you))
   expect(signInToHarnessDesk).toHaveBeenCalledOnce()
   expect(onSignIn).not.toHaveBeenCalled()
@@ -1147,8 +1147,8 @@ it('keeps distinct reporting accounts recognizable in Usage without repeating fu
   })
   click(row())
   const details = openUsage()
-  expect(details.textContent).toContain('OpenAI Codex · first')
-  expect(details.textContent).toContain('OpenAI Codex · second')
+  expect(details.textContent).toContain('first · OpenAI Codex')
+  expect(details.textContent).toContain('second · OpenAI Codex')
   expect(details.textContent).not.toContain('first@example.com')
   expect(details.textContent).not.toContain('second@example.com')
 })
@@ -1160,7 +1160,7 @@ it('uses the canonical report label to retain another account nickname when it h
     usage: [{ ...usageReport(CODEX, [lane({ id: 'weekly', usedPercent: 20 })]), account: 'work' },
       { ...usageReport(CODEX, [lane({ id: 'weekly', usedPercent: 30 })]), account: 'other' }] })
   click(row())
-  expect(openUsage().textContent).toContain('OpenAI Codex · Review account')
+  expect(openUsage().textContent).toContain('Review account · OpenAI Codex')
 })
 
 
