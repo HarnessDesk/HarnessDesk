@@ -8,7 +8,6 @@
 
 .scope {
   --approval-edge-inset: var(--hd-inset-dialog);
-  --approval-text-inset: calc(var(--hd-space-4) + var(--hd-space-2));
   /* Under the menus, so the Inbox and every other popover opened while a
      request waits is drawn over it and takes a pointer, not behind it. */
   z-index: var(--hd-z-drawer); /* desk: dialog layer → drawer layer, under the menus so the Inbox opens above a waiting request (#2358) */
@@ -47,6 +46,7 @@
 
 .dialog {
   grid-row: 2;
+  padding: var(--approval-edge-inset);
   width: min(620px, 100%);
   /* A bottom grid tile is shorter than the window: scroll the request body
      within that pane and keep the footer above the shared composer. */
@@ -64,67 +64,30 @@
 /* An inline request belongs to the chat's scrolling column. Its full footer
    stays in normal flow rather than competing with the composer for height. */
 .docked {
-  --approval-edge-inset: var(--hd-inset-card);
-  --approval-text-inset: calc(var(--hd-space-4) + var(--hd-space-2));
-  display: flex;
-  flex-direction: column;
   width: 100%;
-  border-radius: var(--hd-radius-lg);
-  background: var(--hd-card);
-  box-shadow: var(--hd-shadow-xs), inset 0 0 0 var(--hd-border-width) var(--hd-border-emphasis);
-  overflow: hidden;
   outline: none;
   container: hd-approval / inline-size;
-}
-
-.header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--hd-space-2);
-  padding: var(--approval-edge-inset) var(--approval-edge-inset) var(--hd-space-2); /* desk: overlay edge 16 → 24; docked 16 stays, internal header gap stays 8 (#1363) */
 }
 
 .icon {
   display: flex;
   flex: none;
+  align-items: center;
   width: var(--hd-space-4);
+  height: var(--hd-line-lg);
   color: var(--hd-warning);
 }
 
-.title {
-  flex: 1;
-  font-size: var(--hd-text);
-  font-weight: var(--hd-weight-medium); /* desk: var(--hd-weight-semibold) → var(--hd-weight-medium) */
-}
+.dialog .action { min-height: var(--hd-btn-h); }
+
+.docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
+.docked:not(:focus-within) .shortcut { display: none; }
 
 .queue {
   flex: none;
   font-size: var(--hd-text-xs);
   color: var(--hd-muted-foreground);
   font-variant-numeric: tabular-nums;
-}
-
-.body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 var(--approval-edge-inset) var(--hd-inset-row); /* desk: overlay inline 16 → 24; docked inline 16 stays, internal bottom stays 12 (#1363) */
-  padding-left: calc(var(--approval-edge-inset) + var(--approval-text-inset)); /* desk: overlay hanging text 40 → 48; docked stays 40 (#1363) */
-}
-
-/* A pane can be shorter than the question's header and footer together.
-   Scroll the entire overlay surface then, rather than squeezing its request
-   to zero or leaving its answers outside the tile. Docked cards retain their
-   existing body scroll and footer. */
-.dialog .body {
-  flex-shrink: 0;
-  overflow: visible;
-}
-
-.docked .body {
-  flex: none;
-  overflow: visible;
 }
 
 .reason {
@@ -216,33 +179,11 @@
   color: var(--hd-muted-foreground);
 }
 
-.footer {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--hd-space-2);
-  padding: var(--approval-edge-inset); /* desk: footer 12/16 → overlay 24 or docked 16 all sides (#1363) */
-  border-top: var(--hd-border-width) solid var(--hd-border);
-}
-
-.spacer {
-  flex: 1;
-}
-
 .shortcut {
   margin-inline-start: var(--hd-space-1);
 }
 
 @container hd-approval (max-width: 560px) {
-  .footer {
-    flex-wrap: wrap;
-  }
-
-  .spacer {
-    display: none;
-  }
-
   .action {
     flex: 1 1 auto;
     justify-content: center;
@@ -252,3 +193,5 @@
     display: none;
   }
 }
+
+.disclosure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-2); }

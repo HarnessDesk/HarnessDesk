@@ -82,7 +82,7 @@ ComposerDock.displayName = 'ComposerDock'
  *
  * `reading` shares the positioned, centered session composer width with non-session threads.
  */
-const ComposerShell = ({ className, reading = false, ...props }: React.ComponentProps<'div'> & { reading?: boolean }) => (
+const ComposerShell = ({ className, reading = false, inline = false, ...props }: React.ComponentProps<'div'> & { reading?: boolean; inline?: boolean }) => (
   <div
     data-slot="composer"
     className={cn(
@@ -97,6 +97,7 @@ const ComposerShell = ({ className, reading = false, ...props }: React.Component
       'transition-shadow focus-within:shadow-[var(--hd-composer-ring,0_0_0_0_transparent),var(--hd-composer-shell-shadow-focus)]',
       'focus-within:ring-(--hd-border-heavy)',
       reading && styles.reading,
+      inline && 'flex-row items-end [&>[data-slot=composer-text]]:min-h-0 [&>[data-slot=composer-text]]:min-w-0 [&>[data-slot=composer-text]]:flex-1 [&>[data-slot=composer-text]]:py-3 [&>[data-slot=composer-tools]]:items-center [&>[data-slot=composer-tools]]:py-2',
       className,
     )}
     {...props}

@@ -1,12 +1,16 @@
 import { useState, useSyncExternalStore } from 'react'
-import { leadNoSpendLimit, type LeadName } from '@harnessdesk/protocol'
-import { ConfirmDialog, LeadAvatar, LeadIdentity, MenuItem, MenuNote, MenuSeparator, Text } from '../design'
+import { leadNoSpendLimit, type LeadCard, type LeadName } from '@harnessdesk/protocol'
+import { ConfirmDialog, LeadAvatar, LeadIdentity, MenuItem, MenuLabel, MenuNote, Submenu, MenuSeparator, Text } from '../design'
 import { leadPresence, leadReadingWords, leadWakeLine, withDeskNeeds } from '../lib/lead-presence'
 import { useLeadInbox } from './use-inbox-waiting'
 import { useStore } from '../state/context'
+import { sanitizeText } from '../lib/sanitize'
+import { folderName } from '../lib/projects'
+import { leadResultEvidence } from '../lib/lead-result-evidence'
 import { leadDollars } from './LeadCards'
+import { leadWakeSummary } from './LeadWakeLedger'
 import { leadRefusalText } from './lead-refusals'
-import { CompactIcon, RetryIcon, SettingsIcon, StopIcon, SwapIcon } from './Icons'
+import { CompactIcon, DiffIcon, RetryIcon, SettingsIcon, StopIcon, SwapIcon } from './Icons'
 import { useLeadName } from './use-lead-name'
 
 export const leadLabel = (name: LeadName | null) => name === 'lex' ? 'Lex' : name === 'dex' ? 'Dex' : 'Lead'
@@ -53,20 +57,36 @@ export const useLeadControls = () => {
 }
 
 /** The status popover: who, where they stand, what it cost, and the same controls. The caller owns the controls so a confirm outlives the closed menu. */
-export const LeadStatusPanel = ({ close, controls }: { readonly close: () => void; readonly controls: ReturnType<typeof useLeadControls> }) => {
+export const LeadStatusPanel = ({ close, controls, result, onChanges }: {
+  readonly close: () => void; readonly controls: ReturnType<typeof useLeadControls>
+  readonly result?: Extract<LeadCard, { type: 'result' }>; readonly onChanges?: () => void
+}) => {
   const { state, face, label, presence, items, error } = controls
-  const budget = state.thread?.budget, progress = state.progress
+  const contract = state.thread?.contract
+  const project = state.thread?.project
+  const evidence = result && contract?.digest === result.contractDigest ? leadResultEvidence(contract, result.assertions) : []
+  const budget = result?.budget ?? state.thread?.budget, progress = state.progress
+  const recent = state.wakes?.slice(-2).reverse() ?? []
   const spent = budget ? budget.leadUsdMicros + budget.workerUsdMicros : 0
   return <>
-    <LeadIdentity avatar={<LeadAvatar name={face} size="popover" mood={presence.mood} />} name={label} word={presence.word} />
-    <MenuNote>{[
-      progress ? `Step ${progress.step} of ${progress.steps}` : presence.goalActive ? 'Planning' : 'No goal running',
+    <LeadIdentity avatar={<LeadAvatar name={face} size="popover" mood={presence.mood} />} name={label} word={project ? `Lead · ${folderName(project.path)}` : presence.word} />
+    {contract && presence.goalActive && <><MenuSeparator /><MenuLabel><Text role="subject">Current goal</Text></MenuLabel><MenuNote><Text role="prose">{sanitizeText(contract.goal)}</Text></MenuNote></>}
+    {result && <><MenuSeparator /><MenuLabel><Text role="subject">Latest result</Text></MenuLabel>
+      {evidence.map(fact => <MenuNote key={fact.label}>{fact.label}</MenuNote>)}
+      {onChanges && <MenuItem icon={<DiffIcon />} label="Open changes" onSelect={() => { close(); onChanges() }} />}
+    </>}
+    {recent.length > 0 && <><MenuSeparator /><MenuLabel><Text role="subject">Recent activity</Text></MenuLabel>
+      {recent.map(wake => <MenuNote key={wake.id}><Text role="prose">{leadWakeSummary(wake)}</Text>{' · '}<time dateTime={new Date(wake.at).toISOString()}>{new Date(wake.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time></MenuNote>)}
+    </>}
+    <MenuSeparator />
+    {result && budget ? <MenuNote>{`Lead spent ${leadDollars(budget.leadUsdMicros)}${budget.spend === 'known' ? ` · workers reported ${leadDollars(budget.workerUsdMicros)}` : ' · worker spend unknown'}`}</MenuNote> : <MenuNote>{[
+      progress ? `Step ${progress.step} of ${progress.steps}` : presence.word,
       presence.needs ? `${presence.needs} need${presence.needs === 1 ? 's' : ''} you` : null,
       budget ? leadNoSpendLimit(budget.caps.usdMicros) ? `${leadDollars(spent)} spent` : `${leadDollars(spent)} of ${leadDollars(budget.caps.usdMicros)} spent` : null,
-    ].filter(Boolean).join(' · ')}</MenuNote>
+    ].filter(Boolean).join(' · ')}</MenuNote>}
     {presence.goalActive && state.presence && <MenuNote>{[...leadReadingWords(state.presence), leadWakeLine(state.presence)].filter(Boolean).join(' · ')}</MenuNote>}
     {error && <MenuNote tone="warning">{error}</MenuNote>}
     <MenuSeparator />
-    {items(close)}
+    {result ? <Submenu icon={<SettingsIcon />} label="Lead controls" icons="all">{items(close)}</Submenu> : items(close)}
   </>
 }

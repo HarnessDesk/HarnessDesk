@@ -180,19 +180,35 @@ const rig = (intents: readonly unknown[], extra: Partial<TeamState> = {}, eviden
   return { store, snapshot }
 }
 
-const render = async (store: AppStore): Promise<void> => {
+const render = async (store: AppStore, focusCard?: number): Promise<void> => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
         <TopBarProvider><PaneProvider scope={{ paneId: 'main', view: { kind: 'room', room: ROOM }, sessionKey: null }}>
           <WorkViewControlsOutlet owner="main" /><TopBarOutlet owner="main" fallback={{ place: 'Board Team', more: () => null }} />
-          <TeamBoardPane room={ROOM} />
+          <TeamBoardPane room={ROOM} focusCard={focusCard} />
         </PaneProvider></TopBarProvider>
       </StoreProvider>,
     )
   })
   await act(async () => {})
 }
+
+it('reveals the requested task in columns and list without refocusing on an ordinary rerender', async () => {
+  const { store } = rig([intent({ id: 1 }), intent({ id: 2, title: 'Second card' })])
+  const frame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  await render(store, 2)
+  await frame()
+  expect(document.activeElement).toBe(container.querySelector('article[data-task-target="2"]'))
+  await chooseBoardView('List')
+  await frame()
+  expect(document.activeElement).toBe(container.querySelector('tr[data-job="2"]'))
+  const filter = container.querySelector<HTMLInputElement>('input[placeholder="Filter jobs"]')!
+  filter.focus()
+  await render(store, 2)
+  await frame()
+  expect(document.activeElement).toBe(filter)
+})
 
 it('B6 registers New job and Board/List in the shell with content facts', async () => {
   const { store } = rig([intent({})])
@@ -667,7 +683,8 @@ it('separates work waiting on its dependencies from work somebody stopped', asyn
   await render(store)
 
   expect(column('To do').textContent).toContain('Review the rounding change')
-  expect(column('To do').textContent).not.toContain('Migrate the pricing table')
+  expect(column('To do').querySelector('h4')?.textContent).toBe('#1 Review the rounding change')
+  expect(column('To do').textContent).toContain('Waiting for #2 Migrate the pricing table')
   expect(column('Needs you').textContent).toContain('Migrate the pricing table')
   expect(column('Needs you').textContent).not.toContain('Review the rounding change')
 })

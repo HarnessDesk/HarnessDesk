@@ -5,7 +5,7 @@ import { LEAD_CONTROL_REFUSALS, LEAD_LIMITS, type LeadWindowProjection } from '@
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
-import { leadBudget, leadPlan, leadProjection, leadWorkFixture } from '../preview/lead-fixture'
+import { leadBudget, leadPlan, leadProjection, leadResult, leadWorkFixture } from '../preview/lead-fixture'
 import { pageRailOpen } from '../state/workbench'
 import { DestinationPageScope } from '../panels/destination-page'
 import { LeadSettingsSection } from './LeadSettings'
@@ -80,6 +80,18 @@ it('keeps decision controls in the shared composer notice stack without a duplic
   expect(box.textContent).not.toContain('The plan needs your decision')
   expect(box.querySelector('[data-lead-decision]')?.closest('[data-slot="composer-notices"]')).toBe(notices)
   expect(box.querySelector('[data-slot="reading-measure"] > [data-slot="form-stack"]')).toBeNull()
+})
+it('keeps one reviewed-result decision beside its evidence and highlights inspection', async () => {
+  const base = leadProjection()
+  const { box } = await mount({ ...base, thread: { ...base.thread, cards: [leadResult] } })
+  const result = box.querySelector('[data-lead-card-type="result"]')
+  const decisions = box.querySelectorAll('[data-lead-decision-type="result"]')
+  expect(decisions).toHaveLength(1)
+  expect(result?.closest('[role="region"]')?.contains(decisions[0]!)).toBe(true)
+  expect(decisions[0]?.querySelector('[aria-label="Open changes"]')?.getAttribute('data-variant')).toBe('default')
+  expect(decisions[0]?.querySelector('[aria-label="Accept and open PR"]')).toBeNull()
+  await act(async () => button('Publication options').click())
+  expect(decisions[0]?.querySelector('[aria-label="Accept and open PR"]')?.getAttribute('data-variant')).toBe('quiet')
 })
 it('has no empty reading measure and form stack above an idle composer', async () => {
   const { box } = await mount()
@@ -754,15 +766,17 @@ it('explains a repair recovery refusal separately from publication', async () =>
   expect(box.textContent).not.toContain('could not be published')
 })
 
-it("starting an opening job preserves the person's unfinished composer draft", async () => {
+it("an opening suggestion appends to the unfinished draft and waits for Send", async () => {
   const { store, box } = await mount()
   Object.assign(store.getSnapshot(), { goals: new Map([['team-1', { goal: { id: 'team-1', root: '/workspace/demo', state: 'open', sentence: 'Keyboard focus' } }]]),
     flowExecutions: new Map([['run-1', { id: 'run-1', goal: 'team-1', state: 'stalled', rounds: [] }]]) })
   await input(box.querySelector('textarea')!, 'Keep this unfinished goal')
-  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Start Unblock Keyboard focus"]')!
+  const send = vi.spyOn(store.lead, 'send')
+  const start = box.querySelector<HTMLButtonElement>('button[aria-label="Add to draft: Unblock Keyboard focus"]')!
   expect(start).not.toBeNull()
   await act(async () => start.click())
-  expect(box.querySelector('textarea')!.value).toBe('Keep this unfinished goal')
+  expect(box.querySelector('textarea')!.value).toMatch(/^Keep this unfinished goal\n\nDraft a plan to investigate stalled run run-1/)
+  expect(send).not.toHaveBeenCalled()
 })
 
 

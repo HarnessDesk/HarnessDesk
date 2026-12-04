@@ -1,8 +1,8 @@
-// Renders every raster the desktop app needs from the vector sources in assets/brand/svgs.
+// Renders every raster the desktop app needs from assets/brand.
 //
 //   pnpm run icons
 //
-// Needs `rsvg-convert` (brew install librsvg) and macOS `iconutil`. The SVGs are the
+// Needs `rsvg-convert` (brew install librsvg) and macOS `iconutil`. The SVGs and dimensional marks are the
 // source of truth; the rendered files are checked in so `pnpm dist` works without
 // librsvg installed.
 //
@@ -14,12 +14,6 @@
 //   packages/desktop/electron/assets/brands/*.png      the same menu's agent rows: their makers' marks
 //   packages/ui/src/assets/brand/mark.svg              the renderer's mark, inlined by BrandIcons
 //
-// The bundle icon renders from harnessdesk-dock-icon-*.svg (mark on its own plate —
-// nothing else draws a background behind a Dock or Finder icon), and it is the only icon
-// the Dock ever shows: development runs out of node_modules' Electron.app, which
-// script/brand-dev-electron.mjs points at this same .icns. Everything else renders from
-// the *-transparent marks or harnessdesk-app-icon-*.svg, which stay transparent on
-// purpose: those get composited onto a surface the caller already draws.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -49,48 +43,6 @@ const renderSource = (source, size, out) => {
   rmSync(work, { recursive: true, force: true })
 }
 
-// --- .icns bundle icons
-const icons = [
-  { svg: 'harnessdesk-dock-icon-light.svg', icns: 'icon.icns' },
-  { svg: 'harnessdesk-dock-icon-dark.svg', icns: 'icon-dark.icns' },
-]
-// iconutil wants exactly these names; each @2x is the same point size at double pixels.
-const slots = [
-  ['icon_16x16.png', 16], ['icon_16x16@2x.png', 32],
-  ['icon_32x32.png', 32], ['icon_32x32@2x.png', 64],
-  ['icon_128x128.png', 128], ['icon_128x128@2x.png', 256],
-  ['icon_256x256.png', 256], ['icon_256x256@2x.png', 512],
-  ['icon_512x512.png', 512], ['icon_512x512@2x.png', 1024],
-]
-for (const { svg, icns } of icons) {
-  const work = mkdtempSync(join(tmpdir(), 'harnessdesk-icon-'))
-  const iconset = join(work, 'icon.iconset')
-  mkdirSync(iconset)
-  for (const [name, px] of slots) render(svg, px, px, join(iconset, name))
-  execFileSync('iconutil', ['-c', 'icns', iconset, '-o', join(buildDir, icns)])
-  rmSync(work, { recursive: true, force: true })
-  console.log(`${svg} -> packages/desktop/build/${icns}`)
-}
-
-// --- The mark's colourways: the faces someone can wear instead of a whale.
-//
-// Settings › You offers the twenty-three whales in `assets/avatars` and, before
-// them, the app's own face in a few colourways — and whichever is chosen goes on
-// the Dock as well as on the seat. The whales are cut from generated sheets and
-// are somebody *using* the product; these are the product's own mark, so they
-// belong to the brand folder and are rendered here.
-//
-// They are cut on the Apple icon grid, plate and shadow and all, rather than
-// full-bleed: on the Dock a face sits beside Finder and Mail, and a hard square
-// at full size would be the one icon in the row that is not an icon. The picker
-// clips them into its own tile, where an app icon is exactly what they should
-// look like.
-//
-// Nothing is transcribed: each variant is the light dock icon with its plate and
-// its ink swapped, and the colours are read back out of the brand's own files —
-// the dark plate from the dark dock icon, the blue from the blue mark — so a
-// recolour there carries to every face here. `swap` refuses a marker that has
-// moved rather than rendering the unchanged icon six times.
 const dockLight = readFileSync(join(svgs, 'harnessdesk-dock-icon-light.svg'), 'utf8')
 const dockDark = readFileSync(join(svgs, 'harnessdesk-dock-icon-dark.svg'), 'utf8')
 const blueMark = readFileSync(join(svgs, 'harnessdesk-icon-blue-transparent.svg'), 'utf8')
@@ -107,12 +59,7 @@ const stops = (source, file) => {
   return [found[0], found[found.length - 1]]
 }
 
-const [darkTop, darkBottom] = stops(dockDark, 'harnessdesk-dock-icon-dark.svg')
 const [blueTop, blueBottom] = stops(blueMark, 'harnessdesk-icon-blue-transparent.svg')
-
-/** What the blue mark defines, so a blue-inked face is painted with the real gradient. */
-const blueGradient = blueMark.slice(blueMark.indexOf('<defs>') + '<defs>'.length, blueMark.indexOf('</defs>'))
-if (!blueGradient.includes('brandBlue')) throw new Error('build-icons: the blue mark no longer defines brandBlue')
 
 // The container macOS draws an app icon in.
 //
@@ -173,64 +120,84 @@ const recut = (source, d) => {
   return source.replace(plate, `$1${d}$2`)
 }
 
-/** The light dock icon, in the container macOS draws, with a different plate under the mark. */
-const plated = (top, bottom) =>
-  recut(
-    swap(
-      swap(dockLight, '<stop offset="0" stop-color="#F2F2F4"/>', `<stop offset="0" stop-color="${top}"/>`),
-      '<stop offset="1" stop-color="#D9D9DE"/>',
-      `<stop offset="1" stop-color="${bottom}"/>`,
-    ),
-    CONTAINER_D,
-  )
+// The desktop icon keeps the native plate geometry, with the dimensional mark
+// lit independently of that plate. Embed the PNG so librsvg can resolve it in
+// the temporary SVG at every iconutil size.
+const marks = Object.fromEntries(['blue', 'black', 'white'].map(colour => [
+  colour, readFileSync(join(root, 'assets/brand/dimensional', `${colour}.png`)).toString('base64'),
+]))
 
-/** …and with a different ink in it. `opacity` is how silver is made: white, held back. */
-const inked = (source, fill, opacity) =>
-  swap(
-    source,
-    '<path id="mark" fill="#000000"',
-    `<path id="mark" fill="${fill}"${opacity === undefined ? '' : ` fill-opacity="${opacity}"`}`,
-  )
+const markImage = (colour, side = 720, opacity = 1) => {
+  const inset = (1024 - side) / 2
+  return `<image x="${inset}" y="${inset}" width="${side}" height="${side}" opacity="${opacity}" xlink:href="data:image/png;base64,${marks[colour]}"/>`
+}
 
-/** Blue ink means carrying its gradient over into the icon's own `<defs>`. */
-const blueInked = (source) => inked(swap(source, '</defs>', `${blueGradient}</defs>`), 'url(#brandBlue)')
+const placeArtwork = (template, image) => {
+  const markPath = /<path id="mark"[^>]*\/>/
+  if (!markPath.test(template)) throw new Error('build-icons: missing mark on the plate')
+  return template.replace('<svg ', '<svg xmlns:xlink="http://www.w3.org/1999/xlink" ')
+    .replace(markPath, image)
+}
 
-const FACES = [
-  ['mark-paper', inked(plated('#FFFFFF', '#FFFFFF'), '#000000')],
-  ['mark-ink', inked(plated(darkTop, darkBottom), '#FFFFFF')],
-  // 0.62 is where white on this plate reads as the plate's own silver rather
-  // than as a mark someone has dimmed by mistake.
-  ['mark-steel', inked(plated(darkTop, darkBottom), '#FFFFFF', '0.62')],
-  ['mark-blueprint', inked(plated(blueTop, blueBottom), '#FFFFFF')],
-  ['mark-blueline', blueInked(plated('#FFFFFF', '#FFFFFF'))],
-  // No plate at all: the mark alone, the way the whales are alone, which on the
-  // Dock is a shape and not a tile. It takes the blue because a PNG cannot
-  // follow the theme and blue is the one ink that holds on both surfaces — the
-  // same reason the black whale is not in the picker (`lib/avatars.ts`).
-  ['mark-plain', blueMark],
+const plated = (template, colour, opacity = 1) => placeArtwork(template, markImage(colour, 720, opacity))
+
+const surface = (top, bottom) =>
+  swap(swap(dockLight, 'stop-color="#F2F2F4"', `stop-color="${top}"`),
+    'stop-color="#D9D9DE"', `stop-color="${bottom}"`)
+
+// Each mascot is trimmed from its original character sheet. Fit all three
+// to the same optical width on the 824px native plate.
+const mascots = Object.fromEntries(['blue', 'black', 'white'].map(colour => {
+  const png = readFileSync(join(root, 'assets/brand/mascots', `${colour}.png`)).toString('base64')
+  return [colour, `<image x="165" y="165" width="694" height="694" xlink:href="data:image/png;base64,${png}"/>`]
+}))
+const whaleIcons = {
+  blue: placeArtwork(surface('#FEFEFD', '#DCE2E9'), mascots.blue),
+  black: placeArtwork(surface('#FBF9F4', '#DAD8D4'), mascots.black),
+  white: placeArtwork(surface('#DCE7EE', '#A4B7C9'), mascots.white),
+}
+// --- .icns bundle icons
+const icons = [
+  { svg: 'harnessdesk-dock-icon-light.svg', icns: 'icon.icns' },
+  { svg: 'harnessdesk-dock-icon-dark.svg', icns: 'icon-dark.icns' },
 ]
+// iconutil wants exactly these names; each @2x is the same point size at double pixels.
+const slots = [
+  ['icon_16x16.png', 16], ['icon_16x16@2x.png', 32],
+  ['icon_32x32.png', 32], ['icon_32x32@2x.png', 64],
+  ['icon_128x128.png', 128], ['icon_128x128@2x.png', 256],
+  ['icon_256x256.png', 256], ['icon_256x256@2x.png', 512],
+  ['icon_512x512.png', 512], ['icon_512x512@2x.png', 1024],
+]
+for (const { svg, icns } of icons) {
+  const work = mkdtempSync(join(tmpdir(), 'harnessdesk-icon-'))
+  const iconset = join(work, 'icon.iconset')
+  mkdirSync(iconset)
+  for (const [name, px] of slots) render(svg, px, px, join(iconset, name))
+  execFileSync('iconutil', ['-c', 'icns', iconset, '-o', join(buildDir, icns)])
+  rmSync(work, { recursive: true, force: true })
+  console.log(`${svg} -> packages/desktop/build/${icns}`)
+}
 
-// --- The Dock's way back to the app's own face.
-//
-// Choosing a profile picture puts that avatar on the Dock, and choosing the
-// default has to put this back. The bundle icon cannot be the image that does
-// it: `nativeImage` has no .icns decoder and hands back an empty image, so the
-// shell needs the same artwork as a raster Chromium can read. It is cut like the
-// faces, in the container above, because that is what the Dock was showing
-// before a face was picked: on macOS 26 the tile you see is the bundle icon
-// already re-masked into that shape. 512 is room to spare over the largest tile
-// macOS draws — 128pt, doubled on a Retina screen.
 renderSource(recut(dockLight, CONTAINER_D), 512, join(assetsDir, 'dockIcon.png'))
-console.log('harnessdesk-dock-icon-light.svg -> packages/desktop/electron/assets/dockIcon.png (in the system container)')
 
-// Two sizes, the avatars' own: 384 for the Dock and any large tile, 128 for the
-// working size the renderer bundles (`assets/avatars/README.md` says why those).
+// Keep the persisted colourway IDs and the macOS runtime container.
+const faces = [
+  ['mark-paper', plated(surface('#FFFFFF', '#EBEEF2'), 'black')],
+  ['mark-ink', plated(dockDark, 'white')],
+  ['mark-steel', plated(dockDark, 'white', 0.68)],
+  ['mark-blueprint', plated(surface(blueTop, blueBottom), 'white')],
+  ['mark-blueline', plated(surface('#FFFFFF', '#F5F7FC'), 'blue')],
+]
 for (const size of [384, 128]) {
   const out = join(root, 'assets/brand/faces', String(size))
   mkdirSync(out, { recursive: true })
-  for (const [id, source] of FACES) renderSource(source, size, join(out, `${id}.png`))
+  const whales = join(out, 'whales')
+  mkdirSync(whales, { recursive: true })
+  for (const [id, source] of Object.entries(whaleIcons)) renderSource(recut(source, CONTAINER_D), size, join(whales, `${id}.png`))
+  for (const [id, source] of faces) renderSource(recut(source, CONTAINER_D), size, join(out, `${id}.png`))
+  renderSource(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">${markImage('blue', 1024)}</svg>`, size, join(out, 'mark-plain.png'))
 }
-console.log(`${FACES.length} mark faces at 384 and 128 px -> assets/brand/faces`)
 
 // --- Menu-bar status item. A template image is black + alpha; macOS recolours it for
 // light and dark menu bars and for the highlighted state. 18pt tall, the menu-bar norm.
@@ -280,29 +247,17 @@ const MENU_SIZES = [
 
 const uiRequire = createRequire(join(root, 'packages/ui/package.json'))
 
-/**
- * A Lucide icon, as its own SVG.
- *
- * `lucide-react` ships each icon as the array the component is built from, so
- * the geometry is read from there rather than copied into this file: the app's
- * glyph and the menu's glyph are then the same drawing, and stay the same
- * drawing across a Lucide upgrade.
- */
-const lucide = (name) => {
-  const file = readFileSync(uiRequire.resolve(`lucide-react/dist/esm/icons/${name}.mjs`), 'utf8')
-  const body = /const __iconNode = (\[[\s\S]*?\n\]);/.exec(file)?.[1]
-  if (!body) throw new Error(`lucide: cannot read ${name}`)
-  // The array is JavaScript — bare keys, and Prettier wraps the long entries
-  // over several lines — so it is quoted into JSON rather than read by hand.
-  const nodes = JSON.parse(body.replace(/(\w+):/g, '"$1":'))
-  const elements = nodes.map(
-    ([tag, attributes]) =>
-      `<${tag} ${Object.entries(attributes)
-        .filter(([key]) => key !== 'key')
-        .map(([key, value]) => `${key}="${value}"`)
-        .join(' ')}/>`,
-  )
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${elements.join('')}</svg>`
+// Render the installed components through their public API. The internal
+// representation of the path list has changed between Lucide releases.
+const { createElement } = uiRequire('react')
+const { renderToStaticMarkup } = uiRequire('react-dom/server')
+const lucideIcons = uiRequire('lucide-react')
+
+const lucide = name => {
+  const componentName = name.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join('')
+  const icon = lucideIcons[componentName]
+  if (!icon) throw new Error(`lucide: unknown icon ${name}`)
+  return renderToStaticMarkup(createElement(icon, { color: '#000000', size: 24 }))
 }
 
 /** Menu row -> the glyph the interface already uses for that action. */

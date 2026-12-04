@@ -11,7 +11,7 @@ import {
   type TeamPeerInfo,
 } from '@harnessdesk/protocol'
 
-import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, SummaryItem, SummaryList, TableCell, TableRow, Text } from '../design'
+import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, SummaryItem, SummaryList, TableCell, TableRow, TableRowActions, Text } from '../design'
 import { teamBoardLayout } from '../lib/team-board-layout'
 import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList'
 import { chipOf, ciVerdict, isCurrent, standingWords } from '../lib/evidence'
@@ -33,8 +33,8 @@ import { RunCheck } from './RunCheck'
 import { FrontDoor } from './FrontDoor'
 import { HandOut } from './HandOut'
 import { GoalAssign } from './GoalAssign'
-import { SessionHoverCard } from './AgentCards'
 import { BrandMark } from './BrandIcons'
+import { SessionHoverCard } from './AgentCards'
 import {
   AgentIcon,
   BranchIcon,
@@ -235,14 +235,26 @@ const jobCopy = (intent: Intent, room: string, snapshot: AppSnapshot) => {
       .join(' ')
   })()
 
+  // A dependency trimmed from the room was already settled. The host waits
+  // only for retained prerequisites whose state is still different from done.
+  const blockers = intent.state === 'blocked' && intent.blockedBy !== 'hand'
+    ? intent.dependsOn.flatMap(id => {
+        const task = team?.intents.find(one => one.id === id)
+        return task && task.state !== 'done' ? [task] : []
+      })
+    : []
+  const dependency = blockers.length
+    ? `Waiting for ${blockers.map(task => `#${task.id} ${task.title}`).join(' · ')}`
+    : null
   const note =
     intent.blockedReason ??
+    dependency ??
     repairLead ??
     (intent.state === 'done' || intent.state === 'abandoned' ? intent.note : null) ??
     stepWords(intent.detail) ??
     null
 
-  return { assignee, holderName, holderSeat, note }
+  return { assignee, holderName, holderSeat, note, dependency }
 }
 
 /** The user's verbs, as the host will take them. */
@@ -254,7 +266,7 @@ const NO_CHECKS: BoardChecks = { checks: [], refused: [], unreadable: null }
 
 const CHECKS_FILE_WORDS = '.harnessdesk/checks.yml'
 
-export const TeamBoardPane = ({ room }: { room: string }) => {
+export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: number }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const [preferredView, setView] = useState<'board' | 'list'>('board')
@@ -457,6 +469,31 @@ export const TeamBoardPane = ({ room }: { room: string }) => {
     }
     return out
   }, [intents, evidence, now, attached, waiting, flowRun, executions])
+  // Selection can arrive before evidence places a finished task, or before
+  // a narrow pane switches from columns to the list. Focus each rendered
+  // destination once so background evidence refreshes leave the keyboard alone.
+  const lastFocus = useRef<string | null>(null)
+  useEffect(() => {
+    if (focusCard === undefined) {
+      lastFocus.current = null
+      return
+    }
+    if (view === 'board' && evidenceFailed && !placed.has(focusCard) && intents.some(task => task.id === focusCard)) {
+      setView('list')
+      return
+    }
+    const key = JSON.stringify([room, focusCard, view])
+    if (lastFocus.current === key) return
+    const frame = requestAnimationFrame(() => {
+      const task = bodyRef.current?.querySelector<HTMLElement>(`[data-task-target="${focusCard}"]`)
+      if (!task) return
+      task.focus({ preventScroll: true })
+      task.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      lastFocus.current = key
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusCard, room, view, evidenceFailed, placed, intents])
+
   const byColumn = useMemo(() => {
     const out = new Map<FactColumn, Intent[]>()
     for (const column of COLUMNS) out.set(column.id, [])
@@ -535,12 +572,6 @@ export const TeamBoardPane = ({ room }: { room: string }) => {
       .finally(() => setStarting(false))
   }
 
-  /** The edge that makes this a board and not a chart: task to conversation. */
-  const openHolder = (intent: Intent): void => {
-    if (!intent.claim) return
-    void store.openSession(intent.claim.sessionId as SessionId, { runtime: intent.claim.runtime })
-  }
-
   const notices = trouble || waitingForEvidence ? <>
         {trouble && <Note tone="bad">{trouble}</Note>}
         {waitingForEvidence && (
@@ -589,7 +620,7 @@ export const TeamBoardPane = ({ room }: { room: string }) => {
             <EmptyState variant="inline" align="start" title="Nothing on the board yet" />
           </PaneColumn>
         ) : view === 'list' ? (
-          <TeamBoardList intents={intents} placed={placed} compact={layout.compact} grouped={layout.compact}
+          <TeamBoardList focusCard={focusCard} intents={intents} placed={placed} compact={layout.compact} grouped={layout.compact}
             unplacedTitle={evidenceFailed ? 'Evidence unavailable' : 'Checking current evidence'}
             defaultColumns={new Set<JobColumn>([
               'assignee', 'state', 'updated',
@@ -615,7 +646,6 @@ export const TeamBoardPane = ({ room }: { room: string }) => {
               evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)} checks={evidence ?? NO_CHECKS}
               onRunCheck={name => runCheck(intent.id, name)}
               onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
-              onOpenHolder={() => openHolder(intent)}
               onAct={(verb, outcome) => verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)} />
           )} />
         ) : (
@@ -644,7 +674,6 @@ export const TeamBoardPane = ({ room }: { room: string }) => {
                       checks={evidence ?? NO_CHECKS}
                       onRunCheck={(name) => runCheck(intent.id, name)}
                       onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
-                      onOpenHolder={() => openHolder(intent)}
                       onAct={(verb, outcome) =>
                         verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)
                       }
@@ -815,7 +844,6 @@ const IntentCard = ({
   checks,
   onRunCheck,
   onAssign,
-  onOpenHolder,
   onAct,
 }: {
   listGrouped?: boolean
@@ -833,7 +861,6 @@ const IntentCard = ({
   checks: BoardChecks
   onRunCheck: (name: string) => void
   onAssign?: () => void
-  onOpenHolder: () => void
   /** `outcome` is what the person answered, on a card a flow addressed to them. */
   onAct: (verb: Verb, outcome?: string) => void
 }) => {
@@ -865,12 +892,8 @@ const IntentCard = ({
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
   const openAnswerDialog = (): void => { if (role && !record) setReviewDialog('answer') }
 
-  const { assignee: observedAssignee, holderName, holderSeat, note } = jobCopy(intent, room, snapshot)
-  const assignee = intent.claim ?? (listColumns ? observedAssignee : null)
+  const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
   const record = isRecord(snapshot.goals.get(room))
-  const runtime = assignee
-    ? (snapshot.runtimes.find((one) => one.id === assignee?.runtime) ?? null)
-    : null
   const session = assignee
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))
     : null
@@ -1020,13 +1043,28 @@ const IntentCard = ({
   const reason = stranded !== null ? `stranded ${describeAge(stranded)}`
     : placement?.column === 'needs' ? placement.why : null
   const visibleOutcome = intent.state === 'done' && !reason ? intent.outcome : null
+  const needsOwner = !assignee && (intent.state === 'open' || intent.state === 'blocked')
+  const forPerson = role?.kind === 'person' && role.live
+  const attribution = assignee && intent.state === 'done' ? 'Completed by'
+    : assignee && intent.state === 'blocked' && intent.blockedBy === 'hand' ? 'Stopped by' : null
+  const holderDescription = intent.state === 'claimed' ? `Open the conversation ${holderName} is holding this in` : `Open ${holderName}'s conversation`
+  const runtime = assignee && snapshot.runtimes.find(info => info.id === assignee.runtime)
   const brand = runtime ? brandForRuntime(runtime) : null
-  const face = assignee ? <IconTile variant="bare" shape="face" size="navigation">{brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />}</IconTile> : null
+  const face = assignee ? (
+    <IconTile variant="bare" shape="face" size="navigation">
+      {brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />}
+    </IconTile>
+  ) : null
+  const primaryButton = primary && !record ? (
+    <Button variant="outline" size="sm" onClick={() => 'answer' in primary ? openAnswerDialog() : primary.review ? openReviewDialog() : onAct(primary.verb, primary.outcome)}>
+      {primary.label}
+    </Button>
+  ) : null
 
   return (
     <>
     {listColumns ? (
-      <TableRow interactive className="group/job" data-job={intent.id}>
+      <TableRow interactive tabIndex={-1} data-task-target={intent.id} data-job={intent.id}>
         <TableCell className="whitespace-normal min-w-0 max-w-0">
           <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{intent.title}</Text>{intent.role && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
@@ -1064,25 +1102,25 @@ const IntentCard = ({
         </TableCell>}
         {listColumns.has('updated') && <TableCell numeric className={JOB_COLUMN_CLASS.updated}><Text role="meta" numeric title={new Date(intent.updatedAt).toLocaleString()}>{describeAge(now - intent.updatedAt)}</Text></TableCell>}
         <TableCell className="w-px">
-          {primary && !record && <Button variant="outline" size="sm" onClick={() => 'answer' in primary ? openAnswerDialog() : primary.review ? void openReviewDialog() : onAct(primary.verb, primary.outcome)}>{primary.label}</Button>}
+          {primaryButton}
         </TableCell>
         <TableCell align="end" className="w-px">
-          <span className="opacity-0 group-hover/job:opacity-100 group-focus-within/job:opacity-100 has-[[aria-expanded=true]]:opacity-100">{actions}</span>
+          <TableRowActions>{actions}</TableRowActions>
         </TableCell>
       </TableRow>
-    ) : <BoardCard
+    ) : <BoardCard data-task-target={intent.id} tabIndex={-1}
       title={
         <>
           <Text role="meta">#{intent.id}</Text>{' '}
           {intent.title}
         </>
       }
-      note={note}
-      cover={
-        intent.claim ? (
+      note={note !== intent.title ? note : null}
+      owner={
+        assignee ? (
           <Button variant="subtle" size="row"
             type="button"
-            onClick={onOpenHolder}
+            onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
             /* Said once. With the conversation loaded, the card on the names
                says who holds this and opens it, and a native tooltip on the
                same rest stacks a second box on the card — so there the
@@ -1095,9 +1133,9 @@ const IntentCard = ({
                technology then announces is its own business, and
                `aria-description` is still ARIA 1.3. */
             {...(session
-              ? { 'aria-description': `Open the conversation ${holderName} is holding this in` }
-              : { title: `Open the conversation ${holderName} is holding this in` })}
-            className="flex w-full items-center gap-1.5 text-left"
+              ? { 'aria-description': holderDescription }
+              : { title: holderDescription })}
+            className="w-full text-left"
           >
             {/* The face and the names, as one trigger: the holder is who a
                 reader rests on, and the name is where they rest. A *session*
@@ -1127,7 +1165,7 @@ const IntentCard = ({
               {/* The card's key fact — who holds it — in a row's name role,
                   the weight a name on a row is set in. */}
               <Text role="row" truncate className="min-w-0 flex-1 basis-1/2">
-                {holderName}
+                {attribution && <>{attribution} </>}{holderName}
               </Text>
               {/* The conversation's own title, when it is not already the name
                   on the left. Compared against what is *drawn*, not against the
@@ -1139,7 +1177,7 @@ const IntentCard = ({
                   draw it in — a tooltip as well would be the second box on one
                   rest that the button's sentence stopped being. The whole of a
                   long one is in the conversation the button opens. */}
-              {!holderSeat && session?.title && session.title !== holderName && (
+              {!holderSeat && !attribution && session?.title && session.title !== holderName && session.title !== intent.title && (
                 /* And below a column width of about thirteen rems it is not
                    drawn at all. Half a row each is the right split while there
                    is a row to split; at 176px — five columns inside a room —
@@ -1159,8 +1197,9 @@ const IntentCard = ({
               {holderCeiling && <CeilingChip ceiling={holderCeiling.ceiling} note={holderCeiling.note} />}
             </SessionHoverCard>
           </Button>
-        ) : undefined
+        ) : needsOwner && forPerson ? <Text role="meta">Assigned to you</Text> : undefined
       }
+      assignees={needsOwner && !forPerson ? [] : undefined}
       /* The paths a claim owns. Shown because they are what makes parallel
          edits safe, and the reason a second claim gets refused. */
       /* A role *identifies* a card — which is what this slot is for — and on a
@@ -1205,10 +1244,10 @@ const IntentCard = ({
               <span className="truncate">{intent.files.join(', ')}</span>
             </span>
           )}
-          {intent.dependsOn.length > 0 && (
+          {!dependency && intent.dependsOn.length > 0 && (
             <span
               className="inline-flex items-center gap-1"
-              title={`Waits for ${intent.dependsOn.map((one) => `#${one}`).join(', ')}`}
+              title={`Depends on ${intent.dependsOn.map((one) => `#${one}`).join(', ')}`}
             >
               <BranchIcon size={14} />
               <Text role="meta" numeric>{intent.dependsOn.length}</Text>
@@ -1228,6 +1267,7 @@ const IntentCard = ({
           )}
         </span>
       }
+      nextAction={placement?.column === 'needs' && (intent.blockedBy === 'hand' || role?.live || canRetryCheck) ? primaryButton : null}
       actions={actions}
     />}
     {reviewDialog && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog} onClose={() => setReviewDialog(null)} />}

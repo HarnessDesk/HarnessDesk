@@ -49,7 +49,7 @@ import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
 import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
-import { HarnessMark, RuntimeMark } from './BrandIcons'
+import { HarnessWordmarkIcon, RuntimeMark } from './BrandIcons'
 import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
@@ -171,7 +171,7 @@ export const Sidebar = ({
     { id: 'dashboard' as const, label: 'Dashboard', icon: <UsageIcon size={16} />, run: () => onOpenUsage(), count: lowAgents },
   ]
   const brand = <Bar inset="ink" className="hd-drag" data-left-brand>
-    <HarnessMark size={14} />
+    <HarnessWordmarkIcon height={14} />
     <Text role="wordmark" truncate title={snapshot.workspace?.path ?? undefined}>HarnessDesk</Text>
   </Bar>
   const destinations = (

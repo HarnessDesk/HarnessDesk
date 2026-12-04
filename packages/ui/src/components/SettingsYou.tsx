@@ -41,11 +41,7 @@ import {
  * I drive it — and only then, what can it do.
  */
 
-/**
- * Eight to a row: Default and the mark's six colourways fill the first row and
- * a tile over, and the twenty-three whales run on to the end of the fourth.
- * The system pattern owns both the eight-column grid and the arrow step.
- */
+/** The system pattern owns the grid and its keyboard navigation. */
 const FACE_CHOICES: readonly { readonly id: AvatarId | null; readonly label: string; readonly about: string }[] = [
   { id: null, label: 'Default', about: 'The HarnessDesk mark' },
   ...AVATARS,
@@ -54,7 +50,7 @@ const FACE_CHOICES: readonly { readonly id: AvatarId | null; readonly label: str
 /**
  * Every face you could wear, as one radio group.
  *
- * One stop on the tab order, not thirty: Tab lands on the face you wear,
+ * Tab lands on the face you wear,
  * and the arrow keys walk the grid — across, and down a row of eight — the
  * way a radio group has always moved, choosing as they go. Home and End are
  * left out on purpose: in a group that chooses as it moves, a stray Home
@@ -64,7 +60,7 @@ const FACE_CHOICES: readonly { readonly id: AvatarId | null; readonly label: str
  * tile, holding a face this build keeps with nothing checked, a Left that
  * chose would be that same silent reset. Otherwise Left and Right run on
  * across the rows, in reading order. A face's name is its label and its description the
- * hover, because thirty captions under thirty pictures would turn a
+ * hover, because captions under every picture would turn a
  * glance into a read.
  *
  * A face this build cannot draw — one a later build stored — checks no tile at

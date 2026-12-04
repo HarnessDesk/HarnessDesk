@@ -72,7 +72,8 @@ it('opening a card opens the Team once so the host can mark it seen',async()=>{
 it('shows a concise waiting status with the complete reason on its shared issue mark',async()=>{
  await mount('needs-you')
  const detail=container.querySelector('[aria-label="Needs you"] [data-slot="team-detail"]')!
- expect(detail.textContent).toBe('Approval requested')
+ expect(detail.textContent).toContain('Approval requested')
+ expect(detail.textContent).toContain('edit the checkout file before retrying the payment')
  expect(detail.querySelector('[data-slot="issue-mark"]')?.getAttribute('title')).toContain('choose whether to keep the original payment method')
  expect(detail.querySelector('[data-slot="issue-mark"]')?.getAttribute('aria-label')).toContain('choose whether')
 })

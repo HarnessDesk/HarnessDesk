@@ -1317,9 +1317,9 @@ the menus so the Inbox and other popovers open above a waiting request.
 
 `placement="docked"` is the same question as a card in the chat stream:
 no scrim, no blur, no portal, not a dialog. The conversation scrolls the
-whole request while the composer remains available below it. It has
-exactly one filled act, the plain approve, like any
-footer in the app; every other answer is quiet, and its number still works.
+whole request while the composer remains available below it. One filled
+button identifies the primary action. A reviewed result leads with the
+inspection action. Each visible choice retains its keyboard binding.
 
 ### `BoardCard`
 
@@ -1368,6 +1368,12 @@ in a busy channel is not that difference.
 It is the record of the stop, never the question: when the stop waits on
 the person (a seat out of its usage limit that could go on elsewhere), the
 Team's Work page asks it, with the same decision card a conversation uses.
+
+### `ChannelDayDivider`
+
+`packages/ui/src/design/patterns/ChannelMessage.tsx`
+
+The day said once, between the last of one day and the first of the next.
 
 ### `Checklist`
 
@@ -1623,6 +1629,19 @@ A borrowed reading's activity summary belongs to that account, in one band.
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
 Paid plus named chart measures such as Usage cost; the shared quiet button's pressed fill shows selection without a repeated chip.
+
+### `DecisionCardContent`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+Shared reading order for inline decisions and the pane-local approval dialog.
+
+### `DecisionCard`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+An inline decision keeps the question, its evidence and the actions together.
+The card foundation supplies the surface, edge, corners and inset.
 
 ### `DialogFormScope`
 
@@ -2197,6 +2216,12 @@ Page scroll owners end above the measured floating result stack.
 `packages/ui/src/design/patterns/MainDestination.tsx`
 
 Each visited page owns one scroll element for the current project.
+
+### `issueSummary`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+A complete short explanation for a record. Longer diagnostics stay available on the issue mark.
 
 ### `IssueMark`
 
@@ -3117,8 +3142,8 @@ other tool-specific choices stay in a second row owned by the active tool.
 
 `packages/ui/src/design/patterns/lead-contract.tsx`
 
-A decision's details are ordinary assistant prose; its controls live in the dock.
-Explicit navigation scrolls these details and focuses the dock. An absent plan
+A decision's evidence uses the shared assistant transcript. An active result keeps its controls beside it.
+Explicit navigation scrolls these details and focuses the decision. An absent plan
 offers only a needed-decision sentence, with no action that cannot reach it.
 
 ## Known drift
@@ -3155,7 +3180,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1996 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1981 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

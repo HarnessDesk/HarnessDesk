@@ -15,7 +15,13 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
     await expect(page.getByRole('switch', { name: 'Checks failed' })).toBeChecked()
     await expect(page.getByRole('button', { name: 'Checks failed on acme/widgets' })).toBeVisible()
   } else if (scene === 'pending-plan') await expect(frame.locator('[data-slot="lead-plan-flow"]')).toBeVisible()
-  else if (scene === 'result-person-gate' || scene === 'push-card') await expect(frame.getByRole('button', { name: 'Accept and open PR', exact: true })).toBeVisible()
+  else if (scene === 'result-person-gate' || scene === 'push-card') {
+    const publication = frame.getByRole('button', { name: 'Publication options' })
+    await expect(publication).toHaveAttribute('aria-expanded', 'false')
+    await publication.click()
+    await expect(frame.getByRole('button', { name: 'Accept and open PR', exact: true })).toBeVisible()
+    await publication.click()
+  }
   else if (scene.startsWith('branch-')) await expect(frame.getByRole('button', { name: 'Take the branch back', exact: true })).toBeVisible()
   else if (scene === 'handback-running') {
     const card = frame.getByRole('region', { name: 'Tracked pull request' })
@@ -92,6 +98,7 @@ for (const theme of ['light', 'dark']) test(`Lead plan and four-action result wr
     const frame = page.locator(`[data-frame-id="lead-${scene}"]`)
     await expect(frame).toBeVisible()
     expect(await frame.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+    if (scene === 'result-person-gate') await frame.getByRole('button', { name: 'Publication options' }).click()
     const action = frame.getByRole('button', { name: scene === 'pending-plan' ? 'Approve' : 'Accept and open PR', exact: true })
     await expect(action).toBeVisible()
     expect(await action.evaluate(node => { const box = node.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth })).toBe(true)
@@ -141,4 +148,42 @@ for (const theme of ['light', 'dark']) test(`#2168: What happened? is one click 
   const directory = process.env.LEAD_D_FRAMES_DIR ?? info.outputPath('frames')
   await mkdir(directory, { recursive: true })
   await frame.screenshot({ path: join(directory, `recap-top-bar-${theme}.png`), animations: 'disabled' })
+})
+
+for (const width of [375, 1280]) test(`Lead review keeps the identity, status and actions reachable at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 820 })
+  await page.goto('/preview.html?lead-synthetic=result-person-gate&lead-view=window')
+  const header = page.locator('[data-slot="top-bar"]')
+  const identity = header.locator('[data-topbar-title] button')
+  const status = header.getByText('Needs you', { exact: true })
+  await expect(identity.locator('[data-slot="lead-avatar"]')).toBeVisible()
+  await expect(status).toBeVisible()
+  const tools = header.locator('[data-topbar="tools"]')
+  await expect.poll(async () => {
+    const [button, chip, actions] = await Promise.all([identity.boundingBox(), status.boundingBox(), tools.boundingBox()])
+    return !!button && !!chip && !!actions && button.x + button.width <= chip.x + 1 && chip.x + chip.width <= actions.x + 1
+  }).toBe(true)
+  await identity.click()
+  const menu = page.getByRole('menu')
+  await expect(menu.getByText('Make the empty state keyboard accessible')).toBeVisible()
+  await expect(menu.getByText('Checks passed', { exact: true })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Open changes' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(identity).toBeFocused()
+  await expect(page.locator('[data-slot="lead-run-strip"]')).toHaveCount(0)
+  if (width === 375) {
+    await header.getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Stop goal' }).click()
+  } else {
+    await header.getByRole('button', { name: 'Stop goal' }).click()
+  }
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+})
+
+test('the Lead profile opens the reviewed patch in Changes', async ({ page }) => {
+  await page.goto('/preview.html?lead-synthetic=result-person-gate&lead-view=window')
+  await page.locator('[data-topbar-title] button').click()
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  await expect(page.getByText('EmptyState.tsx', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('tabIndex', { exact: false }).first()).toBeVisible()
 })

@@ -77,6 +77,15 @@ test('sidebar destinations use the frame label scale and retain the approved wor
   }))
   expect(styles).toEqual(Array.from({ length: 5 }, () => ({ size: `${FRAME.rail.label}px`, weight: '400' })))
   await expect(sidebar.locator('[data-region="sidebar-header"] [data-role="wordmark"]')).toHaveCount(1)
+  const mark = sidebar.locator('[data-left-brand] image')
+  await expect(mark).toBeVisible()
+  const dimensions = await mark.evaluate(async node => {
+    const image = new Image()
+    image.src = node.getAttribute('href')!
+    await image.decode()
+    return [image.naturalWidth, image.naturalHeight]
+  })
+  expect(dimensions).toEqual([128, 128])
 })
 
 test('a healthy account reading keeps plain ink rather than success ink', async ({ page }) => {

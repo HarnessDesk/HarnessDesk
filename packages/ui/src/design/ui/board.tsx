@@ -111,6 +111,9 @@ const Board = ({ className, wrap = false, derived = false, ...props }: BoardProp
 )
 
 type BoardColumnProps = Omit<React.ComponentProps<'div'>, 'title'> & {
+  /** A grid supplies the column width. Scrollable boards use their fixed lane width. */
+  width?: 'lane' | 'fluid'
+  headingAs?: 'h2' | 'h3'
   title: React.ReactNode
   /** A controlled rail: keep the contents mounted while the lane is folded. */
   collapsed?: boolean
@@ -144,6 +147,8 @@ type BoardColumnProps = Omit<React.ComponentProps<'div'>, 'title'> & {
 
 const BoardColumn = ({
   className,
+  width = 'lane',
+  headingAs: Heading = 'h3',
   title,
   count,
   collapsed = false,
@@ -191,8 +196,9 @@ const BoardColumn = ({
          than how wide the pane is. The two are the same question on a board
          of one column and a very different one on a board of five inside a
          room's right half. */
-      '@container/board-column flex h-fit w-(--hd-board-column-width) min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-radius)',
+      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-radius)',
       'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
+      width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
       collapsed && 'self-stretch items-center',
       className,
     )}
@@ -207,7 +213,7 @@ const BoardColumn = ({
         spend part of the card inset; the rest is clearance for the heading. */}
     <header hidden={collapsed} className={cn(collapsed ? 'hidden' : 'flex', "items-center gap-1.5 pb-0.5 ps-[calc(var(--hd-inset-card)+var(--hd-border-width)-2*var(--hd-space-1-5))]")}>
       <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotTint({ tint }))} />
-      <h3 className="min-w-0 flex-1 truncate text-base font-medium">{title}</h3>
+      <Heading className="min-w-0 flex-1 truncate text-base font-medium">{title}</Heading>
       {count != null && (
         <span
           /* A count is a fact, so it is set in the figure face and given a
@@ -386,6 +392,10 @@ type BoardCardProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   comments?: number
   /** A cover image, a diff stat, a `Progress` — anything above the title. */
   cover?: React.ReactNode
+  /** The current or recorded owner, immediately after the task description. */
+  owner?: React.ReactNode
+  /** A direct response to work that needs a person. */
+  nextAction?: React.ReactNode
   /**
    * The one line that explains the card, under the title.
    *
@@ -415,6 +425,8 @@ const BoardCard = ({
   attachments,
   comments,
   cover,
+  owner,
+  nextAction,
   note,
   meta,
   actions,
@@ -467,6 +479,7 @@ const BoardCard = ({
           </p>
         )}
       </div>
+      {owner}
       {(assignees != null || priority != null || tag != null) && (
         /* Wraps, and the wrap is the point.
            ------------------------------------------------------------------
@@ -508,6 +521,7 @@ const BoardCard = ({
           )}
         </div>
       )}
+      {nextAction && <div className="flex min-w-0">{nextAction}</div>}
       {hasFoot && (
         /* A meta item that needs the card's whole width — a row of evidence
            chips, whose facts are sentences — marks itself `data-board-row`.

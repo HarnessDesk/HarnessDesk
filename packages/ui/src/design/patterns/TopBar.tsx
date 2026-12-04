@@ -32,6 +32,7 @@ export interface TopBarProps {
   readonly lead?: ReactNode
   readonly parent?: { readonly label: string; readonly run: () => void }
   readonly parents?: readonly { readonly label: string; readonly run: () => void }[]
+  readonly placeAvatar?: ReactNode
   readonly mark?: ReactNode
   readonly place: ReactNode
   /** The subject's own verbs: the title becomes a menu button with a ⌄. */
@@ -146,13 +147,14 @@ export const TopBar = (props: TopBarProps) => {
         {props.compact ? <><span ref={leadRef} data-topbar-full-lead hidden={folded}>{props.lead}</span><span data-topbar-compact-lead hidden={!folded}>{props.compact.lead}</span></> : props.lead}
       </div>
       <div data-topbar="place" className={styles.place}>
-        {props.state && <div data-topbar="state" className={styles.fixed}>{props.state}</div>}
+        {!props.placeAvatar && props.state && <div data-topbar="state" className={styles.fixed}>{props.state}</div>}
         {props.place != null && <div data-topbar-title className={styles.title} title={props.placeTitle}>
-          {props.placeMenu ? <Popover title={props.placeTitle} triggerVariant={{ variant: 'ghost', size: 'sm', className: 'border-0 px-2' }} icons="all"
-            label={<span data-topbar-place-menu className={styles.placeMenu}><Text role="subject" truncate>{props.place}</Text><CaretIcon /></span>}>
+          {props.placeMenu ? <Popover title={props.placeTitle} triggerVariant={{ variant: 'ghost', size: 'sm', className: 'border-0 px-2' }} icons="all" panelWidth={props.placeAvatar ? 'wide' : 'content'}
+            label={<span data-topbar-place-menu className={styles.placeMenu}>{props.placeAvatar && <span className="inline-flex shrink-0" aria-hidden="true">{props.placeAvatar}</span>}<Text role={props.placeAvatar ? 'section' : 'subject'} truncate>{props.place}</Text><CaretIcon /></span>}>
             {close => <Menu close={close}>{props.placeMenu?.(close)}</Menu>}
           </Popover> : <Text role="subject" truncate>{props.place}</Text>}
         </div>}
+        {props.placeAvatar && props.state && <div data-topbar="state" className={styles.fixed}>{props.state}</div>}
       </div>
       <div data-topbar="spacer" className={styles.spacer} />
       <div data-topbar="tools" className={styles.fixed}><span ref={toolsRef} data-topbar-full-tools hidden={folded} className={`${styles.fixed} ${styles.toolDoors}`}>{props.tools}</span>

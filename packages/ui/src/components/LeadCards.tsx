@@ -2,8 +2,10 @@ import { OutsideHeadBanner } from './GitRecord'
 import { useRef, useState, type MutableRefObject } from 'react'
 import type { LeadSavedApproval, LeadProactive, LeadAskState, LeadAcceptanceContract, LeadAction, LeadActionInput, LeadBudgetState, LeadCard, LeadCardDecision, LeadDecisionMessage, LeadPullRequest } from '@harnessdesk/protocol'
 import { formatLeadDollars, LEAD_LIMITS, leadNoSpendLimit, type LeadCaps } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, CodeText, Dialog, FormStack, Input, Row, Rows, LeadAskOptions, LeadContract, LeadPlanFlow, Text } from '../design'
+import { Banner, Button, Chip, CodeText, DecisionCard, Dialog, FormStack, Input, Row, Rows, LeadAskOptions, LeadContract, LeadPlanFlow, Text } from '../design'
 import { leadRepeatWords } from '../lib/lead-repeat'
+import { leadResultEvidence } from '../lib/lead-result-evidence'
+import { TodoDoneIcon } from './Icons'
 import { folderName } from '../lib/projects'
 import { LeadDecision } from './LeadDecision'
 import { LEAD_HANDBACK_LIMIT, LEAD_REPAIR_RECOVERY_FAILED } from './lead-wait-copy'
@@ -31,9 +33,19 @@ const policyMode = { plan: 'Plan', default: 'Default', manage: 'Manage' }
 const ruleWords = (rule: { effect: string; method: keyof typeof PERMISSION_LABELS; action: string | null; project: string | null } | undefined) => rule ? `${rule.effect} · ${PERMISSION_LABELS[rule.method]} · ${rule.action ?? 'All actions'} · ${rule.project ?? 'Approved project'}` : 'No rule'
 
 /** Window-owned details and revision-bound decisions. The child never receives a click. */
-type DecisionCard = Extract<LeadCard, { type: LeadCardDecision['cardType'] }>
-const decisionCard = (card: LeadCard): card is DecisionCard => !['stopped', 'second-look', 'allowance-warning'].includes(card.type)
-export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform, savedApprovals = [], revokedApprovals = [], onRevoke, decisions = [], contract, budget, goalClosed = false, onDecide, onChanges, onApprovals, knownContracts = [], onRuns, onRaiseLimit, onError, onSettled, decisionLock, decisionPending, setDecisionPending, expiry, focusCard, waitReason, placement = 'both' }: {
+type ActionableLeadCard = Extract<LeadCard, { type: LeadCardDecision['cardType'] }>
+const decisionCard = (card: LeadCard): card is ActionableLeadCard => !['stopped', 'second-look', 'allowance-warning'].includes(card.type)
+const actionable = (card: LeadCard) => decisionCard(card) && (card.type !== 'result' || card.outcome === 'reviewed')
+
+export const activeLeadDecision = (cards: readonly LeadCard[], focusCard?: string | null) => {
+  const newest = [...cards].reverse()
+  return cards.find(card => card.id === focusCard && actionable(card)) ??
+    newest.find(card => card.type === 'branch-ownership') ??
+    newest.find(card => card.type === 'plan') ??
+    cards.find(actionable)
+}
+
+export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform, savedApprovals = [], revokedApprovals = [], onRevoke, decisions = [], contract, budget, goalClosed = false, onDecide, onChanges, onApprovals, knownContracts = [], onRuns, onRaiseLimit, onError, onSettled, decisionLock, decisionPending, setDecisionPending, expiry, focusCard, waitReason, inlineResultId, dockedDecisionId, placement = 'both' }: {
   readonly savedApprovals?: readonly LeadSavedApproval[]
   readonly revokedApprovals?: readonly LeadSavedApproval[]
   readonly onRevoke?: (input: { readonly id: string; readonly contractDigest: string }) => Promise<unknown>
@@ -49,6 +61,8 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
   readonly focusCard?: string | null
   readonly cards: readonly LeadCard[]; readonly decisions?: readonly LeadDecisionMessage[]
   readonly contract?: LeadAcceptanceContract | null; readonly budget?: LeadBudgetState | null
+  readonly dockedDecisionId?: string
+  readonly inlineResultId?: string
   readonly placement?: 'thread' | 'dock' | 'both'
   readonly onDecide: (decision: LeadCardDecision) => Promise<unknown>; readonly onChanges: () => void
   readonly onApprovals: (runId: string) => void; readonly onError?: (error: unknown) => void; readonly onSettled?: () => void
@@ -78,7 +92,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     finally { busy.current = false; setPending(null) }
   }
   const focus = useRef(new Map<string, HTMLElement>())
-  const decide = async (card: DecisionCard, choice: LeadCardDecision['choice']) => {
+  const decide = async (card: ActionableLeadCard, choice: LeadCardDecision['choice']) => {
     if (busy.current || !latest.current.some(current => current.id === card.id && current.revision === card.revision && current.contractDigest === card.contractDigest)) return
     busy.current = true; setPending(card.id)
     let succeeded = false
@@ -86,7 +100,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     catch (error) { onError?.(error) }
     finally { busy.current = false; setPending(null); if (succeeded && onSettled) onSettled(); else focus.current.get(card.id)?.focus() }
   }
-  const active = cards.find(card => card.id === focusCard && decisionCard(card) && !(card.type === 'result' && card.outcome !== 'reviewed')) ?? [...cards].reverse().find(card => card.type === 'branch-ownership') ?? [...cards].reverse().find(card => card.type === 'plan') ?? cards.find(card => decisionCard(card) && !(card.type === 'result' && card.outcome !== 'reviewed'))
+  const active = activeLeadDecision(cards, focusCard)
   const plans = new Map([...knownContracts.map(contract => [contract.digest, contract] as const), ...[...cards, ...decisions.map(({ card }) => card)].flatMap(card => card.type === 'plan' ? [[card.contractDigest, card.contract] as const] : [])])
   return <>{placement !== 'dock' && waitReason && <LeadContract cardType="waiting" cardId={waitReason === 'lead-handback-limit' ? 'handback-limit' : 'repair-recovery-failed'} summary={waitReason === 'lead-handback-limit' ? LEAD_HANDBACK_LIMIT : LEAD_REPAIR_RECOVERY_FAILED} />}{[...cards.map(card => ({ card, choice: undefined as LeadCardDecision['choice'] | undefined })), ...decisions.map(({ card, choice }) => ({ card, choice }))].map(({ card, choice }) => {
     if (card.type === 'second-look') return placement === 'dock' ? null : <LeadSecondLook key={card.id} card={card} />
@@ -107,7 +121,15 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     const state = choice ? { approve: 'Approved', decline: 'Declined', accept: 'Accepted', 'accept-open-pr': 'Accepted and opened PR', 'reclaim-branch': 'Branch reclaimed' }[choice] : card.type === 'result' && card.outcome !== 'reviewed' ? { accepted: 'Accepted', declined: 'Declined' }[card.outcome] : undefined
     const spend = 'budget' in card ? card.budget : budget
     const assertions = 'assertions' in card ? card.assertions : []
+    const evidence = leadResultEvidence(scope, assertions)
+    const inThreadReview = card.type === 'result' && card.id === inlineResultId && placement === 'thread' && !state
     const caps = renewal && budget ? budget.caps : card.type === 'plan' ? card.contract.caps : undefined
+    const allowance = caps && (card.type === 'plan' && card.contract.repeat
+      ? `${leadNoSpendLimit(caps.usdMicros) ? 'No spending limit' : `Up to ${leadDollars(caps.usdMicros)} a run`} · ${caps.rounds} rounds`
+      : leadAllowance(caps, scope?.project.path))
+    const planTerms = allowance && <><Text as="p" role="meta">{allowance}</Text><Text as="p" role="meta">Publishing, merging and deleting still need your separate approval.</Text></>
+    const showsDecision = !state && (placement === 'thread' ? dockedDecisionId === card.id || inThreadReview
+      : active === card && !personActions.some(action => action.id === card.id))
     const ref = (element: HTMLElement | null) => { if (element) focus.current.set(card.id, element); else focus.current.delete(card.id) }
     return <div key={`${card.id}:${card.revision}:${choice ?? 'pending'}`}>
       {card.type === 'branch-ownership' && !state && placement !== 'dock' && <OutsideHeadBanner branch={releasedBranch?.branch ?? `Branch for #${card.number}`} head={card.observedHead} previous={releasedBranch?.head} rewritten={releasedBranch?.branchChange === 'rewrite'} disabled={pending !== null} onReclaim={() => { void decide(card, 'reclaim-branch') }} />}
@@ -119,19 +141,10 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
             <Text as="p" role="muted">Runs once when the desk wakes, if it was asleep</Text></>}
           <LeadPlanFlow steps={card.contract.steps} /><Markdown text={`Done when:\n\n${card.contract.assertions.map(assertion => `- ${assertion.description}`).join('\n')}`} /></>}
         {card.type === 'result' && card.publication === 'push' && <Text as="p" role="meta">Push the reviewed changes and open a pull request.</Text>}
-        {caps && <><Text as="p" role="meta">{card.type === 'plan' && card.contract.repeat ? `${leadNoSpendLimit(caps.usdMicros) ? 'No spending limit' : `Up to ${leadDollars(caps.usdMicros)} a run`} · ${caps.rounds} rounds` : leadAllowance(caps, scope?.project.path)}</Text><Text as="p" role="meta">Publishing, merging and deleting still need your separate approval.</Text></>}
+        {!showsDecision && planTerms}
         {(card.type === 'plan' || card.type === 'result') && scope?.repeat && onRuns && <Button variant="quiet" onClick={() => onRuns(scope)}>Runs</Button>}
         {(card.type === 'waiting' && !worker || card.type === 'result') && <>
-          <Text as="p" role="meta">{(['check', 'review', 'blocking-findings', 'diff'] as const).flatMap(kind => {
-            const expected = scope?.assertions.filter(assertion => assertion.kind === kind) ?? []
-            if (!expected.length) return []
-            const results = expected.map(assertion => assertions.find(result => result.assertionId === assertion.id))
-            // No blocking finding is recorded as a pass with nothing to cite; every other kind needs evidence to be known.
-            const known = results.every(result => result && result.contractRevision === scope?.revision && (result.evidence.length > 0 || kind === 'blocking-findings' && result.status === 'passed'))
-            const unconfirmed = results.some(result => !result || ['pending', 'unknown', 'no-evidence', 'errored'].includes(result.status))
-            const status = known ? results.some(result => result?.status === 'failed') ? 'failed' : !unconfirmed && results.every(result => result?.status === 'passed') ? 'passed' : 'unknown' : 'unknown'
-            return [status === 'passed' && kind === 'blocking-findings' ? 'No blocking findings' : status === 'passed' && kind === 'diff' ? 'Changes ready' : `${{ check: 'Checks', review: 'Review', 'blocking-findings': 'Findings', diff: 'Changes' }[kind]} ${status === 'unknown' ? 'not confirmed' : status}`]
-          }).join(' · ')}</Text>
+          {!showsDecision && <Text as="p" role="meta">{evidence.map(fact => fact.label).join(' · ')}</Text>}
           {(['check', 'review'] as const).map(kind => {
             const failed = scope?.assertions.filter(assertion => assertion.kind === kind && assertions.some(result =>
               result.assertionId === assertion.id && result.contractRevision === scope.revision && result.status === 'failed' && result.evidence.length > 0)) ?? []
@@ -140,23 +153,32 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
             return <Text key={kind} as="p" role="prose">{kind === 'check' ? `A check failed: ${failed.map(assertion => sanitizeText(assertion.description)).join(', ')}`
               : hedged ? 'The reviewer approved without confirming it; it will be reviewed again.' : 'The reviewer asked for changes.'}</Text>
           })}
-          {spend && <Text as="p" role="meta">I spent {leadDollars(spend.leadUsdMicros)}{spend.spend === 'known' && <> · workers reported {leadDollars(spend.workerUsdMicros)}</>}.</Text>}
+          {spend && !inThreadReview && <Text as="p" role="meta">I spent {leadDollars(spend.leadUsdMicros)}{spend.spend === 'known' && <> · workers reported {leadDollars(spend.workerUsdMicros)}</>}.</Text>}
         </>}
       </LeadContract>}
-      {card.type !== 'branch-ownership' && placement !== 'thread' && !state && active === card && !personActions.some(action => action.id === card.id) && <LeadDecision key={`${card.id}:${card.revision}`} id={card.id} type={card.type} detail={card.type === 'permission-change' || card.type === 'budget-change' ? summary : undefined} title={card.type === 'plan' ? 'Approve this plan?' : worker ? 'A worker needs your approval' : person ? 'Accept these changes?' : 'Approve this change?'} pending={pending !== null} focusRef={ref}
-        approveLabel={person ? 'Accept' : 'Approve'} onApprove={person || approval ? () => { void decide(card as DecisionCard, person ? 'accept' : 'approve') } : undefined}
+      {card.type !== 'branch-ownership' && (placement === 'both' || (card.id === inlineResultId ? placement === 'thread' : placement === 'dock')) && !state && active === card && !personActions.some(action => action.id === card.id) && <LeadDecision key={`${card.id}:${card.revision}`} id={card.id} type={card.type}
+        evidence={card.type === 'plan' ? <>
+          <Text as="p" role="prose">{sanitizeText(card.contract.goal)}</Text>
+          {planTerms}
+        </> : card.type === 'permission-change' ? <Markdown text={summary} /> : person && evidence.length ? <Text as="p" role="muted">
+          {evidence.map(fact => fact.label).join(' · ')}
+          {evidence.every(fact => fact.status === 'passed') && <Text role="meta" tone="success" aria-hidden="true">{' '}<TodoDoneIcon size={16} /></Text>}
+        </Text> : undefined}
+        detail={card.type === 'budget-change' ? summary : undefined} title={card.type === 'plan' ? 'Approve this plan?' : worker ? 'A worker needs your approval' : person ? 'Accept these changes?' : 'Approve this change?'} pending={pending !== null} focusRef={ref}
+        approveLabel={person ? 'Accept' : 'Approve'} onApprove={person || approval ? () => { void decide(card as ActionableLeadCard, person ? 'accept' : 'approve') } : undefined}
         onOpenPr={card.type === 'result' && card.outcome === 'reviewed' ? () => { void decide(card, 'accept-open-pr') } : undefined}
-        onDecline={person || approval ? () => { void decide(card as DecisionCard, 'decline') } : undefined}
+        onDecline={person || approval ? () => { void decide(card as ActionableLeadCard, 'decline') } : undefined}
         link={worker ? { label: 'Open approvals', run: () => onApprovals(card.runId) } : person ? { label: 'Open changes', run: onChanges } : undefined} />}
     </div>
-  })}{placement !== 'thread' && personActions.map(action => <Row key={action.id} kind="record" layout="record"
-    title={action.kind === 'worker-approval' ? `The ${action.role} wants to ${action.request}` : `Run check ${action.name}`}
-    desc={action.kind === 'check' ? <CodeText block wrap>{action.command}</CodeText> : action.details ? <CodeText block wrap>{sanitizeText(action.details)}</CodeText> : undefined}
-    control={action.kind === 'worker-approval' ? <>
-      {action.choices.includes('yes-once') && <Button disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-once')}>Yes once</Button>}
-      {action.choices.includes('yes-goal') && <Button disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-goal')}>Yes for this goal</Button>}
-      {action.choices.includes('no') && <Button disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'no')}>No</Button>}
-    </> : <Button disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'run')}>{`Run check ${action.name}`}</Button>} />)}
+  })}{placement !== 'thread' && personActions.map(action => <DecisionCard key={action.id}
+    heading={action.kind === 'worker-approval' ? `The ${action.role} wants to ${sanitizeText(action.request)}` : `Run check ${sanitizeText(action.name)}`}
+    actions={action.kind === 'worker-approval' ? <>
+      {action.choices.includes('yes-once') && <Button size="sm" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-once')}>Yes once</Button>}
+      {action.choices.includes('yes-goal') && <Button size="sm" variant="outline" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-goal')}>Yes for this goal</Button>}
+      {action.choices.includes('no') && <Button size="sm" variant="quiet" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'no')}>No</Button>}
+    </> : <Button size="sm" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'run')}>{`Run check ${sanitizeText(action.name)}`}</Button>}>
+    {action.kind === 'check' ? <CodeText block wrap>{sanitizeText(action.command)}</CodeText> : action.details && <CodeText block wrap>{sanitizeText(action.details)}</CodeText>}
+  </DecisionCard>)}
     {placement !== 'dock' && approvalRows.length > 0 && <section aria-label="Saved approvals for this goal">
       <Text as="p" role="subject">Saved approvals for this goal</Text>
       <Rows>{approvalRows.map(rule => <Row key={rule.id} title={<>{sanitizeText(rule.target)}{rule.revoked ? <Chip variant="quiet" tone="neutral">Revoked</Chip> : rule.uncertain ? <Chip variant="quiet" tone="warning">Needs review</Chip> : null}</>} desc={`${rule.count} ${rule.count === 1 ? 'request' : 'requests'} answered`}

@@ -1,6 +1,8 @@
-import { forwardRef, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
 
+import { DecisionCard, DecisionCardContent } from './DecisionCard'
 import { Button } from '../ui/button'
+import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { Keycap } from './Settings'
 import {
   Dialog,
@@ -87,9 +89,9 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
  *
  * `placement="docked"` is the same question as a card in the chat stream:
  * no scrim, no blur, no portal, not a dialog. The conversation scrolls the
- * whole request while the composer remains available below it. It has
- * exactly one filled act, the plain approve, like any
- * footer in the app; every other answer is quiet, and its number still works.
+ * whole request while the composer remains available below it. One filled
+ * button identifies the primary action. A reviewed result leads with the
+ * inspection action. Each visible choice retains its keyboard binding.
  */
 export const ApprovalDialog = forwardRef<HTMLDivElement, {
   title: string
@@ -98,6 +100,9 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focused: boolean
   focusKey: string
   actions: readonly ApprovalDialogAction[]
+  /** Highlight an inspection action when reviewing a result. */
+  dockPrimaryAction?: string
+  review?: { disclosure: string; actionId: string; expanded: boolean; toggle: () => void }
   placement?: 'overlay' | 'docked'
   children: ReactNode
 }>(({
@@ -108,11 +113,12 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focusKey,
   actions,
   placement = 'overlay',
+  dockPrimaryAction,
+  review,
   children,
 }, forwardedRef) => {
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null)
   const [surface, setSurface] = useState<HTMLElement | null>(null)
-  const titleId = useId()
   const safe = actions.filter((action) => action.placement === 'safe')
   const proceed = actions.filter((action) => action.placement === 'proceed')
   const primaryProceed = proceed.at(-1)?.id
@@ -130,37 +136,35 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   }, [focused, focusKey, surface, placement])
 
   if (placement === 'docked') {
-    /* The one filled act is the last approving answer — the plain yes, which
-       `Approvals` already sorts rightmost — and everything else is quiet. */
-    const act = proceed[proceed.length - 1]?.id
+    const act = actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
+    const disclosedAction = review && actions.find(action => action.id === review.actionId)
+    const visibleActions = review ? actions.filter(action => action !== disclosedAction) : [...safe, ...proceed]
     return (
-      <section
+      <DecisionCard
         ref={(node) => {
           setSurface(node)
           if (typeof forwardedRef === 'function') forwardedRef(node as HTMLDivElement | null)
           else if (forwardedRef) forwardedRef.current = node as HTMLDivElement | null
         }}
         data-slot="approval-card"
-        aria-labelledby={titleId}
         tabIndex={-1}
+        data-layout={review ? 'review' : undefined}
         className={styles.docked}
+        heading={title}
+        mark={icon && <span className={styles.icon}>{icon}</span>}
+        aside={queue && <span className={styles.queue}>{queue}</span>}
+        choicesSlot="approval-choices"
+        actions={visibleActions.map(action => (
+          <Action key={action.id} action={action} size="sm"
+            variant={action.id === act ? 'default' : action.placement === 'proceed' ? 'outline' : 'quiet'} />
+        ))}
+        options={review && disclosedAction && <div className={styles.disclosure}>
+          <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
+          {review.expanded && <Action action={disclosedAction} variant="quiet" size="sm" />}
+        </div>}
       >
-        <div className={styles.header}>
-          <span className={styles.icon}>{icon}</span>
-          <h2 id={titleId} className={styles.title}>{title}</h2>
-          {queue ? <span className={styles.queue}>{queue}</span> : null}
-        </div>
-        <div className={styles.body}>{children}</div>
-        <div className={styles.footer} data-slot="approval-choices">
-          {safe.map((action) => (
-            <Action key={action.id} action={action} variant="quiet" />
-          ))}
-          <span className={styles.spacer} />
-          {proceed.map((action) => (
-            <Action key={action.id} action={action} variant={action.id === act ? 'default' : 'quiet'} />
-          ))}
-        </div>
-      </section>
+        {children}
+      </DecisionCard>
     )
   }
 
@@ -199,21 +203,15 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
               aria-describedby={undefined}
               tabIndex={-1}
             >
-              <div className={styles.header}>
-                <span className={styles.icon}>{icon}</span>
-                <DialogTitle className={styles.title}>{title}</DialogTitle>
-                {queue ? <span className={styles.queue}>{queue}</span> : null}
-              </div>
-              <div className={styles.body}>{children}</div>
-              <div className={styles.footer}>
-                {safe.map((action) => (
-                  <Action key={action.id} action={action} />
-                ))}
-                <span className={styles.spacer} />
-                {proceed.map((action) => (
-                  <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'quiet'} />
-                ))}
-              </div>
+              <DecisionCardContent titleAs={DialogTitle} heading={title}
+                mark={icon && <span className={styles.icon}>{icon}</span>}
+                aside={queue && <span className={styles.queue}>{queue}</span>}
+                actions={<>
+                  {safe.map(action => <Action key={action.id} action={action} />)}
+                  {proceed.map(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'quiet'} />)}
+                </>}>
+                {children}
+              </DecisionCardContent>
             </DialogPopup>
           </DialogViewport>
         </DialogPortal> : null}
@@ -223,13 +221,15 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
 })
 ApprovalDialog.displayName = 'ApprovalDialog'
 
-const Action = ({ action, variant }: {
+const Action = ({ action, variant, size }: {
   action: ApprovalDialogAction
   /** The docked card's own choice; the overlay reads the action's tone and placement. */
-  variant?: 'default' | 'quiet'
+  variant?: 'default' | 'quiet' | 'outline'
+  size?: 'sm'
 }) => (
   <Button
     className={styles.action}
+    size={size}
     variant={variant ?? (action.tone === 'destructive' ? 'destructive' : action.placement === 'proceed' ? 'default' : 'secondary')}
     disabled={action.disabled}
     aria-busy={action.pending}

@@ -25,6 +25,7 @@ for (const theme of ['light', 'dark'] as const) {
       await rig.releaseWorkers()
       const result = page.locator('[data-lead-decision-type="result"]')
       await expect(result.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 240_000 })
+      await result.getByRole('button', { name: 'Publication options' }).click()
       await expect(result.getByRole('button', { name: 'Accept and open PR', exact: true })).toBeVisible()
       expect(rig.journal.state.runs.length).toBe(2)
       await rig.waitFor(() => rig.journal.state.runs.every(owned => {

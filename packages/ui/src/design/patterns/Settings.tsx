@@ -7,7 +7,7 @@ import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
 import { type Tint as AccountTint } from '../../lib/accounts'
 import { ArrowLeftIcon, CheckIcon, ChevronIcon, CrossIcon, FilterIcon, SearchIcon, StaleIcon } from '../../components/Icons'
 import { HarnessMark } from '../../components/BrandIcons'
-import { avatarSrc, hasAvatarPlate } from '../../lib/avatars'
+import { appIconSrc, avatarSrc, hasAppIconPlate, hasAvatarPlate } from '../../lib/avatars'
 import { toggleVariants } from '../ui/toggle-group'
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group'
 import { cn } from '../../lib/utils'
@@ -1278,7 +1278,9 @@ const IdentityPicture = ({
   readonly className?: string
 }) => {
   const accountPicture = pictureDataUrl && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(pictureDataUrl) ? pictureDataUrl : null
-  const source = accountPicture ?? (presentation === 'person' ? null : avatarSrc(avatar))
+  const artwork = presentation === 'app' ? appIconSrc(avatar) : avatarSrc(avatar)
+  const plated = presentation === 'app' ? hasAppIconPlate(avatar) : hasAvatarPlate(avatar)
+  const source = accountPicture ?? (presentation === 'person' ? null : artwork)
   const [failedPicture, setFailedPicture] = useState<string | null>(null)
   const src = source === failedPicture ? null : source
   const picture = src ? <img className={styles.avatarPicture} src={src} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setFailedPicture(src)} /> : null
@@ -1292,7 +1294,7 @@ const IdentityPicture = ({
       aria-hidden="true"
     >
       {picture ? (
-        !accountPicture && hasAvatarPlate(avatar)
+        !accountPicture && plated
           ? <span className={styles.avatarPicturePlate} data-slot="face-picture-plate" data-crop="">{picture}</span>
           : picture
       ) : (

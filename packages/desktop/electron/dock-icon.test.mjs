@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import {
   AVATAR_IDS,
   MARK_IDS,
-  WHALE_IDS,
+  PORTRAIT_IDS,
   avatarResourcePath,
   createDockIconSetter,
   defaultIconPath,
@@ -15,7 +15,7 @@ import {
 /** Where the two families' pictures are in the checkout, at the Dock's size. */
 const ROOTS = {
   marks: resolve(import.meta.dirname, '../../../assets/brand/faces/384'),
-  whales: resolve(import.meta.dirname, '../../../assets/avatars/384'),
+  portraits: resolve(import.meta.dirname, '../../../assets/avatars/384'),
 }
 
 /** The first eight bytes of every PNG, which is what Chromium looks for too. */
@@ -33,14 +33,15 @@ const isPng = (path) => {
 }
 
 test('maps every shipped avatar to the folder its family lives in', () => {
-  const roots = { marks: '/resources/faces/384', whales: '/resources/avatars/384' }
+  const roots = { marks: '/resources/faces/384', portraits: '/resources/avatars/384' }
   for (const avatar of MARK_IDS) {
     assert.equal(avatarResourcePath(avatar, roots), `/resources/faces/384/${avatar}.png`)
   }
-  for (const avatar of WHALE_IDS) {
-    assert.equal(avatarResourcePath(avatar, roots), `/resources/avatars/384/${avatar}.png`)
+  for (const avatar of PORTRAIT_IDS) {
+    const folder = ['blue', 'black', 'white'].includes(avatar) ? '/resources/faces/384/whales' : '/resources/avatars/384'
+    assert.equal(avatarResourcePath(avatar, roots), `${folder}/${avatar}.png`)
   }
-  assert.deepEqual(AVATAR_IDS, [...MARK_IDS, ...WHALE_IDS])
+  assert.deepEqual(AVATAR_IDS, [...MARK_IDS, ...PORTRAIT_IDS])
 })
 
 // This list is a copy of the renderer's table (the comment at the top of
@@ -57,7 +58,7 @@ test('offers exactly the faces the renderer offers, in the same order', () => {
 })
 
 test('rejects malformed ids and uses the default path for reset', () => {
-  const roots = { marks: '/resources/faces/384', whales: '/resources/avatars/384' }
+  const roots = { marks: '/resources/faces/384', portraits: '/resources/avatars/384' }
   assert.equal(avatarResourcePath('../secret', roots), null)
   assert.equal(avatarResourcePath('pirate', roots), null)
   assert.equal(avatarResourcePath('mark-gold', roots), null)
@@ -83,7 +84,7 @@ test('sets and resets a macOS Dock icon, but ignores other platforms', () => {
   const calls = []
   const nativeImage = { createFromPath: (path) => ({ path, isEmpty: () => false }) }
   const app = { dock: { setIcon: (image) => calls.push(image.path) } }
-  const avatarRoots = { marks: '/faces', whales: '/avatars' }
+  const avatarRoots = { marks: '/faces', portraits: '/avatars' }
   const set = createDockIconSetter({
     platform: 'darwin',
     app,
