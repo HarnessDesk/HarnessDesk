@@ -10,6 +10,66 @@ import { openFrame, resolvedPx, layoutDestinations } from './frame-contract-help
 // Contract runs measure the preview; the final wall owns images and recordings.
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 
+test('Plans moves the same description into the open row as the table narrows', async ({ page }) => {
+  await openFrame(page, 'frame-wall=dashboard&frame-view=plans', 'light', 1440)
+  const table = page.locator('[data-dashboard-table="plans"]')
+  const row = table.locator('tbody tr').first()
+  const summary = row.locator('td:first-child [data-role="meta"]').last()
+  await expect(summary).toBeVisible()
+  const description = await summary.innerText()
+  expect(description.trim().length).toBeGreaterThan(0)
+  const toggle = row.getByRole('button', { name: /^Details for / })
+  await toggle.click()
+  const expanded = table.locator('[data-plan-description]')
+  await expect(expanded).toBeHidden()
+  for (const width of [680, 390, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(summary).toBeHidden()
+    await expect(expanded).toBeVisible()
+    await expect(expanded).toHaveText(description)
+    const right = await toggle.evaluate(button =>
+      button.closest('table')!.getBoundingClientRect().right - button.getBoundingClientRect().right)
+    expect(right).toBeCloseTo(await resolvedPx(page, '--hd-inset-row'), 0)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(summary).toBeVisible()
+  await expect(expanded).toBeHidden()
+})
+
+test('Usage tabs, account actions and axis labels fit a narrow Dashboard', async ({ page }) => {
+  await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 360)
+  const dashboard = page.locator('[data-page-destination="dashboard"]:visible')
+  const tabs = dashboard.getByRole('tablist', { name: 'Dashboard views' })
+  const projects = tabs.getByRole('tab', { name: 'Projects' })
+  await expect(projects).toBeVisible()
+  const tabSpill = await projects.evaluate(tab =>
+    tab.getBoundingClientRect().right - tab.closest('[data-slot="tabs"]')!.getBoundingClientRect().right)
+  expect(tabSpill, 'the final tab fits before the strip scrolls').toBeLessThanOrEqual(1)
+
+  const details = dashboard.getByRole('button', { name: /^View plan details/ })
+  await expect(details.first()).toBeVisible()
+  for (const action of await details.all()) {
+    const spill = await action.evaluate(button => {
+      const bounds = button.getBoundingClientRect()
+      const foot = button.closest('[data-slot="account-foot"]')!.getBoundingClientRect()
+      return Math.max(foot.top - bounds.top, bounds.bottom - foot.bottom)
+    })
+    expect(spill, 'the Details action fits inside its footer').toBeLessThanOrEqual(1)
+  }
+
+  await tabs.getByRole('tab', { name: 'Spend' }).click()
+  const chart = dashboard.locator('[data-slot="day-columns"]').first()
+  const ticks = chart.locator(':scope > div > [aria-hidden="true"] > span')
+  await expect(ticks).toHaveCount(3)
+  const spill = await ticks.evaluateAll(labels => {
+    const frame = labels[0]!.closest('[data-slot="day-columns"]')!.getBoundingClientRect()
+    return Math.max(...labels.flatMap(label => {
+      const bounds = label.getBoundingClientRect()
+      return [frame.top - bounds.top, bounds.bottom - frame.bottom]
+    }))
+  })
+  expect(spill, 'the extreme axis labels leave the date row clear').toBeLessThanOrEqual(1)
+})
 
 test('FIX3 Dashboard figures share one treatment and value baseline', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1440)
@@ -23,20 +83,18 @@ test('FIX3 Dashboard figures share one treatment and value baseline', async ({ p
   expect(Math.max(...geometry.map(item => item.top)) - Math.min(...geometry.map(item => item.top)), 'all four values share a baseline').toBeLessThanOrEqual(1)
 })
 
-test('FIX3 Dashboard Plans link text starts on its section text edge', async ({ page }) => {
+test('Overview puts the Plans action in the account section header', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1440)
-  const geometry = await page.getByRole('button', { name: 'See all in Plans', exact: true }).evaluate(button => {
-    const range = document.createRange()
-    range.selectNodeContents(button)
-    const text = range.getBoundingClientRect()
-    const heading = document.querySelector('[aria-label="What is left"] [data-section-name]')!.getBoundingClientRect()
-    return { textLeft: text.left, headingLeft: heading.left }
-  })
-  expect(Math.abs(geometry.textLeft - geometry.headingLeft), 'link text aligns with the section name').toBeLessThanOrEqual(1)
+  const heading = page.locator('[aria-label="What is left"] [data-slot="section-head"]')
+  const plans = heading.getByRole('button', { name: 'See all in Plans' })
+  await expect(plans).toBeVisible()
+  await plans.click()
+  await expect(page.locator('[data-dashboard-table="plans"]')).toBeVisible()
 })
 
 test('FIX3 complete period qualifier sits beside its figure', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend', 'light', 1440)
+  await page.getByRole('button', { name: 'Usage details', exact: true }).click()
   const qualifiers = page.locator('[data-page-destination="dashboard"]:visible').getByText('so far', { exact: true })
   // Today is always complete. The fixture's weekend gaps count back from the real date, so on some days
   // "Last 7 days" is complete too; every qualifier shown must sit beside its own figure.
@@ -55,8 +113,7 @@ test('FIX3 complete period qualifier sits beside its figure', async ({ page }) =
 {
 
   for (const [item0, [tab, sections]] of ([
-    ['overview', ['Where it went']],
-    ['spend', ['What it cost', 'Where it went']],
+    ['spend', ['Usage by day', 'Where it went']],
     ['activity', ['When it ran']],
   ] as const).entries()) test(`FIX3 section choices live in the same page head across Dashboard tabs [item ${[item0].join('-')}]`, async ({ page }) => {
 
@@ -64,7 +121,7 @@ test('FIX3 complete period qualifier sits beside its figure', async ({ page }) =
     for (const title of sections) {
       const section = page.locator(`[aria-label="${title}"]`)
       const headOptions = section.locator('[data-slot="section-head"] [data-slot="page-options"]')
-      await expect(headOptions).toHaveCount(tab === 'spend' && title === 'What it cost' ? 2 : 1)
+      await expect(headOptions).toHaveCount(1)
       await expect(section.locator(':scope > [data-slot="rows"]')).toHaveCount(0)
     }
 
@@ -93,26 +150,22 @@ test('FIX3 Projects warning spans the usage table', async ({ page }) => {
   expect(Math.abs(widths.warning - widths.table), 'the range warning and attribution table share a section width').toBeLessThanOrEqual(1)
 })
 
-{
-
-  for (const [item0, tab] of (['activity', 'overview']).entries()) test(`FIX3 heatmap cells follow weekday labels and keep a partial first week [item ${[item0].join('-')}]`, async ({ page }) => {
-    await page.clock.install({ time: WALL_TIME })
-    await openFrame(page, `frame-wall=dashboard&frame-view=${tab}`, 'light', 1440)
-    const geometry = await page.locator('[role="group"][aria-label="Tokens or cost per day, last 12 months"]').evaluate(grid => {
-      const labels = [...grid.querySelectorAll<HTMLElement>('[class*="header"]')]
-      const first = [...grid.querySelectorAll<HTMLElement>('[data-level], [data-state]')]
-        .filter(cell => cell.style.gridRow === '8').sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0]!
-      const blanks = [...grid.querySelectorAll<HTMLElement>('[aria-hidden="true"]')]
-        .filter(cell => !cell.hasAttribute('data-level') && !cell.hasAttribute('data-state') && cell.style.gridColumn === '2' && Number(cell.style.gridRow) >= 2 && Number(cell.style.gridRow) <= 8)
-      const labelEdge = Math.max(...labels.map(label => label.getBoundingClientRect().right + Number.parseFloat(getComputedStyle(label).marginRight)))
-      return { labelEdge, firstCell: first.getBoundingClientRect().left, leadingBlanks: blanks.length }
-    })
-    expect(geometry.firstCell, `${tab} cells start after the weekday labels`).toBeGreaterThanOrEqual(geometry.labelEdge)
-    expect(geometry.leadingBlanks, `${tab} leaves the partial first week blank before its weekend`).toBeGreaterThan(0)
-
-
+test('FIX3 year heatmap cells follow weekday labels and keep a partial first week', async ({ page }) => {
+  await page.clock.install({ time: WALL_TIME })
+  await openFrame(page, 'frame-wall=dashboard&frame-view=activity', 'light', 1440)
+  await page.getByLabel('Show by').selectOption('year')
+  const geometry = await page.locator('[role="group"][aria-label="Tokens or cost per day, last 12 months"]').evaluate(grid => {
+    const labels = [...grid.querySelectorAll<HTMLElement>('[class*="header"]')]
+    const first = [...grid.querySelectorAll<HTMLElement>('[data-level], [data-state]')]
+      .filter(cell => cell.style.gridRow === '8').sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0]!
+    const blanks = [...grid.querySelectorAll<HTMLElement>('[aria-hidden="true"]')]
+      .filter(cell => !cell.hasAttribute('data-level') && !cell.hasAttribute('data-state') && cell.style.gridColumn === '2' && Number(cell.style.gridRow) >= 2 && Number(cell.style.gridRow) <= 8)
+    const labelEdge = Math.max(...labels.map(label => label.getBoundingClientRect().right + Number.parseFloat(getComputedStyle(label).marginRight)))
+    return { labelEdge, firstCell: first.getBoundingClientRect().left, leadingBlanks: blanks.length }
   })
-}
+  expect(geometry.firstCell, 'cells start after the weekday labels').toBeGreaterThanOrEqual(geometry.labelEdge)
+  expect(geometry.leadingBlanks, 'the partial first week is blank before its weekend').toBeGreaterThan(0)
+})
 
 test.describe('FIX4 Dashboard contracts', () => {
   test('Overview captions and figure labels share their text baseline', async ({ page }) => {
@@ -183,19 +236,18 @@ test.describe('FIX4 Dashboard contracts', () => {
     })
   }
 
-  test('empty Activity uses no busiest day and its five figures have no lone row', async ({ page }) => {
+  test('empty Activity shows recorded-day coverage beside its unknown total and omits unsupported summaries', async ({ page }) => {
     await openFrame(page, 'frame-wall=dashboard&frame-view=activity&frame-empty-usage=1', 'light', 720)
-    const stats = await page.locator('[data-page-destination="dashboard"] [data-slot="stat-row"] [data-slot="stat"]').evaluateAll(figures => figures.map(figure => ({
-      label: figure.querySelector<HTMLElement>('[data-slot="stat-label"]')?.textContent?.trim(),
-      value: figure.querySelector<HTMLElement>('.text-xl')?.textContent?.trim(),
-      y: Math.round(figure.getBoundingClientRect().top),
-    })))
-    expect(stats).toHaveLength(5)
-    expect(stats[3]?.label, 'zero activity uses the busiest day label, not the range start date').toBe('Busiest day')
-    expect(stats[3]?.value, 'zero activity has no busiest day or zero figure').toBe('—')
-    const rows = new Map<number, number>()
-    for (const stat of stats) rows.set(stat.y, (rows.get(stat.y) ?? 0) + 1)
-    expect([...rows.values()].every(count => count > 1), 'a wrapped five-figure strip never strands one figure').toBe(true)
+    const activity = page.getByRole('region', { name: 'When it ran', exact: true })
+    const stats = activity.locator('[data-slot="stat"]')
+    await expect(stats).toHaveCount(2)
+    await expect(stats.nth(0)).toContainText('Tokens')
+    await expect(stats.nth(0).locator('[data-role="metric"]')).toHaveText('—')
+    await expect(stats.nth(1)).toContainText('Days with records')
+    await expect(stats.nth(1).locator('[data-role="metric"]')).toHaveText('0 / 91')
+    await expect(activity.getByText('Busiest day', { exact: true })).toHaveCount(0)
+    const tops = await stats.evaluateAll(figures => figures.map(figure => Math.round(figure.getBoundingClientRect().top)))
+    expect(tops[0]).toBe(tops[1])
   })
 
   test('empty Projects keeps amount warning and attribution copy in one section surface', async ({ page }) => {
@@ -252,11 +304,11 @@ for (const width of [1440, 720]) {
   test(`E3 Dashboard section heading clears its controls ${width}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=navigation', 'light', width)
     await page.keyboard.press('Meta+u')
-    const heading = page.getByText('Where it went', { exact: true }).first()
+    const heading = page.getByText('What is left', { exact: true }).first()
     await expect(heading).toBeVisible()
     const head = heading.locator('xpath=ancestor::*[@data-slot="section-head"]')
     await expect(head).toHaveCount(1)
-    const controls = head.locator('[data-slot="page-options"]')
+    const controls = head.getByRole('button', { name: 'See all in Plans' })
     await expect(controls).toHaveCount(1)
     const textBox = await heading.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const box = range.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height } })
     const controlBox = (await controls.boundingBox())!
@@ -317,9 +369,9 @@ test('E3 Dashboard keeps scope through Back/Forward and local chart state throug
   await page.keyboard.press('Meta+u')
   await page.getByRole('tab', { name: 'Spend', exact: true }).click()
   await page.getByRole('combobox', { name: 'Group spend by', exact: true }).selectOption('project')
-  const scope = page.getByTitle('Scope the dashboard to one account', { exact: true })
+  const scope = page.getByTitle('Scope the dashboard to one runtime', { exact: true })
   await scope.click()
-  const account = page.getByRole('menuitemradio').filter({ hasNotText: 'All accounts' }).first()
+  const account = page.getByRole('menuitemradio').filter({ hasNotText: 'All runtimes' }).first()
   const name = await account.innerText()
   await account.click()
   await page.keyboard.press('Meta+,')
@@ -347,7 +399,7 @@ for (const width of [1440, 720]) test(`E3 Dashboard New session and conversation
 for (const theme of ['light', 'dark'] as const) test(`today ring fits inside the heatmap scroller at its right edge in ${theme}`, async ({ page }) => {
   await page.clock.install({ time: WALL_TIME })
   await openFrame(page, 'frame-wall=dashboard&frame-view=activity', theme, 720)
-  for (const view of ['Last 12 months', 'By runtime']) {
+  for (const view of ['Recent weeks', 'Last 12 months', 'By runtime']) {
     await page.getByLabel('Show by').selectOption({ label: view })
     const today = page.locator('[data-today]').first()
     await expect(today).toBeVisible()

@@ -1,16 +1,18 @@
 import type { LedgerReport, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 
-import { PageOptions, Section } from '../../design'
+import type { ChartMetric } from '../../lib/ledger'
+import { formatMoney } from '../../lib/usage'
+import { formatTokens } from '../../lib/context-usage'
+import { DashboardStats, PageOptions, Section } from '../../design'
 import { PIVOTS, RANGES, Ranked, Spend, type Pivot, type TintOf } from './shared'
 
-/**
- * Spend: what it cost, and where it went — full width, over 7, 30 or 90 days.
- *
- * Overview draws the same two bands as a bento for the quick read; this is
- * the page for sitting with them, so both take the full measure and the
- * range control that changes them both lives in this one header rather than
- * the shell's.
- */
+const COST_LABEL: Record<LedgerReport['provenance'], string> = {
+  vendorMetered: 'Vendor-reported cost',
+  listPrice: 'List-price estimate',
+  mixed: 'Metered and estimated cost',
+  unknown: 'Usage cost',
+}
+
 export const SpendView = ({
   ledger,
   wideLedger,
@@ -20,6 +22,8 @@ export const SpendView = ({
   now,
   range,
   onRangeChange,
+  metric,
+  onMetricChange,
   mode,
   onModeChange,
   onScan,
@@ -34,13 +38,17 @@ export const SpendView = ({
   now: number
   range: number
   onRangeChange: (range: number) => void
+  metric: ChartMetric
+  onMetricChange: (metric: ChartMetric) => void
   mode: 'bars' | 'line'
   onModeChange: (mode: 'bars' | 'line') => void
   onScan: () => void
   pivot: Pivot
   onPivotChange: (pivot: Pivot) => void
-}) => (
-  <>
+}) => {
+  const coverage = ledger?.coverage
+  const requests = coverage ? coverage.priced + coverage.unpriced : null
+  return <>
     <Spend
       ledger={ledger}
       wideLedger={wideLedger}
@@ -52,9 +60,17 @@ export const SpendView = ({
       mode={mode}
       onModeChange={onModeChange}
       onScan={onScan}
-      rangeControl={
-        <PageOptions choices={[{id:'range',label:'How far back',value:String(range),items:RANGES,change:next=>onRangeChange(Number(next))}]} />
-      }
+      metric={metric}
+      onMetricChange={onMetricChange}
+      aggregate
+      onRangeChange={onRangeChange}
+      detailFacts={<DashboardStats facts={[
+        { id: 'cost', label: COST_LABEL[ledger?.provenance ?? 'unknown'] ?? 'Usage cost', value: ledger?.totalCost == null ? '—' : formatMoney(ledger.totalCost, ledger.currency),
+          caption: ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced ? 'Known subtotal' : ledger.currency) },
+        { id: 'priced', label: ledger?.provenance === 'vendorMetered' ? 'Requests with reported cost' : 'Requests with known cost',
+          value: coverage && requests !== null ? `${coverage.priced.toLocaleString()} / ${requests.toLocaleString()}` : '—' },
+        { id: 'tokens', label: 'Recorded tokens', value: ledger?.totalTokens != null ? formatTokens(ledger.totalTokens) : '—' },
+      ]} />}
     />
 
     <Section level="heading" title="Where it went" action={
@@ -63,6 +79,7 @@ export const SpendView = ({
       <Ranked
         ledger={ledger}
         wideLedger={wideLedger}
+        metric={metric}
         pivot={pivot}
         range={range}
         now={now}
@@ -71,4 +88,4 @@ export const SpendView = ({
       />
     </Section>
   </>
-)
+}

@@ -34,8 +34,9 @@ import { switcherTrack, switcherItem } from './switcher'
 const Tabs = ({
   className,
   orientation = 'horizontal',
+  scrollable = false,
   ...props
-}: TabsPrimitive.Root.Props) => (
+}: TabsPrimitive.Root.Props & { scrollable?: boolean }) => (
   <TabsPrimitive.Root
     data-slot="tabs"
     orientation={orientation}
@@ -55,6 +56,7 @@ const Tabs = ({
      */
     className={cn(
       'group/tabs flex gap-2 data-[orientation=horizontal]:flex-col',
+      scrollable && '@container/tabs min-w-0 overflow-x-auto',
       className,
     )}
     {...props}

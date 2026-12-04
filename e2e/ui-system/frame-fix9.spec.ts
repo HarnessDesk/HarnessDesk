@@ -70,10 +70,13 @@ test('FIX9 command card waits for approval and names its folder', async ({ page 
   for (const [item0, view] of (['overview', 'spend']).entries()) test(`FIX9 empty spend has one statement and coverage once [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, `frame-wall=dashboard&frame-view=${view}&frame-empty-usage=1`)
-    const cost = page.getByRole('region', { name: 'What it cost', exact: true })
+    if (view === 'spend') await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    else await page.getByRole('button', { name: /^Usage cost/ }).click()
+    const cost = page.getByRole('region', { name: view === 'spend' ? 'Usage by day' : 'What it cost', exact: true })
     await expect(cost.locator('[data-slot="chart-title"]').first()).toHaveText('—')
     await expect(cost).toContainText('No usage recorded in this window')
     await expect(cost.getByText('0 of 30 days with usage', { exact: true })).toHaveCount(1)
+    if (view === 'spend') await cost.getByRole('button', { name: 'Usage details' }).click()
     await expect(cost.locator('[data-slot="chart-foot"]')).not.toContainText('days with usage')
     await expect(cost).not.toContainText('unpriced')
     if (view === 'overview') await expect(page.getByRole('button', { name: /^Usage cost/ })).not.toContainText('unpriced')
@@ -87,6 +90,8 @@ test('FIX9 command card waits for approval and names its folder', async ({ page 
   for (const [item0, state] of (['mixed', 'zero']).entries()) test(`FIX9 shorter spend figures distinguish rowless dates from explicit zero [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, `frame-wall=dashboard&frame-view=spend&frame-fix9-ledger=${state}`)
+    await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    await page.getByRole('button', { name: 'Usage details', exact: true }).click()
     const today = page.locator('[data-slot="stat"]').filter({ hasText: 'Today' })
     await expect(today).toContainText(state === 'zero' ? '$0' : 'No record yet')
     if (state === 'mixed') await expect(today).not.toContainText('$0')

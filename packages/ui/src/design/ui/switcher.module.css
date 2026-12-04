@@ -52,3 +52,8 @@
   background: transparent;
   box-shadow: inset 0 calc(-1 * var(--hd-space-0-5)) var(--hd-foreground);
 }
+
+/* Give reading-width tab strips their full set of destinations before they scroll. */
+@container tabs (max-width: 345px) {
+  .track[data-look='quiet'] .item.item { padding-inline: var(--hd-space-1); }
+}

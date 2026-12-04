@@ -5,9 +5,9 @@ import { runtimeId, type LedgerReport, type RuntimeId } from '@harnessdesk/proto
 import {
   addDays,
   buildDayRange,
+  buildCalendarGrid,
   buildHourGrid,
   buildYearGrid,
-  earliestScannedDay,
   localMidnight,
   quartileLevels,
   toHourGridCell,
@@ -79,21 +79,17 @@ describe('buildDayRange — the three kinds of nothing', () => {
     expect(cells[cells.length - 1]?.scanned).toBe(true)
   })
 
-  it('marks a scanned day with nothing spent as a real zero', () => {
+  it('keeps interior gaps unknown and a recorded zero available', () => {
     const ledger = report([
       { day: addDays(TODAY, -2), runtime: CODEX, cost: 4, tokens: 400 },
-      { day: TODAY, runtime: CODEX, cost: 4, tokens: 400 },
+      { day: TODAY, runtime: CODEX, cost: 0, tokens: 0 },
     ])
     const cells = buildDayRange(ledger, addDays(TODAY, -2), TODAY, TODAY)
-    // The middle day (-1) is inside the scanned range (>= earliest row) but has no cost.
-    const middle = cells[1]
-    expect(middle?.day).toBe(addDays(TODAY, -1))
-    expect(middle?.scanned).toBe(true)
-    expect(middle?.tokens).toBe(0)
+    expect(cells.map(cell => cell.scanned)).toEqual([true, false, true])
+    expect(cells.at(-1)?.tokens).toBe(0)
   })
 
   it('has no scanned days at all when the ledger holds no rows', () => {
-    expect(earliestScannedDay(report([]))).toBeNull()
     const cells = buildDayRange(report([]), addDays(TODAY, -3), TODAY, TODAY)
     expect(cells.every((cell) => !cell.scanned)).toBe(true)
   })
@@ -341,7 +337,7 @@ describe('buildHourGrid', () => {
     const populated = toHourGridCell(cell, quartileLevels([cell.value]))
     expect(populated.tooltip).toEqual({
       title: 'Tuesday 10–11 AM',
-      footer: { label: 'Total', value: '1.2M tokens · 84 calls' },
+      footer: { label: 'Total', value: '1,200,000 tokens · 84 calls' },
     })
     const zero = toHourGridCell({ ...cell, tokens: 0, requests: 0, value: 0 }, () => 4)
     expect(zero.level).toBe(0)
@@ -356,4 +352,15 @@ it('pads the year to whole weeks without inventing unscanned days outside its 36
   const cells = buildYearGrid(report(days), now).weeks.flat().filter(cell => cell !== null)
   expect(cells).toHaveLength(365)
   expect(cells.every(cell => cell.scanned)).toBe(true)
+})
+
+it('frames exactly 91 dates around the Monday-first weeks at either end', () => {
+  const now = new Date('2026-03-19T12:00:00').getTime()
+  const grid = buildCalendarGrid(report([]), now, 91)
+  expect(grid.weeks).toHaveLength(14)
+  const days = grid.weeks.flat().filter(cell => cell !== null)
+  expect(days).toHaveLength(91)
+  expect(days[0]?.day).toBe(addDays(localMidnight(now), -90))
+  expect(days.at(-1)?.day).toBe(localMidnight(now))
+  expect(grid.weeks.at(-1)?.slice(4)).toEqual([null, null, null])
 })

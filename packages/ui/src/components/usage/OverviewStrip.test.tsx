@@ -149,3 +149,21 @@ it('counts runtimes in both partial-coverage captions', () => {
   act(() => root.render(<OverviewStrip reports={[]} ledger={report} wideLedger={null} range={30} now={0} metric="value" onMetricChange={() => {}} onOpenPlan={() => {}} />))
   for (const label of ['Turns', 'Tokens']) expect(host.querySelector(`button[title^="${label}"]`)?.textContent).toContain('known for 1 of 2 runtimes')
 })
+
+it('compares cost only for covered dates with matching currency and pricing', () => {
+  const today = new Date(2026, 8, 30).getTime()
+  const yesterday = new Date(2026, 8, 29).getTime()
+  const runtime = runtimeId('alpha')
+  const current = { ...ledger('listPrice'), daily: [{ day: today, runtime, cost: 12, tokens: 100 }] }
+  const wide = { ...current, days: 2, daily: [{ day: yesterday, runtime, cost: 6, tokens: 50 }, ...current.daily] }
+  const draw = (report: LedgerReport, previous: LedgerReport) => {
+    act(() => root.render(<OverviewStrip reports={[]} ledger={report} wideLedger={previous} range={1}
+      now={today} metric="value" onMetricChange={() => {}} onOpenPlan={() => {}} />))
+    return host.querySelector('button[title^="Usage cost"] [data-slot="delta"]')?.textContent
+  }
+  expect(draw(current, wide)).toContain('100%')
+  expect(draw(current, { ...wide, coverage: { ...wide.coverage, unpriced: 1 } })).toBeUndefined()
+  expect(draw({ ...current, coverage: { ...current.coverage, daysCovered: 0 }, daily: [] }, wide)).toBeUndefined()
+  expect(draw(current, { ...wide, provenance: 'vendorMetered' })).toBeUndefined()
+  expect(draw(current, { ...wide, currency: 'EUR' })).toBeUndefined()
+})

@@ -41,21 +41,22 @@ import { dotTint, dotTone, inkTone, softTone, type Tint, type Tone } from './ton
 /* --- the frame ------------------------------------------------------------ */
 
 /**
- * A chart's panel: a matted card.
- *
- * The outer element is a hairline border around a 2px gutter of the muted
- * ground, and the figure sits on the card colour inside it. That gutter is
- * the whole trick — it separates the chart's own ink from the page without a
- * second border, and it gives the header somewhere to sit that is visibly not
- * the plotting area. A plain card puts the title, the toolbar and the axis on
- * one continuous surface, and the reader has to work out where the data
- * starts.
+ * The plain panel groups a summary, plot and legend on one surface with the
+ * same hairline and content edge as a framed table. The matted panel puts
+ * each band on a card inside a 2px gutter.
  */
-const ChartFrame = ({ className, ...props }: React.ComponentProps<'section'>) => (
+const ChartFrame = ({ className, surface = 'matted', ...props }: React.ComponentProps<'section'> & {
+  /** A continuous surface for a summary, plot and optional details sharing one frame. */
+  surface?: 'matted' | 'plain'
+}) => (
   <section
     data-slot="chart-frame"
+    data-surface={surface}
     className={cn(
-      'rounded-(--hd-radius-lg) border border-(--hd-border) bg-(--hd-muted)/60 p-(--hd-space-0-5)',
+      'group/chart',
+      surface === 'plain'
+        ? 'flex flex-col gap-(--hd-inset-card) rounded-(--hd-radius) bg-(--hd-card) py-(--hd-inset-row) shadow-(--hd-hairline)'
+        : 'rounded-(--hd-radius-lg) border border-(--hd-border) bg-(--hd-muted) p-(--hd-space-0-5)',
       className,
     )}
     {...props}
@@ -63,14 +64,15 @@ const ChartFrame = ({ className, ...props }: React.ComponentProps<'section'>) =>
 )
 
 /**
- * The inner surface. Split from the frame so a card can hold two of them —
- * a stat band above a plot — separated by the gutter rather than by a rule.
+ * A band inside the chart. The frame sets whether bands share one surface
+ * or paint individual cards.
  */
 const ChartCard = ({ className, ...props }: React.ComponentProps<'div'>) => (
   <div
     data-slot="chart-card"
     className={cn(
       'rounded-(--hd-radius-matted) bg-(--hd-card) p-(--hd-inset-card)',
+      'group-data-[surface=plain]/chart:rounded-none group-data-[surface=plain]/chart:bg-transparent group-data-[surface=plain]/chart:px-(--hd-inset-row) group-data-[surface=plain]/chart:py-0',
       className,
     )}
     {...props}
@@ -148,7 +150,7 @@ const ChartFoot = ({ className, ...props }: React.ComponentProps<'div'>) => (
   <div
     data-slot="chart-foot"
     className={cn(
-      'text-(--hd-muted-foreground) flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2 text-xs',
+      'text-(--hd-muted-foreground) flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2 text-xs group-data-[surface=plain]/chart:px-(--hd-inset-row) group-data-[surface=plain]/chart:pt-0',
       className,
     )}
     {...props}
@@ -651,6 +653,7 @@ const DayColumns = ({
   height = 96,
   label,
   emptyLabel = 'Nothing spent',
+  aggregate = false,
   mode = 'bars',
   ghost,
   today,
@@ -666,6 +669,8 @@ const DayColumns = ({
   height?: number
   label: string
   emptyLabel?: string
+  /** Draw the total as one neutral column while keeping the per-series readings in its tooltip. */
+  aggregate?: boolean
   /** Stacked columns split by series, or one area line for the whole period. */
   mode?: 'bars' | 'line'
   /**
@@ -801,7 +806,7 @@ const DayColumns = ({
   }
 
   return (
-    <div data-slot="day-columns" className={cn('relative', className)} {...props}>
+    <div data-slot="day-columns" className={cn('relative', visibleAxisTicks && 'py-[calc(var(--hd-line-xs)/2)]', className)} {...props}>
       <div className="flex items-stretch gap-2">
         {visibleAxisTicks && (
           <div
@@ -848,7 +853,7 @@ const DayColumns = ({
                the denominator from the same parts that are drawn makes the
                column self-consistent whatever the ledger says. */
             const drawn = series.map((_, part) => Math.max(0, bucket.parts[part] ?? 0))
-            const drawnTotal = drawn.reduce((sum, part) => sum + part, 0)
+            const drawnTotal = aggregate ? Math.max(0, bucket.total) : drawn.reduce((sum, part) => sum + part, 0)
             const isToday = index === today
             return (
               <div
@@ -860,11 +865,11 @@ const DayColumns = ({
               >
                 {bucket.unknown ? (
                   /* A missing or unavailable reading, never an empty $0 gap.
-                     Full height: there is nothing to scale, not a reading of
-                     zero. The label explains the cause without changing it. */
+                     A hatched baseline marker keeps gaps distinct from observed zeros in the aggregate plot. */
                   <span
                     className={cn(
-                      'h-full w-full rounded-t-(--hd-radius-2xs) opacity-70',
+                      'w-full rounded-t-(--hd-radius-2xs) opacity-70',
+                      aggregate ? 'h-(--hd-space-1)' : 'h-full',
                       isToday && 'outline outline-dashed outline-1 -outline-offset-1 outline-(--hd-muted-foreground)',
                     )}
                     style={{ background: 'var(--hd-chart-heat-not-scanned)' }}
@@ -874,6 +879,7 @@ const DayColumns = ({
                     <div
                       className={cn(
                         'flex w-full flex-col-reverse overflow-hidden rounded-t-(--hd-radius-2xs) transition-opacity',
+                        aggregate && 'bg-(--hd-secondary-foreground)',
                         active !== null && index !== active && 'opacity-45',
                         isToday && 'outline outline-dashed outline-1 -outline-offset-1 outline-(--hd-foreground)',
                       )}
@@ -881,7 +887,7 @@ const DayColumns = ({
                         height: ceiling > 0 ? `${Math.max(0, Math.min(100, (drawnTotal / ceiling) * 100))}%` : '0%',
                       }}
                     >
-                      {series.map((entry, part) => {
+                      {!aggregate && series.map((entry, part) => {
                         const value = drawn[part] ?? 0
                         if (value <= 0 || drawnTotal <= 0) return null
                         return (

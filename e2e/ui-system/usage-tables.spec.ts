@@ -115,8 +115,11 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
     await page.evaluate(async () => { await document.fonts.ready })
     const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
+    const summary = dashboard.locator('[data-slot="card"]').filter({ hasText: 'Alpha',
+      has: page.getByRole('progressbar', { name: '5 h — what is left' }) }).first()
+    await summary.getByRole('button', { name: /^View plan details/ }).click()
     const card = dashboard.locator('[data-slot="card"]').filter({ has: page.locator('[data-slot="usage-meter-row"]') }).first()
-    // Three lanes, two rows: the headline is the 5 h window, and the rows say only the windows it does not.
+    // Overview promotes one window; its Plans detail reveals the remaining two.
     await expect(card.locator('[data-slot="usage-meter-row"]')).toHaveCount(2)
     await alignedMeters(card.locator('[data-slot="usage-meter-row"]'))
     await page.evaluate(async () => {
@@ -215,7 +218,18 @@ for (const theme of ['light', 'dark'] as const) {
 test('Dashboard Project preview counts its retained Run through the batch history loader', async ({ page }) => {
   await page.goto('/preview.html?frames=dashboard-overview,settings-sheet,sidebar-column,goal-accounting,insight-partial,insight-loaded,supported-plan-meters&view=projects')
   const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
-  const row = dashboard.getByRole('row', { name: /Storefront/ })
+  await dashboard.evaluate(node => { (node as HTMLElement).style.width = '360px' })
+  const ledger = dashboard.getByRole('region', { name: 'Project usage', exact: true })
+  await expect(ledger.getByRole('columnheader', { name: 'Tokens' })).toBeVisible()
+  await expect(ledger.getByRole('row', { name: /harnessdesk-site/ })).toBeVisible()
+  const project = dashboard.getByRole('region', { name: /^Team usage in / })
+  const row = project.getByRole('row', { name: /Storefront/ })
+  await ledger.getByRole('combobox', { name: 'Project ledger range' }).selectOption('7')
+  await expect(project.getByRole('combobox', { name: 'Project usage range' })).toHaveValue('30')
+  await expect(project.getByText('Recorded cost', { exact: true })).toBeVisible()
+  const overflowing = await dashboard.locator('th, td, [data-slot="table-container"]').evaluateAll(cells =>
+    cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent))
+  expect(overflowing).toEqual([])
   await expect(row.locator('td').nth(1)).toHaveText('1')
   await expect(dashboard.getByText('Run counts are unavailable for some Teams.')).toHaveCount(0)
 })
@@ -225,7 +239,23 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/preview.html?frames=dashboard-overview,settings-sheet,sidebar-column,goal-accounting,insight-partial,insight-loaded,supported-plan-meters&view=plans')
     await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
     const table = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible').locator('[data-slot="plans-table"]')
-    await table.locator('xpath=ancestor::*[@data-page-destination][1]').evaluate(node => { (node as HTMLElement).style.width = '480px' })
+    const pane = table.locator('xpath=ancestor::*[@data-page-destination][1]')
+    for (const width of [390, 720]) {
+      await pane.evaluate((node, w) => { (node as HTMLElement).style.width = w + 'px' }, width)
+      const fit = await table.evaluate(node => {
+        // The fixture uses long addresses. Measure the available name line
+        // against a normal plan name in the same font, without changing it.
+        const name = node.querySelector<HTMLElement>('[data-role="subject"]')!
+        const ctx = document.createElement('canvas').getContext('2d')!
+        ctx.font = getComputedStyle(name).font
+        const subjects = node.querySelectorAll('tbody td:first-child [data-role="meta"], tbody td:nth-child(3)')
+        return { nameRoom: name.parentElement!.clientWidth, needed: ctx.measureText('Review agent').width,
+          clipped: [...subjects].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.textContent) }
+      })
+      expect(fit.nameRoom).toBeGreaterThanOrEqual(fit.needed)
+      expect(fit.clipped).toEqual([])
+    }
+    await pane.evaluate(node => { (node as HTMLElement).style.width = '480px' })
     const button = table.locator('button[aria-controls^="plans-row-body"]').first()
     const name = await button.locator('xpath=ancestor::tr').locator('td').first().locator('[data-role="subject"]').textContent()
     await expect(button).toHaveAttribute('aria-expanded', 'false')

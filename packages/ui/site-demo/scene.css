@@ -54,36 +54,32 @@
 .site-scene[data-site-scene="dashboard-spend"] [data-slot="chart-head"] [data-slot="chart-hint"] { grid-column: 1 / -1; grid-row: auto; text-wrap: balance; }
 /* The site panels have a fixed width. Override the grid's inline minimum
    tracks here so every day fits, retaining each cell's square aspect ratio. */
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-frame"] > [data-slot="chart-card"]:first-child { gap: var(--hd-space-3); }
-.site-scene[data-site-scene="dashboard-activity"] > .site-dashboard-focus { height: 100%; }
-.site-scene[data-site-scene="dashboard-activity"] section[aria-label="When it ran"],
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-frame"],
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-card"] + [data-slot="chart-card"] {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
+.site-scene[data-site-scene="dashboard-activity"] [data-slot="stat-row"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-/* Five readings share one row, so the calendar keeps the height it needs. */
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="stat-row"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-/* Distribute the calendar's rows over the remaining plot height. Its 53
-   columns still determine square cells; tighter week gaps enlarge them. */
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-card"] + [data-slot="chart-card"] > div,
-.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-card"] + [data-slot="chart-card"] > div > div:has(> [role="group"]) {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
+.site-scene[data-site-scene="dashboard-activity"] :is([data-slot="chart-card"], [data-slot="chart-foot"]) {
+  padding-block: var(--hd-space-2);
 }
-.site-scene[data-site-scene="dashboard-activity"] [role="group"] { flex: 1; }
-.site-scene[data-site-scene="dashboard-activity"] :is([aria-label="Tokens or cost per day, this year"], [aria-label="Tokens or cost per day, last 12 months"]) {
+.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-card"]:first-child,
+.site-scene[data-site-scene="dashboard-activity"] [data-slot="chart-foot"] {
+  padding-block: var(--hd-space-1);
+}
+.site-scene[data-site-scene="dashboard-activity"] [role="group"] {
+  --heat-grid-min-width: 0px;
+  width: 100%;
+}
+.site-scene[data-site-scene="dashboard-activity"] [aria-label="Tokens or cost per day, last 12 months"] {
   grid-template-columns: auto repeat(53, minmax(0, 1fr)) !important;
   column-gap: calc(var(--hd-space-px) / 2);
 }
-.site-scene[data-site-scene="dashboard-activity"] [aria-label="Tokens or cost per day, per agent, last 13 weeks"] {
+.site-scene[data-site-scene="dashboard-activity"] [aria-label="Tokens or cost per day, per runtime, last 13 weeks"] {
   grid-template-columns: auto repeat(91, minmax(0, 1fr)) !important;
+  column-gap: var(--hd-space-px);
 }
-.site-scene[data-site-scene="dashboard-activity"] [role="group"] [data-level] { min-height: 0; }
+.site-scene[data-site-scene="dashboard-activity"] [role="group"] :is([data-level], [data-state]) {
+  min-height: 0;
+  max-height: var(--hd-space-4);
+}
 .site-scene[data-scene-motion="reduce"] *,
 .site-scene[data-scene-motion="reduce"] *::before,
 .site-scene[data-scene-motion="reduce"] *::after { animation: none !important; transition: none !important; }

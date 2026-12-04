@@ -15,7 +15,9 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`FIX10 partly read spend agrees across ranges and keeps rowless days unknown [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix10-ledger=partial', theme)
-    const cost = page.getByRole('region', { name: 'What it cost', exact: true })
+    await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    await page.getByRole('button', { name: 'Usage details', exact: true }).click()
+    const cost = page.getByRole('region', { name: 'Usage by day', exact: true })
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('$23.09')
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('3 of 7 days with history')
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('No record yet')
@@ -60,9 +62,9 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
 
     await openFrame(page, 'frame-wall=dashboard&frame-view=activity&frame-empty-usage=1', theme)
     const activity = page.getByRole('region', { name: 'When it ran', exact: true })
-    await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Last 12 months', 'Active days', 'Streak · best 0', 'Busiest day', 'Did the most'])
+    await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Tokens', 'Days with records'])
     await page.getByRole('combobox', { name: 'Show by', exact: true }).selectOption('hour')
-    await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Tokens, last 12 months', 'Busiest hour', 'Busiest day of the week'])
+    await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Tokens, last 12 months', 'Days with records'])
 
 
   })

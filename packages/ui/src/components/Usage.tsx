@@ -1,31 +1,29 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { MainPageInput } from '../app/main-page-entries'
-import type { InsightReport, LedgerReport, RuntimeId, UsageReport } from '@harnessdesk/protocol'
+import type { LedgerQuery, LedgerReport, RuntimeId } from '@harnessdesk/protocol'
 import { trackedUsage } from '@harnessdesk/protocol'
 
-import { byUrgency, costClause, runway, usageAskedOf, formatAge, describeHostReport } from '../lib/usage'
+import { byUrgency, runway, usageStandingOf, usageAskedOf, formatAge, describeHostReport } from '../lib/usage'
 import { useSnapshot, useStore } from '../state/context'
 import { HostTimeProvider } from '../state/host-time-context'
-import { Page, PageOptions, PageExplanation } from '../design'
+import { Page, PageOptions, PageExplanation, EmptyState, Section } from '../design'
 import { DashboardBar } from '../panels/dashboard-bar'
 import { useDestinationPage } from '../panels/destination-page'
 import {
   DEFAULT_RANGE,
-  reportNeedsAttention,
   silentAgentsOf,
   tintsForRoster,
   type Pivot,
 } from './usage/shared'
 import { OverviewView } from './usage/OverviewView'
-import type { StripMetric } from './usage/OverviewStrip'
+import { stripChartMetric, type StripMetric } from './usage/OverviewStrip'
 import { PlansView } from './usage/PlansView'
 import { SpendView } from './usage/SpendView'
 import { ActivityView } from './usage/ActivityView'
 import { ProjectsView } from './usage/ProjectsView'
-import type { HeatMetric, HourMetric } from '../lib/heat'
-import type { HeatView } from './UsageActivity'
+import { localMidnight, type HeatMetric, type HourMetric } from '../lib/heat'
+import { initialHeatView, type HeatView } from './UsageActivity'
 
 /**
  * Dashboard readings are decided by the usage libraries and supplied sources.
@@ -33,6 +31,33 @@ import type { HeatView } from './UsageActivity'
  * history owns its five views and account scope. Names come from presentation.
  */
 export type DashboardView = 'overview' | 'plans' | 'spend' | 'activity' | 'projects'
+
+/** Start a read on first use. One promise per input shares pending reads on tab switches.
+ * Only the current input may paint, even if a previous scope answers late. */
+function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>) {
+  const request = useMemo(() => {
+    let pending: Promise<T | null> | null = null
+    return () => pending ??= read().then(value => {
+      if (value === null) pending = null
+      return value
+    }, error => {
+      pending = null
+      throw error
+    })
+  }, [read])
+  const [result, setResult] = useState<{ request: typeof request; value: T | null; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let current = true
+    void request().then(value => {
+      if (current) setResult({ request, value, error: null })
+    }, (error: unknown) => {
+      if (current) setResult({ request, value: null, error: error instanceof Error ? error.message : 'Recorded usage could not be read.' })
+    })
+    return () => { current = false }
+  }, [enabled, request])
+  return result?.request === request ? result : null
+}
 
 /** Controlled retained Dashboard body. View and account scope belong to destination history. */
 export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPlanSettings }: {
@@ -49,33 +74,17 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   useEffect(() => setNow(Date.now()), [snapshot.usage])
   const [pivot, setPivot] = useState<Pivot>('runtime')
   const [range, setRange] = useState<number>(DEFAULT_RANGE)
-  const [ledger, setLedger] = useState<LedgerReport | null>(null)
-  /**
-   * The previous period, read in one extra query for twice the range —
-   * `days: range * 2`, capped at 365 by the host — and split in `lib/ledger`
-   * rather than asked for separately: see the shell's own note in git
-   * history for why a second `range`-sized query would not do.
-   */
-  const [wideLedger, setWideLedger] = useState<LedgerReport | null>(null)
+  const [revision, setRevision] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [insightRange, setInsightRange] = useState<{ root: string | null; days: number }>({ root: null, days: 30 })
   const [insightView, setInsightView] = useState<'goal' | 'agent'>('goal')
-  /**
-   * "When it ran"'s own query and toggles, owned here rather than by the
-   * band itself: Overview and Activity each mount `UsageActivity`, and
-   * before this every switch between them fired a fresh 365-day query and
-   * reset the Year/By agent and Tokens/Cost toggles (review of #1057, item
-   * 4). The two ledger effects above already make this shape; this is the
-   * third.
-   */
-  const [yearLedger, setYearLedger] = useState<LedgerReport | null>(null)
-  const [heatView, setHeatView] = useState<HeatView>('year')
+  const [heatView, setHeatView] = useState<HeatView>(initialHeatView)
   const [heatDayMetric, setHeatDayMetric] = useState<HeatMetric>('tokens')
   const [heatHourMetric, setHeatHourMetric] = useState<HourMetric>('tokens')
   /** The Overview strip's own chart toggle — see `OverviewStrip.tsx`. Owned here, not by the strip, the same reason `pivot` and `mode` are: it is one piece of state for a view that unmounts and remounts as the rail switches. */
-  const [stripMetric, setStripMetric] = useState<StripMetric>('value')
-  const [insightReport, setInsightReport] = useState<InsightReport | null>(null)
-  const [insightProblem, setInsightProblem] = useState<string | null>(null)
+  const [stripMetric, setStripMetric] = useState<StripMetric>('tokens')
+  const [initialPlan, setInitialPlan] = useState<string | null>(null)
+  useEffect(() => { if (view === 'plans') setInitialPlan(null) }, [view])
 
   // Countdowns are the point of half this screen, so the clock has to move.
   useEffect(() => {
@@ -86,12 +95,14 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [active])
 
   useEffect(() => {
-    if (active) void store.loadUsage()
-  }, [active, store])
-
-  useEffect(() => {
     if (!active) return
-    const read = () => { if (document.visibilityState !== 'hidden') void store.loadUsage() }
+    let pending: Promise<void> | null = null
+    const read = () => {
+      if (document.visibilityState !== 'hidden' && !pending) {
+        pending = store.loadUsage().finally(() => { pending = null })
+      }
+    }
+    read()
     const timer = window.setInterval(read, 120_000)
     window.addEventListener('focus', read)
     document.addEventListener('visibilitychange', read)
@@ -102,44 +113,32 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     }
   }, [active, store])
 
-  useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    void store
-      .ledger({ days: range, groupBy: pivot, ...(scope ? { runtime: scope } : {}) })
-      .then((report) => {
-        if (!cancelled) setLedger(report)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [active, store, pivot, scope, range, snapshot.scan?.finishedAt])
-
-  useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    void store
-      .ledger({ days: Math.min(365, range * 2), groupBy: 'runtime', ...(scope ? { runtime: scope } : {}) })
-      .then((report) => {
-        if (!cancelled) setWideLedger(report)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [active, store, scope, range, snapshot.scan?.finishedAt])
-
-  useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    void store
-      .ledger({ days: 365, groupBy: 'runtime', ...(scope ? { runtime: scope } : {}) })
-      .then((report) => {
-        if (!cancelled) setYearLedger(report)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [active, store, scope, snapshot.scan?.finishedAt])
+  const scanFinished = snapshot.scan?.finishedAt
+  const today = localMidnight(now)
+  // A new scan, day or activation starts a fresh set of reports. The same
+  // project or runtime query can be used by more than one Dashboard view.
+  const ledgerCache = useMemo(() => new Map<string, Promise<LedgerReport | null>>(), [store, scanFinished, today, revision, active])
+  const readLedger = useCallback((days: number, groupBy: LedgerQuery['groupBy']) => {
+    const key = JSON.stringify([days, groupBy, scope])
+    const saved = ledgerCache.get(key)
+    if (saved) return saved
+    const pending = store.ledger({ days, groupBy, ...(scope ? { runtime: scope } : {}) })
+    ledgerCache.set(key, pending)
+    if (ledgerCache.size > 24) ledgerCache.delete(ledgerCache.keys().next().value!)
+    const forget = () => { if (ledgerCache.get(key) === pending) ledgerCache.delete(key) }
+    void pending.then(value => { if (value === null) forget() }, forget)
+    return pending
+  }, [store, scope, ledgerCache])
+  const history = view === 'overview' || view === 'spend'
+  const periodRead = useDashboardRead(active && history,
+    useCallback(() => readLedger(range, pivot), [readLedger, range, pivot]))
+  const ledger = periodRead?.value ?? null
+  const wideLedger = useDashboardRead(active && history,
+    useCallback(() => readLedger(Math.min(365, range * 2), 'runtime'), [readLedger, range]))?.value ?? null
+  const yearRead = useDashboardRead(active && view === 'activity',
+    useCallback(() => readLedger(365, 'runtime'), [readLedger]))
+  const projectLedger = useDashboardRead(active && view === 'projects',
+    useCallback(() => readLedger(range, 'project'), [readLedger, range]))?.value
 
   const projectRoot = snapshot.workspace?.repo?.root ?? snapshot.workspace?.path ?? null
   // A range belongs to its project. Reset before its new read, rather than
@@ -147,31 +146,11 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   if (insightRange.root !== projectRoot) setInsightRange({ root: projectRoot, days: 30 })
   const insightDays = insightRange.root === projectRoot ? insightRange.days : 30
 
-  // Project usage, loaded once per scope/root — not per `insightView` — so
-  // switching Projects' own By Goal/By Agent toggle, or switching away and
-  // back to Projects, issues no new read (review of #1057, item 4).
-  useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    setInsightReport(null)
-    setInsightProblem(null)
-    if (!projectRoot) return () => {
-      cancelled = true
-    }
+  const insight = useDashboardRead(active && view === 'projects' && projectRoot !== null, useCallback(async () => {
+    if (!projectRoot) return null
     const to = Date.now()
-    const from = to - insightDays * 86_400_000
-    void store
-      .readUsageInsight({ root: projectRoot, from, to, ...(scope ? { runtime: scope } : {}) })
-      .then((next) => {
-        if (!cancelled) setInsightReport(next)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setInsightProblem(error instanceof Error ? error.message : 'Recorded usage could not be read.')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [active, store, projectRoot, scope, insightDays])
+    return store.readUsageInsight({ root: projectRoot, from: to - insightDays * 86_400_000, to, ...(scope ? { runtime: scope } : {}) })
+  }, [store, projectRoot, insightDays, scope, scanFinished, today, revision, active]))
 
   const off = useMemo(() => new Set(snapshot.usageOff), [snapshot.usageOff])
   const tracked = useMemo(
@@ -193,7 +172,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     () => new Map(snapshot.runtimes.map((info) => [info.id, info] as const)),
     [snapshot.runtimes],
   )
-  const nameOf = (id: RuntimeId): string => byId.get(id)?.presentation.name ?? 'Unavailable account'
+  const nameOf = (id: RuntimeId): string => byId.get(id)?.presentation.name ?? 'Unavailable runtime'
 
   const agentTints = useMemo(() => tintsForRoster(snapshot.runtimes), [snapshot.runtimes])
 
@@ -212,13 +191,15 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     [everyReport, scope],
   )
 
-  const attention = useMemo(
-    () =>
-      reports.filter((report) =>
-        hostTime !== null && !describeHostReport(report, hostTime).stale && reportNeedsAttention(report, hostTime.lowerMs) && reportNeedsAttention(report, hostTime.upperMs),
-      ),
-    [reports, hostTime?.lowerMs, hostTime?.upperMs],
-  )
+  const lowCount = useMemo(() => {
+    if (!hostTime) return 0
+    const lowAt = (report: typeof reports[number], at: number) => {
+      const { status } = usageStandingOf(report, at)
+      return status === 'low' || status === 'short' || status === 'out' || status === 'overdrawn'
+    }
+    return reports.filter(report => !describeHostReport(report, hostTime).stale &&
+      lowAt(report, hostTime.lowerMs) && lowAt(report, hostTime.upperMs)).length
+  }, [reports, hostTime?.lowerMs, hostTime?.upperMs])
 
   const summary = useMemo(() => {
     const empty = { exhausted: [], low: [], metered: 0, total: reports.length, nextReturn: null, headline: null, detail: '' }
@@ -236,8 +217,10 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
 
   const refresh = async (): Promise<void> => {
     setRefreshing(true)
-    await store.refreshUsage(scope ?? undefined)
-    setRefreshing(false)
+    try {
+      await store.refreshUsage(scope ?? undefined)
+      setRevision(previous => previous + 1)
+    } finally { setRefreshing(false) }
   }
 
   const oldest = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope)).reduce<number | null>(
@@ -250,52 +233,39 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   const borrowed = reports.find(
     (report) => report.lanes.length === 0 && (report.unverified?.lanes.length ?? 0) > 0,
   )
-  // The whole-dashboard sentence is Overview's alone — every other view
-  // already names itself in the rail and the title, so the same blurb under
-  // all five read as a caption for a screen the reader was not looking at
-  // (review of #1057, NIT 4). The borrowed-sign-in disclaimer is not that
-  // sentence: it is a safety-relevant fact that varies per report, so it
-  // earns its own one-liner (rule 9) on every view, not only Overview's.
-  const overview = view === 'overview'
-  const blurb = scoped
-    ? borrowed?.unverified
-      ? overview
-        ? `One runtime's plans, spend and history, read on this machine. Its plan figures are the ${borrowed.unverified.whose}'s, which may not be the account ${scoped.presentation.name} runs as.`
-        : `Its plan figures are the ${borrowed.unverified.whose}'s, which may not be the account ${scoped.presentation.name} runs as.`
-      : overview
-        ? `One runtime's plans, spend and history, read from ${scoped.presentation.name}'s own numbers on this machine.`
-        : undefined
-    : borrowed
-      ? overview
-        ? `What every plan has left, ${costClause(ledger?.provenance)}, and where it went, read from each runtime’s own numbers on this machine. A card headed by another sign-in shows that sign-in’s.`
-        : `A card headed by another sign-in shows that sign-in’s.`
-      : overview
-        ? `What every plan has left, ${costClause(ledger?.provenance)}, and where it went, read from each runtime’s own numbers on this machine.`
-        : undefined
+  const blurb = borrowed?.unverified
+    ? scoped
+      ? `Its plan figures are the ${borrowed.unverified.whose}'s, which may not be the account ${scoped.presentation.name} runs as.`
+      : 'A card headed by another sign-in shows that sign-in’s.'
+    : undefined
 
-  const scopeItems = [{ value: '', label: 'All accounts' }, ...[...new Set(everyReport.map(report => report.runtime))].map(id => ({
-    value: String(id), label: byId.get(id)?.presentation.name ?? 'Unavailable account',
+  const scopeItems = [{ value: '', label: 'All runtimes' }, ...tracked.map(info => ({
+    value: String(info.id), label: info.presentation.name,
   }))]
   // An unavailable route keeps its identity until the user chooses a scope.
-  if (scope !== null && !scopeItems.some(item => item.value === scope)) scopeItems.push({ value: scope, label: 'Unavailable account' })
+  if (scope !== null && !scopeItems.some(item => item.value === scope)) scopeItems.push({ value: scope, label: 'Unavailable runtime' })
+  const unreadHistory = <EmptyState tight title="Usage history unavailable" description="Refresh to try again." />
   return <HostTimeProvider interval={hostTime}><Page width="wide">
-    <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one account', mode: 'menu',
+    <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={oldest === null ? null : hostTime && formatAge(oldest, hostTime.lowerMs) === formatAge(oldest, hostTime.upperMs) ? `Read ${formatAge(oldest, hostTime.lowerMs)}` : 'Read time unverified'}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
-    <DashboardBar view={view} attention={attention.length} changeView={onView} />
+    <DashboardBar view={view} attention={lowCount} changeView={onView} />
     {blurb && <PageExplanation>{blurb}</PageExplanation>}
           {view === 'overview' && (
             <OverviewView
+              historyProblem={periodRead?.value === null ? unreadHistory : undefined}
               reports={reports}
               byId={byId}
               agentTints={agentTints}
               snapshot={snapshot}
               now={now}
               summary={summary}
-              silent={silent}
               scope={scope}
-              onGoToPlans={() => onView('plans')}
+              onGoToPlans={report => {
+                setInitialPlan(report ? `${report.runtime}:${report.account ?? ''}` : null)
+                onView('plans')
+              }}
               onRefreshAccount={(runtime) => void store.refreshUsage(runtime)}
               onStopTracking={(runtime) => store.setUsageTracked(runtime, false)}
               ledger={ledger}
@@ -304,15 +274,6 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
               mode={snapshot.spendChartMode}
               onModeChange={(next) => store.setSpendChartMode(next)}
               onScan={() => void store.scanUsage()}
-              pivot={pivot}
-              onPivotChange={setPivot}
-              yearLedger={yearLedger}
-              heatView={heatView}
-              onHeatViewChange={setHeatView}
-              heatDayMetric={heatDayMetric}
-              onHeatDayMetricChange={setHeatDayMetric}
-              heatHourMetric={heatHourMetric}
-              onHeatHourMetricChange={setHeatHourMetric}
               stripMetric={stripMetric}
               onStripMetricChange={setStripMetric}
               onOpenPlan={(runtime) => store.askSettings('runtimes', String(runtime))}
@@ -321,6 +282,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
 
           {view === 'plans' && (
             <PlansView
+              initialExpanded={initialPlan}
               reports={reports}
               byId={byId}
               snapshot={snapshot}
@@ -337,8 +299,10 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
             />
           )}
 
-          {view === 'spend' && (
+          {view === 'spend' && (periodRead?.value === null ? <Section level="heading" title="Recorded spend">{unreadHistory}</Section> :
             <SpendView
+              metric={stripChartMetric(stripMetric)}
+              onMetricChange={next => setStripMetric(next === 'cost' ? 'value' : next)}
               ledger={ledger}
               wideLedger={wideLedger}
               byId={byId}
@@ -355,13 +319,13 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
             />
           )}
 
-          {view === 'activity' && (
+          {view === 'activity' && (yearRead?.value === null ? <Section level="heading" title="When it ran">{unreadHistory}</Section> :
             <ActivityView
               byId={byId}
               scope={scope}
               now={now}
               scanFinishedAt={snapshot.scan?.finishedAt}
-              yearLedger={yearLedger}
+              yearLedger={yearRead?.value ?? null}
               heatView={heatView}
               onHeatViewChange={setHeatView}
               heatDayMetric={heatDayMetric}
@@ -378,10 +342,13 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
               insightView={insightView}
               onInsightViewChange={setInsightView}
               onGoal={(goal) => store.openGoal(goal)}
-              insightReport={insightReport}
-              insightProblem={insightProblem}
+              ledger={projectLedger}
+              range={range}
+              onRangeChange={setRange}
+              insightReport={insight?.value ?? null}
+              insightProblem={insight?.error ?? null}
               rangeDays={insightDays}
-              onRangeChange={days => setInsightRange({ root: projectRoot, days })}
+              onInsightRangeChange={days => setInsightRange({ root: projectRoot, days })}
             />
           )}
   </Page></HostTimeProvider>

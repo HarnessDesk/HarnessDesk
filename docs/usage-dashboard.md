@@ -574,17 +574,13 @@ own quota is never in this shape at all — it arrives through `agy`, filed
 under `UnverifiedUsage` rather than `lanes` because the sign-in cannot be tied
 to the agent's own account (see `UnverifiedUsage`), so it has no `billing` to
 fill — and OpenCode's Go tier has no reader yet (`bootstrap.ts`'s
-`localUsageFor`). Reading `earliestDay` into the heatmap is still open — see
-the field comments in `usage.ts` for exactly what each kind may never be
+`localUsageFor`). See the field comments in `usage.ts` for exactly what each kind may never be
 collapsed with.
 
 `SpendCoverage.earliestDay` is not one of the five shapes. It is the earliest
 day the ledger has *any* row for, unwindowed — a row horizon, not a scan
 horizon. `daysCovered` counts dates with recorded rows in the requested
-window. Neither proves that a rowless date was scanned or idle. The current
-heatmap does not consume `coverage.earliestDay`: it uses the first **loaded**
-daily row as its heuristic boundary and treats later rowless dates as zero.
-Spend instead treats every rowless day as unknown, regardless of that boundary.
+window. Neither proves that a rowless date was scanned or idle. Activity uses daily rows and the ledger’s covered dates. A gap between two recorded dates remains unknown.
 For session-total runtimes — OpenCode, Cline — the whole session lands on the
 day it was last touched; its gaps cannot establish when the agent was idle.
 
@@ -780,16 +776,11 @@ of the smaller surfaces below, landing on **Overview**. The window is the same
 shell as Settings — a rail of rows down the left, each a real page — and the
 rail lists **views**, not accounts:
 
-1. **Overview** — the whole story on one screen: every account reporting
-   limits, a bento of what it cost beside where it
-   went, and when it ran.
-2. **Plans** — every account in one table, sorted by what is left, filtered
-   by shape, expanding into its own shape's story; below it, whether it will
-   last, the accounts not being tracked, and the agents that report nothing.
-3. **Spend** — what it cost and where it went, full width, over 7, 30 or 90
-   days.
-4. **Activity** — when it ran, full width.
-5. **Projects** — project usage, by Goal or by Agent.
+1. **Overview** opens with each tracked plan’s available reading. Details opens that account in Plans. The usage figures below select the measure for the daily chart.
+2. **Plans** compares accounts in one table. Expand a row to inspect all its reported windows, reset times, prices and account actions.
+3. **Spend** opens on the daily chart and ranked breakdown. Usage details holds pricing coverage, shorter periods, chart style, exact daily values and rescan. The selected measure follows the user between Overview and Spend.
+4. **Activity** opens on a year on wide screens and the last 13 weeks on smaller screens. The same scoped ledger supports the full year, per-runtime history and hourly views.
+5. **Projects** ranks projects in the selected ledger window. The open project's Team and Agent attribution has its own range.
 
 <p align="center">
   <picture>
@@ -817,10 +808,10 @@ what a header control does, not what a rail does.
 
 A rail of views has none of these problems: five rows, five real pages, an
 icon and — on Plans alone, because it alone earns one — a count. **Scope moved
-to the header** instead: an "All accounts ▾" control beside every view's own
+to the header** instead: an "All runtimes ▾" control beside every view's own
 title, built on the same `Popover` + `Menu` a card's own "…" already draws —
 not a new select, which would be a second thing to learn — and lists one row
-per runtime (scope is by runtime, not by account) alongside "All accounts".
+per runtime (scope is by runtime, not by account) alongside "All runtimes".
 Picking one scopes whichever view is open exactly as clicking that account in
 the old rail did, and — unlike the old rail — the choice now survives a switch
 between views, because it is one piece of state the window remembers rather
@@ -857,7 +848,7 @@ breaks by status severity, then the soonest reset, then the runtime and the
 account, so the order is stable across refreshes), then the shapes with
 nothing measurable, `'none'` last of all. Built on `design/ui/table`, with Account, Status, Left, Resets and a trailing detail button. The plain account cell centres its identity face beside the account and its runtime/window fact; the face keeps the runtime's brand tint, with account initials distinguishing multiple signed-in accounts. The shape filters show only nonzero counts, as “All · N”, and return to All when the selected shape has no accounts. A runtime already represented by a ledger row is counted once; its sign-in action stays in the expanded detail.
 
-Left is one reading per shape: a continuous bar and percent for a window or allowance, the prepaid amount and a known approximate turn count for a balance, remaining budget for a metered key, and “No limit” for a free tier or unbudgeted key. The status says Ready, Low, On overage, Out or Not reporting, using the same word and tone in the row and its expanded frame. Below 640px, Account, Status, Left and the detail button remain. Enter, Space or a click on its Details button expands the row, and Escape collapses it and returns focus to the button.
+Left is one reading per shape: a continuous bar and percent for a window or allowance, the prepaid amount and a known approximate turn count for a balance, remaining budget for a metered key, “No limit” for a free tier, and “No budget set” for an unbudgeted key. The status says Ready, Low, On overage, Out or Not reporting, using the same word and tone in the row and its expanded frame. Below 640px, Account, Status, Left and the detail button remain. Enter, Space or a click on its Details button expands the row, and Escape collapses it and returns focus to the button.
 
 Project usage compares named Goals or Agents in a table, with Run and Seat counts and Cost when amounts exist. Team and frozen Run records supply names, flow and branch facts; unread Run counts remain a dash, with a visible note and Try again action when a Team's history could not be read. Entering By Goal or By Agent retries refused Teams while retaining successful reads. A shared row note appears once under the table; varying notes stay beside their row. The unattributed reason is shown when it adds to the label. Cost cells use a short Estimate or At least qualifier and their coverage phrase; the full basis and source age remain in the title. Project usage labels its own Last 30 days or Last 24 hours range, offers a return to 30 days, and resets to 30 days when the project changes. A range whose amounts cannot be read has one unknown-amounts warning; a partial read with figures says amounts are incomplete and keeps the known-subtotal qualification in the Cost cell. A partial read offers Last 24 hours until that range is already active; missing attribution alone does not. With no records the page has one empty sentence. With records but no attribution it names the selected grouping once, and the heading follows that grouping. Unattributed usage is the footer. Receipt Cost uses numeric KeyValue rows, with varying notes, the unattributed reason and total source age on full-width lines below each pair. A shared row note appears once below the list. Recorded usage sits under a strong footer rule; repeated source labels are named once with their file count; Sources keeps each full source sentence.
 
@@ -949,10 +940,7 @@ chip and is drawn under the table whenever either population is non-empty,
 independent of which chip is picked; the table itself has a row only for the
 second population, since the first has no report to have a row from at all.
 
-**The card, rule by rule** below still describes exactly what it always did —
-Overview's own grid draws it unchanged, and so does the Windows shape body
-above, reused rather than redrawn. Each of these is a bug that was found the
-hard way somewhere and is cheaper to design out than to fix:
+Overview uses the account card’s summary layout. It promotes one window and links to that account’s expanded Plans row. The expanded window card can show every reported limit. Both layouts use the same account, freshness and reset rules.
 
 - The headline says **"left"** in the word beside it. A bare percentage next
   to a bar is ambiguous, and a display preference silently flips it.
@@ -1174,17 +1162,7 @@ from the ranked rows, where it repeated down a column until it stopped reading
 as a warning and started reading as a category; it is a footnote under the
 table now, counting the rows it applies to.
 
-**When it ran is a calendar, not a chart of the current window.** It sits
-between "Where it went" and "Project usage", and it keeps its own ledger
-query — 365 days, independent of the money band's 7/30/90 range — because the
-question it answers, *when* did the work happen, is on a different clock from
-what a rolling window can show: a month of columns cannot draw a streak or
-name a busiest weekday, and a year of them would be a shape rather than a row
-of days. **Year** draws 53 weeks by 7 days, Monday first, with month labels
-across the top and today's cell ringed; **By agent** draws the last 13 weeks
-as one row per agent, so a pattern that belongs to one agent does not have to
-be read out of a shared column. Both read Tokens or Cost, and both follow the
-rail's scope like every band here.
+**Activity adapts to the window.** Its default calendar shows the year at desktop widths of 1280px and up and the last 91 local dates below that. The year and per-runtime views use the same scoped ledger, loaded when Activity opens. Switching the calendar view or measure reuses that read.
 
 **By hour** groups this year's recorded tokens or calls by local weekday and
 hour, Monday first; there is no cost figure at this granularity. A runtime
@@ -1201,34 +1179,9 @@ year's work: the six ordinary days in a week still land somewhere above
 empty, and the one unusual day is still the top of the scale, without erasing
 the six.
 
-**Three kinds of nothing, because a blank cell answers a different question
-each time.** In the current heatmap heuristic, a **zero** is a day at or after
-the first loaded daily row whose selected quantity totals zero, and draws as
-an empty cell, level 0. This includes rowless dates and does not prove that
-the day was scanned or idle. **No record yet** is a day
-before that loaded-row boundary, which is not "nothing happened" but "this
-screen cannot say". The fixed ledger shape (`LedgerDay`) carries no per-day
-scanned flag, so everything before that boundary is hatched rather than left
-blank. `coverage.earliestDay` already exists as an unwindowed row horizon but
-is not consumed by this heatmap; it is not a positive scan calendar. That
-calendar remains a separate follow-up under #1580. And with
-**Cost** selected, a day whose tokens were spent but whose cost reads as
-nothing is marked the same hatched way rather than as `$0` — real usage the
-ledger cannot price is not a free day, and `LedgerDay` has no per-day price
-flag to say otherwise, so `tokens > 0` with `cost <= 0` on a
-day within the heuristic boundary is read as unpriced rather than free. The
-same honesty
-applies to the facts card and the tooltip footer: a scope nothing in it can
-be priced reads "unpriced", never `$0`.
+A recorded zero, a missing daily record and an unknown price have distinct readings. The calendar uses daily rows and covered dates as evidence. An absent date remains unrecorded even between two active dates. Daily rows retain a numeric cost accumulator, so zero-cost rows with activity need the report’s pricing coverage to distinguish known zero from an uncertain price.
 
-**The ramp is the desk's own accent, not green.** A calendar heatmap reads a
-quantity — *how much*, not *pass or fail* — and green is this app's own
-verdict colour everywhere else it appears (`--hd-success`); using it here
-would make a busy day look like good news and a quiet one look like a
-warning, neither of which this band is claiming. Five tokens,
-`--hd-chart-heat-0` through `-4`, each a deeper wash of `--hd-accent`, plus
-`--hd-chart-heat-not-scanned` for the hatch — `design/foundation/tokens.css`,
-never a literal in the component.
+The contribution calendar uses four green intensity levels and square day cells. Wide windows open on the year, and narrower windows open on the recent quarter. The legend and the keyboard-accessible day inspector give the date and quantity without relying on colour.
 
 **The grid itself is `design/ui/heat-grid.tsx`.** One tab stop, and arrow
 keys walk a cursor over the two axes: `ArrowLeft`/`ArrowRight` move a column
@@ -1400,7 +1353,11 @@ way and said `% used`.
   tooltip and the keyboard cursor.
 - `ChartFrame` / `ChartCard` / `ChartHead` / `ChartAxis` / `ChartKeys` /
   `ChartFoot` — the card around the figure, which is most of the work and
-  almost none of the published examples.
+  almost none of the published examples. Usage uses the plain chart surface.
+  The summary, plot and legend share one hairline frame with row insets.
+  Plans, Spend and Projects tables use that same hairline and row inset on
+  both outside edges, including when trailing columns collapse. At table
+  widths of 640px or less, the Plans row moves its description into its disclosure.
 - `PaceBadge` — a standing against an expected rate. Distinct from `Delta`,
   which reports a *change* between two readings and colours it by whether the
   change is welcome; a rate's sign carries no verdict of its own.

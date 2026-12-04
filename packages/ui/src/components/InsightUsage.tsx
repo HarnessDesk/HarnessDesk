@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { InsightDimension, InsightReport, RuntimeId } from '@harnessdesk/protocol'
+import type { InsightBreakdown, InsightDimension, InsightMetric, InsightReport, RuntimeId } from '@harnessdesk/protocol'
 
+import { formatTokens } from '../lib/context-usage'
 import { folderName } from '../lib/projects'
 import { commonRowNote, metricWords } from '../lib/insight'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
-import { DashboardTable, Banner, Button, Chip, EmptyState, IconTile, Note, Row, Rows, Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, Text } from '../design'
+import { DashboardStats, DashboardTable, Banner, Button, Chip, EmptyState, IconTile, Note, Row, Rows, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, Text } from '../design'
 import { GoalIcon, ArrowRightIcon } from './Icons'
 
 export interface InsightUsageProps {
@@ -24,9 +25,47 @@ export interface InsightUsageProps {
   readonly problem?: string | null
   readonly onShorterRange?: () => void
   readonly rangeDays?: number
+  readonly showSummary?: boolean
 }
 
-export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedReport, problem: suppliedProblem, onShorterRange, rangeDays }: InsightUsageProps) => {
+function ProjectSummary({ report, breakdown }: { report: InsightReport; breakdown?: InsightBreakdown }) {
+  const useCost = report.totals.usd.value !== null || breakdown?.unattributed.usd.value != null
+    || breakdown?.rows.some(row => row.amounts.usd.value !== null)
+  const measure = useCost ? 'usd' : 'tokens'
+  // Named historical Seats can exist without any measured usage in this range.
+  const grouped = breakdown?.rows.filter(row => row.amounts[measure].value !== null
+    || row.amounts.turns.value !== null || row.amounts[measure].sourceIds.length > 0)
+    .map(row => row.amounts[measure]) ?? []
+  const known = grouped.filter(metric => metric.value !== null)
+  const first = known[0]
+  // Sum only the visible grouping's recorded metrics. A Seat may belong to
+  // no named Agent, so subtracting unassigned usage from total is unsafe.
+  const attributed: InsightMetric | undefined = first && {
+    ...first,
+    value: known.reduce((sum, metric) => sum + metric.value!, 0),
+    basis: known.every(metric => metric.basis === first.basis) ? first.basis : 'mixed',
+    quality: known.some(metric => metric.quality === 'estimate') ? 'estimate'
+      : known.some(metric => metric.quality === 'floor') ? 'floor' : 'exact',
+    coverage: known.length < grouped.length || known.some(metric => metric.coverage !== 'complete') ? 'partial' : 'complete',
+  }
+  const entries = [
+    { label: useCost ? 'Recorded cost' : 'Recorded tokens', metric: report.totals[measure] },
+    { label: useCost ? 'Attributed' : 'Attributed tokens', metric: attributed },
+    { label: useCost ? 'Unattributed' : 'Unattributed tokens', metric: breakdown?.unattributed[measure], note: 'No matching historical Seat' },
+  ]
+  const facts = entries.flatMap(({ label, metric, note }) => {
+    if (!metric || metric.value === null) return []
+    const words = metricWords(metric, [], report.generatedAt)
+    const partial = report.scan === 'partial' || metric.coverage === 'partial'
+    const basis = metric.basis === 'listPrice' ? 'List-price estimate' : words.qualifier
+    const caption = [note, basis, partial ? 'Known subtotal' : null].filter(Boolean).join(' · ')
+    const value = useCost ? words.value : <span title={words.value}>{formatTokens(metric.value)}</span>
+    return [{ id: label, label, value, caption: caption || undefined }]
+  })
+  return facts.length > 0 && <DashboardStats facts={facts} />
+}
+
+export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedReport, problem: suppliedProblem, onShorterRange, rangeDays, showSummary }: InsightUsageProps) => {
   const active = useDestinationActive()
   const snapshot = useSnapshot()
   const [days, setDays] = useState(30)
@@ -106,7 +145,8 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
   const hasRecords = report.recordedSpend.length > 0 || report.breakdowns.some(group => group.rows.length > 0) || Object.values(report.totals).some(value => value.value !== null && value.value > 0)
   if (!hasRecords && report.sources.every(source => source.problem === null) && report.scan !== 'partial') return <Text role="muted">{`No Team usage in ${folderName(root)} in the last ${(rangeDays ?? days) === 1 ? '24 hours' : `${rangeDays ?? days} days`}`}</Text>
   const failedSources = report.sources.filter((source) => source.problem !== null)
-  const hasAmounts = report.totals.usd.value !== null || (breakdown?.rows.some(row => row.amounts.usd.value !== null) ?? false) || breakdown?.unattributed.usd.value != null
+  const rowAmounts = (breakdown?.rows.some(row => row.amounts.usd.value !== null) ?? false) || breakdown?.unattributed.usd.value != null
+  const hasAmounts = report.totals.usd.value !== null || rowAmounts
   const incomplete = report.scan === 'partial'
   const rangeWarning = !hasAmounts || incomplete
   const scanGap = report.gaps.find(gap => gap.startsWith('Insight stopped'))
@@ -125,16 +165,18 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
   const showReason = unattributedReason.replace(/[.]$/, '') !== unattributedLabel
   const emptyAttribution = !breakdown || breakdown.rows.length === 0
   const emptyTitle = `Recorded usage has no ${view === 'goal' ? 'Team' : 'agent'} attribution.`
-  if (emptyAttribution && !incomplete && failedSources.length === 0) return <Text role="muted">{emptyTitle}</Text>
+  const summary = showSummary && <ProjectSummary report={report} breakdown={breakdown} />
+  if (emptyAttribution && !incomplete && failedSources.length === 0 && report.gaps.length === 0) return <>{summary}<Text role="muted">{emptyTitle}</Text></>
   const emptyDescription = breakdown?.reason ?? 'Unknown historical usage remains unassigned.'
   return <>
+    {summary}
     {rangeWarning ? <Banner tone="warning" title={hasAmounts ? 'Amounts are incomplete for this range' : 'Amounts are unknown for this range'} actions={incomplete && (owned ? days !== 1 : rangeDays !== 1) && (owned || onShorterRange) && <Button variant="outline" size="sm" onClick={shorter}>Last 24 hours</Button>}>{reason}{emptyAttribution && <> {emptyTitle} {emptyDescription}</>}</Banner> : null}
     {emptyAttribution && !rangeWarning ? <Rows><EmptyState variant="row" title={emptyTitle} description={emptyDescription} /></Rows> : null}
     {breakdown && !emptyAttribution && <DashboardTable kind="insight">
       <TableHeader><TableRow>
         <TableHead>{view === 'goal' ? 'Team' : 'Agent'}</TableHead>
         <TableHead numeric>Runs</TableHead><TableHead numeric>Seats</TableHead>
-        {hasAmounts && <TableHead numeric>Cost</TableHead>}
+        {rowAmounts && <TableHead numeric>Cost</TableHead>}
         {view === 'goal' && <TableHead><span className="sr-only">Open</span></TableHead>}
       </TableRow></TableHeader>
       <TableBody>{breakdown.rows.map(row => {
@@ -158,13 +200,13 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
           </TableCell>
           <TableCell numeric><Text role="muted" numeric>{runs ?? '—'}</Text></TableCell>
           <TableCell numeric><Text role="muted" numeric>{seats.length}</Text></TableCell>
-          {hasAmounts && <TableCell numeric>{cost(row.amounts.usd)}</TableCell>}
+          {rowAmounts && <TableCell numeric>{cost(row.amounts.usd)}</TableCell>}
           {view === 'goal' && <TableCell align="end">{open && <Button variant="ghost" size="icon-sm" aria-label={`Open ${name}`} onClick={event => { event.stopPropagation(); open() }}><ArrowRightIcon size={14} /></Button>}</TableCell>}
         </TableRow>
       })}</TableBody>
       <TableFooter variant="plain"><TableRow>
         <TableCell colSpan={3}><div><Text role="muted">{unattributedLabel}</Text>{showReason && <Text as="div" role="meta" className="whitespace-normal">{unattributedReason}</Text>}</div></TableCell>
-        {hasAmounts && <TableCell numeric>{cost(breakdown.unattributed.usd)}</TableCell>}
+        {rowAmounts && <TableCell numeric>{cost(breakdown.unattributed.usd)}</TableCell>}
         {view === 'goal' && <TableCell />}
       </TableRow></TableFooter>
     </DashboardTable>}

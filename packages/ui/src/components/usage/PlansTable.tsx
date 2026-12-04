@@ -145,7 +145,7 @@ export const PlansTable = ({
             const badge = info && account ? runtimeAccountBadge(info, [...byId.values()], snapshot.accountsByRuntime, snapshot.accountPrefs, account) : undefined
             const isOpen = expanded === row.key
             const bodyId = `plans-row-body-${row.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`
-            const name = info?.presentation.name ?? String(row.report.runtime)
+            const name = info?.presentation.name ?? 'Unavailable runtime'
             const shown = row.report.account ? shownAccountLabel(row.report.runtime, row.report.account, snapshot) : null
             const toggle = (): void => setExpanded(isOpen ? null : row.key)
             return (
@@ -156,7 +156,7 @@ export const PlansTable = ({
                 name={name}
                 account={shown}
                 badge={badge}
-                onSignIn={onSignIn && signInRuntimes?.has(row.report.runtime) ? () => onSignIn(row.report.runtime) : undefined}
+                onSignIn={onSignIn && !row.raw.account && signInRuntimes?.has(row.raw.runtime) ? () => onSignIn(row.report.runtime) : undefined}
                 bodyId={bodyId}
                 isOpen={isOpen}
                 onToggle={toggle}
@@ -184,7 +184,8 @@ const shapeWords = (row: PlanRow): string => ({
 })[row.shape]
 
 const LeftCell = ({ row, name }: { row: PlanRow; name: string }) => {
-  if (row.shape === 'free' || (row.shape === 'metered' && !row.report.billing?.budget)) return <Text role="muted">No limit</Text>
+  if (row.shape === 'free') return <Text role="muted">No limit</Text>
+  if (row.shape === 'metered' && !row.report.billing?.budget) return <Text role="muted">No budget set</Text>
   if (row.status === 'unknown') return <Text role="meta">—</Text>
   if (row.shape === 'balance') return <DashboardPlanReading value={<Text role="value" numeric>{row.ownUnit.replace(/ balance$/, '')}</Text>}
     estimate={row.approxTurns !== '—' ? <Text role="meta" numeric>≈ {row.approxTurns.replace(/^~/, '')} turns</Text> : undefined} />
@@ -228,57 +229,61 @@ const TableRowGroup = ({
   onRefresh: () => void
   onStopTracking: () => void
   onOpenPlanSettings: () => void
-}) => (
-  <>
-    <TableRow data-state={isOpen ? 'selected' : undefined}>
-      <TableCell lead={info && <IconTile shape="face" badge={badge} tint={runtimeTint(info)}><RuntimeMark runtime={info} /></IconTile>}>
-        <DashboardPlanName name={account ?? name} meta={[account && name, shapeWords(row)].filter(Boolean).join(' · ')} />
-      </TableCell>
-      <TableCell>
-        <Chip tone={statusPresentation(row.status).tone} label={statusPresentation(row.status).label} stale={keptReading(row.raw)} />
-      </TableCell>
-      <TableCell numeric>
-        <LeftCell row={row} name={account ?? name} />
-      </TableCell>
-      <TableCell collapseBelow="sm" numeric>
-        <Text role="muted" numeric>{row.resets}</Text>
-      </TableCell>
-      <TableCell align="end">
-        <Button ref={buttonRef} variant="ghost" size="icon-sm" aria-label={`Details for ${account ?? name}`} aria-expanded={isOpen} aria-controls={bodyId} onClick={onToggle} onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle() }
-          else if (event.key === 'Escape' && isOpen) { event.preventDefault(); onCollapse() }
-        }}><CaretIcon className={isOpen ? 'rotate-180' : undefined} size={14} /></Button>
-      </TableCell>
-    </TableRow>
-    {isOpen && (
-      <TableRow>
-        <TableCell
-          id={bodyId}
-          colSpan={5}
-          variant="detail"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              onCollapse()
-            }
-          }}
-        >
-          <ExpandedBody
-            row={row}
-            info={info}
-            onSignIn={onSignIn}
-            preference={preference}
-            now={now}
-            onRefresh={onRefresh}
-            onStopTracking={onStopTracking}
-            onOpenPlanSettings={onOpenPlanSettings}
-          />
+}) => {
+  const description = [account && name, row.report === row.raw && (row.raw.planLabel ?? row.raw.plan), shapeWords(row)].filter(Boolean).join(' · ')
+  return (
+    <>
+      <TableRow data-state={isOpen ? 'selected' : undefined}>
+        <TableCell lead={info && <IconTile shape="face" badge={badge} tint={runtimeTint(info)}><RuntimeMark runtime={info} /></IconTile>}>
+          <DashboardPlanName name={account ?? name} meta={description} />
+        </TableCell>
+        <TableCell>
+          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? 'Unavailable' : statusPresentation(row.status).label} stale={keptReading(row.raw)} />
+        </TableCell>
+        <TableCell numeric>
+          <LeftCell row={row} name={account ?? name} />
+        </TableCell>
+        <TableCell collapseBelow="sm" numeric>
+          <Text role="muted" numeric>{row.resets}</Text>
+        </TableCell>
+        <TableCell align="end">
+          <Button ref={buttonRef} variant="ghost" size="icon-sm" aria-label={`Details for ${account ?? name}`} aria-expanded={isOpen} aria-controls={bodyId} onClick={onToggle} onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle() }
+            else if (event.key === 'Escape' && isOpen) { event.preventDefault(); onCollapse() }
+          }}><CaretIcon className={isOpen ? 'rotate-180' : undefined} size={14} /></Button>
         </TableCell>
       </TableRow>
-    )}
-  </>
-)
+      {isOpen && (
+        <TableRow>
+          <TableCell
+            id={bodyId}
+            colSpan={5}
+            variant="detail"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                onCollapse()
+              }
+            }}
+          >
+            <Text as="p" role="meta" data-plan-description="">{description}</Text>
+            <ExpandedBody
+              row={row}
+              info={info}
+              onSignIn={onSignIn}
+              preference={preference}
+              now={now}
+              onRefresh={onRefresh}
+              onStopTracking={onStopTracking}
+              onOpenPlanSettings={onOpenPlanSettings}
+            />
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  )
+}
 
 const ExpandedBody = ({
   onSignIn,
@@ -307,6 +312,7 @@ const ExpandedBody = ({
         // `shapeChip`/`moneyRow` slots, added for exactly this frame.
         return (
           <Card
+            allWindows
             report={row.raw}
             info={info}
             preference={preference}
@@ -327,7 +333,7 @@ const ExpandedBody = ({
         return <FreeBody row={row} info={info} now={now} />
       case 'none':
         return info ? (
-          <NotReportingList entries={entriesFromReports([row.report], new Map([[row.report.runtime, info]]), onRefresh, label).map(entry => onSignIn ? { ...entry, reason: 'Sign in to read plan usage. Recorded spend is kept.', fix: { label: `Sign in to ${info.presentation.name}`, onClick: onSignIn } } : entry)} />
+          <NotReportingList entries={entriesFromReports([row.report], new Map([[row.report.runtime, info]]), onRefresh, label).map(entry => onSignIn ? { ...entry, reason: row.raw.error?.message || 'Sign in to read plan usage.', fix: { label: `Sign in to ${info.presentation.name}`, onClick: onSignIn } } : entry)} />
         ) : null
     }
   })()
