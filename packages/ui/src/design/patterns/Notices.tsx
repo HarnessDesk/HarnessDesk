@@ -7,6 +7,7 @@ import { InboxMenu } from './InboxMenu'
 import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
+import { DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { revealMotion } from '../ui/motion'
@@ -395,51 +396,45 @@ export const DecisionNotice = ({
 }) => {
   const [remember, setRemember] = useState(false)
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
-  const labelId = useId()
   const hintId = useId()
   const lead: NoticeMessage = { id: 'decision', tone, title: message, ...(mark ? { mark } : {}) }
   const hints = choices.filter(choice => choice.disabled && choice.hint)
   return (
     <div className={styles.composerFrame}>
-      <div className={cn(styles.composer, styles.decision)} data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-labelledby={labelId} aria-busy={busy || undefined}>
-        <Lead message={lead} />
-        <div className={styles.decisionBody}>
-          <span className={styles.lineText} id={labelId}>
-            <span className={styles.lineTitle} data-part="notice-title">{message}</span>
-            {detail ? <span className={styles.lineBody} data-part="notice-detail"> {detail}</span> : null}
-          </span>
-          <div className={styles.decisionActions} data-slot="decision-choices">
-            {[...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
-              <Button
-                key={choice.id}
-                size="sm"
-                variant={choice.primary ? 'default' : 'outline'}
-                type="button"
-                disabled={busy || choice.disabled}
-                title={choice.disabled ? choice.hint : undefined}
-                {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
-                onClick={() => onChoose(choice.id, remember)}
-              >
-                {choice.label}
-              </Button>
-            ))}
-            {alternatives && alternatives.items.length > 0 ? (
-              <Button
-                variant="link"
-                size="inline"
-                type="button"
-                disabled={busy}
-                aria-haspopup="menu"
-                aria-expanded={menuAt !== null}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  setMenuAt({ x: rect.left, y: rect.bottom + 4 })
-                }}
-              >
-                {alternatives.label}
-              </Button>
-            ) : null}
-          </div>
+      <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
+        heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
+        choicesSlot="decision-choices" actions={<>
+          {[...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
+            <Button
+              key={choice.id}
+              size="sm"
+              variant={choice.primary ? 'default' : 'outline'}
+              type="button"
+              disabled={busy || choice.disabled}
+              title={choice.disabled ? choice.hint : undefined}
+              {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
+              onClick={() => onChoose(choice.id, remember)}
+            >
+              {choice.label}
+            </Button>
+          ))}
+          {alternatives && alternatives.items.length > 0 ? (
+            <Button
+              variant="link"
+              size="inline"
+              type="button"
+              disabled={busy}
+              aria-haspopup="menu"
+              aria-expanded={menuAt !== null}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                setMenuAt({ x: rect.left, y: rect.bottom + 4 })
+              }}
+            >
+              {alternatives.label}
+            </Button>
+          ) : null}
+        </>} options={<>
           {always ? (
             <Checkbox
               className={styles.decisionAlways}
@@ -450,8 +445,10 @@ export const DecisionNotice = ({
             />
           ) : null}
           {children}
-          {hints.map(choice => <span key={choice.id} id={`${hintId}-${choice.id}`} className="sr-only">{choice.hint}</span>)}
-        </div>
+        </>}>
+        {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
+        {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
+      </DecisionCard>
         {alternatives ? (
           <ContextMenu at={menuAt} label={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
             {groupsOf(alternatives.items).map(([group, items]) => {
@@ -468,7 +465,6 @@ export const DecisionNotice = ({
             })}
           </ContextMenu>
         ) : null}
-      </div>
     </div>
   )
 }

@@ -43,7 +43,11 @@ const bubbleVariants = cva('flex flex-col', {
          reads at its own fit-content width instead of the column's. */
       ghost: 'w-full items-stretch',
     },
+    compact: { true: '', false: '' },
   },
+  compoundVariants: [
+    { compact: true, variant: 'ghost', class: 'w-fit max-w-full self-start rounded-(--hd-radius-lg) rounded-tl-(--hd-radius-xs) bg-(--hd-muted) px-(--hd-space-3) py-(--hd-space-2)' },
+  ],
   defaultVariants: { variant: 'secondary' },
 })
 
@@ -53,11 +57,11 @@ type BubbleProps = React.ComponentProps<'div'> & VariantProps<typeof bubbleVaria
    content's own overflow may as well be able to reach the frame around it
    the same way, and a part with a sibling that forwards its ref and one that
    does not is the inconsistency a round of review found here. */
-const Bubble = React.forwardRef<HTMLDivElement, BubbleProps>(({ className, variant, children, ...props }, ref) => {
+const Bubble = React.forwardRef<HTMLDivElement, BubbleProps>(({ className, variant, compact, children, ...props }, ref) => {
   const resolved = variant ?? 'secondary'
   return (
     <BubbleVariantContext.Provider value={resolved}>
-      <div ref={ref} data-slot="bubble" data-variant={resolved} className={cn(bubbleVariants({ variant }), className)} {...props}>
+      <div ref={ref} data-slot="bubble" data-variant={resolved} className={cn(bubbleVariants({ variant, compact }), className)} {...props}>
         {children}
       </div>
     </BubbleVariantContext.Provider>

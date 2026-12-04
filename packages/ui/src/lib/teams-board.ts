@@ -1,9 +1,9 @@
 import { flowModel, stepName } from './flow-model'
-import { flowOverlay } from './flow-overlay'
+import { flowOverlay, type FlowStepState } from './flow-overlay'
 import { teamListRow, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
 
 export type TeamBoardColumn = 'needs-you' | 'working' | 'ready'
-export interface TeamPathSegment { readonly id:string; readonly label:string; readonly state:'done'|'current'|'future' }
+export interface TeamPathSegment { readonly id:string; readonly label:string; readonly state:Exclude<FlowStepState,'working'>|'current' }
 
 /** Every Team has one destination; wrapped receipts live below Ready to wrap. */
 export const teamBoardColumn = (row: TeamListRow, runState?: NonNullable<TeamListInput['execution']>['state'], goalState?: NonNullable<TeamListInput['goal']>['goal']['state']): TeamBoardColumn => {
@@ -34,7 +34,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    : input.goal?.goal.state==='wrapping' || row.state==='wrapping' ? 'Wrapping'
     : row.ready ? row.detail ?? (input.execution?'Run complete':'Work complete')
      : row.state==='stopping' ? 'Stopping'
-      : working ? [run?.role ? stepName(run.role) : null,run?.round ? `round ${run.round}` : null,
+      : working ? [!input.execution && run?.role ? stepName(run.role) : null,run?.round ? `round ${run.round}` : null,
         `${working.name} · ${working.doing!.replace(/\S+\/(?=[^/\s]+(?:\s|$))/g,'')}`].filter(Boolean).join(' · ')
        : row.detail ?? 'Waiting for work'
  let path:TeamPathSegment[]=[]
@@ -44,7 +44,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    waitingSeats:new Set(row.seats.filter(seat=>seat.state==='needs-you').map(seat=>seat.seat))})
   path=model.steps.map(step=>{
    const state=overlay.steps.get(step.id)?.state
-   return {id:step.id,label:step.name,state:state==='done'?'done':state==='future'?'future':'current'}
+   return {id:step.id,label:step.name,state:state==='working'?'current':state ?? 'future'}
   })
  }
  return {row,column,title,summary,status,path,createdAt:input.goal?.goal.createdAt ?? input.execution?.startedAt ?? null}

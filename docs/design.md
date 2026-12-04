@@ -202,9 +202,16 @@ including padding and borders, so a spacing change keeps the last message clear.
 The observer follows the mounted dock, releasing a detached element and measuring
 its replacement when returning to a conversation.
 
-An approval's outer edge uses the dialog tier in an overlay and the card
-tier when docked beside a composer. Its warning mark hangs before the text
-column; title and body keep that same column in both placements.
+Lead, session and Team decisions share `DecisionCard`. Put the facts that
+change the answer directly above the choices. A plan shows its goal and spending
+limit, a command shows its requester, command and folder, and a result shows
+the checks that ran. Explain a disabled choice beside the action. Optional
+publication actions can expand after the main choices.
+
+`DecisionCardContent` also supplies the reading order inside a pane-local approval
+dialog. Its outer edge uses the dialog inset in an overlay and the card inset
+when docked. A leading mark occupies its own gutter. Title, evidence and
+actions share a text edge, and long action labels wrap within the card.
 
 A prose inspector chooses `PanelFrame inset="reading"`: its tool bar and body
 share one `PaneColumn` gutter, rather than adding dense body padding before it.

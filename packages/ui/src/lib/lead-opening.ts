@@ -2,7 +2,7 @@ import type { LeadPullRequest } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/snapshot'
 
 export interface LeadOpeningJob { readonly id: string; readonly title: string; readonly goal: string }
-/** Suggestions use only observed work in this Lead's project. Opening a suggestion is a person message, never a start approval. */
+/** Suggestions use only observed work in this Lead's project. The composer offers their goal as editable text. */
 export const leadOpeningJobs = (desk: Pick<AppSnapshot, 'flowExecutions' | 'goals'>, root: string | null, pr?: LeadPullRequest | null): readonly LeadOpeningJob[] => {
   if (!root) return []
   const jobs: LeadOpeningJob[] = []

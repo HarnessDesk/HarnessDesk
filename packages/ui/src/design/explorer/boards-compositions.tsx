@@ -1,7 +1,7 @@
 import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
-import { FindBar, InfoCardBody, SubjectActionsMenu } from '..'
+import { CopyButton, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
 import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
@@ -188,6 +188,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TableRowActions,
   Textarea,
   ToolPane,
   ToolPaneBar,
@@ -259,6 +260,7 @@ import styles from './explorer.module.css'
 import { PlanCard } from '../patterns/PlanCard'
 import { UsageMeterRow } from '../patterns/UsageMeterRow'
 import { ComparisonNotice } from '../patterns/ComparisonNotice'
+import { DecisionCard } from '../patterns/DecisionCard'
 import { ComparisonDecision } from '../patterns/ComparisonDecision'
 import { ComparisonSummary } from '../patterns/ComparisonSummary'
 import { ArrowLeftIcon, ArrowRightIcon, RetryIcon } from '../../components/Icons'
@@ -2375,12 +2377,16 @@ const AdoptedBoard = () => {
                 <TableRow variant="panel">
                   <TableHead variant="panel">Name</TableHead>
                   <TableHead variant="panel" align="end">Runs</TableHead>
+                  <TableHead variant="panel" align="end">Action</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 <TableRow variant="panel">
                   <TableCell variant="panel">Review</TableCell>
                   <TableCell variant="panel" align="end">12</TableCell>
+                  <TableCell variant="panel" align="end">
+                    <TableRowActions><CopyButton text="Review" label="Copy name" /></TableRowActions>
+                  </TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -3008,6 +3014,20 @@ const GitComparisonDialogsBoard = () => {
   </StoreProvider>
 }
 
+const DECISIONCARD_CATALOG_VARIANTS = ['default'] as const
+const DECISIONCARD_CATALOG_SIZES = ['default'] as const
+const DECISIONCARD_CATALOG_STATES = ['default'] as const
+const DecisionCardBoard = () => <Specimen measure="wide" caption="Review a completed change">
+  {DECISIONCARD_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
+    {DECISIONCARD_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size}>
+      {DECISIONCARD_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state}>
+        <DecisionCard heading="Accept these changes?" actions={<><Button size="sm">Open changes</Button><Button size="sm" variant="outline">Accept</Button><Button size="sm" variant="quiet">Decline</Button></>}>
+          <Text role="muted">Checks passed · Review passed</Text>
+        </DecisionCard>
+      </div>)}
+    </div>)}
+  </div>)}
+</Specimen>
 const COMPARISONDECISION_CATALOG_VARIANTS = ['default'] as const
 const COMPARISONDECISION_CATALOG_SIZES = ['default'] as const
 const COMPARISONDECISION_CATALOG_STATES = ['default', 'disabled'] as const
@@ -3290,6 +3310,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'main-destination', title: 'Retained main destinations', about: 'Work and page inputs survive switching the active main region.', render: MainDestinationBoard },
   { id: 'top-bar', title: 'The top bar', about: 'Subject and page bars keep one shape, with body choices, long names and CJK.', render: TopBarBoard },
   { id:'git-comparison-dialogs', title:'Git comparison questions', about:'Merge or compare recorded revisions through the shared Git dialogs.', render:GitComparisonDialogsBoard },
+  { id: 'decision-card', title: 'Decision card', about: 'The question, its evidence and the next action.', render: DecisionCardBoard },
   { id: 'comparison-decision', title:'Comparison decision', about:'A recommendation and the person decision above the composer.', render:ComparisonDecisionBoard },
   { id: 'comparison-summary', title:'Comparison summary', about:'The merged receipt in the same Side by side body.', render:ComparisonSummaryBoard },
   { id: 'comparison-notice', title: 'Comparison notice', about: 'The real comparison shelf, with a recorded pick, a waiting person and text that scrolls without moving the tiles.', render: ComparisonNoticeBoard },

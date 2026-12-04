@@ -68,6 +68,7 @@ import {
   ApprovalDialog,
   ApprovalMeta,
   ApprovalReason,
+  ChannelDayDivider,
   ChannelMessage,
   ChannelNotice,
   ChannelSignal,
@@ -201,6 +202,7 @@ const TOGGLE_GROUP_CATALOG_VARIANTS = ['default', 'outline', 'chips'] as const
 const TOGGLE_GROUP_CATALOG_SIZES = ['default', 'sm', 'lg'] as const
 const TOGGLE_GROUP_CATALOG_STATES = ['unselected', 'selected', 'focus-visible', 'disabled'] as const
 const BUBBLE_CATALOG_VARIANTS = ['secondary', 'ghost'] as const
+const BUBBLE_CATALOG_COMPACT = ['true', 'false'] as const
 const BUBBLE_CATALOG_SIZES = ['default'] as const
 const BUBBLE_CATALOG_STATES = ['default', 'expanded', 'collapsed'] as const
 const MESSAGE_CATALOG_ALIGN = ['start', 'end'] as const
@@ -1835,6 +1837,13 @@ const MessageBoard = () => (
           </Bubble>
         </Case>
       ))}
+      {BUBBLE_CATALOG_COMPACT.map((value) => (
+        <Case key={value} label={value === 'true' ? 'Short channel reply' : 'Full channel reply'}>
+          <Bubble variant="ghost" compact={value === 'true'} data-catalog-compact={value}>
+            <BubbleContent>Ready for review.</BubbleContent>
+          </Bubble>
+        </Case>
+      ))}
       {MESSAGE_CATALOG_ALIGN.map((align) => (
         <Case key={align} label={`message align: ${align}`}>
           <Message align={align} data-catalog-align={align}>
@@ -2173,6 +2182,7 @@ const ChannelBoard = () => (
   <div className={styles.stack}>
     <Case label="the story of a piece of work">
       <div className={styles.channel}>
+        <ChannelDayDivider label="Today" />
         <ChannelSignal by="You" said="added #1 — verify never builds the renderer · script/verify.mjs" at="03:29 PM" />
         <ChannelSignal by="Reviewer" said="claimed #1 — verify never builds the renderer" at="03:30 PM" />
         <ChannelSignal by="Reviewer" said="completed #1 — Committed 86e1bdb: verify now runs the root build." at="03:31 PM" />

@@ -87,7 +87,10 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
  const [project,setProject]=useState('')
  const [search,setSearch]=useState('')
  const inputs=useMemo(()=>teamsInput(snapshot),[snapshot])
- const marks=useMemo(()=>new Map(inputs.flatMap(input=>teamSeats(input.goal,input.team,input.execution).filter(hasConversation).map(seat=>[seat.record.id,snapshot.runtimes.find(runtime=>runtime.id===seat.record.session.runtime)] as const))),[inputs,snapshot.runtimes])
+ const marks=useMemo(()=>new Map(inputs.map(input=>{
+  const seats=teamSeats(input.goal,input.team,input.execution).filter(hasConversation)
+  return [input.team.id,new Map(seats.map(seat=>[seat.record.id,snapshot.runtimes.find(runtime=>runtime.id===seat.record.session.runtime)]))]
+ })),[inputs,snapshot.runtimes])
  const items=useMemo(()=>inputs.map(input=>teamBoardItem(input,snapshot.teamsPrefs)),[inputs,snapshot.teamsPrefs])
  const projects=useMemo(()=>[...new Set(inputs.map(input=>input.team.root))].sort().map(id=>({id,label:folderName(id)})),[inputs])
  const matching=useMemo(()=>{
@@ -138,7 +141,7 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
  }
  const say=(row:TeamListRow):RowWords=>text.get(row.id) ?? rowWords(row)
  const faces=(row:TeamListRow)=>row.seats.length ? <AvatarStack size="stack" overlap={false} aria-label={`${row.seats.length} ${row.seats.length === 1 ? 'seat' : 'seats'}`} members={row.seats.map((seat,index)=>{
-  const runtime=marks.get(seat.seat)
+  const runtime=marks.get(row.id)?.get(seat.seat)
   return {id:seat.seat,name:say(row).seats[index] ?? plain(seat.name),tint:runtime?runtimeTint(runtime):'blue',mark:runtime?<RuntimeMark runtime={runtime}/>:<AgentIcon/>}
  })}/>:undefined
  const card=(item:ReturnType<typeof teamBoardItem>)=><TeamsBoardCard key={item.row.id} id={item.row.id}

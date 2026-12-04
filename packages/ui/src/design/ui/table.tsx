@@ -108,6 +108,7 @@ const TableRow = ({
     {...(interactive ? { 'data-interactive': '' } : {})}
     className={cn(
       variant === 'matrix' && 'group/matrix',
+      'group/table-row',
       interactive && 'hover:bg-(--hd-hover)',
       'data-[state=selected]:bg-(--hd-selected)',
       interactive && 'data-[state=selected]:hover:bg-(--hd-selected)',
@@ -116,6 +117,11 @@ const TableRow = ({
     )}
     {...props}
   />
+)
+
+/** Reveal an interactive row's secondary actions on hover or focus. Touch keeps them in view. */
+export const TableRowActions = ({ children }: { children: React.ReactNode }) => (
+  <span className="[@media(hover:hover)]:opacity-0 group-hover/table-row:opacity-100 group-focus-within/table-row:opacity-100 has-[[aria-expanded=true]]:opacity-100">{children}</span>
 )
 
 /** Collapse a narrow column without removing it from the semantic grid.

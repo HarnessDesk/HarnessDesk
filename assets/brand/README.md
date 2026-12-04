@@ -21,16 +21,21 @@ app or document without bringing a colour with them; that's deliberate, not a
 gap to fill in. The two `-dock-icon-*` files are the exception, because a
 macOS app icon has to arrive complete.
 
-## What blue is, and is not
+## Dimensional application artwork
 
-The identity is black. On a light surface the mark is black; on a dark one it
-is white; documentation, the site and the social preview use those two files
-and nothing else — the README carries both in a `<picture>` so GitHub picks
-the right one. Blue is the app's default *palette* — Blueprint, one of two in
-Settings → Appearance — and `-blue-transparent` exists for a surface that
-speaks that palette, the way a screenshot of the default theme does. A new
-surface reaching for the blue mark as "the brand" has read this file too
-late.
+The flat mark is black on light surfaces and white on dark ones. The README
+uses a `<picture>` to select the appropriate vector for the GitHub theme.
+
+The default bundle and Dock icons use the original vector mark. The optional
+blue whale has a pale neutral plate.
+The black whale gets a warm stone plate, and the white whale gets a blue-grey
+plate. Their trimmed, full-resolution cutouts in `mascots/` are regenerated from
+the portrait sheets by `pnpm run avatars`. The generator uses these for optional
+Dock and Appearance artwork. The sidebar wordmark uses the transparent
+blue portrait at small sizes.
+
+The shaded geometric marks in `dimensional/` supply six alternate colourways
+for the app icon picker.
 
 ## What macOS does *not* do for an app icon
 
@@ -52,8 +57,8 @@ native has to be in the image. Measured across the 37 stock icons in
   plate. Don't chase it; match the ramp instead.
 
 `-dock-icon-*` carry the plate and that shadow; `-app-icon-*` carry neither,
-since they get composited onto a surface the caller already draws. Both share
-the same mark path, so only the plate, shadow and mark scale differ.
+since they get composited onto a surface the caller already draws. The
+icon generator replaces the template mark with the selected mascot or dimensional mark.
 
 ## Building the app's rasters
 
@@ -61,7 +66,7 @@ the same mark path, so only the plate, shadow and mark scale differ.
 pnpm run icons
 ```
 
-renders everything the desktop app needs from these SVGs:
+renders the desktop assets from the vectors, mascot cutouts and dimensional marks:
 
 - `packages/desktop/build/icon.icns` (light, the one `electron-builder` ships)
   and `icon-dark.icns` — the bundle icon;
@@ -73,7 +78,7 @@ renders everything the desktop app needs from these SVGs:
   as a raster, for the one moment the shell has to hand the Dock its own icon
   back (see below);
 - `faces/384/*.png` and `faces/128/*.png` — the mark's colourways, the faces
-  someone can wear instead of a whale.
+  someone can select in Appearance. The `whales/` subfolders hold the three plated mascots.
 
 Needs `rsvg-convert` (`brew install librsvg`); `iconutil` ships with macOS. The
 rendered files are checked in so a build machine does not need librsvg.
@@ -122,22 +127,11 @@ something you go and pick.
 
 ## The mark as a face
 
-Settings › You offers the whales in `assets/avatars` and, before them, the app's
-own face in six colourways — paper, ink, steel, blueprint, blueline, and the
-mark with no plate at all. Whichever is chosen goes on the seat *and* on the
-Dock, so they are cut the way an app icon is cut: the same 824-of-1024 grid, the
-same baked shadow, and the corner macOS 26 draws a container with (below).
-Full-bleed artwork would read fine in the picker and arrive on the Dock as the
-one hard-edged square in the row.
-
-Every one is generated from `harnessdesk-dock-icon-light.svg` with its plate and
-its ink swapped, and the swapped-in colours are read back out of the files above
-— the near-black from the dark dock icon, the blue from the blue mark — so a
-recolour here carries to all six. Nothing is a hand-kept copy of the mark.
-
-The one that carries no plate takes the blue: a PNG cannot follow the theme, and
-blue is the one ink that holds on a light surface and a dark one. It is the same
-reason the black whale is not in the picker.
+Settings › Appearance › App icon offers six brand colourways before the character
+portraits. Paper uses the black mark. Ink, Steel and Blueprint use the white
+mark on contrasting plates. Blueline uses the blue mark on a pale plate.
+Plain uses the blue mark on transparency. The runtime plates keep the same
+824-of-1024 grid and native corner geometry as the Dock reset image.
 
 ## Provenance
 

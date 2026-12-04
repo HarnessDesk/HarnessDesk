@@ -1,11 +1,12 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LEAD_REQUEST_FAILURE_TEXT, leadWaitNeedsChange, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadMessageRef, type LeadStopReason, type LeadWindowProjection } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, TurnWorkLive, useComposerHeightVar } from '../design'
+import { Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
 import { LeadNameIntro } from './LeadNameIntro'
+import { WindowControls } from './WindowControls'
 import { LeadWakeLedger } from './LeadWakeLedger'
 import { LeadOpening } from './LeadOpening'
 import { leadOpeningJobs } from '../lib/lead-opening'
@@ -14,7 +15,7 @@ import { useDestinationPage, useDestinationActive } from '../panels/destination-
 import { useSnapshot, useStore } from '../state/context'
 import { draftsOf, LEAD_DRAFT_KEY } from '../state/drafts'
 import { LeadHostNotice, LeadMessage } from './LeadMessage'
-import { LeadCards } from './LeadCards'
+import { activeLeadDecision, LeadCards } from './LeadCards'
 import { leadRepeatTaskFor } from '../lib/lead-repeat'
 import { leadOriginText } from '../lib/lead-time'
 import { LEAD_HANDBACK_LIMIT, LEAD_REPAIR_RECOVERY_FAILED } from './lead-wait-copy'
@@ -24,7 +25,7 @@ import { usePageRailHost, useWorkDetails } from '../panels/top-bar'
 import { PageRailToggle } from '../panels/WorkTools'
 import { LeadDetails } from './LeadDetails'
 import { useShell } from '../panels/views'
-import { AtIcon, FolderIcon, FolderOpenIcon, PlusIcon, RouteIcon, SendIcon, SettingsIcon, StopIcon } from './Icons'
+import { AtIcon, FolderIcon, FolderOpenIcon, PlusIcon, RouteIcon, SendIcon, SettingsIcon, SquareMenuIcon, StopIcon } from './Icons'
 import { LeadStatusPanel, useLeadControls } from './LeadControls'
 import { pageRailOpen, sidebarPlacement } from '../state/workbench'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
@@ -147,8 +148,6 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     finally { stoppingRef.current = false; decisionLock.current = false; setStopping(false); input.current?.focus() }
   }
   const railHosted = usePageRailHost()
-  useConversationTopBar(owner, { mark: <LeadAvatar name={face} size="header" />, place: label, placeTitle: `${label} · ${presence.word}`, placeMenu: close => <LeadStatusPanel close={close} controls={controls} />,
-    ...presence.quiet ? {} : { state: <Text role="muted" data-slot="lead-presence">{presence.word}</Text> }, tools: <>{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>, terminal: false, more: () => null, corner: sidebarPlacement(snapshot) !== 'column' }, active)
   useWorkDetails(owner, <LeadDetails />, active)
   // The run strip's clock: a minute is its smallest step, so it ticks twice a minute while a goal runs.
   const [now, setNow] = useState(() => Date.now())
@@ -196,7 +195,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const renewal = state.planConsentExpiresAt !== null && cards.some(card => card.type === 'plan' && card.contractDigest === state.thread?.contract?.digest && JSON.stringify(card.contract) === JSON.stringify(state.thread?.contract))
   const requestPending = sending || state.requestInFlight
   const sendDisabled = unavailable || requestPending || !!state.error || state.revision < 0
-  const messages = state.thread?.messages ?? []
+  const messages = state.thread?.messages ?? NONE
   // The Lead's proposals to keep, each under the reply it came with; Keep, Edit or No go to the same store Settings shows.
   const proposals = leadMemoryPlacement(messages, state.memory?.inbox ?? [])
   // The Lead's proposals to change a mode or a rule section, placed the same way; Apply or No answers them here or on a phone.
@@ -205,12 +204,18 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const asks = new Map(useLeadAsks(state.away?.asks ?? NONE).map(ask => [ask.id, ask] as const))
   // A question is answered here when the person's next message is one of its options; other words leave it to the desk,
   // whose ask states say whether it is still open (#2173): the person writing about something else does not close it.
-  const answers = new Map(messages.flatMap((message, index) => {
-    const options = message.ask?.options ?? message.proactive?.options
-    const next = options && messages.slice(index + 1).find(one => one.role === 'user')
-    const option = next && options.find(one => optionWords(one.label) === optionWords(next.text))
-    return option ? [[message.id, option.label] as const] : []
-  }))
+  const answers = useMemo(() => {
+    const matched = new Map<string, string>()
+    let nextUserText: string | null = null
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!
+      const options = message.ask?.options ?? message.proactive?.options
+      const answer = nextUserText === null ? undefined : options?.find(option => optionWords(option.label) === nextUserText)
+      if (answer) matched.set(message.id, answer.label)
+      if (message.role === 'user') nextUserText = optionWords(message.text)
+    }
+    return matched
+  }, [messages])
   // Live while it is the latest question, not answered, and open by the desk's record; before the desk has said, a
   // message of the person's after it settles it, as it always did.
   const askLive = (message: { readonly id: string; readonly revision: number }) => {
@@ -288,8 +293,38 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     if (!cards.some(card => card.id === requestedDecisionFocus.current)) { requestedDecisionFocus.current = null; return }
     focusDock(requestedDecisionFocus.current)
   }, [active, selectedDecision, state.revision])
+  const decision = activeLeadDecision(cards, selectedDecision)
+  const inlineResultId = active && decision?.type === 'result' && !state.personActions.some(action => action.id === decision.id) ? decision.id : undefined
+  const openChanges = () => store.openDestination({ kind: 'changes-review', root: state.thread?.project?.path ?? null, returnTo: { kind: 'conversation', session: null } })
+  const review = inlineResultId && decision?.type === 'result' ? decision : undefined
+  useConversationTopBar(owner, {
+    placeAvatar: <LeadAvatar name={face} size="header" />, place: label, placeTitle: `${label} · ${presence.word}`,
+    placeMenu: close => <LeadStatusPanel close={close} controls={controls} result={review} onChanges={openChanges} />,
+    state: review && !state.error && !unavailable ? <Chip tone="warning" data-slot="lead-presence">Needs you</Chip> : !presence.quiet && <Text role="muted" data-slot="lead-presence">{presence.word}</Text>,
+    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
+    compact: { lead: <WindowControls history={false} />, more: close => <>
+      <WindowControls menu close={close} />
+      {review && goalActive && <MenuItem icon={<StopIcon />} label="Stop goal" disabled={stopping || decisionPending !== null} onSelect={() => { close(); setConfirmStop(true) }} />}
+      {Boolean(state.thread?.messages.length) && <LeadRecap closeMenu={close} />}
+      {railHosted && <MenuItem icon={<SquareMenuIcon />} label="Toggle rail" onSelect={() => { close(); store.togglePageRail('lead') }} />}
+      <MenuItem icon={<SettingsIcon />} label="Lead settings" onSelect={() => { close(); controls.openSettings() }} />
+    </> },
+    terminal: false, more: () => null, corner: sidebarPlacement(snapshot) !== 'column',
+  }, active)
+  const [offscreenResult, setOffscreenResult] = useState<string | null>(null)
+  useEffect(() => {
+    const region = thread.current
+    if (!inlineResultId || !region) return
+    const decisionNode = Array.from(region.querySelectorAll<HTMLElement>('[data-lead-decision]')).find(node => node.dataset.leadDecision === inlineResultId)
+    if (!decisionNode || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setOffscreenResult(entry.isIntersecting ? null : inlineResultId)
+    }, { root: region })
+    observer.observe(decisionNode)
+    return () => observer.disconnect()
+  }, [inlineResultId])
   const cardProps = {
-    releasedBranch: pr,
+    inlineResultId, dockedDecisionId: active && !state.personActions.some(action => action.id === decision?.id) ? decision?.id : undefined, releasedBranch: pr,
     knownContracts: [...cards, ...(state.thread?.decisions ?? []).map(decision => decision.card)].flatMap(card => card.type === 'plan' ? [card.contract] : []),
     onRuns: (scope: NonNullable<typeof contract>) => {
       const open = (id?: string) => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'lead', focus: id ? `repeat:${id}` : 'lead-runs' } })
@@ -302,7 +337,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     onPerform: (input: Parameters<typeof store.lead.perform>[0]) => store.lead.perform(input),
     focusCard: selectedDecision, decisionLock, decisionPending, setDecisionPending, expiry: state.planConsentExpiresAt, contract, budget: state.thread?.budget, goalClosed: phase === 'accepted' || phase === 'declined',
     onDecide: (decision: Parameters<typeof store.lead.decide>[0]) => { setError(null); return store.lead.decide(decision) }, onError: refusal, onSettled: () => input.current?.focus(),
-    onChanges: () => store.openDestination({ kind: 'changes-review', root: state.thread?.project?.path ?? null, returnTo: { kind: 'conversation', session: null } }),
+    onChanges: openChanges,
     onApprovals: (runId: string) => { void (async () => { try { const run = snapshot.flowExecutions.get(runId) ?? await store.readFlowExecution(runId); store.openGoal(run.goal) } catch (error) { refusal(error) } })() },
   }
   return <ConversationShell ref={shell}>
@@ -313,7 +348,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           setChoosingName(true)
           try { await store.lead.updateSettings({ name }) } catch (error) { refusal(error) } finally { setChoosingName(false) }
         }} />}
-        <LeadOpening jobs={openingJobs} pending={unavailable || requestPending || state.revision < 0} onStart={text => void send(text)} />
+        <LeadOpening jobs={openingJobs} pending={unavailable || requestPending || state.revision < 0} hasDraft={goal.length > 0} onUse={suggestion => {
+          setGoal(current => current ? `${current}\n\n${suggestion}` : suggestion)
+          input.current?.focus()
+        }} />
         {state.thread?.olderMessages ? <Text as="p" role="muted">{state.thread.olderMessages} older messages remain in the journal.</Text> : null}
         {origin && !originShown && <Text as="p" role="meta" data-slot="lead-origin">{origin.url && /^https?:\/\//i.test(origin.url) ? <Button variant="link" size="inline-link" onClick={() => openExternal(origin.url!)}>{leadOriginText(origin)}</Button> : leadOriginText(origin)}</Text>}
         {entries.map(entry => entry.kind === 'message'
@@ -324,6 +362,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           : entry.kind === 'steer' ? <LeadMessage key={`steer:${entry.steer.id}`} role="user" text={entry.steer.text}
             note={<Chip variant="quiet" tone={entry.steer.state === 'acknowledged' ? 'neutral' : 'warning'} data-slot="lead-steer">{`Steer ${entry.index + 1} · ${entry.steer.state === 'acknowledged' ? 'Acknowledged' : 'Not taken'}`}</Chip>} />
           : entry.kind === 'decided' ? <LeadCards key={`decided:${entry.decision.card.id}:${entry.decision.card.revision}`} {...cardProps} cards={[]} decisions={[entry.decision]} placement="thread" />
+          : review && entry.card.id === review.id ? <LeadTurn key={`card:${entry.card.id}`} face={<LeadAvatar name={face} size="turn" />}>
+              <Text role="subject">{label}</Text>
+              <LeadCards {...cardProps} cards={[entry.card]} placement="thread" />
+            </LeadTurn>
           : <LeadCards key={`card:${entry.card.id}`} {...cardProps} cards={[entry.card]} placement="thread" />).concat(working ? [working] : [])}
 
         {(state.savedApprovals ?? []).filter(rule => rule.count > 0).map(rule => <LeadHostNotice key={`approval:${rule.id}`} message={{ version: 1, id: `approval:${rule.id}`, revision: state.revision, role: 'notice', text: `Allowed under your rule for this goal: ${rule.target} · ${rule.count} ${rule.count === 1 ? 'time' : 'times'}` }} />)}
@@ -340,10 +382,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
       </LeadGreeting></ConversationEmptyState>}
     </ConversationThread>
     {active && <ConversationDock ref={dock}>
-      <ConversationComposerFrame before={<ComposerNoticeStack>
+      <ConversationComposerFrame shell={{ inline: Boolean(review) }} before={<ComposerNoticeStack>
           {unavailable && <Banner>{REFUSALS['lead-runtime-unsupported']}{state.settings?.unavailableReason ? <Text as="span" role="muted">{` ${state.settings.unavailableReason.charAt(0).toUpperCase()}${state.settings.unavailableReason.slice(1)}.`}</Text> : null}</Banner>}
           <LeadAway active={active} state={state} label={label} />
-          {goalActive && <LeadSlot slot="lead-run-strip"><Banner mark={<LeadAvatar name={name} size="turn" />} actions={stopAction}>{phase === 'following' ? `Following #${pr?.number ?? ''}` : repairActive ? `Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}` : phase === 'running' ? `${label} is running 1 goal` : phase === 'awaiting-plan' ? 'A plan is waiting for you' : phase === 'waiting-for-user' ? leadWaitUnsent(state.waitReason) ? `${label}'s last request was not sent` : `${label} is waiting for you` : `${label} is planning`}{state.progress?.since !== undefined ? ` · ${leadElapsed(now - state.progress.since)}` : ''}{phase === 'running' && leadWakeLine(state.presence) ? <Text as="span" role="muted">{` · ${leadWakeLine(state.presence)}`}</Text> : null}</Banner></LeadSlot>}
+          {goalActive && !review && <LeadSlot slot="lead-run-strip"><Banner mark={<LeadAvatar name={name} size="turn" />} actions={stopAction}>{phase === 'following' ? `Following #${pr?.number ?? ''}` : repairActive ? `Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}` : phase === 'running' ? `${label} is running 1 goal` : phase === 'awaiting-plan' ? 'A plan is waiting for you' : phase === 'waiting-for-user' ? leadWaitUnsent(state.waitReason) ? `${label}'s last request was not sent` : `${label} is waiting for you` : `${label} is planning`}{state.progress?.since !== undefined ? ` · ${leadElapsed(now - state.progress.since)}` : ''}{phase === 'running' && leadWakeLine(state.presence) ? <Text as="span" role="muted">{` · ${leadWakeLine(state.presence)}`}</Text> : null}</Banner></LeadSlot>}
           {(error || state.error) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{WAITS[state.waitReason!].replaceAll('{label}', label)}</Banner>}
           {state.waitReason === 'lead-renewal-blocked' && <Banner>{WAITS[state.waitReason].replaceAll('{label}', label)}</Banner>}
@@ -354,6 +396,11 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           {state.wayOut === 'decide-plan' && (renewal
             ? <Banner>{`The earlier approval expired at ${formatLeadConsentTime(state.planConsentExpiresAt!)}.`}</Banner>
             : !cards.some(card => card.type === 'plan') && <Banner>The plan needs your decision before work continues.</Banner>)}
+          {inlineResultId && offscreenResult === inlineResultId && <Button variant="outline" size="sm" onClick={() => {
+            const node = Array.from(thread.current?.querySelectorAll<HTMLElement>('[data-lead-decision]') ?? []).find(node => node.dataset.leadDecision === inlineResultId)
+            node?.scrollIntoView?.({ block: 'center' })
+            focusDock(inlineResultId)
+          }}>Review result</Button>}
           <LeadCards {...cardProps} cards={cards} personActions={state.personActions} placement="dock" />
         </ComposerNoticeStack>} form={{ 'aria-label': 'Lead composer', onSubmit: event => { event.preventDefault(); if (!requestPending && goal.trim() && !state.error && state.revision >= 0) void send() } }}>
               <ComposerText disabled={unavailable} rows={1} ref={input} aria-label="Goal or message" placeholder={`Message ${label}…`} value={goal} onChange={event => setGoal(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!state.error && state.revision >= 0) void send() } }} />

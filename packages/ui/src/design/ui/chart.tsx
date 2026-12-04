@@ -335,6 +335,8 @@ const meterFill: Record<Tone, string> = {
  * never as zero: a source that gave a reset time but no figure has not said
  * the budget is gone.
  */
+export type SegmentStepState = 'done' | 'current' | 'future' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
+
 const SegmentMeter = ({
   className,
   percent = null,
@@ -359,7 +361,7 @@ const SegmentMeter = ({
    */
   parts?: readonly { key: string; tint: Tint; value: number }[]
   /** An observed path: completed steps, the current work and steps not reached. */
-  steps?: readonly { key:string; label:string; state:'done'|'current'|'future' }[]
+  steps?: readonly { key: string; label: string; state: SegmentStepState }[]
   /** What this meter measures, for the accessibility tree. */
   label: string
 }) => {
@@ -368,7 +370,9 @@ const SegmentMeter = ({
     {steps.map(step=><span key={step.key} data-step-state={step.state} title={`${step.label}: ${step.state==='future'?'not reached':step.state}`}
       className={cn('min-w-0 flex-1 rounded-(--hd-radius-xs) border',step.state==='done'
         ? 'border-(--hd-muted-foreground) bg-(--hd-muted-foreground)'
-        : step.state==='current' ? 'border-(--hd-accent) bg-(--hd-accent)' : 'border-dashed border-(--hd-border-strong)')}/>)}
+        : step.state==='current' ? 'border-(--hd-accent) bg-(--hd-accent)'
+        : step.state==='future' ? 'border-dashed border-(--hd-border-strong)'
+        : 'border-(--hd-warning-ink) bg-(--hd-warning-ink)')}/>)}
   </div>
   if (parts) {
     const total = parts.reduce((sum, part) => sum + Math.max(0, part.value), 0)

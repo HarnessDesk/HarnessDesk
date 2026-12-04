@@ -96,8 +96,8 @@ const assetsDir = join(here, 'assets')
 // renderer bundles for a 44px tile. The mark's colourways come from the brand
 // folder, the whales from theirs (`packages/ui/src/lib/avatars.ts`).
 const avatarRoots = app.isPackaged
-  ? { marks: join(process.resourcesPath, 'faces', '384'), whales: join(process.resourcesPath, 'avatars', '384') }
-  : { marks: resolve(here, '../../../assets/brand/faces/384'), whales: resolve(here, '../../../assets/avatars/384') }
+  ? { marks: join(process.resourcesPath, 'faces', '384'), portraits: join(process.resourcesPath, 'avatars', '384') }
+  : { marks: resolve(here, '../../../assets/brand/faces/384'), portraits: resolve(here, '../../../assets/avatars/384') }
 const setDockIcon = createDockIconSetter({
   platform: process.platform,
   app,

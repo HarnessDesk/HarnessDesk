@@ -1564,6 +1564,40 @@ it('clears the old watching field once and writes the grid to the room view', as
  * question they asked two minutes ago. The count is what makes staying put a
  * decision rather than a failure to notice.
  */
+it('pages a long channel without mounting older Markdown, losing new arrivals, or omitting the first speaker', async () => {
+  const channel: TeamState['channel'] = Array.from({ length: 145 }, (_, index) => ({
+    id: `history-${index}`, at: index, kind: 'message', from: { kind: 'user' },
+    text: `Update ${index}`, state: 'delivered',
+  }))
+  const { store, says } = rig(undefined, undefined, { channel })
+  await render(store)
+  await pickTeamPage('Chat')
+  const stream = container.querySelector<HTMLElement>('[data-slot="room-stream"]')!
+  const messages = () => [...stream.querySelectorAll('[data-channel="message"]')]
+  const first = () => messages()[0]!.querySelector('[data-slot="channel-body"]')!.textContent?.trim()
+  const click = (label: string) => {
+    const button = [...container.querySelectorAll('button')].find(one => one.textContent === label)
+    expect(button, label).toBeDefined()
+    act(() => button!.click())
+  }
+  expect(messages()).toHaveLength(80)
+  expect(first()).toBe('Update 65')
+  expect(messages()[0]!.querySelector('[data-slot="channel-sender"]')?.textContent).toBe('You')
+  click('Show 40 earlier updates')
+  expect(first()).toBe('Update 25')
+  expect(messages()).toHaveLength(80)
+  await says('A new delivery while reading')
+  expect(first()).toBe('Update 25')
+  click('Show 25 earlier updates')
+  expect(first()).toBe('Update 0')
+  click('Show 40 later updates')
+  expect(first()).toBe('Update 40')
+  click('1 new message')
+  expect(first()).toBe('Update 66')
+  expect(messages().at(-1)!.textContent).toContain('A new delivery while reading')
+  expect(messages()).toHaveLength(80)
+})
+
 it('holds the reader’s place when new things are said, and says how many', async () => {
   const { store, says } = rig()
   await render(store)

@@ -39,6 +39,12 @@ import { Text, Chip } from './Settings'
 
 import styles from './Menu.module.css'
 
+/** A complete short explanation for a record. Longer diagnostics stay available on the issue mark. */
+export const issueSummary = (message: string): string | undefined => {
+  const clause = message.split(/;\s|(?<=[.!?。！？])(?:\s|$)|\n/u, 1)[0]?.trim()
+  return clause && clause.length <= 160 ? clause : undefined
+}
+
 /** A single-line warning or error with an explanation on hover and in the accessible name. */
 export const IssueMark = ({ message, tone = 'warning' }: { readonly message: string; readonly tone?: 'warning' | 'danger' }) => (
   <span className={styles.issueMark} data-slot="issue-mark" data-tone={tone} role="img" aria-label={message} title={message}>

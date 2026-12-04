@@ -1,31 +1,10 @@
+import blueAppIcon from '../../../../assets/brand/faces/128/whales/blue.png'
+import blackAppIcon from '../../../../assets/brand/faces/128/whales/black.png'
+import whiteAppIcon from '../../../../assets/brand/faces/128/whales/white.png'
+
 /**
- * The faces a person can wear on this desk.
- *
- * Two families, and the order is the order the picker reads in.
- *
- * First the house mark in a few colourways (`assets/brand/faces`, rendered by
- * `pnpm run icons`). The mark identifies *the product*, so wearing it is a
- * deliberate thing to be able to do rather than the only thing: it is the app's
- * own icon, in your colour, on your seat and on the Dock.
- *
- * Then twenty-three of the twenty-four whales in `assets/avatars` — the mark's
- * family, drawn as stickers (that folder's README says how and why). They
- * identify *somebody using* HarnessDesk.
- *
- * `black` is the one left out, on purpose. It is the mark with no colour and
- * no outline, so on a dark surface only its circuit traces come back — a face
- * you could pick in the light theme and lose in the dark one. Every face here
- * survives both surfaces: the plated ones carry their own background, and the
- * one without a plate is blue, the ink that holds on either. The face
- * nobody has chosen is a drawing of its own: the default is the mark on
- * `currentColor`, which follows the theme where a PNG cannot.
- *
- * An id is what gets stored, and it is what a HarnessDesk account would sync:
- * a short string that draws the same face on every machine, because every
- * copy of the app ships the same twenty-nine. The desktop shell keeps its own
- * copy of the list, because it puts the same face on the Dock and an IPC value
- * must never become a path (`packages/desktop/electron/dock-icon.mjs`); its
- * test holds that copy to this table.
+ * Shipped app artwork, in picker order. IDs are persisted across versions.
+ * The desktop Dock allowlist has a parity test against this catalogue.
  */
 const MARKS = [
   { id: 'mark-paper', label: 'Paper', about: 'The mark in black, on white' },
@@ -36,53 +15,83 @@ const MARKS = [
   { id: 'mark-plain', label: 'Plain', about: 'The mark on its own, with no plate at all' },
 ] as const
 
-/** The stickers: the order they were drawn in, the mark in two colours first. */
+/** The house character in its colours and costumes. */
 const WHALES = [
-  { id: 'blue', label: 'Blue', about: 'The mark in Blueprint’s blue' },
-  { id: 'violet', label: 'Violet', about: 'The mark in violet' },
-  { id: 'reviewer', label: 'Reviewer', about: 'Glasses, and the check it just signed off' },
-  { id: 'guardian', label: 'Guardian', about: 'A shield with a lock in it' },
-  { id: 'builder', label: 'Builder', about: 'Hard hat, wrench, and a spark' },
-  { id: 'scout', label: 'Scout', about: 'A magnifier over the eye' },
-  { id: 'lead', label: 'Lead', about: 'A crown, and the little graph it is directing' },
+  { id: 'blue', label: 'Blue', about: 'The blue whale' },
+  { id: 'black', label: 'Black', about: 'The black whale' },
+  { id: 'white', label: 'White', about: 'The white whale' },
+  { id: 'violet', label: 'Violet', about: 'The violet whale' },
+  { id: 'reviewer', label: 'Reviewer', about: 'A blue whale with glasses and a checkmark' },
+  { id: 'guardian', label: 'Guardian', about: 'A green whale carrying a shield' },
+  { id: 'builder', label: 'Builder', about: 'A hard hat and a wrench' },
+  { id: 'scout', label: 'Scout', about: 'A blue whale with a magnifying glass' },
+  { id: 'lead', label: 'Lead', about: 'A purple whale wearing a crown' },
   { id: 'astronaut', label: 'Astronaut', about: 'Helmet, visor, orbit badge' },
-  { id: 'ninja', label: 'Ninja', about: 'Red headband and shuriken' },
-  { id: 'sprout', label: 'Sprout', about: 'Leaves growing out of the circuit brain' },
-  { id: 'party', label: 'Party', about: 'Hat, confetti, and a star' },
-  { id: 'wizard', label: 'Wizard', about: 'Starred hat and a star-tipped wand' },
-  { id: 'samurai', label: 'Samurai', about: 'Gold kabuto crest, red scarf, katana' },
-  { id: 'winter', label: 'Winter', about: 'Knit beanie, scarf, and falling snow' },
-  { id: 'dj', label: 'DJ', about: 'Headphones, and the notes coming out of them' },
-  { id: 'chef', label: 'Chef', about: 'Toque, spatula, and a neckerchief' },
-  { id: 'scientist', label: 'Scientist', about: 'Goggles, lab coat, and a flask that is doing something' },
-  { id: 'pilot', label: 'Pilot', about: 'Leather cap, goggles, a scarf, and the clouds behind it' },
-  { id: 'shinobi', label: 'Shinobi', about: 'The other ninja: purple headband, and moving' },
-  { id: 'cowboy', label: 'Cowboy', about: 'Hat with a star, bandana, and a lasso' },
-  { id: 'alien', label: 'Alien', about: 'Antennae, and a ringed planet' },
+  { id: 'ninja', label: 'Ninja', about: 'A dark whale with a red headband' },
+  { id: 'sprout', label: 'Sprout', about: 'A green whale with sprouting leaves' },
+  { id: 'party', label: 'Party', about: 'A party hat with confetti' },
+  { id: 'wizard', label: 'Wizard', about: 'A purple whale with a starred hat' },
+  { id: 'samurai', label: 'Samurai', about: 'A whale in a red and gold helmet' },
+  { id: 'winter', label: 'Winter', about: 'A blue knit beanie and scarf' },
+  { id: 'dj', label: 'DJ', about: 'Pink headphones and a music note' },
+  { id: 'chef', label: 'Chef', about: 'A white toque and red neckerchief' },
+  { id: 'scientist', label: 'Scientist', about: 'A teal whale in laboratory goggles' },
+  { id: 'pilot', label: 'Pilot', about: 'A flight cap, goggles and red scarf' },
+  { id: 'shinobi', label: 'Shinobi', about: 'A dark whale with a purple headband' },
+  { id: 'cowboy', label: 'Cowboy', about: 'A star on a brown cowboy hat' },
+  { id: 'alien', label: 'Alien', about: 'A bright green whale with antennae' },
   { id: 'knight', label: 'Knight', about: 'Visored helm and a blue shield' },
-  { id: 'beach', label: 'Beach', about: 'Sunglasses, hibiscus, and a palm tree' },
+  { id: 'beach', label: 'Beach', about: 'A whale wearing a hibiscus and sunglasses' },
 ] as const
 
-/** Both families, in picker order. */
-export const AVATARS = [...MARKS, ...WHALES] as const
+const COMPANIONS = [
+  { id: 'code-reviewer', label: 'Code reviewer', about: 'The code review owl' },
+  { id: 'release-checker', label: 'Release checker', about: 'The release check bird' },
+  { id: 'implementer', label: 'Implementer', about: 'The implementation beaver' },
+  { id: 'security-reviewer', label: 'Security reviewer', about: 'The security review tortoise' },
+  { id: 'red-panda', label: 'Red panda', about: 'A red panda' },
+  { id: 'hedgehog', label: 'Hedgehog', about: 'A hedgehog' },
+  { id: 'rabbit', label: 'Rabbit', about: 'A rabbit' },
+  { id: 'corgi', label: 'Corgi', about: 'A corgi' },
+  { id: 'badger', label: 'Badger', about: 'A badger' },
+  { id: 'koala', label: 'Koala', about: 'A koala' },
+  { id: 'fox', label: 'Fox', about: 'A fox' },
+  { id: 'capybara', label: 'Capybara', about: 'A capybara' },
+  { id: 'frog', label: 'Frog', about: 'A frog' },
+  { id: 'octopus', label: 'Octopus', about: 'An octopus' },
+  { id: 'manta-ray', label: 'Manta ray', about: 'A manta ray' },
+  { id: 'anglerfish', label: 'Anglerfish', about: 'An anglerfish' },
+  { id: 'seal', label: 'Seal', about: 'A seal' },
+  { id: 'boxfish', label: 'Boxfish', about: 'A boxfish' },
+  { id: 'axolotl', label: 'Axolotl', about: 'An axolotl' },
+  { id: 'penguin', label: 'Penguin', about: 'A penguin' },
+  { id: 'narwhal', label: 'Narwhal', about: 'A narwhal' },
+  { id: 'hermit-crab', label: 'Hermit crab', about: 'A hermit crab' },
+  { id: 'desk-lamp', label: 'Desk lamp', about: 'An adjustable desk lamp' },
+  { id: 'keycap', label: 'Keycap', about: 'A keycap' },
+  { id: 'radio', label: 'Radio', about: 'A tabletop radio' },
+  { id: 'camera', label: 'Camera', about: 'An instant camera' },
+  { id: 'spool', label: 'Spool', about: 'A spool of lilac thread' },
+  { id: 'espresso', label: 'Espresso', about: 'A smiling cup and saucer' },
+  { id: 'clock', label: 'Clock', about: 'An alarm clock' },
+  { id: 'sharpener', label: 'Sharpener', about: 'A pencil sharpener' },
+  { id: 'toolbox', label: 'Toolbox', about: 'A toolbox' },
+  { id: 'mushroom', label: 'Mushroom', about: 'A mushroom' },
+  { id: 'cactus', label: 'Cactus', about: 'A cactus' },
+  { id: 'acorn', label: 'Acorn', about: 'An acorn' },
+  { id: 'pea', label: 'Pea', about: 'A pea pod' },
+  { id: 'sunflower', label: 'Sunflower', about: 'A sunflower' },
+  { id: 'snowdrop', label: 'Snowdrop', about: 'A snowdrop' },
+  { id: 'saturn', label: 'Saturn', about: 'A ringed planet' },
+  { id: 'moon', label: 'Moon', about: 'A crescent moon' },
+  { id: 'raincloud', label: 'Rain cloud', about: 'A rain cloud' },
+] as const
+
+export const AVATARS = [...MARKS, ...WHALES, ...COMPANIONS] as const
 
 export type AvatarId = (typeof AVATARS)[number]['id']
 
-/**
- * Where each face is, as the bundler hands it out.
- *
- * Read from the folders rather than listed: `pnpm run avatars` and `pnpm run
- * icons` rewrite these files, and a list of paths here would be a second copy
- * of a folder that nothing keeps honest. The tables above are hand-written
- * because their words are, and `avatars.test.ts` holds the two to each other.
- *
- * 128px — the avatars README's working size — for every place a face is drawn.
- * It covers the largest one (44px, the profile page's head and the picker's
- * tiles) at nearly 3x and the seat's 24px at better than 3x, and one file per
- * face means the seat, the menu and the picker share a single download.
- * `black` is kept out of the build as well as out of the table: a file nothing
- * can draw is only weight.
- */
+/** 128px artwork covers the picker and the smaller identity tiles. */
 const MARK_FILES = import.meta.glob<string>('../../../../assets/brand/faces/128/*.png', {
   eager: true,
   query: '?url',
@@ -90,7 +99,7 @@ const MARK_FILES = import.meta.glob<string>('../../../../assets/brand/faces/128/
 })
 
 const FILES = import.meta.glob<string>(
-  ['../../../../assets/avatars/128/*.png', '!../../../../assets/avatars/128/black.png'],
+  '../../../../assets/avatars/128/*.png',
   { eager: true, query: '?url', import: 'default' },
 )
 
@@ -106,7 +115,7 @@ const MARK_IDS: ReadonlySet<string> = new Set(MARKS.map((entry) => entry.id))
 export const isAvatarId = (value: unknown): value is AvatarId =>
   typeof value === 'string' && IDS.has(value)
 
-/** Colourways with the inset Dock plate; Plain and the stickers have none. */
+/** Colourways with the inset Dock plate; Plain and the portraits have none. */
 export const hasAvatarPlate = (id: unknown): boolean =>
   isAvatarId(id) && MARK_IDS.has(id) && id !== 'mark-plain'
 
@@ -121,15 +130,20 @@ export const avatarSrc = (id: unknown): string | null => {
   return (MARK_IDS.has(id) ? MARK_FILES[`${MARK_FOLDER}${id}.png`] : FILES[`${FOLDER}${id}.png`]) ?? null
 }
 
+/** The Dock and Appearance use plated mascots. A portrait elsewhere stays transparent. */
+const whaleIcons = new Map<unknown, string>([['blue', blueAppIcon], ['black', blackAppIcon], ['white', whiteAppIcon]])
+
+export const appIconSrc = (id: unknown): string | null =>
+  whaleIcons.get(id) ?? avatarSrc(id)
+
+export const hasAppIconPlate = (id: unknown): boolean =>
+  whaleIcons.has(id) || hasAvatarPlate(id)
+
 /** The names in one folder, as the glob kept them. */
 const named = (files: Readonly<Record<string, string>>, folder: string): readonly string[] =>
   Object.keys(files).map((file) => file.slice(folder.length, -'.png'.length))
 
-/**
- * The faces the bundle carries, by id: what the globs above actually kept.
- * The test holds it to the tables, which is how the `black` exclusion is
- * checked rather than trusted.
- */
+/** Files Vite included, compared to the catalogue in avatars.test.ts. */
 export const SHIPPED_FACES: readonly string[] = [...named(MARK_FILES, MARK_FOLDER), ...named(FILES, FOLDER)].sort()
 
 /** The catalogue entry, for the words that go with a face. */

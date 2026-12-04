@@ -1,6 +1,7 @@
 import { useMemo, useState, type SVGProps } from 'react'
 
 import harnessdesk from '../assets/brand/mark.svg?raw'
+import blueWhale from '../../../../assets/avatars/128/blue.png'
 import codex from '@lobehub/icons-static-svg/icons/codex.svg?raw'
 import claudecode from '@lobehub/icons-static-svg/icons/claudecode.svg?raw'
 import cursor from '@lobehub/icons-static-svg/icons/cursor.svg?raw'
@@ -397,6 +398,13 @@ export const ModelMark = ({
   )
 }
 
+
+/** The sidebar's blue whale, cropped to the visible portrait beside the product name. */
+export const HarnessWordmarkIcon = ({ height }: { readonly height: number }) => (
+  <svg viewBox="5 10 118 108" width={Math.round(height * 118 / 108)} height={height} className="brand brand-harnessdesk" aria-hidden="true" focusable="false">
+    <image href={blueWhale} width="128" height="128" />
+  </svg>
+)
 
 /** The svg's own viewBox, so the mark is not squashed into a 24-grid. */
 const MARK_BOX = /viewBox="([^"]+)"/.exec(harnessdesk)?.[1] ?? '0 0 24 24'

@@ -14,6 +14,7 @@ import { leadPolicyWidens } from '../components/LeadSettings'
 import { Settings } from '../components/Settings'
 import { LeadDecision } from '../components/LeadDecision'
 import { LeadCards } from '../components/LeadCards'
+import { ChangesReview } from '../components/ChangesReview'
 import { LeadPage } from '../components/LeadPage'
 import { LeadDetails } from '../components/LeadDetails'
 import { LeadAskOptions, LeadAvatar, LeadNameChoice, LeadPlanFlow, LeadTurn, LeadWorking, Text } from '../design'
@@ -75,6 +76,15 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const emit = (next: LeadWindowProjection) => { current = next; store.lead.changed({ method: 'lead/changed', params: current }) }
   store.transport.request = (async (method: HostMethodName, input: unknown) => {
     const params = input as Record<string, any>
+    if (scene === 'result-person-gate' && params?.root === leadContract.project.path) {
+      const file = 'src/EmptyState.tsx'
+      if (method === 'git/status') return { root: params.root, branch: 'keyboard-focus', ahead: 0, behind: 0, files: [{ path: file, status: 'modified', staged: false }] }
+      if (method === 'git/diff') return { diff: params.staged ? '' : [
+        `diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, '@@ -1 +1 @@',
+        '-export const EmptyState = () => <section>No tasks yet</section>',
+        '+export const EmptyState = () => <section tabIndex={0}>No tasks yet</section>', '',
+      ].join('\n') }
+    }
     if (method === 'git/record/list') return { repository: current.thread.pr?.repository ?? null, counts: { all: 0, outside: 0, refused: 0 }, entries: [] }
     if (method === 'lead/settings/update') {
       const revision = current.revision + 1, cards = [...current.thread.cards]
@@ -248,11 +258,12 @@ const LeadSurface = ({ scene }: { readonly scene: LeadScene }) => {
     <ShellOutlets activeOwner="destination:lead" hostOwner="work" />
   </ShellHostsProvider></TopBarProvider></ShellProvider>
   const owner = `lead-${scene}`
-  return <TopBarProvider><div className="flex h-full min-h-0 flex-col"><TopBarOutlet owner={owner} fallback={{ place: null, more: () => null }} /><div className="min-h-0 flex-1 overflow-auto"><DestinationPageScope owner={owner} active>{scene === 'work-ledger' ? <div className="flex h-full min-h-0"><div className="min-w-0 flex-1"><LeadPage focus={null} /></div><aside aria-label="Lead details" className="w-[320px] shrink-0 overflow-auto border-l"><LeadDetails /></aside></div> : current.kind === 'settings' ? <Settings route={current.route} onRoute={route => store.openDestination({ kind: 'settings', route })} onSignIn={() => {}} /> : <LeadPage focus={current.kind === 'lead' ? current.focus : null} nonce={current.kind === 'lead' ? current.nonce : undefined} initialGoal={scene === 'running-message' ? 'Also check keyboard focus' : scene === 'goal-composer' ? 'Make the empty state keyboard accessible' : ''} />}</DestinationPageScope></div></div></TopBarProvider>
+  return <TopBarProvider><div className="flex h-full min-h-0 flex-col"><TopBarOutlet owner={owner} fallback={{ place: null, more: () => null }} /><div className="min-h-0 flex-1 overflow-auto"><DestinationPageScope owner={owner} active>{scene === 'work-ledger' ? <div className="flex h-full min-h-0"><div className="min-w-0 flex-1"><LeadPage focus={null} /></div><aside aria-label="Lead details" className="w-[320px] shrink-0 overflow-auto border-l"><LeadDetails /></aside></div> : current.kind === 'changes-review' ? <ChangesReview root={current.root} returnTo={current.returnTo} /> : current.kind === 'settings' ? <Settings route={current.route} onRoute={route => store.openDestination({ kind: 'settings', route })} onSignIn={() => {}} /> : <LeadPage focus={current.kind === 'lead' ? current.focus : null} nonce={current.kind === 'lead' ? current.nonce : undefined} initialGoal={scene === 'running-message' ? 'Also check keyboard focus' : scene === 'goal-composer' ? 'Make the empty state keyboard accessible' : ''} />}</DestinationPageScope></div></div></TopBarProvider>
 
 }
-export const LeadFrame = ({ scene }: { readonly scene: LeadScene }) => {
+export const LeadFrame = ({ scene, windowOnly = false }: { readonly scene: LeadScene; readonly windowOnly?: boolean }) => {
   const store = useMemo(() => createLeadFixtureStore(scene), [scene])
+  if (windowOnly) return <main data-frame-id={`lead-${scene}`} className="h-dvh min-w-0 overflow-hidden bg-background text-foreground"><StoreProvider store={store}><LeadSurface scene={scene} /></StoreProvider></main>
   return <section data-frame-id={`lead-${scene}`} className="flex min-w-0 flex-col gap-3">
     <h2>{`Lead · ${scene}`}</h2>
     <div className={scene.startsWith('settings-') ? 'h-[760px] max-h-[calc(100dvh-var(--hd-space-6)*3)] min-w-0 overflow-hidden border bg-background' : scene === 'narrow' ? 'h-[760px] w-[320px] max-w-full overflow-hidden border bg-background' : 'h-[760px] min-w-0 overflow-hidden border bg-background'}>
@@ -263,6 +274,7 @@ export const LeadFrame = ({ scene }: { readonly scene: LeadScene }) => {
 export const LeadFrames = () => {
   const requested = new URLSearchParams(window.location.search).get('lead-synthetic')
   const scenes = LEAD_SCENES.filter(scene => scene === requested)
+  if (scenes[0] && new URLSearchParams(window.location.search).get('lead-view') === 'window') return <LeadFrame scene={scenes[0]} windowOnly />
   return <div className="grid min-h-screen gap-6 bg-background p-4 text-foreground">{(scenes.length ? scenes : LEAD_SCENES).map(scene => <LeadFrame key={scene} scene={scene} />)}</div>
 }
 const LEAD_CONTRACT_CATALOG_VARIANTS = ['default'] as const
