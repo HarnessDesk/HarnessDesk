@@ -47,7 +47,7 @@ export const entriesFromReports = (
         key: `${report.runtime}:${report.account ?? ''}`,
         info,
         title: report.account ? label(report.runtime, report.account) : info.presentation.name,
-        reason: 'This runtime reports no plan usage here.',
+        reason: report.error?.message || 'This runtime reports no plan usage here.',
         fix: { label: 'Refresh', onClick: () => onRefreshAccount(report.runtime) },
       },
     ]

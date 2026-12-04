@@ -120,11 +120,8 @@ body {
 
   /* --- the heatmap -----------------------------------------------------
      "When it ran"'s calendar grid — `design/ui/heat-grid.tsx` — reads a
-     quantity, not a state, so it takes the brand rather than a judgement:
-     the palette's identity hues are spoken for (which agent) and the state
-     colours would make a busy day look like a warning. Five steps, level 0
-     through 4, each a deeper wash of the same accent so the ramp still
-     reads as "more of this" against either theme's own card.
+     quantity on a green contribution scale adapted to each theme.
+     Runtime identity and status colours retain their own meanings.
 
      The empty step is a muted fill, not the card itself: `--hd-card` is what
      `ChartCard` is drawn on, so a scanned zero in that colour was invisible —
@@ -133,10 +130,10 @@ body {
      1). The ramp mixes up from that same step, so 1 through 3 are still read
      against the fill a zero actually uses, not the card underneath it. */
   --hd-chart-heat-0: var(--hd-muted);
-  --hd-chart-heat-1: color-mix(in srgb, var(--hd-accent) 22%, var(--hd-chart-heat-0));
-  --hd-chart-heat-2: color-mix(in srgb, var(--hd-accent) 46%, var(--hd-chart-heat-0));
-  --hd-chart-heat-3: color-mix(in srgb, var(--hd-accent) 70%, var(--hd-chart-heat-0));
-  --hd-chart-heat-4: var(--hd-accent);
+  --hd-chart-heat-1: color-mix(in srgb, var(--hd-success-ink) 26%, var(--hd-chart-heat-0));
+  --hd-chart-heat-2: color-mix(in srgb, var(--hd-success-ink) 50%, var(--hd-chart-heat-0));
+  --hd-chart-heat-3: color-mix(in srgb, var(--hd-success-ink) 76%, var(--hd-chart-heat-0));
+  --hd-chart-heat-4: var(--hd-success-ink);
   /* Not-scanned: hatched rather than blank, so a reader cannot mistake "the
      ledger has nothing to say" for "nothing happened". Drawn over the card,
      the surface every cell sits on — not over `--hd-chart-heat-0`, which is

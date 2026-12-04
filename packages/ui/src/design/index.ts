@@ -295,7 +295,7 @@ export { PageOptions, type PageOption } from './patterns/PageOptions'
 export { PictureChoices, AccentChoices, RingChoices } from './patterns/SettingsChoices'
 export { RadioGroup, RadioGroupItem } from './ui/radio-group'
 
-export { DashboardOverviewStats, DashboardBands, DashboardColumns, DashboardAccounts, DashboardAccountHead, DashboardAccountBody, DashboardAccountFoot, DashboardFigure, DashboardLanes, DashboardReadingNote, DashboardFact, DashboardMoney, DashboardTable, DashboardPlanName, DashboardPlanReading, DashboardAgentReading, DashboardStats, DashboardBurn, DashboardAccountActivity, type DashboardBand } from './patterns/DashboardBands'
+export { DashboardOverviewStats, DashboardBands, DashboardColumns, DashboardAccounts, DashboardAccountHead, DashboardAccountBody, DashboardAccountFoot, DashboardFigure, DashboardLanes, DashboardReadingNote, DashboardFact, DashboardMoney, DashboardTable, DashboardProjectName, DashboardProjectTokens, DashboardPlanName, DashboardPlanReading, DashboardAgentReading, DashboardStats, DashboardBurn, DashboardAccountActivity, type DashboardBand } from './patterns/DashboardBands'
 export { PageRecords, PageRecordViews, type RecordColumn, type PageRecord, type RecordGroup } from './patterns/PageRecords'
 export { TeamsBoard, TeamsBoardColumn, TeamsBoardCard, TeamsBoardToolbar, TeamsBoardWrapped } from './patterns/TeamsBoard'
 export { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, type AgentCatalogueCardProps } from './patterns/AgentCatalogue'

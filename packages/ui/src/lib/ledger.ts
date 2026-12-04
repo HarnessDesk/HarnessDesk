@@ -42,6 +42,16 @@ export interface StackedSeries {
 /** Which of a `LedgerDay`'s own numbers a stack is built from — see `stackDailyMetric`. */
 export type ChartMetric = 'cost' | 'tokens' | 'turns'
 
+/** A comparison needs amounts measured on the same basis in both reports. */
+export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {
+  if (!report || !wide) return false
+  if (metric === 'cost') return report.totalCost !== null && wide.totalCost !== null
+    && !report.coverage.unpriced && !wide.coverage.unpriced && report.currency === wide.currency
+    && report.provenance !== 'unknown' && report.provenance === wide.provenance
+  if (metric === 'turns') return report.totals?.turns !== undefined && wide.totals?.turns !== undefined
+  return report.totalTokens !== null && wide.totalTokens !== null
+}
+
 /**
  * The window as a column per day, oldest first, split by agent.
  *

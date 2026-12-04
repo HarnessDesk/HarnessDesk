@@ -1,9 +1,10 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { NO_CAPABILITIES, runtimeId, type LedgerReport, type RuntimeInfo } from '@harnessdesk/protocol'
 
-import { dotTint, tintsFor } from '../../design'
+import type { ChartMetric } from '../../lib/ledger'
+import { tintsFor } from '../../design'
 import { runtimeTint } from '../../lib/accounts'
 import { SpendView } from './SpendView'
 import { tintsForRoster } from './shared'
@@ -31,31 +32,29 @@ const draw = (infos: RuntimeInfo[]) => {
   }
   act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map(infos.map(info => [info.id, info]))}
     agentTints={tintsForRoster(infos)} scan={null} now={now} range={7} onRangeChange={() => {}}
-    mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+    metric="tokens" onMetricChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
 }
 
 const assertSeries = (infos: RuntimeInfo[], expected: string[]) => {
-  const segments = host.querySelectorAll('[aria-label="Where it went, by share"] > span')
-  const bars = host.querySelectorAll('[data-slot="day-columns"] span[style*="height"]')
-  expect(segments).toHaveLength(infos.length)
-  expect(bars).toHaveLength(infos.length)
+  const plot = host.querySelector('[data-slot="day-columns"] [role="group"]')!
+  const column = plot.children[6]!.firstElementChild as HTMLElement
+  expect(column.className).toContain('bg-(--hd-secondary-foreground)')
+  expect(column.children).toHaveLength(0)
+  expect(host.querySelector('[data-slot="chart-key"]')).toBeNull()
+  act(() => plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
   for (const [index, info] of infos.entries()) {
     const row = [...host.querySelectorAll('tbody tr')].find(node => node.textContent?.includes(info.presentation.name))!
-    const face = row.querySelector('[data-slot="icon-tile"]')!
-    const key = [...host.querySelectorAll('[data-slot="chart-key"]')].find(node => node.textContent === info.presentation.name)!
-    const tint = expected[index]!
-    expect(face.getAttribute('data-tint')).toBe(tint)
-    expect(key.querySelector('[data-slot="series-dot"]')?.getAttribute('data-tint')).toBe(tint)
-    for (const node of [segments[index], bars[index]]) expect(node?.className).toContain(dotTint({ tint: tint as ReturnType<typeof runtimeTint> }))
+    expect(row.querySelector('[data-slot="icon-tile"]')?.getAttribute('data-tint')).toBe(expected[index])
+    expect(host.querySelector('[data-slot="chart-tip"]')?.textContent).toContain(info.presentation.name)
   }
 }
 
-it('matches each branded runtime tile to its legend dot, meter segment and bar series', () => {
+it('draws a neutral daily total while retaining agent faces and attributed tooltip readings', () => {
   draw(roster)
   assertSeries(roster, roster.map(runtimeTint))
 })
 
-it('keeps the first brand tint and gives a duplicate the next unused roster tint across its tile and series', () => {
+it('gives a duplicate roster face its existing alternate tint', () => {
   const infos = [roster[0]!, runtime('alpha-copy', 'Alpha copy', 'codex'), ...roster.slice(1)]
   const reserved = new Set(infos.map(runtimeTint))
   const alternate = tintsFor(infos.map(info => String(info.id))).find(tint => !reserved.has(tint))!
@@ -74,7 +73,7 @@ it.each(['bars', 'line'] as const)('shows rowless dates as unknown in %s and kee
   }
   act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map([[info.id, info]])}
     agentTints={tintsForRoster([info])} scan={null} now={now} range={5} onRangeChange={() => {}}
-    mode={mode} onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+    metric="cost" onMetricChange={() => {}} mode={mode} onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
   const plot = host.querySelector('[aria-label="Spend per day for the last 5 days"]')!
   const press = (key: string) => act(() => plot.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
   press('Home')
@@ -88,4 +87,72 @@ it.each(['bars', 'line'] as const)('shows rowless dates as unknown in %s and kee
   press('ArrowRight')
   expect(host.querySelector('[aria-live]')?.textContent).toContain('No record yet')
   if (mode === 'line') expect(host.querySelectorAll('svg path[stroke="var(--hd-accent)"]')).toHaveLength(2)
+})
+
+it('ranks by the selected measure, qualifies mixed pricing and keeps missing costs unknown', () => {
+  const [a, b] = roster as [RuntimeInfo, RuntimeInfo, ...RuntimeInfo[]]
+  const ledger: LedgerReport = {
+    days: 7, currency: 'USD', totalCost: 12, totalTokens: 1000, provenance: 'mixed',
+    coverage: { priced: 20, unpriced: 30, unmetered: 0, estimated: 0, daysCovered: 1, daysRequested: 7, turnsKnownFor: [b.id] },
+    rows: [
+      { key: a.id, label: 'Alpha', runtime: null, cost: 12, tokens: 100, requests: 20, hasUnpriced: false },
+      { key: b.id, label: 'Beta', runtime: null, cost: 0, tokens: 900, requests: 30, turns: 3, hasUnpriced: true },
+    ],
+    daily: [
+      { day, runtime: a.id, cost: 12, tokens: 100 },
+      { day, runtime: b.id, cost: 0, tokens: 900, turns: 3 },
+    ], scannedAt: now,
+  }
+  const View = () => {
+    const [metric, setMetric] = useState<ChartMetric>('tokens')
+    return <SpendView ledger={ledger} wideLedger={null} byId={new Map(roster.map(info => [info.id, info]))} agentTints={tintsForRoster(roster)}
+      scan={null} now={now} range={7} onRangeChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}}
+      pivot="runtime" onPivotChange={() => {}} metric={metric} onMetricChange={setMetric} />
+  }
+  act(() => root.render(<View />))
+  const select = host.querySelector<HTMLSelectElement>('[aria-label="Measure"]')!
+  const selectMetric = (next: ChartMetric) => act(() => { select.value = next; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const ranked = () => [...host.querySelectorAll('[data-dashboard-table="ranked"] tbody tr')].map(row => [...row.children].map(cell => cell.textContent))
+  const detailsButton = [...host.querySelectorAll('button')].find(button => button.textContent === 'Usage details')!
+  expect(detailsButton.getAttribute('aria-expanded')).toBe('false')
+  act(() => detailsButton.click())
+  expect(host.textContent).toContain('Metered and estimated cost')
+  expect(host.textContent).toContain('Known subtotal')
+  expect(host.textContent).toContain('20 / 50')
+  expect(ranked()[0]).toEqual(['Beta', '90%', '900', '30', '—'])
+  selectMetric('cost')
+  expect(ranked()[0]).toEqual(['Alpha', '100%', '100', '20', '$12.00'])
+  expect(ranked()[1]?.[1]).toBe('—')
+  selectMetric('turns')
+  expect(ranked()[0]).toEqual(['Beta', '100%', '900', '3', '—'])
+  expect(ranked()[1]?.[1]).toBe('—')
+  const details = [...host.querySelectorAll('button')].find(button => button.textContent === 'Daily values')!
+  act(() => details.click())
+  expect(details.getAttribute('aria-expanded')).toBe('true')
+  const days = host.querySelector('[aria-label="Daily values"]')!
+  expect(days.querySelectorAll('tbody tr')).toHaveLength(7)
+  expect(days.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe('3')
+})
+
+it('includes known turns in the folded share while leaving its incomplete count unknown', () => {
+  const agent = roster[0]!
+  const rows = [7, 6, 5, 4, 3, 2, 1, undefined].map((turns, index) => ({
+    key: String(index), label: `Model ${index}`, runtime: agent.id,
+    turns, tokens: 100, cost: 1, hasUnpriced: false, requests: 5,
+  }))
+  const ledger: LedgerReport = {
+    days: 7, currency: 'USD', totalCost: 8, totalTokens: 800, provenance: 'vendorMetered',
+    coverage: { priced: 40, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 1, daysRequested: 7 },
+    rows, daily: [{ day, runtime: agent.id, tokens: 800, cost: 8 }], scannedAt: now,
+  }
+  act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map()} agentTints={tintsForRoster(roster)}
+    scan={null} now={now} range={7} onRangeChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}}
+    pivot="model" onPivotChange={() => {}} metric="turns" onMetricChange={() => {}} />))
+  const other = host.querySelector('[data-dashboard-table="ranked"] tbody tr:last-child')!
+  expect([...other.children].map(cell => cell.textContent)).toEqual(['Other · 2', '4%', '200', '—', '$2.00'])
+  const detailsButton = [...host.querySelectorAll('button')].find(button => button.textContent === 'Usage details')!
+  expect(detailsButton.getAttribute('aria-expanded')).toBe('false')
+  act(() => detailsButton.click())
+  expect(host.textContent).toContain('Vendor-reported cost')
+  expect(host.textContent).toContain('Requests with reported cost')
 })

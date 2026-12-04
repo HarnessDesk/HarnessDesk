@@ -1508,7 +1508,7 @@ const heatLedger = ({ days, notScanned = 0, unpricedDay = false }: { days: numbe
     const wobble = 0.5 + ((index * 37) % 100) / 100
     const swell = index === 4 ? 3 : 1
     daily.push({ day, runtime: HEAT_CLAUDE, cost: unpricedDay && index === 2 ? 0 : 6 * wobble * swell, tokens: 520_000 * wobble * swell })
-    if (index % 2 === 0) daily.push({ day, runtime: HEAT_CODEX, cost: 1.6 * wobble, tokens: 140_000 * wobble })
+    if (index % 2 === 0 && !(unpricedDay && index === 2)) daily.push({ day, runtime: HEAT_CODEX, cost: 1.6 * wobble, tokens: 140_000 * wobble })
   }
   return {
     days,
@@ -1546,7 +1546,7 @@ const heatAgentRows = (ledger: LedgerReport | null, metric: HeatMetric, byId: Re
     header: <Text role="meta">{byId[String(row.runtime)] ?? String(row.runtime)}</Text>,
     cells: row.cells.map((cell) => toGridCell(cell, metric, levelOf, { rowKey: String(row.runtime) })),
   }))
-  return { rows, columns: cells.length / 7 }
+  return { rows, columns: cells.length }
 }
 
 const heatHourRows = (ledger: LedgerReport): { rows: HeatGridRow[]; columns: number; columnLabels: { index: number; label: string }[] } => {
@@ -1797,9 +1797,7 @@ const ChartKitBoard = () => {
       &ldquo;When it ran&rdquo; band (<code>components/UsageActivity.tsx</code>, live on the Dashboard
       surface board) — levels its cells from the data's own quartiles rather than a fixed scale, so
       one outlier day cannot wash out the rest of the grid. Not-scanned and zero are drawn
-      differently on purpose: a day before the ledger's earliest row is unknown, not empty, and with
-      Cost selected a day whose tokens carry no public price reads the same honest way rather than as
-      $0.
+      separately. A hatch marks a date with no record. An outlined cell marks activity with an unavailable price.
     </Rule>
   </>
   )

@@ -83,7 +83,7 @@ it('agrees across ranges while distinguishing a rowless today from an observed z
 
 it('counts runtimes in the turns chart’s coverage footnote', () => {
   const runtime = runtimeId('fixture')
-  const ledger = { ...emptyLedger(30), totalCost: 1, daily: [{ day: new Date().setHours(0, 0, 0, 0), runtime, cost: 1, tokens: 10, turns: 1 }], rows: [{ key: 'fixture', label: 'Fixture', runtime, cost: 1, tokens: 10, hasUnpriced: false }],
+  const ledger = { ...emptyLedger(30), totalCost: 1, daily: [{ day: new Date().setHours(0, 0, 0, 0), runtime, cost: 1, tokens: 10, turns: 1 }], rows: [{ key: 'fixture', label: 'Fixture', runtime: null, cost: 1, tokens: 10, hasUnpriced: false }],
     coverage: { ...emptyLedger(30).coverage, turnsKnownFor: [runtime] } }
   act(() => root.render(<Spend ledger={ledger} wideLedger={null} byId={new Map()} tintOf={() => 'blue'} scan={null} now={Date.now()} range={30} mode="bars" metric="turns" onModeChange={() => {}} onScan={() => {}} />))
   expect(host.textContent).toContain('turns known for 1 of 1 runtimes')
@@ -216,4 +216,14 @@ it('qualifies the existing empty state only when recorded turn counts are unavai
     expect(host.querySelector('[data-slot="empty-state"]')?.textContent).toBe(metric === 'cost' ? 'No priced usage in this window' : 'No tokens yet in this window')
     expect(host.querySelector('[data-slot="day-columns"]')).toBeNull()
   }
+})
+
+it('withholds a percentage when a separate wide read is complete but the selected ledger has a hole', () => {
+  const daily = Array.from({ length: 14 }, (_, index) => counted(index))
+  const wide = { ...withDaily(daily), days: 14 }
+  const current = { ...withDaily(daily.slice(0, 6)), days: 7 }
+  act(() => root.render(<Spend ledger={current} wideLedger={wide} byId={new Map()} tintOf={() => 'blue'}
+    scan={null} now={NOW} range={7} metric="tokens" mode="bars" onModeChange={() => {}} onScan={() => {}} />))
+  expect(host.textContent).not.toContain('vs the 7 days before')
+  expect(host.querySelector('[data-slot="day-columns"]')).not.toBeNull()
 })

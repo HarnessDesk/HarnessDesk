@@ -244,7 +244,7 @@ describe('the Dashboard first body row lists views', () => {
 
 describe('the header’s account scope', () => {
   const openScopeMenu = async (): Promise<void> => {
-    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
     await act(async () => trigger.click())
   }
 
@@ -258,7 +258,7 @@ describe('the header’s account scope', () => {
   }
 
   const scopeTrigger = (): HTMLButtonElement =>
-    document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
+    document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
 
   it('takes the read note from the selected account rather than an older account outside its scope', async () => {
     const startedAt = performance.timeOrigin
@@ -295,66 +295,38 @@ describe('the header’s account scope', () => {
   })
 })
 
-/**
- * "When it ran" is one query and one pair of toggles, owned by `Usage.tsx`
- * and shared by Overview and Activity (review of #1057, item 4) — and,
- * on Overview, it reads the same scope as every other band (item 3).
- */
-describe('the heatmap band', () => {
-  const renderWithStore = async (initial: DashboardView = 'overview'): Promise<AppStore> => {
-    const store = makeStore()
-    await act(async () =>
-      root.render(
-        <StoreProvider store={store}>
-          <Harness initial={initial} />
-        </StoreProvider>,
-      ),
-    )
-    return store
-  }
-
-  const isPressed = (label: string): boolean => {
-    const select = document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')
-    return select?.selectedOptions[0]?.textContent === label
-  }
-
-  it('follows the scope on Overview, the way every other band does', async () => {
-    const store = await renderWithStore('overview')
-    const ledgerMock = store.ledger as unknown as ReturnType<typeof vi.fn>
-    ledgerMock.mockClear()
-    const trigger = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one account"]')!
-    await act(async () => trigger.click())
-    const row = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) => node.textContent?.includes('Low Agent'))
-    expect(row, 'no scope row for "Low Agent"').toBeDefined()
-    await act(async () => (row as HTMLElement).click())
-    // The year query — `days: 365` — is the one "When it ran" makes; it has
-    // to carry the newly-chosen runtime the way the money band's own query
-    // already does.
-    expect(
-      ledgerMock.mock.calls.some((call: unknown[]) => {
-        const query = call[0] as { days?: number; runtime?: RuntimeId }
-        return query.days === 365 && query.runtime === low.id
-      }),
-    ).toBe(true)
+describe('Dashboard drill-downs and deferred reads', () => {
+  it('opens the selected account directly in Plans', async () => {
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="View plan details for Good Agent"]')!.click())
+    expect(host.querySelector('button[aria-label="Details for Good Agent"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('button[aria-label="Details for Low Agent"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('makes no new ledger request when switching Overview → Activity → Overview, and keeps its toggles', async () => {
-    const store = await renderWithStore('overview')
-    const ledgerMock = store.ledger as unknown as ReturnType<typeof vi.fn>
-    expect(isPressed('Last 12 months')).toBe(true)
-
-    const byAgent = document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
-    await act(async () => { byAgent.value = 'agent'; byAgent.dispatchEvent(new Event('change', {bubbles:true})) })
-    expect(isPressed('By runtime')).toBe(true)
-
-    const callsAfterToggle = ledgerMock.mock.calls.length
-    await act(async () => railButton('Activity').click())
-    expect(document.body.textContent).toContain('When it ran')
-    // Still on "By agent" — the toggle is shared state, not reset by the switch.
-    expect(isPressed('By runtime')).toBe(true)
-
+  it('only reads the scoped calendar when Activity opens and retains its selection', async () => {
+    const store = makeStore()
+    const ledger = vi.mocked(store.ledger)
+    ledger.mockImplementation(async ({ days }) => ({
+      days, currency: 'USD', totalCost: null, totalTokens: 0, provenance: 'unknown',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: days },
+      rows: [], daily: [], scannedAt: null,
+    }))
+    await render('plans', store)
+    expect(ledger).not.toHaveBeenCalled()
+    const scope = document.querySelector<HTMLButtonElement>('[title="Scope the dashboard to one runtime"]')!
+    await act(async () => scope.click())
+    const agent = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.includes('Low Agent'))!
+    await act(async () => agent.click())
     await act(async () => railButton('Overview').click())
-    expect(isPressed('By runtime')).toBe(true)
-    expect(ledgerMock.mock.calls.length).toBe(callsAfterToggle)
+    expect(ledger.mock.calls.map(([query]) => query.days)).toEqual([30, 60])
+    await act(async () => railButton('Activity').click())
+    expect(ledger).toHaveBeenLastCalledWith({ days: 365, groupBy: 'runtime', runtime: low.id })
+    const select = () => document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
+    expect(select().value).toBe('recent')
+    await act(async () => { select().value = 'agent'; select().dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => railButton('Overview').click())
+    await act(async () => railButton('Activity').click())
+    expect(select().value).toBe('agent')
+    expect(ledger).toHaveBeenCalledTimes(3)
   })
 })

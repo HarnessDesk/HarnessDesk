@@ -10,7 +10,7 @@ const open = async (page: Page, surface: string, theme: 'light' | 'dark') => {
   await page.emulateMedia({ colorScheme: theme })
   if (surface.startsWith('usage-')) await page.clock.install({ time: Date.UTC(2026, 9, 16, 12) })
   await page.goto(`/preview.html?runtime-tiles&surface=${surface}`)
-  if (surface.startsWith('usage-')) await expect(page.locator(surface === 'usage-plans' ? '[data-dashboard-table="plans"]' : '[data-dashboard-table="ranked"]')).toBeVisible()
+  if (surface.startsWith('usage-')) await expect(page.locator(surface === 'usage-plans' ? '[data-dashboard-table="plans"]' : surface === 'usage-spend' ? '[data-dashboard-table="ranked"]' : '[data-slot="account-head"]').first()).toBeVisible()
   else await expect(page.getByText(surface === 'library' ? 'Shared review' : 'Alpha', { exact: true }).filter({ visible: true }).first()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
 }
@@ -18,37 +18,30 @@ const open = async (page: Page, surface: string, theme: 'light' | 'dark') => {
 for (const theme of ['light', 'dark'] as const) {
   for (const surface of ['add', 'runtimes', 'library', 'usage-plans', 'usage-spend', 'usage-overview']) test(`${surface} frame in ${theme}`, async ({ page }) => {
     await open(page, surface, theme)
-    if (surface === 'usage-overview') await page.locator('[data-dashboard-table="ranked"]').scrollIntoViewIfNeeded()
+    if (surface === 'usage-overview') {
+      await expect(page.locator('[data-dashboard-table="ranked"]')).toHaveCount(0)
+    }
     if (surface.startsWith('usage-')) {
       for (const [brand, tint] of [['codex', 'violet'], ['claudecode', 'amber'], ['cursor', 'green']] as const) {
+        if (surface === 'usage-overview') {
+          await expect(page.locator(`[data-slot="account-head"] [data-slot="account-mark"] svg.brand-${brand}`).first()).toBeVisible()
+          continue
+        }
         const faces = page.locator(`[data-dashboard-table] [data-slot="icon-tile"]:has(svg.brand-${brand})`)
         await expect(faces.first()).toBeVisible()
         for (const face of await faces.all()) await expect(face).toHaveAttribute('data-tint', tint)
       }
     }
     if (surface === 'usage-spend' || surface === 'usage-overview') {
-      const segments = page.locator('[aria-label="Where it went, by share"] > span')
-      const rows = page.locator('[data-dashboard-table="ranked"] tbody tr')
-      await expect(segments).toHaveCount(3)
-      const keys = page.locator('[data-slot="chart-key"]')
-      const stacks = await page.locator('[data-slot="day-columns"] span[style*="height"]').evaluateAll(nodes =>
-        [...new Set(nodes.map(node => node.parentElement!))]
-          .map(column => [...column.children].map(node => getComputedStyle(node).backgroundColor))
-          .filter(colours => colours.length === 3))
-      expect(stacks.length).toBeGreaterThan(0)
-      for (const name of ['Alpha', 'Beta', 'Gamma']) {
-        const row = rows.filter({ hasText: name })
-        const face = row.locator('[data-slot="icon-tile"]')
-        const tint = await face.getAttribute('data-tint')
-        const dot = keys.filter({ hasText: name }).locator('[data-slot="series-dot"]')
-        await expect(dot).toHaveAttribute('data-tint', tint!)
-        const colour = await face.evaluate(node => getComputedStyle(node).backgroundColor)
-        await expect(dot).toHaveCSS('background-color', colour)
-        const position = await rows.allTextContents().then(labels => labels.findIndex(label => label.includes(name)))
-        await expect(segments.nth(position)).toHaveCSS('background-color', colour)
-        const seriesIndex = await keys.allTextContents().then(labels => labels.indexOf(name))
-        for (const stack of stacks) expect(stack[seriesIndex]).toBe(colour)
-      }
+      const plot = page.locator('[data-slot="day-columns"] [role="group"]')
+      const bars = plot.locator('[aria-hidden="true"] > div[style*="height"]')
+      await expect(plot).toBeVisible()
+      const positive = await bars.evaluateAll(nodes => nodes.filter(node => node.getBoundingClientRect().height > 0)
+        .map(node => ({ fill: getComputedStyle(node).backgroundColor, segments: node.childElementCount })))
+      expect(positive.length).toBeGreaterThan(0)
+      expect(new Set(positive.map(bar => bar.fill)).size).toBe(1)
+      expect(positive.every(bar => bar.segments === 0)).toBe(true)
+      await expect(page.locator('[data-slot="chart-key"]')).toHaveCount(0)
     }
     if (process.env.RUNTIME_TILES_FRAMES_DIR) {
       const prefix = process.env.RUNTIME_TILES_FRAME_PREFIX ?? 'after'

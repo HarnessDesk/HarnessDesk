@@ -785,7 +785,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'ConfirmDialog': ['ConfirmDialog'],
   'ConversationEmptyState': ['ConversationEmptyState', 'ConversationEmptyAside', 'ConversationEmptySection'],
   'CopyButton': ['CopyButton', 'copyButtonIconMarkup'],
-  'DashboardBands': ['DashboardAccountActivity', 'DashboardAccountBody', 'DashboardAccountFoot', 'DashboardAccountHead', 'DashboardAccounts', 'DashboardAgentReading', 'DashboardBurn', 'DashboardColumns', 'DashboardFact', 'DashboardFigure', 'DashboardLanes', 'DashboardMoney', 'DashboardOverviewStats', 'DashboardPlanName', 'DashboardPlanReading', 'DashboardReadingNote', 'DashboardStats', 'DashboardTable'],
+  'DashboardBands': ['DashboardAccountActivity', 'DashboardAccountBody', 'DashboardAccountFoot', 'DashboardAccountHead', 'DashboardAccounts', 'DashboardAgentReading', 'DashboardBurn', 'DashboardColumns', 'DashboardFact', 'DashboardFigure', 'DashboardLanes', 'DashboardMoney', 'DashboardOverviewStats', 'DashboardPlanName', 'DashboardPlanReading', 'DashboardProjectName', 'DashboardProjectTokens', 'DashboardReadingNote', 'DashboardStats', 'DashboardTable'],
   'DialogForm': ['ChoiceList', 'Fieldset'],
   'DockPanel': ['DockDropEdge', 'DockDropTarget', 'DockPanel', 'DockPanelActions', 'DockPanelBar', 'DockPanelBody', 'DockPanelTab', 'DockPanelTabs', 'FixedPanelBody', 'FixedPanelFrame', 'FixedToolLayer', 'PaneSurface', 'PanelSeam', 'RailSection', 'WorkbenchCanvas', 'WorkbenchRail', 'WorkbenchScrim'],
   'FixedShell': ['FixedShell', 'ShellNoticeHost'],

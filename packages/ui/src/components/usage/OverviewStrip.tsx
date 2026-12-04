@@ -15,7 +15,7 @@ import {
   tokenSplitCaption,
 } from '../../lib/overview-strip'
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
-import { previousPeriod, stackDailyMetric, type ChartMetric } from '../../lib/ledger'
+import { comparableReports, previousPeriod, stackDailyMetric, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
@@ -93,7 +93,8 @@ export const OverviewStrip = ({
     () => previousPeriod(stackDailyMetric(wideLedger, now, 'cost'), range, currentCost ?? 0),
     [wideLedger, now, range, currentCost],
   )
-  const valueChange = currentCost !== null && costPrevious.complete ? costPrevious.change : null
+  const valueChange = comparableReports(ledger, wideLedger, 'cost') && (ledger?.coverage.daysCovered ?? 0) >= range
+    ? costPrevious.change : null
 
   const currentTurns = ledger?.totals?.turns ?? null
   const turnsPrevious = useMemo(
@@ -190,9 +191,7 @@ export const OverviewStrip = ({
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */
 const CaptionLink = ({ onClick, children }: { onClick?: () => void; children: ReactNode }) =>
   onClick ? (
-    // `content` keeps its text on the stat column edge; the inline-link
-    // compound gives its target the required floor without moving that text.
-    <Button variant="link" size="content" onClick={onClick}>
+    <Button variant="link" size="content-min" onClick={onClick}>
       {children}
     </Button>
   ) : (

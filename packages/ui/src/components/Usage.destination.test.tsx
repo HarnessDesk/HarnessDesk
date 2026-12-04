@@ -7,7 +7,7 @@ import { TopBarProvider } from '../panels/top-bar'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { dashboardDestinationStore } from '../preview/dashboard-destination-fixture'
-import { DashboardPage } from './Usage'
+import { DashboardPage, type DashboardView } from './Usage'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: Array<ReturnType<typeof createRoot>> = []
@@ -17,8 +17,8 @@ const setup = () => {
   const ledger = vi.fn(async (_query:LedgerQuery):Promise<LedgerReport|null> => null), loadUsage = vi.fn(async () => {}), refreshUsage = vi.fn(async () => {}), readUsageInsight = vi.fn(async () => null)
   const store = {getSnapshot:()=>snapshot,subscribe:()=>()=>{},ledger,loadUsage,refreshUsage,readUsageInsight} as unknown as AppStore
   const node=document.createElement('div');document.body.append(node);const root=createRoot(node);roots.push(root)
-  const draw = async (active:boolean,scope:ReturnType<typeof runtimeId>|null=null) => act(async()=>root.render(<StoreProvider store={store}><TopBarProvider>
-    <DestinationPageScope owner="destination:dashboard" active={active}><DashboardPage view="spend" scope={scope} onView={()=>{}} onScope={()=>{}} /></DestinationPageScope>
+  const draw = async (active:boolean,scope:ReturnType<typeof runtimeId>|null=null,view:DashboardView="spend") => act(async()=>root.render(<StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:dashboard" active={active}><DashboardPage view={view} scope={scope} onView={()=>{}} onScope={()=>{}} /></DestinationPageScope>
   </TopBarProvider></StoreProvider>))
   return {node,store,draw,ledger,loadUsage,refreshUsage,readUsageInsight}
 }
@@ -29,25 +29,48 @@ it('pauses clock, usage cache and corpus reads while hidden, then resumes withou
   expect(fixture.ledger).not.toHaveBeenCalled();expect(fixture.loadUsage).not.toHaveBeenCalled();expect(fixture.readUsageInsight).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
   await fixture.draw(true)
-  expect(fixture.ledger).toHaveBeenCalledTimes(3);expect(fixture.loadUsage).toHaveBeenCalledTimes(1);expect(fixture.readUsageInsight).toHaveBeenCalledTimes(1)
+  expect(fixture.ledger).toHaveBeenCalledTimes(2);expect(fixture.loadUsage).toHaveBeenCalledTimes(1);expect(fixture.readUsageInsight).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(2)
   await fixture.draw(false)
   await act(async()=>vi.advanceTimersByTime(240_000))
-  expect(fixture.refreshUsage).not.toHaveBeenCalled();expect(fixture.ledger).toHaveBeenCalledTimes(3);expect(vi.getTimerCount()).toBe(0)
+  expect(fixture.refreshUsage).not.toHaveBeenCalled();expect(fixture.ledger).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0)
   await fixture.draw(true)
-  expect(fixture.ledger).toHaveBeenCalledTimes(6);expect(fixture.loadUsage).toHaveBeenCalledTimes(2)
+  expect(fixture.ledger).toHaveBeenCalledTimes(4);expect(fixture.loadUsage).toHaveBeenCalledTimes(2)
   await act(async()=>vi.advanceTimersByTime(120_000))
   expect(fixture.loadUsage).toHaveBeenCalledTimes(3)
   await act(async()=>window.dispatchEvent(new Event('focus')))
   expect(fixture.loadUsage).toHaveBeenCalledTimes(4)
   expect(fixture.refreshUsage).not.toHaveBeenCalled()
 })
+it('reports an unavailable ledger and retries from Refresh', async () => {
+  const fixture = setup()
+  await fixture.draw(true)
+  expect(fixture.node.textContent).toContain('Usage history unavailable')
+  const refresh = [...fixture.node.querySelectorAll('button')].find(button => button.textContent === 'Refresh')!
+  await act(async () => refresh.click())
+  expect(fixture.refreshUsage).toHaveBeenCalledTimes(1)
+  expect(fixture.ledger).toHaveBeenCalledTimes(4)
+})
+
+it('refreshes visible history when the local date changes', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 10, 5, 23, 59, 45))
+  const fixture = setup()
+  await fixture.draw(true)
+  expect(fixture.ledger).toHaveBeenCalledTimes(2)
+  await act(async () => vi.advanceTimersByTime(30_000))
+  expect(fixture.ledger).toHaveBeenCalledTimes(4)
+  expect(fixture.readUsageInsight).not.toHaveBeenCalled()
+})
+
 it('keeps an unavailable scope identifiable and sends its identity to every read',async()=>{
   const fixture=setup(), scope=runtimeId('missing-account')
   await fixture.draw(true,scope)
-  expect(fixture.node.querySelector('[data-slot="page-options"]')?.textContent).toContain('Unavailable account')
+  expect(fixture.node.querySelector('[data-slot="page-options"]')?.textContent).toContain('Unavailable runtime')
   expect(fixture.node.textContent).not.toContain(scope)
   for(const [query] of fixture.ledger.mock.calls as unknown as Array<[{runtime:string}]>) expect(query.runtime).toBe(scope)
+  await fixture.draw(true,scope,"projects")
+  expect(fixture.ledger).toHaveBeenLastCalledWith(expect.objectContaining({runtime:scope, groupBy:"project"}))
   expect(fixture.readUsageInsight).toHaveBeenCalledWith(expect.objectContaining({runtime:scope}))
 })
 it('ignores an older ledger completion after leaving the page',async()=>{

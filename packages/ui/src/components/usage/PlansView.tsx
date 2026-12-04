@@ -30,6 +30,7 @@ export const PlansView = ({
   now,
   summary,
   scoped,
+  initialExpanded,
   silent,
   untracked,
   onSignIn,
@@ -38,6 +39,7 @@ export const PlansView = ({
   onTrack,
   onOpenPlanSettings,
 }: {
+  initialExpanded?: string | null
   reports: readonly UsageReport[]
   byId: ReadonlyMap<RuntimeId, RuntimeInfo>
   snapshot: Pick<AppSnapshot, 'accountsByRuntime' | 'accountPrefs'>
@@ -92,6 +94,7 @@ export const PlansView = ({
       <Section level="heading" title="What is left" description={summary.headline ?? undefined}
         action={<ShapeFilters counts={counts} value={filter} onChange={setFilter} />}>
         <PlansTable
+          initialExpanded={initialExpanded}
           rows={rows}
           snapshot={snapshot}
           onSignIn={onSignIn}
