@@ -57,6 +57,7 @@ import {
   type SessionOptions,
   type SessionSummary,
   type SkillInfo,
+  type ToolResult,
   type Unsubscribe,
   type UserMessageItem,
 } from '@harnessdesk/protocol'
@@ -2487,19 +2488,18 @@ export class CodexRuntime implements AgentRuntime {
     responder: ServerRequestResponder,
   ): Promise<void> {
     const registry = this.#capabilities
+    const respond = (result: ToolResult) => responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     const root = this.#rootOf(params.threadId)
     const label = `${params.namespace ?? ''}/${params.tool}`
 
     if (root === null) {
-      responder.respond(toCodexToolResponse({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' }))
+      respond({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' })
       return
     }
     const session = this.#sessions.get(root)
 
     if (!registry) {
-      responder.respond(
-        toCodexToolResponse({ ok: false, error: `HarnessDesk has no tool named ${label}.` }),
-      )
+      respond({ ok: false, error: `HarnessDesk has no tool named ${label}.` })
       return
     }
 
@@ -2517,12 +2517,10 @@ export class CodexRuntime implements AgentRuntime {
     // registry's opaque "no such id".
     const contribution = ToolProjection.resolveLive(registry, scope, params)
     if (!contribution) {
-      responder.respond(
-        toCodexToolResponse({
-          ok: false,
-          error: `${label} is not available any more — its plugin was reloaded or removed after this session started. Start a new session to pick up the current tool set.`,
-        }),
-      )
+      respond({
+        ok: false,
+        error: `${label} is not available any more — its plugin was reloaded or removed after this session started. Start a new session to pick up the current tool set.`,
+      })
       return
     }
 
@@ -2534,7 +2532,7 @@ export class CodexRuntime implements AgentRuntime {
         scope,
       })
       if (verdict.decision === 'deny') {
-        responder.respond(toCodexToolResponse({ ok: false, error: verdict.reason }))
+        respond({ ok: false, error: verdict.reason })
         return
       }
 
@@ -2546,14 +2544,9 @@ export class CodexRuntime implements AgentRuntime {
         result,
         scope,
       })
-      responder.respond(toCodexToolResponse(result))
+      respond(result)
     } catch (error) {
-      responder.respond(
-        toCodexToolResponse({
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      )
+      respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
 

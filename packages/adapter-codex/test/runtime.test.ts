@@ -608,7 +608,9 @@ test('reading a session brings every turn item', async (t) => {
 test('moderation replaces streamed text and survives completed turns and history reads', async (t) => {
   const runtime = makeRuntime({
     FAKE_CODEX_VERSION: '0.172.0',
-    FAKE_CODEX_MODERATION_ITEMS: JSON.stringify(moderationCases.map(({ item }) => item)),
+    FAKE_CODEX_MODERATION_ITEMS: JSON.stringify(moderationCases.map(({ item }) => ({
+      ...item, moderation: item.moderation && { moderated: item.moderation.moderated, display: item.moderation.display },
+    }))),
   })
   t.after(() => runtime.dispose())
   await runtime.start()

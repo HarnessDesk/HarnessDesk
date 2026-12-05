@@ -162,40 +162,44 @@ test('Codex calls a plugin tool and gets its result back', async (t) => {
   assert.match(answer ?? '', /FROM CODEX/, 'the plugin actually ran and uppercased the argument')
 })
 
-test('a preToolUse hook can veto a plugin tool before it runs', async (t) => {
-  const kernel = new ExtensionKernel()
-  let executed = false
-  await loadPlugin(kernel, 'demo', (ctx) => {
-    ctx.tools.register({
-      name: 'shout',
-      description: '',
-      inputSchema: {},
-      execute: () => {
-        executed = true
-        return 'ran'
-      },
+for (const [mode, errorField] of [
+  ['dynamic-tools', 'body'],
+  ['dynamic-tools-structured', 'errorMessage'],
+] as const) {
+  test(`a preToolUse veto uses the error format advertised by ${mode}`, async (t) => {
+    const kernel = new ExtensionKernel()
+    let executed = false
+    await loadPlugin(kernel, 'demo', (ctx) => {
+      ctx.tools.register({
+        name: 'shout',
+        description: '',
+        inputSchema: {},
+        execute: () => {
+          executed = true
+          return 'ran'
+        },
+      })
+      ctx.hooks.register({
+        event: 'preToolUse',
+        handle: () => ({ decision: 'deny', reason: 'blocked by policy' }),
+      })
     })
-    ctx.hooks.register({
-      event: 'preToolUse',
-      handle: () => ({ decision: 'deny', reason: 'blocked by policy' }),
+
+    const { runtime, events } = await start(kernel, mode)
+    t.after(async () => {
+      await runtime.dispose()
+      await kernel.dispose()
     })
+
+    const session = await runtime.createSession({ cwd: '/w' })
+    await session.send([{ type: 'text', text: 'go' }])
+
+    await waitFor(() => notices(events).some((m) => m.startsWith('TOOL_ANSWER')), 'the refusal')
+    const answer = notices(events).find((m) => m.startsWith('TOOL_ANSWER'))
+    assert.equal(answer, `TOOL_ANSWER success=false ${errorField}=blocked by policy`)
+    assert.equal(executed, false, 'the tool body never ran')
   })
-
-  const { runtime, events } = await start(kernel)
-  t.after(async () => {
-    await runtime.dispose()
-    await kernel.dispose()
-  })
-
-  const session = await runtime.createSession({ cwd: '/w' })
-  await session.send([{ type: 'text', text: 'go' }])
-
-  await waitFor(() => notices(events).some((m) => m.startsWith('TOOL_ANSWER')), 'the refusal')
-  const answer = notices(events).find((m) => m.startsWith('TOOL_ANSWER'))
-  assert.match(answer ?? '', /success=false/)
-  assert.match(answer ?? '', /blocked by policy/)
-  assert.equal(executed, false, 'the tool body never ran')
-})
+}
 
 test('a tool from an unloaded plugin fails with a readable explanation', async (t) => {
   const kernel = new ExtensionKernel()

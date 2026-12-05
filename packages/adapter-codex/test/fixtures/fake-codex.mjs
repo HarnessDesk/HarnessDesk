@@ -1284,6 +1284,7 @@ const callDeclaredTool = () => {
     params: {
       threadId: THREAD,
       turnId: TURN,
+      ...(mode === 'dynamic-tools-structured' ? { supportedResultFormat: 'structuredContent' } : {}),
       callId: 'call-dyn-1',
       namespace: tool.namespace ?? null,
       tool: tool.name,
@@ -1498,7 +1499,13 @@ rl.on('line', (line) => {
   // Client answering one of our server-initiated requests.
   if (message.id !== undefined && message.method === undefined) {
     if (flowWorker?.answer(message)) return
-    // Tool-call answers carry contentItems rather than a decision.
+    if (typeof message.result?.errorMessage === 'string') {
+      notify('warning', {
+        threadId: THREAD,
+        message: `TOOL_ANSWER success=${message.result.success} errorMessage=${message.result.errorMessage}`,
+      })
+      return
+    }
     if (message.result && Array.isArray(message.result.contentItems)) {
       toolAnswers.push(message.result)
       const text = message.result.contentItems
@@ -2856,7 +2863,7 @@ rl.on('line', (line) => {
         notify('thread/started', { thread: thread({ id: THREAD, parentThreadId: parent, preview: 'A sub-agent.' }) })
         playTurn()
       })
-      if (mode === 'dynamic-tools') setImmediate(callDeclaredTool)
+      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured') setImmediate(callDeclaredTool)
       if (mode === 'delegated-tools') setImmediate(callDeclaredToolAsChild)
       if (mode === 'delegated-tools-deep') setImmediate(() => callDeclaredToolAsDeepChild(9))
       if (mode === 'delegated-tools-evicted') setImmediate(() => callDeclaredToolAsDeepChild(2001))

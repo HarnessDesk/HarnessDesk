@@ -22,7 +22,6 @@ import { wrapContext } from '@harnessdesk/protocol'
 type DynamicToolSpec = CodexProtocol.v2.DynamicToolSpec
 type DynamicToolNamespaceTool = CodexProtocol.v2.DynamicToolNamespaceTool
 type DynamicToolCallParams = CodexProtocol.v2.DynamicToolCallParams
-type DynamicToolCallResponse = CodexProtocol.v2.DynamicToolCallResponse
 
 /**
  * Codex namespaces and names must survive a round trip, so the projection keeps
@@ -138,8 +137,12 @@ const describe = (tool: ToolContribution): string =>
     ? `${tool.description} (asks for confirmation before running)`
     : tool.description
 
-export const toCodexToolResponse = (result: ToolResult): DynamicToolCallResponse => {
+export const toCodexToolResponse = (
+  result: ToolResult,
+  supportedFormat?: CodexProtocol.v2.DynamicToolResultFormat,
+): CodexProtocol.v2.DynamicToolCallResult => {
   if (!result.ok) {
+    if (supportedFormat === 'structuredContent') return { errorMessage: result.error, success: false }
     return { contentItems: [{ type: 'inputText', text: result.error }], success: false }
   }
   const contentItems = result.content.map((part) =>
