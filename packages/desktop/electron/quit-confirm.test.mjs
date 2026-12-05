@@ -32,12 +32,12 @@ test('the prompt counts the conversations, says quitting stops them, and default
 })
 
 /** The handlers in main.mjs's order: the question, then disposal, then the signals. */
-const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () => false } = {}) => {
+const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () => false, finishesInBackground } = {}) => {
   const app = new EventEmitter(), signals = new EventEmitter()
   const log = { quits: 0, prompts: 0, disposals: 0 }
   let busy = working
   const confirmation = attachQuitConfirmation(app, {
-    working: () => busy, env: {}, installing,
+    working: () => busy, env: {}, installing, ...(finishesInBackground ? { finishesInBackground } : {}),
     ask: (prompt) => { log.prompts += 1; return answer(prompt) },
   })
   // Disposal, as main.mjs has it: stands down while the question is open,
@@ -86,7 +86,8 @@ test('a signal while the question is open does not wait on it', async () => {
   app.quit()
   signals.emit('SIGTERM')
   assert.equal(log.quits, 2)
-  release(1)
+  // The question opens once the quit's plan is read; a signal before then means it never opens.
+  release?.(1)
   await settled()
   assert.equal(log.disposals, 1)
 })
@@ -111,4 +112,40 @@ test('the last window closing quits without asking', async () => {
   app.quit()
   await settled()
   assert.deepEqual([log.prompts, log.disposals], [0, 1])
+})
+
+test('a quit that leaves the agents finishing in the menu bar goes ahead without asking', async () => {
+  const { app, log, settled } = wire({ finishesInBackground: async () => true })
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [0, 1])
+})
+
+test('a quit whose plan cannot be read asks, as one that stops the agents', async () => {
+  const { app, log, settled } = wire({ finishesInBackground: async () => { throw new Error('host gone') } })
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [1, 1])
+})
+
+test('after the app is opened again, the next quit over running work asks again', async () => {
+  const { app, log, confirmation, settled } = wire({ answer: () => Promise.resolve(1) })
+  confirmation.skip()
+  confirmation.reset()
+  app.quit()
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [1, 0])
+})
+
+test('a signal while the question is on screen does not wait on it', async () => {
+  let release
+  const { app, signals, log, settled } = wire({ answer: () => new Promise((resolve) => { release = resolve }) })
+  app.quit()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(log.prompts, 1)
+  signals.emit('SIGTERM')
+  assert.equal(log.quits, 2)
+  release(1)
+  await settled()
+  assert.equal(log.disposals, 1)
 })
