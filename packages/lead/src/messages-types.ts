@@ -16,6 +16,8 @@ export interface MessagesTurn {
   readonly content: readonly (MessagesText | MessagesThinking | MessagesRedactedThinking | MessagesToolUse | MessagesToolResult)[]
 }
 export interface LeadMessagesRequest {
+  /** Persisted with the reservation for the first request carrying these worker notices. */
+  readonly workerCompletions?: readonly import('@harnessdesk/protocol').LeadWorkerCompletion[]
   readonly proactive?: boolean
   /** A normal conversation turn must not pause unrelated reviewed work merely
    * because its reply does not start that plan. Set by the authenticated host. */

@@ -43,6 +43,7 @@ const WAITS: Record<NonNullable<LeadWindowProjection['waitReason']>, string> = {
   'lead-renewal-blocked': 'The plan could not be renewed because the pending request limit was reached.',
   'lead-disabled': '{label} was disabled.',
   'lead-key-changed': 'The provider key changed. Continue with the current key.',
+  'lead-worker-completion-unconfirmed': 'A worker finished. The desk lost confirmation of the follow-up. Check the Team before resuming.',
   'lead-host-shutdown': 'The desk stopped while {label} was working.',
   'lead-ownership-withdrawn': '{label} no longer owns its previous run.',
   'lead-pr-branch-rewritten': 'The branch was rewritten outside this goal. Reclaim the branch to resume automatic repairs.',

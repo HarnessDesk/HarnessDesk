@@ -213,6 +213,8 @@ export interface Intent {
    * flow rule naming this card's role in `split` gives card n the n-th list.
    */
   readonly split?: readonly (readonly string[])[] | null
+  /** Identity of the worker completion saved with this card. A person finishing a card issues none. */
+  readonly workerCompletion?: string
   /** The one-line completion note the next agent will read. */
   readonly note?: string | null
   /** The goal this belongs to, when it came from one. */

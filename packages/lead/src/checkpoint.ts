@@ -1,4 +1,4 @@
-import { parseLeadAutonomyRecord, parseLeadAutonomyRules, parseLeadWorkerApprovalRule, leadWorkerRuleInProject, boundLeadApprovalEntries, LEAD_APPROVAL_HISTORY_BYTES, LEAD_LIMITS, type LeadWorkerApprovalRule } from '@harnessdesk/protocol'
+import { parseLeadWorkerCompletion, parseLeadAutonomyRecord, parseLeadAutonomyRules, parseLeadWorkerApprovalRule, leadWorkerRuleInProject, boundLeadApprovalEntries, LEAD_APPROVAL_HISTORY_BYTES, LEAD_LIMITS, type LeadWorkerApprovalRule } from '@harnessdesk/protocol'
 import { parseLeadDecisionMessage, parseLeadWakeLog, parseLeadOrigin, parseLeadHandback, parseLeadFollowPreferences, parseLeadPullRequest, parseLeadMessage, parseLeadThreadSend, parseLeadAcceptanceContract, parseLeadCard, parseLeadPermissionPolicy, parseLeadCaps } from '@harnessdesk/protocol'
 import { parseLeadOwnedPush, parseLeadPublicationOperation, parseLeadJournalRecord, parseLeadRunIdentity, parseLeadRunEvidence } from './journal.js'
 import { LEAD_ACCEPTED_TEAMS, initialLeadState, initialLeadContext, removedWorkerApprovalNotice, retireLeadWorkerApprovals, fenceLeadWorkerDispatch, type LeadState, type LeadAttemptState } from './state.js'
@@ -45,11 +45,13 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
   // Checkpoints before epoch snapshots carry none: the next build records one.
   const epoched = remembered && { ...remembered, memoryEpoch: Object.hasOwn(remembered, 'memoryEpoch') ? remembered.memoryEpoch : null }
   // Checkpoints before chat handles carry none: the next chat the Lead sees is the first named.
-  const source = epoched && { ...epoched, chatHandles: Object.hasOwn(epoched, 'chatHandles') ? epoched.chatHandles : initialLeadChatHandles(),
+  const source = epoched && { ...epoched, workerCompletions: Object.hasOwn(epoched, 'workerCompletions') ? epoched.workerCompletions : [], chatHandles: Object.hasOwn(epoched, 'chatHandles') ? epoched.chatHandles : initialLeadChatHandles(),
     mentionStopOneShot: Object.hasOwn(epoched, 'mentionStopOneShot') ? epoched.mentionStopOneShot : false,
     personStopAfterMention: Object.hasOwn(epoched, 'personStopAfterMention') ? epoched.personStopAfterMention : false,
     personStopProcessSeq: Object.hasOwn(epoched, 'personStopProcessSeq') ? epoched.personStopProcessSeq : null }
   assert(source && Object.keys(source).sort().join() === Object.keys(initialLeadState()).sort().join())
+  assert(Array.isArray(source.workerCompletions))
+  for (const notice of source.workerCompletions) parseLeadWorkerCompletion(notice)
   const context = source.context
   assert(context && typeof context === 'object' && Object.keys(context).sort().join() === 'epoch,failures,last,pending' &&
     Number.isSafeInteger(context.epoch) && context.epoch >= 0 && Number.isSafeInteger(context.failures) && context.failures >= 0 &&

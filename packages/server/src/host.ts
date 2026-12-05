@@ -196,7 +196,7 @@ import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, LEAD_PRICES, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
 import { isManagedChatFolder } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
-import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadResultSummary, leadBudgetProjection, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
+import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
 import { LeadSupervisor, leadFailureCode, type LeadRuntime } from '@harnessdesk/lead/supervisor'
 import { LeadPlanner, leadQuietAt, leadDueTask } from './lead/planner.js'
@@ -4867,6 +4867,23 @@ export class Host {
     this.#connectLeadMemory(journal, options)
     this.#leadService = new LeadService({ ...serviceOptions,
       available: leadAvailable,
+      currentWorkerCompletions: notices => {
+        const state = journal.state
+        if (state.phase !== 'running' || state.recoveryBlocked || state.stopEffectsPending !== null || state.budget?.stop) return false
+        const current = new Map<string, import('@harnessdesk/protocol').LeadWorkerCompletion>()
+        const runs = this.#flows.leadRuns()
+        for (const owned of leadPlanRuns(state)) {
+          if (!notices.some(notice => notice.run === owned.runId)) continue
+          const run = runs.find(run => run.id === owned.runId && run.goal === owned.teamId &&
+            run.lead?.logicalGoalId === state.budget?.logicalGoalId && run.lead?.startId === owned.correlationId)
+          if (!run || !this.#goalStore.standing(run.goal) || !this.#goals.canDispatch(run.goal).ok) continue
+          for (const notice of leadWorkerCompletions(run, this.#currentGoalBoard(run.goal))) current.set(notice.id, notice)
+        }
+        return notices.every(notice => {
+          const found = current.get(notice.id)
+          return found?.run === notice.run && found.round === notice.round && found.card === notice.card
+        })
+      },
       ...(leadContext ? {
         recordContext: async (record: LeadContextRecordInput) => { await leadContext.record(record); this.#leadControls?.contextChanged() },
         readContext: (epoch: number, room: number) => leadContext.read(epoch, room),

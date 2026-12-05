@@ -746,6 +746,17 @@ it.each([
   expect(box.querySelector('[data-lead-decision]')).toBeNull()
 })
 
+it('keeps an unconfirmed worker follow-up paused until the person resumes', async () => {
+  const base = leadProjection()
+  const { box, request } = await mount({ ...base, thread: { ...base.thread!, state: 'waiting-for-user', cards: [] },
+    wayOut: 'resume', waitReason: 'lead-worker-completion-unconfirmed' })
+  expect(box.textContent).toContain('The desk lost confirmation of the follow-up.')
+  expect(request.mock.calls.filter(([method]) => method === 'lead/resume')).toHaveLength(0)
+  expect(button('Resume').disabled).toBe(false)
+  await act(async () => { button('Resume').click() })
+  expect(request.mock.calls.filter(([method]) => method === 'lead/resume')).toHaveLength(1)
+})
+
 it('names the Lead by its own name in a wait, the way the phone does', async () => {
   const base = leadProjection()
   const { box } = await mount({ ...base, thread: { ...base.thread!, state: 'waiting-for-user', cards: [] }, wayOut: 'resume', waitReason: 'lead-host-shutdown' })

@@ -547,7 +547,7 @@ export class LeadControls {
       const revision = journal.state.seq
       // The service may already have latched the repeat-stop wait for this same failure (its exit can land before
       // this catch runs); a generic failure never overwrites it, whichever order the two arrive in.
-      if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && journal.state.managementReason !== 'lead-child-exited-again') await journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+      if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !['lead-child-exited-again', 'lead-worker-completion-unconfirmed'].includes(journal.state.managementReason ?? '')) await journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
       if (journal.state.seq === revision) await journal.settingsChanged()
     }
   }

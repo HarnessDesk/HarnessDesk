@@ -69,6 +69,7 @@ export interface LeadRigOptions {
   readonly holdWorkers?: boolean
   readonly holdPlanning?: boolean
   readonly holdRunning?: boolean
+  readonly holdWorkerCompletion?: boolean
   readonly declinedPredecessor?: boolean
   readonly acceptedPredecessor?: boolean
   readonly premature?: boolean
@@ -336,7 +337,7 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
       }
       return [text('Waiting for fresh worker checks and review.')]
     }
-    provider = enabled ? await leadMessagesServer(reply, () => options.premature === true ? !prematureStart && journal?.state.runs.length > 0 && journal.state.steps.some(step => step.id === 'second' && step.state === 'pending') : options.holdOrdinaryContinuation === true ? provider.requests.length === 2 : options.holdRunning === true ? journal?.state.runs.length > 0 : options.holdPlanning === true || options.scenario === 'interrupted', options.premature === true) : {
+    provider = enabled ? await leadMessagesServer(reply, () => options.holdWorkerCompletion ? !!journal?.state.budget?.requests.some(request => request.reservation.workerCompletions?.length) : options.premature === true ? !prematureStart && journal?.state.runs.length > 0 && journal.state.steps.some(step => step.id === 'second' && step.state === 'pending') : options.holdOrdinaryContinuation === true ? provider.requests.length === 2 : options.holdRunning === true ? journal?.state.runs.length > 0 : options.holdPlanning === true || options.scenario === 'interrupted', options.premature === true) : {
       requests: [], pending: false, transport: { async send() { throw new Error('disabled provider') } }, release() {}, interrupt() {}, async close() {},
     }
     const setupHost = async () => {
