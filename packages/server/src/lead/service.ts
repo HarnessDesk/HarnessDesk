@@ -13,7 +13,7 @@ import { leadContainsSecret, leadMessagesContainSecret } from './secrets.js'
 const publicRefusal = (wireCode: LeadControlRefusal) => Object.assign(new Error(wireCode), { wireCode })
 /** The check that kept a request on this machine: its shape, its size against the body or the reservation, its model or
  * reply allowance, or credential-shaped text. A code only — the host log never carries the body. */
-export type LeadRequestGuard = 'shape' | 'size' | 'model' | 'max-tokens' | 'credential'
+export type LeadRequestGuard = 'shape' | 'size' | 'model' | 'max-tokens' | 'credential' | 'worker-completion'
 export interface LeadRequestRefusal { readonly requestId: string; readonly guard: LeadRequestGuard; readonly bodyBytes: number; readonly reservedTokens: number | null }
 /** A request the child built with parts withheld: where and how many, by kind. Like a refusal, it never carries content. */
 export interface LeadRequestWithheld { readonly requestId: string; readonly bodyBytes: number; readonly reservedTokens: number; readonly withheld: readonly LeadWithheldPiece[] }
@@ -38,6 +38,8 @@ export interface LeadMentionHold {
 export interface LeadServiceOptions {
   /** The host may fence admission while a feature transition needs repair. */
   readonly available?: () => boolean
+  /** Read the committed board and the current plan again at the provider boundary. */
+  readonly currentWorkerCompletions?: (notices: readonly import('@harnessdesk/protocol').LeadWorkerCompletion[]) => boolean
   /** The runtimes the child may run on, in order of preference; absent is this host's own. */
   readonly runtimes?: readonly LeadRuntime[]
   /** Test seam for the capability probe; absent is the real, cached one. */
@@ -191,6 +193,7 @@ export class LeadService {
       },
       admitBudgetEvent: event => {
         if (event.type === 'reserve') {
+          if (event.workerCompletions && !options.currentWorkerCompletions?.(event.workerCompletions)) throw refusedBy('worker-completion')
           const model = options.model ?? LEAD_MESSAGES_DEFAULTS.model, price = options.prices[model]
           if (!Object.hasOwn(options.prices, model) || !price ||
             event.inputUsdMicrosPerMillion !== price.inputUsdMicrosPerMillion || event.outputUsdMicrosPerMillion !== price.outputUsdMicrosPerMillion ||
@@ -199,6 +202,7 @@ export class LeadService {
             options.journal.state.budget?.settled.some(item => item.id === event.requestId)) throw new Error('lead-budget-request')
         } else if (event.type === 'settle') {
           const recorded = this.#providerUsage.get(event.requestId)
+          if (event.workerCompletionsUnsent && this.#providerUsage.has(event.requestId)) throw new Error('lead-completion-receipt')
           if (!this.#reservedHere.has(event.requestId) || options.journal.state.budget?.requests.some(request => request.reservation.requestId === event.requestId && request.uncertain) ||
             this.#providerSends.has(event.requestId) || recorded === null ||
             event.inputTokens !== (recorded?.inputTokens ?? 0) || event.outputTokens !== (recorded?.outputTokens ?? 0) ||
@@ -242,6 +246,7 @@ export class LeadService {
           this.#assertOpen()
           if (generation !== this.#generation || this.#changingKeys) throw new Error('lead-lifecycle-changed')
           if (signal.aborted) throw new Error('lead-provider-failed')
+          if (reservation.workerCompletions && !options.currentWorkerCompletions?.(reservation.workerCompletions)) throw refusedBy('worker-completion')
           if (leadMessagesContainSecret(payload, key)) throw refusedBy('credential')
           const previousUsage = this.#providerUsage.get(requestId)
           this.#providerUsage.set(requestId, null)
@@ -360,6 +365,11 @@ export class LeadService {
       this.#providerFinalized.add(requestId)
       if (usage) await this.options.journal.updateBudget({ version: 1, type: 'settle', now: this.options.journal.state.budget!.now, requestId, ...usage })
       else {
+        const { journal } = this.options
+        if (request.reservation.workerCompletions?.length && !journal.state.budget?.stop &&
+          (journal.state.phase === 'running' || journal.state.phase === 'waiting-for-user' &&
+            ['lead-host-shutdown', 'lead-child-exited', 'lead-request-failed'].includes(journal.state.managementReason ?? '')))
+          await journal.setManagementPhase('waiting-for-user', 'lead-worker-completion-unconfirmed')
         if (!request.uncertain) await this.options.journal.updateBudget({ version: 1, type: 'uncertain', now: this.options.journal.state.budget!.now, requestId })
         await this.options.journal.updateBudget({ version: 1, type: 'write-off', now: this.options.journal.state.budget!.now, requestId })
       }

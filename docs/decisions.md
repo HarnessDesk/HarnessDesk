@@ -350,6 +350,14 @@ changes, or when the Team goes from `working` or `queued` to `idle`.
 The fingerprint uses the same attention and completion distinctions; a quiet
 transition updates its baseline without consuming other changed evidence.
 
+A worker finishing its claimed card also saves a completion ID with the card. The Lead picks up those IDs from the
+rounds in its current approved plan, including settled runs read after reconnect. Its next request can carry several
+completions alongside the person's message. The budget reservation fences them before the request can reach the
+provider. A proven unsent request releases them. A confirmed response or an unconfirmed send consumes them, so
+resuming cannot dispatch the same notification again. The journal keeps the last token for each slot of the latest
+observed round in each run. A desktop restart still waits for the person's Resume. Reopened cards, restored Teams,
+hand-finished cards, and older cards without a worker completion ID provide no notification.
+
 ## Groups are cards by default, and a sheet is a foundation — 2026-11-01
 
 The app-frame canvas drew every left-menu mode twice: Cards, where each group

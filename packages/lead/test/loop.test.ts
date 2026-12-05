@@ -2519,3 +2519,64 @@ test('#2172: prose notices and a team change that wakes nothing add no row to th
     assert.equal(s.journal.state.wakes.length, before, 'a chatty run leaves the ledger as it was')
   } finally { await loop.close() }
 })
+
+for (const stale of [null, 'reserve', 'send', 'full-turn'] as const) test(`two simultaneous worker completions yield to the person's queued turn${stale ? ` (${stale})` : ''}`, async () => {
+  const s = await fixture([message(), message(), message()])
+  await s.approve()
+  await exported('createLeadTools')({ ...s.options, now: s.options.clock.now, synchronized: () => true }).execute(startCall())
+  s.setEvidence({ ...spendEvidence(), reviews: [] })
+  const run = { id: 'run-1', goal: 'team-1', state: 'running', operations: [], rounds: [{ n: 1, role: 'implement', state: 'running', cards: [1, 2, 3] }] }
+  const call = s.options.desk.call
+  s.options.desk.call = (method: string, params: unknown) => method === 'flow/execution' ? run : call(method, params)
+  const snapshot = (done: boolean, reopened = false) => ({ teams: [], runs: [run], boards: [{ id: 'team-1', channel: [], intents: [
+    ...[1, 2].map(id => ({ id, state: done && !(reopened && id === 1) ? 'done' : 'open', ...(done ? { workerCompletion: `notice-${id}` } : {}) })),
+    { id: 3, state: 'done' }, { id: 99, state: 'done', workerCompletion: 'other-run' },
+  ] }], seats: [], approvals: [], reviews: [], waiting: [] })
+  s.setSnapshot(snapshot(false))
+  const loop = exported('createLeadLoop')(s.options)
+  try {
+    await loop.request(input)
+    s.setSnapshot(snapshot(true))
+    for (const card of [1, 2]) s.emit({ type: 'card.changed', team: 'team-1', card, state: 'done' })
+    await s.drain()
+    const rawSend = s.fake.send.bind(s.fake)
+    let refused = false
+    s.options.messages.transport.send = async (request: any) => {
+      if (stale === 'send' && !refused && request.body.includes('Desk record: worker cards finished')) {
+        refused = true
+        s.setSnapshot(snapshot(true, true))
+        throw Object.assign(new Error('card reopened'), { wireCode: 'lead-completion-stale' })
+      }
+      return rawSend(request)
+    }
+    if (stale === 'reserve') {
+      const update = s.journal.updateBudget.bind(s.journal)
+      s.journal.updateBudget = (event, ...rest) => {
+        if (!refused && event.type === 'reserve' && event.workerCompletions) {
+          refused = true
+          s.setSnapshot(snapshot(true, true))
+          return Promise.reject(Object.assign(new Error('card reopened'), { wireCode: 'lead-completion-stale' }))
+        }
+        return update(event, ...rest)
+      }
+    }
+    const content = Array.from({ length: stale === 'full-turn' ? 64 : 1 }, () => ({ type: 'text', text: 'Answer this question first.' }))
+    const person = loop.request({ ...input, wakeSource: 'person', messages: [{ role: 'user', content }] })
+    await s.tick(); await person; await loop.idle(); await s.tick(); await loop.idle()
+    const answer = s.fake.requests[1].body
+    assert.ok(answer.includes('Answer this question first.'))
+    assert.equal(answer.includes('Desk record: worker cards finished'), !stale)
+    assert.equal(s.fake.requests.length, stale ? 3 : 2)
+    if (stale) {
+      const last = JSON.parse(s.fake.requests[2].body).messages.at(-1).content
+      const notice = last.find((block: any) => block.text?.startsWith('Desk record: worker cards finished'))
+      assert.match(notice.text, /"card":2/)
+      if (stale === 'full-turn') assert.match(notice.text, /"card":1/)
+      else assert.doesNotMatch(notice.text, /"card":1/)
+    }
+    assert.equal(refused, stale === 'reserve' || stale === 'send')
+    assert.deepEqual(s.journal.state.workerCompletions.map(notice => notice.id), stale === 'reserve' || stale === 'send' ? ['notice-2'] : ['notice-1', 'notice-2'])
+    const reservations = s.records.flatMap(record => record.type === 'budget' && record.event.type === 'reserve' && record.event.workerCompletions ? [record.event] : [])
+    assert.equal(reservations.length, stale === 'send' ? 2 : 1)
+  } finally { await loop.close() }
+})

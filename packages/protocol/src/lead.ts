@@ -125,6 +125,13 @@ export interface LeadBudgetState {
   /** Durable latch; a higher cap alone does not clear it. */
   readonly stop: { readonly reason: LeadStopReason; readonly revision: LeadRevision } | null
 }
+export interface LeadWorkerCompletion {
+  readonly run: string
+  readonly round: number
+  readonly card: number
+  readonly id: string
+}
+
 /** Trusted owner input, never model output. Observations are cumulative worker-only
  * totals for their named executions; alternative sources must never be added.
  * A terminal observation names one run and its final cost, retained without expiry. */
@@ -140,9 +147,10 @@ export type LeadBudgetEvent = { readonly version: 1; readonly now: number } & (
       readonly inputUsdMicrosPerMillion: number; readonly outputUsdMicrosPerMillion: number;
       readonly cacheReadUsdMicrosPerMillion: number; readonly cacheWriteUsdMicrosPerMillion: number
       /** A request that writes a checkpoint of the conversation rather than answering it. */
-      readonly purpose?: 'compaction' }
+      readonly purpose?: 'compaction'
+      readonly workerCompletions?: readonly LeadWorkerCompletion[] }
   /** Actual inputTokens exclude the separately billed cache-read/write counts. */
-  | { readonly type: 'settle'; readonly requestId: string; readonly inputTokens: number; readonly outputTokens: number;
+  | { readonly type: 'settle'; readonly requestId: string; readonly workerCompletionsUnsent?: true; readonly inputTokens: number; readonly outputTokens: number;
       readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number }
   | { readonly type: 'uncertain'; readonly requestId: string }
   /** Conservatively settle a possibly billed request at its full reservation. */
@@ -354,7 +362,7 @@ export interface LeadMessageWake { readonly kind: 'reminder'; readonly reminder:
 export type LeadThreadState = 'draft' | 'planning' | 'awaiting-plan' | 'running' | 'waiting-for-user' | 'following' | 'accepted' | 'declined' | 'stopped'
 export const LEAD_MANAGEMENT_REASONS = [
   'lead-predecessor-unavailable', 'lead-predecessor-unverifiable', 'lead-renewal-blocked',
-  'lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
+  'lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-worker-completion-unconfirmed', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
   'lead-result-awaiting-person', 'lead-handback-limit', 'lead-handback-pending', 'lead-publication-needs-you', 'lead-pr-head-changed', 'lead-pr-branch-rewritten', 'lead-result-revisions-exhausted', 'lead-start-binding-failed', 'lead-plan-refused', 'lead-activity-failed', 'lead-subscription-failed', 'lead-tools-refused',
   'lead-repair-failed', 'lead-repair-withdrawn', 'lead-repair-abandoned', 'lead-repair-unverified', 'lead-repair-recovery-failed',
   'lead-card-too-large', 'lead-send-deadline', 'lead-request-refused', 'lead-request-rate-limited', 'lead-request-failed', 'lead-request-max-tokens', 'lead-request-invalid-response', 'lead-request-cancelled', 'lead-request-uncertain',
@@ -679,6 +687,7 @@ const variables: Validator<Readonly<Record<string, string>>> = (value, path = ''
     return [id(key, path), content(value, `${path}.${key}`)]
   }))
 }
+export const parseLeadWorkerCompletion = object<LeadWorkerCompletion>({ run: id, round: integer(1), card: integer(1), id })
 export const parseLeadCaps: Validator<LeadCaps> = object({ usdMicros: micros, rounds: integer(1, LEAD_LIMITS.rounds) })
 const projectPath: Validator<string> = (value, path = '') => {
   const parsed = text(LEAD_LIMITS.pathChars)(value, path)
@@ -768,8 +777,9 @@ const budgetEvent = tag<LeadBudgetEvent>({
   },
   reserve: object<BudgetOf<'reserve'>>({ ...budgetBase, type: literalUnion('reserve'), requestId: id, inputTokens: tokenCount,
     maxOutputTokens: tokenCount, inputUsdMicrosPerMillion: micros, outputUsdMicrosPerMillion: micros,
-    cacheReadUsdMicrosPerMillion: micros, cacheWriteUsdMicrosPerMillion: micros, purpose: optional(literalUnion('compaction')) }),
-  settle: object<BudgetOf<'settle'>>({ ...budgetBase, type: literalUnion('settle'), requestId: id, inputTokens: tokenCount, outputTokens: tokenCount, cacheReadTokens: optional(tokenCount), cacheWriteTokens: optional(tokenCount) }),
+    cacheReadUsdMicrosPerMillion: micros, cacheWriteUsdMicrosPerMillion: micros, purpose: optional(literalUnion('compaction')),
+    workerCompletions: optional(list(parseLeadWorkerCompletion, 256, 1, item => item.id)) }),
+  settle: object<BudgetOf<'settle'>>({ ...budgetBase, type: literalUnion('settle'), requestId: id, workerCompletionsUnsent: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')), inputTokens: tokenCount, outputTokens: tokenCount, cacheReadTokens: optional(tokenCount), cacheWriteTokens: optional(tokenCount) }),
   'write-off': object<BudgetOf<'write-off'>>({ ...budgetBase, type: literalUnion('write-off'), requestId: id }),
   uncertain: object<BudgetOf<'uncertain'>>({ ...budgetBase, type: literalUnion('uncertain'), requestId: id }),
   observe: object<BudgetOf<'observe'>>({ ...budgetBase, type: literalUnion('observe'), at: integer(), revision, source: literalUnion('insight/goal', 'worker-samples'),

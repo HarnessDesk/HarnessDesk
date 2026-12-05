@@ -450,7 +450,7 @@ export class LeadSupervisor {
           } catch (refusal) {
             // A request the host refused by name before sending is told apart, so the child settles it at zero.
             const guard = (refusal as { leadRequestRefused?: unknown })?.leadRequestRefused
-            const value = guard === 'credential' ? 'lead-provider-withheld' : typeof guard === 'string' ? 'lead-provider-refused' : null
+            const value = guard === 'credential' ? 'lead-provider-withheld' : guard === 'worker-completion' ? 'lead-completion-stale' : typeof guard === 'string' ? 'lead-provider-refused' : null
             if (!running.exited) write(running, { type: 'reply', id, ok: false, value, state: journal.state })
             return
           }
@@ -475,9 +475,15 @@ export class LeadSupervisor {
         }
         case 'updateBudget': {
           const event = parseLeadBudgetEvent(args[0])
-          this.options.admitBudgetEvent?.(event)
-          try { value = await durable(journal.updateBudget(event)) }
+          try {
+            this.options.admitBudgetEvent?.(event)
+            value = await durable(journal.updateBudget(event))
+          }
           catch (failure) {
+            if (event.type === 'reserve' && (failure as { leadRequestGuard?: unknown })?.leadRequestGuard === 'worker-completion') {
+              if (!running.exited) write(running, { type: 'reply', id, ok: false, value: 'lead-completion-stale', state: journal.state })
+              return
+            }
             if (event.type !== 'reserve' || !(failure instanceof LeadBudgetAdmissionRefused)) throw failure
             if (!running.exited) write(running, { type: 'reply', id, ok: false, value: 'lead-budget-admission', state: journal.state })
             return

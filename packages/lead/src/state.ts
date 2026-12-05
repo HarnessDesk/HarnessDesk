@@ -1,5 +1,6 @@
 import { parseLeadWorkerApprovalRule, leadWorkerRuleInProject, boundLeadApprovalEntries, boundLeadApprovalHistory, leadWorkerApprovalEntries, type LeadWorkerApprovalRule } from '@harnessdesk/protocol'
-import type { LeadAutonomyRecord } from '@harnessdesk/protocol'
+import { claimLeadCompletions } from './worker-completions.js'
+import type { LeadWorkerCompletion, LeadAutonomyRecord } from '@harnessdesk/protocol'
 import { LEAD_LIMITS, clientTierFor, parseLeadCardDecisionFor, type LeadWakeRecord, type LeadOrigin, type LeadHandback, type LeadName, type LeadFollowPreferences, type LeadPullRequest, type LeadDecisionMessage, type LeadAcceptanceContract, type LeadCard, type LeadPermissionPolicy, type LeadCaps, type LeadMessage, type LeadSendReceipt, windowLeadThread } from '@harnessdesk/protocol'
 import { applyLeadPolicyDecision, compareLeadPolicyAuthority, sameLeadPolicyValues } from './permissions.js'
 import { parseLeadJournalRecord, parseLeadRunEvidence, type LeadArgumentSummary, type LeadAttemptOutcome, type LeadJournalRecord, type LeadRunIdentity, type LeadPublicationOperation, type LeadOwnedPush } from './journal.js'
@@ -37,6 +38,8 @@ export interface LeadState {
   readonly orphanedWorkerDispatch: (NonNullable<LeadWorkerApprovalRule['dispatch']> & { readonly id: string }) | null
   /** Last non-wake journal sequence. Observation-only wakes leave this decision fence unchanged. */
   readonly decisionRevision: number
+  /** Worker notices consumed by a settled or written-off request during this goal. Open reservations fence in-flight notices. */
+  readonly workerCompletions: readonly LeadWorkerCompletion[]
   readonly wakes: readonly LeadWakeRecord[]
   readonly origin: LeadOrigin | null
   readonly originKey: string | null
@@ -123,7 +126,7 @@ export interface LeadContextState {
 }
 export const initialLeadContext = (): LeadContextState => ({ epoch: 0, failures: 0, pending: null, last: null })
 export const LEAD_CHECKPOINT_NOTICE = 'Earlier conversation summarised'
-export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
+export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
   cards: [], retryResult: null, decidedCards: [], steps: [], attempts: new Map(), recoveryBlocked: false, cardPositions: {}, cardRevisions: {}, runs: [], teams: [], acceptedTeams: [], context: initialLeadContext(), memory: initialLeadMemoryCore(), memoryEpoch: null, chatHandles: initialLeadChatHandles() })
 /** A figure the Lead drafted, before the person sees it: Off drafts at the portable ceiling (which still trips the
  * overflow stop) so the card never shows a cap the person turned off; a set limit caps it. Rounds are untouched. */
@@ -674,6 +677,21 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
           const identity = { correlationId: attempt.correlationId, runId: bind.executionId, teamId: bind.goalId }
           if (!owned) state = { ...state, teams: [...new Set([...state.teams, bind.goalId])], runs: [...state.runs, identity] }
         }
+      }
+      if (event.event.type === 'reserve' && event.event.workerCompletions) {
+        const notices = event.event.workerCompletions
+        ensure(state.phase === 'running' && state.contract && !state.recoveryBlocked && !state.budget?.stop &&
+          notices.every(notice => leadPlanRuns(state).some(run => run.runId === notice.run)))
+        // A live reservation is the durable fence until its outcome is recorded.
+        const reserved = state.budget?.requests.flatMap(request => request.reservation.workerCompletions ?? []) ?? []
+        claimLeadCompletions([...state.workerCompletions, ...reserved], notices)
+      } else if (event.event.type === 'settle' || event.event.type === 'write-off') {
+        const outcome = event.event
+        const notices = state.budget?.requests.find(request => request.reservation.requestId === outcome.requestId)?.reservation.workerCompletions
+        if (outcome.type === 'settle' && outcome.workerCompletionsUnsent) {
+          ensure(notices?.length && outcome.inputTokens === 0 && outcome.outputTokens === 0 &&
+            !outcome.cacheReadTokens && !outcome.cacheWriteTokens)
+        } else if (notices?.length) state = { ...state, workerCompletions: claimLeadCompletions(state.workerCompletions, notices) }
       }
       let budget = reduceLeadBudget(state.budget, binding ? { ...event.event, startId: binding.correlationId } : event.event)
       if (previous.phase === 'stopped' && budget.stop === null) budget = reduceLeadBudget(budget, { version: 1, type: 'stop', now: budget.now, reason: 'cancelled' })

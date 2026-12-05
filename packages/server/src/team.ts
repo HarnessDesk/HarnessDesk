@@ -1,6 +1,7 @@
 import { mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 
 import {
   AGENT_MESSAGE_NOTICE,
@@ -2938,6 +2939,7 @@ export class Team {
     const undo = this.#undoFor(board, board.intents.filter((one) => one.id === intentId || one.state === 'blocked').map((one) => one.id))
     this.#patchIntent(board, intentId, {
       state: 'done',
+      workerCompletion: randomUUID(),
       claim: null,
       note: args.note?.trim() || null,
       handoff: args.handoff?.trim() || null,
@@ -4983,7 +4985,12 @@ export class Team {
   #patchIntent(board: Board, id: number, patch: Partial<Intent>): void {
     this.#assertMutable(board)
     board.intents = this.#carryWork(board, board.intents.map((intent) =>
-      intent.id === id ? { ...intent, ...patch, updatedAt: Date.now() } : intent,
+      intent.id === id ? {
+        ...intent,
+        ...(patch.state && intent.workerCompletion ? { workerCompletion: undefined } : {}),
+        ...patch,
+        updatedAt: Date.now(),
+      } : intent,
     ))
   }
 

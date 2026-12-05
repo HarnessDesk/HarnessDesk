@@ -422,7 +422,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     let requestId: string, body: string, messages: MessagesTurn[], maxTokens: number, compaction = false, withheld = false, pieces: LeadWithheldPiece[] = []
     try {
       const captured = JSON.parse(safeJson(input)) as unknown
-      const source = object(captured, ['messages', 'system', 'maxTokens', 'proactive', 'conversation', 'wakeSource', 'stable', 'compaction'])
+      const source = object(captured, ['messages', 'system', 'maxTokens', 'proactive', 'conversation', 'wakeSource', 'stable', 'compaction', 'workerCompletions'])
       if (source.conversation !== undefined && typeof source.conversation !== 'boolean') fail()
       if (source.compaction !== undefined && source.compaction !== true) fail()
       compaction = source.compaction === true
@@ -442,19 +442,20 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
       requestId = string(nextId(), 100)
       if (!/^[A-Za-z0-9._:/-]{1,100}$/.test(requestId) || requestId.includes(apiKey)) fail()
       if (signal.aborted) return { status: 'cancelled' }
-      await journal.updateBudget({ version: 1, type: 'reserve', now: now(), requestId, inputTokens, maxOutputTokens: maxTokens, ...price, ...(input.compaction ? { purpose: 'compaction' as const } : {}) })
+      await journal.updateBudget({ version: 1, type: 'reserve', now: now(), requestId, inputTokens, maxOutputTokens: maxTokens, ...price, ...(input.workerCompletions ? { workerCompletions: input.workerCompletions } : {}), ...(input.compaction ? { purpose: 'compaction' as const } : {}) })
     } catch (error) {
+      if ((error as { wireCode?: unknown })?.wireCode === 'lead-completion-stale') return { status: 'refused', reason: 'lead-completion-stale' }
       if (withheld && !signal.aborted) return { status: 'failed', reason: 'lead-messages-withheld' }
       return { status: signal.aborted ? 'cancelled' : 'refused', reason: (error as { wireCode?: unknown })?.wireCode === 'lead-budget-admission' ? 'lead-messages-capacity' : 'lead-messages-admission' }
     }
     const accounting = (event: Omit<Extract<LeadBudgetEvent, { type: 'settle' }>, 'version' | 'now' | 'requestId'> | { type: 'uncertain' }) =>
       journal.updateBudget({ version: 1, now: now(), requestId, ...event })
-    const zero = () => accounting({ type: 'settle', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
+    const zero = () => accounting({ ...(input.workerCompletions?.length ? { workerCompletionsUnsent: true as const } : {}), type: 'settle', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
     const uncertain = async (): Promise<LeadMessagesResult> => {
       try { await accounting({ type: 'uncertain' }) } catch { /* The durable reservation remains held; journal failures latch the writer. */ }
       return { status: 'uncertain', reason: 'lead-messages-billing-unknown' }
     }
-    let response!: MessagesHttpResponse, refusedBeforeSending: 'lead-provider-refused' | 'lead-provider-withheld' | null = null
+    let response!: MessagesHttpResponse, refusedBeforeSending: 'lead-provider-refused' | 'lead-provider-withheld' | 'lead-completion-stale' | null = null
     for (let retry = 0; ; retry++) {
       if (signal.aborted) {
         try { await zero() } catch { return uncertain() }
@@ -467,7 +468,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           body, maxResponseBytes: LIMIT.bytes, signal, ...(retry === 0 && pieces.length ? { withheld: pieces } : {}) }), signal).catch(async (error: unknown) => {
           // The host refused this body before it reached the provider, by name: nothing was sent, so nothing was spent.
           const code = (error as { wireCode?: unknown })?.wireCode
-          if (code !== 'lead-provider-refused' && code !== 'lead-provider-withheld') throw error
+          if (code !== 'lead-provider-refused' && code !== 'lead-provider-withheld' && code !== 'lead-completion-stale') throw error
           refusedBeforeSending = code
           throw error
         }))
@@ -480,6 +481,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
       } catch {
         if (refusedBeforeSending === null || signal.aborted) return uncertain()
         try { await zero() } catch { return uncertain() }
+        if (refusedBeforeSending === 'lead-completion-stale') return { status: 'refused', reason: 'lead-completion-stale' }
         return { status: 'failed', reason: refusedBeforeSending === 'lead-provider-withheld' ? 'lead-messages-held' : 'lead-messages-unsent' }
       }
       if ((response.status === 429 || response.status === 529) && response.processing === 'not-started') {
