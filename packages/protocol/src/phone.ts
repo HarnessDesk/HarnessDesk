@@ -31,6 +31,11 @@ export interface PhonePendingView {
   readonly name: string
   readonly deviceId: string
   readonly requestedAt: number
+  /**
+   * The six digits the phone shows while it waits. They match the desk's only when the phone asking holds this
+   * handshake and this key, so the person compares them before allowing (`pairingCheckCode` in `@harnessdesk/crypto`).
+   */
+  readonly check: string
 }
 
 export interface PhoneLinkState {

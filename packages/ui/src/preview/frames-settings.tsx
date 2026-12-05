@@ -65,7 +65,7 @@ const PHONE_LINK_FIXTURE = {
     { id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: 3, route: 'account' },
     { id: 'd3', name: 'Jane Doe’s iPad', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'nearby' },
   ],
-  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2, check: '042917' }],
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
 

@@ -841,6 +841,11 @@ export interface AppSnapshot {
    */
   readonly systemNotifications: Readonly<Record<string, boolean>>
   /**
+   * "Keep agents running after HarnessDesk quits" (macOS). Host state, because
+   * the desktop shell reads the same preference when the person quits.
+   */
+  readonly keepAgentsRunning: boolean
+  /**
    * Whether the answers above have arrived from the host yet.
    *
    * Banners read it before they draw. A message the user has silenced must not
@@ -1095,6 +1100,7 @@ const EMPTY: AppSnapshot = {
   inbox: [],
   agentNotices: [],
   systemNotifications: {},
+  keepAgentsRunning: false,
   preferencesLoaded: false,
   // Cookies kept and links staying in the pane are what a person expects of
   // a browser; both are one row away in the pane's own menu.

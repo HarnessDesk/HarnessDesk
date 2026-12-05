@@ -11,7 +11,7 @@ afterEach(() => { clean.splice(0).forEach(fn => fn()); document.body.innerHTML =
 const linked: PhoneLinkState = {
   enabled: true, deskName: 'Studio', deskId: 'desk', port: 4455, relay: 'off',
   devices: [{ id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: null }],
-  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2, check: '042917' }],
 }
 const mount = (state: PhoneLinkState, pairing: { url: string; expiresAt: number; addresses: []; away: boolean } | null = null) => {
   const box = document.createElement('div'); document.body.append(box)
@@ -33,6 +33,7 @@ it('lists paired phones and waiting ones, and answers each', () => {
   const { box, onAllow, onDeny } = mount(linked)
   expect(box.textContent).toContain('Jane Doe’s phone')
   expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
+  expect(box.textContent).toContain('Allow it only if its screen shows 042 917.')
   press('Allow', box); expect(onAllow).toHaveBeenCalledWith(linked.pending[0])
   press('Not now', box); expect(onDeny).toHaveBeenCalledWith(linked.pending[0])
 })

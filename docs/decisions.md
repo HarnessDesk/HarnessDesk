@@ -6986,3 +6986,50 @@ A saved Cursor chat first gets a chance to load by its existing ID. If the
 agent cannot open that ID, the desk keeps its recorded transcript and uses
 that history as context when the person continues in a new chat. A successful
 native load keeps the original conversation.
+
+## A first pairing shows the same six digits on the phone and the desk — 2026-12-02
+
+The phone pins the desk's key from the QR code, so a phone always knows it
+reached this desk. The desk had no such check on the phone: anyone holding the
+pairing code (a photo of the QR, a shared screen) could enrol a key of their
+own and reach **Allow this phone?**, which named only the phone's self-chosen
+name. Now both sides compute `pairingCheckCode` (`packages/crypto`), six
+digits from SHA-256 over a fixed label, the handshake transcript hash and the
+enrolled device key, and the desk shows them beside Allow. The transcript
+covers both ephemeral keys and both nonces, so a second phone using the same
+code has its own transcript and its own key, and the desk shows digits the
+person's phone does not. The check is in the test vectors, so the phone app
+reproduces it from the same bytes.
+
+Each answer is recorded in `audit.ndjson` with the device id, route and grants,
+and without the phone's name or the digits. The phone confirming on its own
+screen as well needs a message the phone app sends; until it does, the
+person's Allow after comparing is the confirmation, and the desk still saves
+nothing without it. Rejected: emoji (harder to read aloud, and the font decides
+how they look), and showing the check before the phone has proved its key
+(the digits would bind nothing).
+
+## Agents finish after Quit in the same process, not a separate host daemon — 2026-12-05
+
+The goal was that Quit during a running Codex or Claude Code turn no longer
+stops it, and that reopening shows the finished work. The first design was a
+launchd agent running the host as its own process, with the app attaching to
+it over the loopback socket. It was set aside for this step for three reasons.
+The host's credential cipher is Electron's `safeStorage`, which only the app
+process can use, so a plain Node daemon would either store credentials
+unprotected or need its own Keychain access. A second process of the same app
+bundle is one macOS LaunchServices may activate instead of launching the
+window. And the shell reaches into the host directly for the browser pane,
+notifications and computer-use indicator, which would all need a wire first.
+
+So the switch keeps the one process: Quit with work under way closes the
+windows, hides the Dock icon and quits once `Host.workInProgress()` reaches
+zero, checked every two seconds. Reopening cancels that. Every forced path
+(Quit Now, an update install, shutdown or logout, SIGTERM or SIGINT) still
+disposes the host as before. The cost is the app's memory while it finishes,
+and that nothing survives a crash or restart. A standalone host process stays
+the plan for a remote Linux host, and resuming or recording interrupted work
+belongs with hot upgrade and tombstones. Rejected for now: keeping the Mac
+awake while agents finish (that should be its own visible choice), and
+counting a turn that waits on an approval as finished (the person answers it
+by opening the app again, or ends it with Quit Now).

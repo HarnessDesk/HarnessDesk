@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import {
-  acceptHandshake, b64u, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, relayDeskProofMessage, sealPush, signToken, signingIdentityFromSeed,
+  acceptHandshake, b64u, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, pairingCheckCode, relayDeskProofMessage, sealPush, signToken, signingIdentityFromSeed,
   startPhoneHandshake, toHex, utf8, webDeskRegisterProofMessage,
 } from '../src/index.js'
 
@@ -53,6 +53,7 @@ async function build() {
     deskToPhoneFrame0: toHex(d2p),
     deviceAuthSignature: toHex(await device.sign(handshakeDeviceMessage(phoneSession.th))),
     enrollSignature: toHex(await device.sign(handshakeEnrollMessage(phoneSession.th))),
+    pairingCheck: await pairingCheckCode(phoneSession.th, device.pub),
     registerProofSignature: toHex(await desk.sign(webDeskRegisterProofMessage(await idFromPub(desk.pub), 'challenge-1'))),
     relayProofSignature: toHex(await desk.sign(relayDeskProofMessage(await idFromPub(desk.pub), 'challenge-1'))),
     token,

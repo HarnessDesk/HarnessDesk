@@ -75,7 +75,8 @@ const desk = async () => {
 const rig = async (name: string | (() => string) = 'Test desk') => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-server-'))
   const d = await desk()
-  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name })
+  const audit: unknown[] = []
+  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name, audit: entry => audit.push(entry) })
   const pair = async (tiers?: readonly import('@harnessdesk/protocol').PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -86,7 +87,7 @@ const rig = async (name: string | (() => string) = 'Test desk') => {
     await phone.next(m => m.t === 'enroll.ok')
     return phone
   }
-  return { ...d, running, pair, done: async () => { await running.close(); await rm(home, { recursive: true, force: true }) } }
+  return { ...d, running, pair, audit, done: async () => { await running.close(); await rm(home, { recursive: true, force: true }) } }
 }
 
 test('phone response filtering does not remove coincident fields from other domains', () => {
@@ -178,6 +179,35 @@ test('the window sees who is waiting and can remove a phone, which ends its sess
     const after = await dispatch(s.ctx, 'phone/revoke', { device: state.devices[0]!.id })
     assert.equal(after.devices.length, 0)
     assert.equal((await phone.closedWith()).code, 4423)
+  } finally { await s.done() }
+})
+
+test('the window is shown the digits the phone shows, and the audit log records each answer with the device id', async () => {
+  const s = await rig()
+  try {
+    const code = await s.running.control.pairing()
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    for (let i = 0; i < 200 && s.running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const [waiting] = (await dispatch(s.ctx, 'phone/state', {})).pending
+    assert.ok(waiting)
+    assert.equal(waiting.check, await phone.pairingCheck())
+    s.running.control.allow(waiting.id)
+    await phone.next(m => m.t === 'enroll.ok')
+    const copied = await PhoneSim.fromCode((await s.running.control.pairing()).url)
+    await copied.open(s.running.service.port, copied.offer!.deskPub)
+    await copied.enroll(copied.offer!.enroll, 'Not Jane’s phone')
+    for (let i = 0; i < 200 && s.running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    s.running.control.deny(s.running.control.state().pending[0]!.id)
+    await copied.closedWith()
+    assert.deepEqual(s.audit, [
+      { via: 'phone', kind: 'phone/paired', deviceId: phone.id, route: 'nearby', tiers: ['read', 'run', 'answer'] },
+      { via: 'phone', kind: 'phone/declined', deviceId: copied.id, route: 'nearby' },
+    ])
+    // The phone's own name and the digits stay out of the log.
+    assert.equal(JSON.stringify(s.audit).includes('Jane'), false)
+    phone.close()
   } finally { await s.done() }
 })
 

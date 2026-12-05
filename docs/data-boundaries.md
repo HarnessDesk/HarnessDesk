@@ -144,6 +144,19 @@ When a detached conversation omits the PR number in view, checks, review or comm
 
 Settling review threads adds three GraphQL requests to the pinned GitHub repository, all on the host's existing forge login and all on demand. Before a settle, and when a plugin lists them, the host reads the pull request's review threads: one fixed query naming the repository and PR number as variables, returning the signed-in login, up to 100 threads with their id, path, line, resolved state, and each comment's author login, author type and body, and whether more threads or comments exist. A fixed thread is resolved with `resolveReviewThread`, which sends only the thread id. A declined thread is answered with `addPullRequestReviewThreadReply`, which sends the thread id and the one-sentence answer with the desk's marker line before it. Review text read back stays in memory for the call; only the first comment, bounded, goes to the plugin. `review-threads.json` in the host state folder keeps, per repository and PR, the repair rounds in which each bot reviewer's threads were settled and the ids of threads the desk answered. It holds no review text and stays until removed with the host state. A copy that cannot be read is renamed `review-threads.json.corrupt-<time>` beside it and kept for the person to inspect or remove.
 
+### Optional: agents finish after Quit (macOS)
+
+**Keep agents running after HarnessDesk quits** (Settings › General) is off by
+default and stored with the desk's preferences. With it on, quitting while work
+is under way keeps this same app process, and the agents it started, running
+until that work ends: windows close, the Dock icon hides and the menu bar item
+says how many are finishing. No other process is started, no listener is
+added, and the loopback socket, client door and phone link stay exactly as
+they were while the app was open. Nothing keeps the Mac awake: a sleeping Mac
+runs nothing, and the work goes on when it wakes. A shutdown, logout, update
+install, **Quit Now** or a termination signal stops the agents as Quit always
+did.
+
 ### Optional local phone access
 
 Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.
@@ -195,7 +208,11 @@ retained entries in `savedApprovals`. The paired phone receives this bounded
 history, including read-only revoked rows and an uncertainty flag for unacknowledged dispatches; it is excluded from the Lead provider conversation. Each paired phone also gets a push key of its own when it pairs, inside the
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
 that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
-live under `phone-link/` in the local state folder. Removing a phone closes its
+live under `phone-link/` in the local state folder. Each answer to **Allow this
+phone?** adds one line to the local audit log (`audit.ndjson`): whether the
+phone was paired or declined, its device id, whether it came over this network
+or the account relay, and the grants it was given. The phone's name, the
+pairing code and the six-digit check stay out of it. Removing a phone closes its
 connection and requires pairing again. Turning Mobile off closes LAN and relay
 connections but keeps the independent pairing registry; turning it back on uses
 the same identity and pairings. Account sign-out and deletion do not remove this

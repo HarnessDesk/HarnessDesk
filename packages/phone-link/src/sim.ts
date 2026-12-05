@@ -1,6 +1,6 @@
 import { decodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import {
-  b64u, fromB64u, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, startPhoneHandshake, utf8,
+  b64u, fromB64u, generateSigningIdentity, handshakeDeviceMessage, handshakeEnrollMessage, idFromPub, pairingCheckCode, startPhoneHandshake, utf8,
   type Session, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import WebSocket from 'ws'
@@ -71,6 +71,9 @@ export class PhoneSim {
     const sig = b64u(await this.key.sign(handshakeEnrollMessage(this.session!.th)))
     await this.send({ t: 'enroll', secret, devicePub: this.pub, name, sig })
   }
+
+  /** The six digits this phone shows while it waits to be allowed, as the iOS app does. */
+  pairingCheck(): Promise<string> { return pairingCheckCode(this.session!.th, this.key.pub) }
 
   async auth(): Promise<void> {
     const sig = await this.key.sign(handshakeDeviceMessage(this.session!.th))

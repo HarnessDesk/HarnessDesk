@@ -897,6 +897,19 @@ export class Host {
     return profile
   }
 
+  /**
+   * How many conversations and Lead runs still have work under way: a turn,
+   * a queued message, a background task, or a run that is not finished. The
+   * shell asks when the person quits with "Keep agents running" on, and quits
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   */
+  workInProgress(): number {
+    const conversations = this.registry.all().filter(record => record.running.size > 0 || isBusy(record.session) ||
+      record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running')).length
+    const runs = this.#flows.leadRuns().filter(run => run.state === 'running' || run.state === 'stalled').length
+    return conversations + runs
+  }
+
   readonly registry = new SessionRegistry()
   readonly #seatActivities = new SeatActivities({
     record: (runtime, session) => this.registry.get(runtimeId(runtime), makeSessionId(session)),
@@ -4447,7 +4460,8 @@ export class Host {
       // Off goes first, so a phone link that fails to close cannot leave the poll running.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
-          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem })
+          { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            audit: entry => this.#audit.append({ at: Date.now(), ...entry }) })
         this.#harnessDeskAccount.watchPhones(true)
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close(); this.#mobileService = null }
       return

@@ -726,8 +726,11 @@ signed in. Account relay access still needs **Reachable from your phone**.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which.
-Then choose Allow or Not now on the desk. The global **Allow this phone?**
-confirmation also appears when another page is open. Phones lists the name,
+Then choose Allow or Not now on the desk. While it waits, the phone shows a
+six-digit check, and the desk shows the same digits in the global **Allow this
+phone?** confirmation and in Waiting for you: allow it only when the two match.
+Different digits mean another phone has this desk's code. The confirmation also
+appears when another page is open. Phones lists the name,
 Read/Run/Answer grants, and **Connected on this network**, **Connected through
 your account** or the last-seen time. Remove asks for confirmation,
 disconnects the device and requires a new pairing to return. This local pairing
@@ -1517,6 +1520,19 @@ On or Off only after the host acknowledges it. Damaged or interrupted feature
 settings show Needs repair and refuse changes. **Repair feature settings** asks
 first: it stops both features, keeps history and phone pairings, preserves the
 damaged files and acknowledges both as Off only after cleanup succeeds.
+
+On macOS, **General › Keep agents running after HarnessDesk quits** is off
+until the person turns it on. With it on, Quit while a turn, a queued message,
+a background task or a Lead run is under way closes the windows, hides the Dock
+icon and shows the status item even if it was hidden. The item reads
+**Finishing N agents…** with **Open HarnessDesk** and **Quit Now (stops the
+agents)**, and one notification says the same. The app quits by itself once
+nothing is under way; opening it before then brings the window back with the
+work still running. A turn waiting on an approval counts as under way, so it
+keeps the app in the menu bar until someone answers or chooses Quit Now.
+Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
+agents as Quit always did. With the switch off, or nothing under way, Quit is
+unchanged.
 
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and
