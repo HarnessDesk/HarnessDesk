@@ -351,3 +351,7 @@ Resume and fork read a synthetic rollout in a fresh process each, as a
 conversation reopened after a restart does. The adapter sends exactly these
 overrides on every thread it opens
 ([decision](../../docs/decisions.md#one-browser-in-a-conversation-the-agents-own-are-off--2026-11-26)).
+
+### Codex adapter release compatibility
+
+After `pnpm build:node`, run `node script/probe/codex-compat.mjs /path/to/codex` once for each binary under review. The probe drives the desktop adapter with a temporary agent home and a scripted loopback model. It verifies a plugin result reaches the model, starts a second app-server, resumes the same read-only thread, and cancels an approval using an option advertised by that runtime. A separate noninteractive CLI run checks that a command requiring approval returns a refusal and leaves the project untouched.

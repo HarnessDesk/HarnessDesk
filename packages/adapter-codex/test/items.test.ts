@@ -332,6 +332,8 @@ test('what the desk sends Codex for a plugin tool reads back as what the tool re
      a shape Codex can't send, which is how #205 went unseen. */
   const back = (result: Parameters<typeof toCodexToolResponse>[0]) => {
     const response = toCodexToolResponse(result)
+    assert.ok('contentItems' in response)
+    if (result.ok) assert.deepEqual(toCodexToolResponse(result, 'structuredContent'), response)
     return map({ ...dynamic, status: response.success ? 'completed' : 'failed', contentItems: response.contentItems, success: response.success })
   }
   const ok = back({ ok: true, content: [{ type: 'text', text: 'Opened: Quarterly report' }, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' }] })
