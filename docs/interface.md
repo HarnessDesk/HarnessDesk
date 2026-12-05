@@ -1521,6 +1521,19 @@ settings show Needs repair and refuse changes. **Repair feature settings** asks
 first: it stops both features, keeps history and phone pairings, preserves the
 damaged files and acknowledges both as Off only after cleanup succeeds.
 
+On macOS, **General › Keep agents running after HarnessDesk quits** is off
+until the person turns it on. With it on, Quit while a turn, a queued message,
+a background task or a Lead run is under way closes the windows, hides the Dock
+icon and shows the status item even if it was hidden. The item reads
+**Finishing N agents…** with **Open HarnessDesk** and **Quit Now (stops the
+agents)**, and one notification says the same. The app quits by itself once
+nothing is under way; opening it before then brings the window back with the
+work still running. A turn waiting on an approval counts as under way, so it
+keeps the app in the menu bar until someone answers or chooses Quit Now.
+Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
+agents as Quit always did. With the switch off, or nothing under way, Quit is
+unchanged.
+
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and
 **Reset** restores `chats/` inside the host's data directory. The setting persists

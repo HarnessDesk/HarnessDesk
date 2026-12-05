@@ -7,6 +7,7 @@ import { useSnapshot, useStore } from '../state/context'
 import { chordParts, SHORTCUTS, type Shortcut } from '../lib/shortcuts'
 import { emptyNoticePolicy, NOTICE_KINDS, NOTICE_USES, surfaceFor, SURFACE_LABEL, type NoticeSurface } from '../lib/notice-policy'
 import { unreadCount } from '../lib/inbox'
+import { desktop } from '../lib/desktop'
 import { SYSTEM_NOTIFICATION_KINDS, systemNotificationOn } from '../lib/system-notifications'
 import { FONT_SIZES, installedFaces, TAB_SIZES } from '../editor'
 import { formatAge } from '../lib/usage'
@@ -84,6 +85,31 @@ const FacePicker = ({
 }
 
 /**
+ * Quit with agents still working: off, Quit stops them as it always has; on,
+ * the window closes and HarnessDesk stays in the menu bar until they finish.
+ * The shell reads the same preference (`keep-running.mjs`).
+ */
+export const KeepAgentsRunningRow = () => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  return (
+    <Rows>
+      <Row
+        title="Keep agents running after HarnessDesk quits"
+        desc="When you quit while agents are working, the window closes and HarnessDesk stays in the menu bar until they finish, then quits. Nothing runs while your Mac sleeps."
+        control={
+          <Switch
+            aria-label="Keep agents running after HarnessDesk quits"
+            checked={snapshot.keepAgentsRunning}
+            onCheckedChange={(next) => store.setKeepAgentsRunning(next)}
+          />
+        }
+      />
+    </Rows>
+  )
+}
+
+/**
  * This copy of HarnessDesk.
  *
  * The local data page remains separate from the HarnessDesk account. It
@@ -96,6 +122,8 @@ export const GeneralSection = ({ rows }: { rows: ReactNode }) => (
     <PageExplanation>Defaults for new conversations, and what this Mac’s HarnessDesk keeps.</PageExplanation>
 
     <HarnessDeskNameSection />
+
+    {desktop()?.platform === 'darwin' && <KeepAgentsRunningRow />}
 
     {rows}
 

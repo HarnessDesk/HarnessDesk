@@ -897,6 +897,19 @@ export class Host {
     return profile
   }
 
+  /**
+   * How many conversations and Lead runs still have work under way: a turn,
+   * a queued message, a background task, or a run that is not finished. The
+   * shell asks when the person quits with "Keep agents running" on, and quits
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   */
+  workInProgress(): number {
+    const conversations = this.registry.all().filter(record => record.running.size > 0 || isBusy(record.session) ||
+      record.queue.messages.length > 0 || record.tasks.some(task => task.state === 'running')).length
+    const runs = this.#flows.leadRuns().filter(run => run.state === 'running' || run.state === 'stalled').length
+    return conversations + runs
+  }
+
   readonly registry = new SessionRegistry()
   readonly #seatActivities = new SeatActivities({
     record: (runtime, session) => this.registry.get(runtimeId(runtime), makeSessionId(session)),

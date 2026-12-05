@@ -385,6 +385,9 @@ import {
   type StoredCredential,
 } from './snapshot'
 
+/** The app-state key the desktop shell also reads (`packages/desktop/electron/keep-running.mjs`). */
+export const KEEP_AGENTS_RUNNING_PREFERENCE = 'keepAgentsRunning'
+
 export type {
   AppSnapshot,
   AuditRow,
@@ -9986,6 +9989,7 @@ export class AppStore {
         noticePolicy,
         inbox,
         systemNotifications: readSystemNotifications(preferences['systemNotifications']),
+        keepAgentsRunning: preferences[KEEP_AGENTS_RUNNING_PREFERENCE] === true,
         preferencesLoaded: true,
         ...(preferences['theme'] === 'light' ||
         preferences['theme'] === 'dark' ||
@@ -11118,6 +11122,12 @@ export class AppStore {
     const noticeBase = { inbox: this.#snapshot.inbox }
     this.#patch({ inbox })
     void this.#writeNoticePreference({ inbox }, noticeBase, 'The inbox')
+  }
+
+  /** Whether Quit lets running agents finish first; the shell reads the same key. */
+  setKeepAgentsRunning(on: boolean): void {
+    this.#patch({ keepAgentsRunning: on })
+    void this.#writePreference({ [KEEP_AGENTS_RUNNING_PREFERENCE]: on }, 'Keep agents running after HarnessDesk quits')
   }
 
   /** One macOS notification switch — `enabled` is the master, the rest are kinds. */
