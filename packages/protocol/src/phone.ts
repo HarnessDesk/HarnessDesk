@@ -50,10 +50,15 @@ export interface PhoneLinkState {
    * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once.
    */
   readonly usedCodes: readonly string[]
+  /**
+   * The latest pairing codes a newer code retired, by `PhonePairing.id`, oldest first (at most eight). Making a code
+   * ends every other live one, which pairs nothing from then on; a phone already asking to be allowed is not affected.
+   */
+  readonly replacedCodes: readonly string[]
 }
 
 export interface PhonePairing {
-  /** Names this code in `PhoneLinkState.usedCodes`. It is not the code's secret and pairs nothing. */
+  /** Names this code in `PhoneLinkState.usedCodes` and `replacedCodes`. It is not the code's secret and pairs nothing. */
   readonly id: string
   /** The `harnessdesk://pair?c=…` link the code carries. */
   readonly url: string

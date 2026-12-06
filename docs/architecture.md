@@ -1101,7 +1101,9 @@ enrollment offers do not. A code works once for ten minutes. It is spent the
 moment a phone shows it, before Allow this phone? and whatever the answer, and
 `phone/state` says so: `usedCodes` lists the latest eight spent codes by the id
 `phone/pairing` gave each, so the window drops a used code on the host's word
-rather than guessing it from the question. The person
+rather than guessing it from the question. Making a code retires every other live
+one, and `replacedCodes` lists the latest eight of those the same way (a phone
+already asking to be allowed is not affected). The person
 approves the phone before its Read, Run and Answer grants take effect.
 `PHONE_POLICY` allowlists the phone's methods and event topics; renderer file
 and general settings methods are outside that surface. Turning Mobile off

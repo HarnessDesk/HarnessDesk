@@ -59,7 +59,7 @@ export interface PairingCode {
   readonly expiresAt: number
 }
 
-/** `codes`: a phone used a pairing code. */
+/** `codes`: a phone used a pairing code, or a new code replaced a live one. */
 export type PhoneLinkChange = 'devices' | 'pending' | 'codes'
 
 const PATH = '/phone'
@@ -140,6 +140,8 @@ export class PhoneLinkService {
   pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
   /** The latest pairing codes a phone has used, by id, oldest first. A code is used once a phone shows it, before "Allow this phone?". */
   usedCodes(): readonly string[] { return this.registry.usedOffers }
+  /** The latest pairing codes a newer code retired, by id, oldest first. Such a code pairs nothing from then on. */
+  replacedCodes(): readonly string[] { return this.registry.replacedOffers }
 
   /** The addresses a phone on the same network can reach this desk at. */
   lanAddresses(): { host: string; port: number }[] {
@@ -162,6 +164,7 @@ export class PhoneLinkService {
     const deadline = account ? Math.min(now + ttlSeconds * 1000, account.expiresAt) : now + ttlSeconds * 1000
     const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now)
     const expiresAt = issued.expiresAt
+    if (issued.replaced > 0) this.#changed('codes')
     const offer: PairingOffer = {
       v: 1, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),

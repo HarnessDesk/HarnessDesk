@@ -57,22 +57,48 @@ describe('device registry', () => {
 
   test('a used code is remembered by its id, never its secret, and only the latest few are kept', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    // A wrong secret and an expired code spend nothing.
+    const late = registry.issueOffer(5, 10)
+    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
     const first = registry.issueOffer(1000, 10)
     assert.notEqual(first.id, b64u(first.secret))
     assert.deepEqual(registry.usedOffers, [])
-    // A wrong secret and an expired code spend nothing.
     registry.takeOffer('x'.repeat(22), 20)
-    const late = registry.issueOffer(5, 10)
-    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
     assert.deepEqual(registry.usedOffers, [])
     assert.equal(registry.takeOffer(b64u(first.secret), 20), true)
     assert.deepEqual(registry.usedOffers, [first.id])
-    const more = Array.from({ length: USED_OFFERS_KEPT }, () => registry.issueOffer(1000, 30))
-    for (const offer of more) registry.takeOffer(b64u(offer.secret), 40)
+    // A new code retires the live one, so each is used before the next is made.
+    const more = Array.from({ length: USED_OFFERS_KEPT }, () => { const offer = registry.issueOffer(1000, 30); registry.takeOffer(b64u(offer.secret), 40); return offer })
     assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
     // Past its ten minutes a used code is still a used one, when expired codes are swept: the window says used.
     registry.takeOffer('y'.repeat(22), 10_000)
     assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
+  })
+
+  test('a new code retires every other live code, remembered by id, and expiry still works', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const first = registry.issueOffer(1000, 10)
+    assert.equal(first.replaced, 0)
+    assert.deepEqual(registry.replacedOffers, [])
+    const second = registry.issueOffer(1000, 20)
+    assert.equal(second.replaced, 1)
+    assert.deepEqual(registry.replacedOffers, [first.id])
+    assert.equal(registry.takeOffer(b64u(first.secret), 30), false)
+    assert.equal(registry.liveOffers, 1)
+    // A code that already ran out is not "replaced": it expired.
+    const third = registry.issueOffer(5, 40)
+    const fourth = registry.issueOffer(1000, 100)
+    assert.equal(third.replaced, 1)
+    assert.equal(fourth.replaced, 0)
+    assert.deepEqual(registry.replacedOffers, [first.id, second.id])
+    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), true)
+    assert.deepEqual(registry.usedOffers, [fourth.id])
+    // Only the latest few are kept.
+    const many = Array.from({ length: USED_OFFERS_KEPT + 2 }, () => registry.issueOffer(1000, 200))
+    assert.deepEqual(registry.replacedOffers, many.slice(0, -1).slice(-USED_OFFERS_KEPT).map(offer => offer.id))
+    const late = registry.issueOffer(5, 300)
+    registry.issueOffer(1000, 400)
+    assert.equal(registry.takeOffer(b64u(late.secret), 301), false)
   })
 
   test('remembers devices and removals across a restart, and refuses a file it cannot read', async () => {
@@ -225,6 +251,40 @@ describe('the LAN link', () => {
     assert.equal(service.devices().length, 1)
     assert.deepEqual(service.usedCodes(), [code.id])
     assert.equal(changes.filter(({ change }) => change === 'codes').length, 1)
+  })
+
+  test('a new pairing code ends the older one, tells the window, and leaves a phone already asking alone', async () => {
+    await start()
+    const changes: PhoneLinkChange[] = []
+    service.onChange(change => changes.push(change))
+    const older = service.createPairingCode()
+    assert.deepEqual(changes, [])
+    const shown = service.createPairingCode()
+    assert.deepEqual(changes, ['codes'])
+    assert.deepEqual(service.replacedCodes(), [older.id])
+    const waiting = await PhoneSim.fromCode(shown.url)
+    await waiting.open(service.port, service.deskPub)
+    await waiting.enroll(waiting.offer!.enroll)
+    for (let i = 0; i < 100 && service.pending().length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    // The phone already showed its code, so a newer one has nothing of it to retire and its question stays.
+    changes.length = 0
+    const newest = service.createPairingCode()
+    assert.equal(service.pending().length, 1)
+    assert.deepEqual(changes, [])
+    assert.deepEqual(service.replacedCodes(), [older.id])
+    await allowNext()
+    await waiting.next(m => m.t === 'enroll.ok')
+    // The retired code is refused; the live one pairs.
+    const stale = await PhoneSim.fromCode(older.url)
+    await stale.open(service.port, service.deskPub)
+    await stale.enroll(stale.offer!.enroll)
+    assert.equal((await stale.next(m => m.t === 'error')).code, 4401)
+    const good = await PhoneSim.fromCode(newest.url)
+    await good.open(service.port, service.deskPub)
+    await good.enroll(good.offer!.enroll)
+    await allowNext()
+    await good.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices().length, 2)
   })
 
   test('media goes to the connection a phone has now, outside the JSON lane, and nowhere without one', async () => {

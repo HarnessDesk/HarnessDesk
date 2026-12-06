@@ -67,6 +67,7 @@ const PHONE_LINK_FIXTURE = {
   ],
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
+  replacedCodes: [],
 } as const satisfies PhoneLinkState
 const PHONE_PAIRING_FIXTURE = { id: 'code-preview', url: 'harnessdesk://pair?c=preview-frame', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
 /** The same page once the waiting tablet has used the code: the code goes, and the row says why. */

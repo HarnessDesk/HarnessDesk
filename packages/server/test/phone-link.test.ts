@@ -194,6 +194,7 @@ test('with the phone link off, the window is told so', async () => {
   assert.equal(state.enabled, false)
   assert.deepEqual(state.devices, [])
   assert.deepEqual(state.usedCodes, [])
+  assert.deepEqual(state.replacedCodes, [])
 })
 
 test('the window learns a code was used when a phone shows it, before it is asked to allow the phone, whatever the answer', async () => {
@@ -218,6 +219,25 @@ test('the window learns a code was used when a phone shows it, before it is aske
     const next = await dispatch(s.ctx, 'phone/pairing', {})
     assert.notEqual(next.id, code.id)
     assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a new code retires the older one on the host, and every window hears it', async () => {
+  const s = await rig()
+  try {
+    const states: PhoneLinkState[] = []
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).replacedCodes, [])
+    const next = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).replacedCodes, [code.id])
+    assert.ok(states.some(state => state.replacedCodes.includes(code.id)))
+    assert.equal((await dispatch(s.ctx, 'phone/state', {})).replacedCodes.includes(next.id), false)
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    assert.equal((await phone.next(m => m.t === 'error')).code, 4401)
     phone.close()
   } finally { await s.done() }
 })

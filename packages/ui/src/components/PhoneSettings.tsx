@@ -36,9 +36,9 @@ const usePassed = (at: number | null): boolean => {
 
 /**
  * What became of the code on the page, as the host tells it: a phone used it (which is also what puts "Allow this
- * phone?" up), or its time ran out. Either way it pairs nothing now, so the page stops offering it.
+ * phone?" up), a newer code replaced it, or its time ran out. Either way it pairs nothing now, so the page stops offering it.
  */
-const CODE_GONE = { used: 'A phone used this code.', expired: 'This code expired.' } as const
+const CODE_GONE = { used: 'A phone used this code.', expired: 'This code expired.', replaced: 'A newer code replaced this one.' } as const
 
 const refusal = (error: unknown): string => {
   const code = (error as { wireCode?: string })?.wireCode
@@ -120,7 +120,10 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
   const expired = usePassed(pairing?.expiresAt ?? null)
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
-  const gone = !pairing ? null : state.usedCodes.includes(pairing.id) ? 'used' : expired ? 'expired' : null
+  // New code here retires the code on the page before its answer comes back; while that request is out the page keeps
+  // the old code up rather than calling it replaced for the moment between the two.
+  const gone = !pairing ? null : state.usedCodes.includes(pairing.id) ? 'used'
+    : state.replacedCodes.includes(pairing.id) && !busy ? 'replaced' : expired ? 'expired' : null
   const live = pairing && !gone ? pairing : null
   return <>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}

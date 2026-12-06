@@ -24,9 +24,9 @@ interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly 
 /** The relay admits eight phones to a desk; the desk holds itself to the same number. */
 export const MAX_DEVICES = 8
 /**
- * How many used pairing codes the desk remembers, so a window still showing one can say it was used. A code that
- * falls off this list while its page is open reads as live until its ten minutes end; that takes eight other codes
- * spent within those ten minutes.
+ * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
+ * showing one can say why it no longer works. A code that falls off its list while its page is open reads as live
+ * until its ten minutes end; that takes eight other codes used, or replaced, within those ten minutes.
  */
 export const USED_OFFERS_KEPT = 8
 
@@ -37,6 +37,8 @@ export class DeviceRegistry {
   #offers = new Map<string, { readonly id: string; readonly expiresAt: number }>()
   /** Ids of the codes a phone has used, oldest first. */
   #used: string[] = []
+  /** Ids of the codes a newer code retired before they were used or expired, oldest first. */
+  #replaced: string[] = []
   #write: Promise<void> = Promise.resolve()
 
   private constructor(private readonly path: string) {}
@@ -105,15 +107,19 @@ export class DeviceRegistry {
 
   /**
    * A single-use secret for one pairing code. It lives in memory only: a restart voids every code. The id names the
-   * code to the window; it is not the secret and opens nothing.
+   * code to the window; it is not the secret and opens nothing. A new code retires every other live one, so a code
+   * no window shows any more pairs nothing; `replaced` says how many that was.
    */
-  issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number } {
+  issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number; replaced: number } {
     this.#sweepOffers(now)
+    const retired = [...this.#offers.values()].map(offer => offer.id)
+    this.#offers.clear()
+    if (retired.length > 0) this.#replaced = [...this.#replaced, ...retired].slice(-USED_OFFERS_KEPT)
     const secret = randomBytes(16)
     const id = randomUUID()
     const expiresAt = now + ttlMs
     this.#offers.set(secret.toString('base64url'), { id, expiresAt })
-    return { id, secret: new Uint8Array(secret), expiresAt }
+    return { id, secret: new Uint8Array(secret), expiresAt, replaced: retired.length }
   }
 
   /**
@@ -137,6 +143,8 @@ export class DeviceRegistry {
   get liveOffers(): number { return this.#offers.size }
   /** The codes a phone has used, by id, oldest first: the latest few, used or since expired. */
   get usedOffers(): readonly string[] { return this.#used }
+  /** The codes a newer code retired, by id, oldest first: the latest few. */
+  get replacedOffers(): readonly string[] { return this.#replaced }
 
   #sweepOffers(now: number): void {
     for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) this.#offers.delete(secret)

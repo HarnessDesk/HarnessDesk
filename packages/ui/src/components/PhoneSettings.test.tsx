@@ -16,14 +16,15 @@ const linked: PhoneLinkState = {
   devices: [{ id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: null }],
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
   usedCodes: [],
+  replacedCodes: [],
 }
 const code = (expiresAt: number, away = false): PhonePairing => ({ id: 'code-1', url: 'harnessdesk://pair?c=abc', expiresAt, addresses: [], away })
 const mount = (state: PhoneLinkState, pairing: PhonePairing | null = null) => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
   const handlers = { onPair: vi.fn(), onAllow: vi.fn(), onDeny: vi.fn(), onRevoke: vi.fn(), onCopyFailed: vi.fn() }
-  const render = (next: PhoneLinkState, shown: PhonePairing | null = pairing) =>
-    act(() => root.render(<PhoneSettings state={next} pairing={shown} error={null} busy={false} {...handlers} />))
+  const render = (next: PhoneLinkState, shown: PhonePairing | null = pairing, busy = false) =>
+    act(() => root.render(<PhoneSettings state={next} pairing={shown} error={null} busy={busy} {...handlers} />))
   render(state)
   clean.push(() => { act(() => root.unmount()); box.remove() })
   return { box, render, ...handlers }
@@ -123,6 +124,27 @@ it('a code a phone used leaves the page with the host’s word, and stays used p
   act(() => { vi.advanceTimersByTime(600_000) })
   expect(box.textContent).toContain('A phone used this code.')
   expect([...box.querySelectorAll('button')].some(button => button.textContent === 'New code')).toBe(true)
+})
+
+it('a code a newer code replaced leaves the page and says so, and New code stays', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [], replacedCodes: ['code-0'] }, pairing)
+  expect(qr(box)).not.toBeNull()
+  render({ ...linked, pending: [], replacedCodes: ['code-0', pairing.id] })
+  expect(qr(box)).toBeNull(); expect(copyButton(box)).toBeNull()
+  expect(box.textContent).toContain('A newer code replaced this one.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'New code')).toBe(true)
+})
+
+it('New code pressed here does not call the code on the page replaced while its answer is on the way', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, pending: [], replacedCodes: [pairing.id] }, pairing, true)
+  expect(qr(box)).not.toBeNull()
+  expect(box.textContent).not.toContain('A newer code replaced this one.')
+  render({ ...linked, pending: [], replacedCodes: [pairing.id] }, { ...pairing, id: 'code-2' }, false)
+  expect(qr(box)).not.toBeNull()
+  expect(box.textContent).not.toContain('A newer code replaced this one.')
 })
 
 it('a new code after a used one is on the page again, with its own link', async () => {

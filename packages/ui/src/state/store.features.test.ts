@@ -6,7 +6,7 @@ it('projects acknowledged feature choices and fences services on a host problem'
   let acknowledged: import('@harnessdesk/protocol').DeskFeatureState = { lead: true, mobile: true }
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
     if (method === 'lead/chats/control') return { project: null, chats: [] }
-    if (method === 'phone/state') return { enabled: true, deskName: 'Studio', deskId: 'demo', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [] }
+    if (method === 'phone/state') return { enabled: true, deskName: 'Studio', deskId: 'demo', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [] }
     return acknowledged
   }) as never)
   await store.setFeature('lead', true)
