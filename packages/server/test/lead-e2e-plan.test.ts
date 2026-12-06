@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { canBeginLeadGoal, leadBudgetProjection } from '@harnessdesk/lead'
 import { LeadPlanner } from '../src/lead/planner.js'
 import { LeadRepeats } from '../src/lead/repeats.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult, resultAtPersonGates } from './fixtures/lead-rig.js'
 
 // Every case owns the actual host, child, restricted door, journal and Flow engine.
 // These assertions must also hold when guards are deliberately removed locally.
@@ -73,7 +73,11 @@ test('two-run reviewed result follows failed review and repair and retries a fai
   const rig = await createLeadRig({ checksBeforeReview: true }); t.after(() => rig.dispose())
   await rig.sendGoal(); await rig.waitFor(() => !!rig.pending('plan'), 'plan')
   await rig.decide(rig.pending('plan')!, 'approve')
-  await rig.waitFor(() => !!rig.pending('result'), 'reviewed two-run result')
+  // The child can offer the result before the person rounds' notifications reach
+  // it, and each takes the card back until it reads the desk again: a card read
+  // in that gap is gone, and no decision on it reaches the second board's save.
+  await rig.waitFor(() => resultAtPersonGates(rig), 'reviewed two-run result at both person gates')
+  await observedResult(rig, 'reviewed two-run result after the final worker and person-gate observations')
   const runs = rig.journal.state.runs
   assert.equal(runs.length, 2)
   for (const run of runs) {
@@ -110,6 +114,8 @@ test('two-run reviewed result follows failed review and repair and retries a fai
 test('one repeat approval runs twice and skips a slot while its first result waits', async t => {
   const rig = await createLeadRig({ repeat: true, checksBeforeReview: true }); t.after(() => rig.dispose())
   await rig.reviewed()
+  await rig.waitFor(() => resultAtPersonGates(rig), 'first repeat result at its person gates')
+  await observedResult(rig, 'first repeat result after the final worker and person-gate observations')
   let schedule = await rig.host.call('lead/schedule/read', {})
   assert.equal(schedule.tasks.length, 1)
   const task = schedule.tasks[0]!, firstGoal = rig.journal.state.budget!.logicalGoalId, firstDigest = rig.journal.state.contract!.digest
@@ -136,7 +142,8 @@ test('one repeat approval runs twice and skips a slot while its first result wai
     return !projection.requestInFlight && !rig.service.requestInFlight && canBeginLeadGoal(rig.journal.state)
   }, 'first repeat finishes')
   await rig.host.call('lead/repeat/control', { taskId: task.id, action: 'run-now' })
-  await rig.waitFor(() => !!rig.pending('result'), 'second repeat reviewed result without another plan approval')
+  await rig.waitFor(() => resultAtPersonGates(rig), 'second repeat reviewed result without another plan approval')
+  await observedResult(rig, 'second repeat result after the final worker and person-gate observations')
   assert.notEqual(rig.journal.state.budget!.logicalGoalId, firstGoal)
   assert.notEqual(rig.journal.state.contract!.digest, firstDigest)
   assert.ok(rig.journal.state.steps.every(step => step.id !== 'first' && step.id !== 'second'))

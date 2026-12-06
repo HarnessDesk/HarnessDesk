@@ -8,7 +8,7 @@ import { LeadHandbacks } from '../src/lead/handback.js'
 import { GitGateway } from '../src/git-gateway/index.js'
 import { LeadPrFollow } from '../src/lead/pr-follow.js'
 import { IntakePlane } from '../src/intake/plane.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult } from './fixtures/lead-rig.js'
 import { tempDir } from './scratch.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -54,7 +54,10 @@ for (const accepted of [false, true]) test(`host repairs validate and recover pu
   const h1 = git(cwd, 'rev-parse', 'HEAD'), checkout = await gateway.inspectCheckout(cwd)
   const source = { repository: 'acme/widgets', branch, head: h1, cwd, remote: 'origin', remoteUrl: 'https://github.com/acme/widgets.git',
     defaultBranch: 'main', runId: run.id, teamId: run.goal, runtime: 'rig-writer', sessionId: session.id }
-  await rig.waitFor(() => !!rig.pending('result'), 'stable initial result')
+  // The person round can open before the child's final worker and person-gate
+  // notifications reach it, and each takes the offered result back: wait until
+  // the child has read the desk after them before answering on its card.
+  await observedResult(rig, 'initial result after the final worker and person-gate observations')
   const card = rig.pending('result')!
   const decision = { version: 1 as const, cardId: card.id, cardType: 'result' as const, expectedRevision: card.revision, contractDigest: card.contractDigest, choice: 'accept-open-pr' as const }
   const operation = { id: 'initial-publication', source, decision, at: Date.now(), stage: 'push-prepared' as const, effectStarted: false }

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { startPhoneLink } from '../src/phone-link.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult, resultAtPersonGates } from './fixtures/lead-rig.js'
 
 const personSurface = async (rig: Awaited<ReturnType<typeof createLeadRig>>, surface: string, t: TestContext) => {
   if (surface === 'window') return (params: any) => rig.host.call('lead/action/perform', params)
@@ -257,6 +257,8 @@ test('a comment asking to stop ends the goal its thread opened the way Stop does
 test('the phone names each Lead Team by its step, refuses a wrap before acceptance, and wraps both once the person accepts', async t => {
   const rig = await createLeadRig(); t.after(() => rig.dispose())
   await rig.reviewed()
+  await rig.waitFor(() => resultAtPersonGates(rig), 'reviewed result at its person gates')
+  await observedResult(rig, 'reviewed result after the final worker and person-gate observations')
   const teams = [...new Set(rig.journal.state.runs.map(run => run.teamId))]
   assert.equal(teams.length, 2)
   const teamItems = async () => (await rig.host.call('workspace/read', {})).items.filter(item => item.kind === 'team' && teams.includes(item.id))

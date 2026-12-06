@@ -11,7 +11,7 @@ import { WebSocket } from 'ws'
 import { Ledger } from '../../src/ledger/index.js'
 import type { UsageSample } from '../../src/ledger/insight.js'
 import type { LeadSupervisorOptions } from '@harnessdesk/lead/supervisor'
-import { createLeadJournal, leadBudgetProjection, leadReviewedResultSource, type LeadAcceptanceEvidence, type LeadJournal, type LeadPermissionCall } from '@harnessdesk/lead'
+import { createLeadJournal, leadBudgetProjection, leadPlanRuns, leadReviewedResultSource, type LeadAcceptanceEvidence, type LeadJournal, type LeadPermissionCall } from '@harnessdesk/lead'
 import { LeadSupervisor } from '@harnessdesk/lead/supervisor'
 import { parseLeadAcceptanceContract, type LeadCard, type LeadCardDecision, type RuntimeId } from '@harnessdesk/protocol'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
@@ -747,3 +747,34 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
     }
   } catch (error) { await dispose(); throw error }
 }
+
+export type LeadRig = Awaited<ReturnType<typeof createLeadRig>>
+
+/**
+ * Waits until the child has read the desk after every notification the host has sent, and still offers a result
+ * for the person. The Flow can open its person round before the child's final worker and person-gate notifications
+ * arrive, and each of them takes an offered result back until the child reads the desk again, so merely seeing a
+ * result is no barrier: a person's answer journaled on it can find it withdrawn. Recovery restores host-owned repair
+ * state without starting a child; with no child there is no delayed child notification, nor a child wake to await.
+ */
+export async function observedResult(rig: LeadRig, label: string, recoveredHost = false, ready: () => boolean = () => true): Promise<void> {
+  await rig.waitFor(() => ready() && rig.host.registry.all().every(record => record.running.size === 0), `${label}: worker turns ended`)
+  await rig.host.flowsPlane.flush()
+  const observing = rig.childLive
+  assert.ok(observing || recoveredHost, 'a sitting with no host restart must retain its live child observation fence')
+  const observedAfter = Date.now(), previousWakes = new Set(rig.journal.state.wakes.map(wake => wake.id))
+  if (observing) rig.service.evidenceChanged()
+  await rig.waitFor(() => ready() && !rig.service.requestInFlight && rig.journal.state.managementReason === 'lead-result-awaiting-person' &&
+    (observing ? rig.journal.state.wakes.some(wake => !previousWakes.has(wake.id) && !wake.modelTurn && wake.at > observedAfter) : !rig.childLive) &&
+    !!rig.pending('result'), label)
+}
+
+/**
+ * Where `observedResult` may begin: a result is offered and every run of the current plan stands at its live person
+ * round. No worker turn runs between two rounds either, so a fence begun earlier can count a wake read before the
+ * last rounds as the child's final observation.
+ */
+export const resultAtPersonGates = (rig: LeadRig): boolean => !!rig.pending('result') && leadPlanRuns(rig.journal.state).every(owned => {
+  const last = rig.host.flowsPlane.leadRuns().find(run => run.id === owned.runId)?.rounds.at(-1)
+  return last?.role === 'accept' && last.state === 'running'
+})

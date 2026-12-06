@@ -4,29 +4,13 @@ import { writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { leadHandbackTerminal } from '@harnessdesk/lead'
 import { EvidenceStore } from '../src/evidence/store.js'
-import { createLeadRig } from './fixtures/lead-rig.js'
+import { createLeadRig, observedResult, type LeadRig } from './fixtures/lead-rig.js'
 import { publicationStages } from './fixtures/publication-stages.js'
 
 // Every case owns the actual host, child, restricted door, journal and Flow engine.
 // These assertions must also hold when guards are deliberately removed locally.
 // One of the Lead end-to-end files (publication, repair, external merge and Stop after a settled step); they share only the rig,
 // so CI runs them side by side, and the cases of each run one at a time.
-
-type LeadRig = Awaited<ReturnType<typeof createLeadRig>>
-
-const observedResult = async (rig: LeadRig, label: string, recoveredHost: boolean, ready: () => boolean = () => true) => {
-  await rig.waitFor(() => ready() && rig.host.registry.all().every(record => record.running.size === 0), `${label}: worker turns ended`)
-  await rig.host.flowsPlane.flush()
-  const observing = rig.childLive
-  assert.ok(observing || recoveredHost, 'the one-sitting case must retain its live child observation fence')
-  const observedAfter = Date.now(), previousWakes = new Set(rig.journal.state.wakes.map(wake => wake.id))
-  // Recovery restores host-owned repair state without starting a child. With
-  // no child there is no delayed child notification, nor a child wake to await.
-  if (observing) rig.service.evidenceChanged()
-  await rig.waitFor(() => ready() && !rig.service.requestInFlight && rig.journal.state.managementReason === 'lead-result-awaiting-person' &&
-    (observing ? rig.journal.state.wakes.some(wake => !previousWakes.has(wake.id) && !wake.modelTurn && wake.at > observedAfter) : !rig.childLive) &&
-    !!rig.pending('result'), label)
-}
 
 /** Plan, reviewed result and the person's own PR creation, as E3 walks them. */
 const publishReviewedResult = async (rig: LeadRig) => {
@@ -131,17 +115,24 @@ test('a Lead request that starts while a repair push is admitted does not park t
   // its reservation first, as the child does, and is still out when the second
   // validation reads the budget.
   const ownedPush = rig.journal.ownedPush.bind(rig.journal)
-  let reserved = false
+  let reserved = false, refused: unknown = null
   t.mock.method(rig.journal, 'ownedPush', async (operation: Parameters<typeof ownedPush>[0]) => {
     await ownedPush(operation)
     if (operation.stage !== 'prepared' || reserved) return
     reserved = true
     assert.ok(reserves.length, 'the walk made a real Lead request to model this one on')
-    await updateBudget({ ...reserves.at(-1)!, requestId: 'lead-request-during-repair-push', now: Date.now() })
+    // A request reports only worker completions no earlier request claimed. The
+    // latest one reports a repair worker's finish when the child read it before
+    // the push began; copied, the journal refuses it as stale, the push stops
+    // before its second validation, and its retry runs with no request out.
+    const { workerCompletions: _claimed, ...request } = reserves.at(-1)!
+    try { await updateBudget({ ...request, requestId: 'lead-request-during-repair-push', now: Date.now() }) }
+    catch (error) { refused = error; throw error }
   })
   await offline.failChecks(); await offline.poll()
   await rig.waitFor(() => rig.journal.state.handbacks[0]?.stage === 'awaiting-ci' || rig.journal.state.ownedPush?.stage === 'needs-you', 'repair push outcome')
   assert.equal(reserved, true, 'the Lead request started inside the push')
+  assert.equal(refused, null, 'the journal admitted the Lead request')
   assert.equal(rig.journal.state.budget!.requests.length, 1, 'and was still out when the push validated')
   assert.equal(rig.journal.state.ownedPush?.stage, 'completed')
   assert.equal(rig.journal.state.handbacks[0]?.stage, 'awaiting-ci')
