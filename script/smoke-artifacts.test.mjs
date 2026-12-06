@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -161,5 +162,20 @@ test('stopping a smoke also ends the app it launched, which would otherwise hold
   const app = Number(readFileSync(pidFile, 'utf8'))
   await smoke.stop('SIGTERM')
   assert.equal(await smoke.done, 143)
-  assert.throws(() => process.kill(app, 0), { code: 'ESRCH' }, 'the launched app is gone too')
+  assert.ok(await reaped(app), 'the launched app is gone too')
 })
+
+/**
+ * Whether a process has ended, waiting up to two seconds for it. A killed child
+ * whose parent is gone is reaped by launchd a moment later, and until then
+ * `kill(pid, 0)` still finds it as a zombie, so a zombie counts as ended.
+ */
+const reaped = async (pid) => {
+  for (let i = 0; i < 40; i++) {
+    try { process.kill(pid, 0) } catch (error) { if (error.code === 'ESRCH') return true; throw error }
+    const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
+    if (state === '' || state.startsWith('Z')) return true
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return false
+}
