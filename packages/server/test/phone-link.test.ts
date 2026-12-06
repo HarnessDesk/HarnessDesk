@@ -161,7 +161,7 @@ test('a phone cannot reach settings, the window, or anything the table leaves ou
   const s = await rig()
   try {
     const phone = await s.pair()
-    for (const method of ['lead/settings/update', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run']) {
+    for (const method of ['lead/settings/update', 'phone/state', 'phone/allow', 'phone/revoke', 'phone/pairing', 'flow/start-goal', 'session/start', 'host/hello', 'host/clock', 'approval/respond', 'evidence/check/run']) {
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
@@ -193,6 +193,33 @@ test('with the phone link off, the window is told so', async () => {
   const state = await dispatch(d.ctx, 'phone/state', {})
   assert.equal(state.enabled, false)
   assert.deepEqual(state.devices, [])
+  assert.deepEqual(state.usedCodes, [])
+})
+
+test('the window learns a code was used when a phone shows it, before it is asked to allow the phone, whatever the answer', async () => {
+  const s = await rig()
+  try {
+    const states: PhoneLinkState[] = []
+    s.running.control.onChange(() => states.push(s.running.control.state()))
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [])
+    const phone = await PhoneSim.fromCode(code.url)
+    // The id names the code to the window only: the phone's offer does not carry it.
+    assert.equal(JSON.stringify(phone.offer).includes(code.id), false)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    for (let i = 0; i < 200 && s.running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    const asking = states.findIndex(state => state.pending.length > 0)
+    assert.ok(asking > 0)
+    assert.deepEqual(states.slice(0, asking).map(state => state.usedCodes), [[code.id]])
+    assert.ok(states.slice(asking).every(state => state.usedCodes.includes(code.id)))
+    await dispatch(s.ctx, 'phone/deny', { id: s.running.control.state().pending[0]!.id })
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
+    const next = await dispatch(s.ctx, 'phone/pairing', {})
+    assert.notEqual(next.id, code.id)
+    assert.deepEqual((await dispatch(s.ctx, 'phone/state', {})).usedCodes, [code.id])
+    phone.close()
+  } finally { await s.done() }
 })
 
 for (const choice of ['yes-once', 'yes-goal', 'no', 'run']) test(`paired phone performs person action ${choice} and replays are refused`, async () => {

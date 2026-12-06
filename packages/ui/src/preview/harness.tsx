@@ -977,7 +977,7 @@ class PreviewStore {
   /** The desk's answer to a phone-link or screen method, from what a frame put there; undefined for any other method. */
   answerPhone(method: string, params?: unknown): unknown {
     if (method === 'phone/state') return this.phone.state
-    if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'phone/pairing') return { id: `preview-${++this.#pairingSerial}`, url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
     if (method === 'screen/state') return this.screenState
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
@@ -994,6 +994,7 @@ class PreviewStore {
   })
   #snapshot: AppSnapshot
   #teamFrameSerial = 0
+  #pairingSerial = 0
   #listeners = new Set<() => void>()
 
   constructor(seed: Partial<AppSnapshot> = {}) {

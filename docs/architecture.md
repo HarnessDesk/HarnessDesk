@@ -1097,7 +1097,11 @@ is a default only when no explicit Mobile choice exists. Settings › Mobile rea
 `phone/state`, obtains a code with `phone/pairing`, and allows, denies or
 revokes devices through `phone/*`. The account service is not involved.
 The separate `phone-link/` identity and device registry survive restarts;
-enrollment offers do not. A code works once for ten minutes. The person
+enrollment offers do not. A code works once for ten minutes. It is spent the
+moment a phone shows it, before Allow this phone? and whatever the answer, and
+`phone/state` says so: `usedCodes` lists the latest eight spent codes by the id
+`phone/pairing` gave each, so the window drops a used code on the host's word
+rather than guessing it from the question. The person
 approves the phone before its Read, Run and Answer grants take effect.
 `PHONE_POLICY` allowlists the phone's methods and event topics; renderer file
 and general settings methods are outside that surface. Turning Mobile off

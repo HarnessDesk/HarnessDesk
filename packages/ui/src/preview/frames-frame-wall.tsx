@@ -297,7 +297,7 @@ export const FrameWall = () => {
         return request(method, params)
       }
       if (features.mobile && !features.problem) {
-        next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [] } })
+        next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [] } })
       }
     }
     if (destination === 'library') installSkillPageFixture(next, query.get('frame-skill-state'))

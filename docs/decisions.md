@@ -7003,3 +7003,25 @@ rather than streaming a scaled-down desktop, because only the app's own layout
 can make it usable at phone size. The first build resizes the real window and
 puts it back; a per-phone virtual display is the second step, because it relies
 on an unpublished system interface and must fall back to the first.
+
+## A spent pairing code is the host's word — 2026-12-06
+
+A pairing code works once, and the desk spends it the moment a phone shows it:
+before Allow this phone? is asked, whatever the answer, and even when the desk
+then refuses the phone for having too many. Settings › Mobile drops a code then,
+and when its ten minutes are up, so a code that pairs nothing is never left on
+the page to be scanned. The page does not infer "used" from the Allow question:
+an older code that is still live can raise it while the one on the page is
+still good. The host names each code with an id that is not its secret, and
+`PhoneLinkState.usedCodes` lists the spent ones. It is a list of what was used
+rather than of what is still live, because a fresh code's own answer can reach
+the window before the state that would list it; and it keeps the latest eight
+past their expiry, so a used code still reads as used ten minutes later. Expiry
+needs no word from the host: the page holds the code's `expiresAt` and drops it
+on time.
+
+The link the code carries is offered as a copy, not printed: it is long, opaque
+and secret-bearing, and its use is a paste on the phone.
+
+Rule: the window shows a pairing code only while the host has not listed it as
+used and its `expiresAt` has not passed.

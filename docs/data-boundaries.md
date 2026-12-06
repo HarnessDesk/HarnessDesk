@@ -153,7 +153,10 @@ issues a code containing the desk's public key, local endpoints and an
 enrollment secret that works once for ten minutes. The phone proves its key;
 the person allows or declines it on the desk. Pairing requires no account link
 and sends nothing to the account service. Session traffic is encrypted between
-the paired phone and this desk.
+the paired phone and this desk. The desk keeps, in memory only, a random id for
+each code and the ids of the last eight codes spent, so its own window can say a
+code was used; neither the id nor that list is in the code or ever sent to a
+phone.
 
 A paired phone can receive the Lead thread and redacted work projections,
 page active and archived session metadata, and read their redacted transcripts.

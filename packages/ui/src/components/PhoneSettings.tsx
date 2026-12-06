@@ -3,7 +3,7 @@ import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PhoneDeviceView, PhoneLinkState, PhonePairing, PhonePendingView, PhoneTier, ScreenState } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, InlineParts, QrCode, Row, Rows, Section, SectionHead, Switch, Text } from '../design'
+import { Banner, Button, Chip, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
@@ -18,6 +18,27 @@ const pairingText = (pairing: PhonePairing) => {
   return pairing.away ? `Scan it with the phone, on this network or away from it. It works once, until ${until}.`
     : `Scan it with the phone on this network. It works once, until ${until}.`
 }
+
+/**
+ * Whether `at` has passed, read again the moment it does: the page drops a code when its ten minutes are up, without
+ * waiting for anything else to change.
+ */
+const usePassed = (at: number | null): boolean => {
+  const [tick, setTick] = useState(0)
+  const passed = at !== null && Date.now() >= at
+  useEffect(() => {
+    if (at === null || passed) return
+    const timer = window.setTimeout(() => setTick(next => next + 1), Math.max(0, at - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [at, passed, tick])
+  return passed
+}
+
+/**
+ * What became of the code on the page, as the host tells it: a phone used it (which is also what puts "Allow this
+ * phone?" up), or its time ran out. Either way it pairs nothing now, so the page stops offering it.
+ */
+const CODE_GONE = { used: 'A phone used this code.', expired: 'This code expired.' } as const
 
 const refusal = (error: unknown): string => {
   const code = (error as { wireCode?: string })?.wireCode
@@ -82,7 +103,7 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   </Section>
 }
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, onDeny, onRevoke, screen = null, screenActions }: {
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, onDeny, onRevoke, onCopyFailed, screen = null, screenActions }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -91,18 +112,24 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
   readonly onAllow: (pending: PhonePendingView) => void
   readonly onDeny: (pending: PhonePendingView) => void
   readonly onRevoke: (device: PhoneDeviceView) => void
+  /** The clipboard refused the pairing link. */
+  readonly onCopyFailed?: () => void
   readonly screen?: ScreenState | null
   readonly screenActions?: PhoneScreenActions
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
+  const expired = usePassed(pairing?.expiresAt ?? null)
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
+  const gone = !pairing ? null : state.usedCodes.includes(pairing.id) ? 'used' : expired ? 'expired' : null
+  const live = pairing && !gone ? pairing : null
   return <>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
     <Section title="Add a phone">
       <Rows>
-        <Row title="Pairing code" desc={pairing ? pairingText(pairing) : 'Shows a code that works once, for ten minutes.'}
+        <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live) : 'Shows a code that works once, for ten minutes.'}
           control={<Button variant="outline" disabled={busy} onClick={onPair}>{pairing ? 'New code' : 'Show code'}</Button>} />
-        {pairing && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={pairing.url} label="Pairing code" />} />}
+        {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
+        {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" onError={onCopyFailed} />} />}
       </Rows>
     </Section>
     {state.pending.length > 0 && <Section title="Waiting for you">
@@ -159,6 +186,7 @@ const EnabledPhoneSettingsSection = () => {
   if (!state.enabled && !error) return <Banner>Reading phone connections…</Banner>
   return <PhoneSettings state={state} pairing={pairing} error={error} busy={busy}
     onPair={() => void run(async () => setPairing(await store.phone.pairing()))}
+    onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
     onAllow={pending => void run(() => store.phone.allow(pending.id))} onDeny={pending => void run(() => store.phone.deny(pending.id))}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     screen={screen} screenActions={{

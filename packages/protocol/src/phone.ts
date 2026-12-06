@@ -45,9 +45,16 @@ export interface PhoneLinkState {
   readonly relay: PhoneRelayState
   readonly devices: readonly PhoneDeviceView[]
   readonly pending: readonly PhonePendingView[]
+  /**
+   * The latest pairing codes a phone has used, by `PhonePairing.id`, oldest first (at most eight). A code is used the
+   * moment a phone shows it, before "Allow this phone?" is asked, and stays used whatever the answer: it works once.
+   */
+  readonly usedCodes: readonly string[]
 }
 
 export interface PhonePairing {
+  /** Names this code in `PhoneLinkState.usedCodes`. It is not the code's secret and pairs nothing. */
+  readonly id: string
   /** The `harnessdesk://pair?c=…` link the code carries. */
   readonly url: string
   /** Epoch milliseconds. */

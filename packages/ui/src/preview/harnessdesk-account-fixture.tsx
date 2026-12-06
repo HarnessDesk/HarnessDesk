@@ -15,7 +15,7 @@ const phoneScreenScene = (store: ReturnType<typeof previewStore>, scene: string)
     { id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Jane’s iPhone', tiers: ['read', 'run', 'answer', 'screen'], createdAt: now - 86_400_000, lastSeenAt: now, route: 'nearby' },
     { id: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane’s iPad', tiers: ['read', 'run', 'answer'], createdAt: now - 3 * 86_400_000, lastSeenAt: now - 7_200_000, route: null },
   ]
-  store.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices, pending: [] } })
+  store.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices, pending: [], usedCodes: [] } })
   const granted = { screenRecording: true, accessibility: true }
   store.screenState = scene === 'off' ? { enabled: false, available: false, reason: 'off', permissions: granted, session: null }
     : scene === 'permissions' ? { enabled: true, available: false, reason: 'permissions', permissions: { screenRecording: false, accessibility: true }, session: null }

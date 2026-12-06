@@ -726,6 +726,11 @@ signed in. Account relay access still needs **Reachable from your phone**.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which.
+**Or paste the link on the phone** copies the code's link, which the page never
+prints, for pasting on the phone's Connect screen (Universal Clipboard carries
+it). Once a phone has used the code, which happens the moment it shows it, or
+the ten minutes are up, the QR code and the copy go, and the row says **A phone
+used this code.** or **This code expired.**; New code stays.
 Then choose Allow or Not now on the desk. The global **Allow this phone?**
 confirmation also appears when another page is open. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,

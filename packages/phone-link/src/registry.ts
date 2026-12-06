@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -23,11 +23,20 @@ interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly 
 
 /** The relay admits eight phones to a desk; the desk holds itself to the same number. */
 export const MAX_DEVICES = 8
+/**
+ * How many used pairing codes the desk remembers, so a window still showing one can say it was used. A code that
+ * falls off this list while its page is open reads as live until its ten minutes end; that takes eight other codes
+ * spent within those ten minutes.
+ */
+export const USED_OFFERS_KEPT = 8
 
 export class DeviceRegistry {
   #devices = new Map<string, Device>()
   #revoked = new Map<string, number>()
-  #offers = new Map<string, number>()
+  /** Each live secret, with the id the window knows its code by and when it expires. */
+  #offers = new Map<string, { readonly id: string; readonly expiresAt: number }>()
+  /** Ids of the codes a phone has used, oldest first. */
+  #used: string[] = []
   #write: Promise<void> = Promise.resolve()
 
   private constructor(private readonly path: string) {}
@@ -94,16 +103,23 @@ export class DeviceRegistry {
     })
   }
 
-  /** A single-use secret for one pairing code. It lives in memory only: a restart voids every code. */
-  issueOffer(ttlMs: number, now: number): { secret: Uint8Array<ArrayBuffer>; expiresAt: number } {
+  /**
+   * A single-use secret for one pairing code. It lives in memory only: a restart voids every code. The id names the
+   * code to the window; it is not the secret and opens nothing.
+   */
+  issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number } {
     this.#sweepOffers(now)
     const secret = randomBytes(16)
+    const id = randomUUID()
     const expiresAt = now + ttlMs
-    this.#offers.set(secret.toString('base64url'), expiresAt)
-    return { secret: new Uint8Array(secret), expiresAt }
+    this.#offers.set(secret.toString('base64url'), { id, expiresAt })
+    return { id, secret: new Uint8Array(secret), expiresAt }
   }
 
-  /** True once per secret, and only before it expires. */
+  /**
+   * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
+   * whatever the person answers or the desk refuses next.
+   */
   takeOffer(secret: string, now: number): boolean {
     this.#sweepOffers(now)
     let found: string | null = null
@@ -112,14 +128,18 @@ export class DeviceRegistry {
       if (a.length === b.length && timingSafeEqual(a, b)) found = known
     }
     if (found === null) return false
+    const { id } = this.#offers.get(found)!
     this.#offers.delete(found)
+    this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
     return true
   }
 
   get liveOffers(): number { return this.#offers.size }
+  /** The codes a phone has used, by id, oldest first: the latest few, used or since expired. */
+  get usedOffers(): readonly string[] { return this.#used }
 
   #sweepOffers(now: number): void {
-    for (const [secret, expiresAt] of this.#offers) if (expiresAt <= now) this.#offers.delete(secret)
+    for (const [secret, { expiresAt }] of this.#offers) if (expiresAt <= now) this.#offers.delete(secret)
   }
 
   #mutate<T>(change: (devices: Map<string, Device>, revoked: Map<string, number>) => T): Promise<T> {

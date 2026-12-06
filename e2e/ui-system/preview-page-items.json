@@ -86,6 +86,11 @@
       "title": "Settings \u203a Phone"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-code-used\"] > div",
+      "id": "settings-phone-code-used",
+      "title": "Settings \u203a Phone \u2014 a used code"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"

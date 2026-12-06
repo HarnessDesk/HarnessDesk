@@ -42,6 +42,8 @@ export interface EndpointDeps {
   readonly expectDevice?: string
   onFailure?(reason: string): void
   onAuthenticated?(device: Device): void
+  /** A phone showed a valid pairing code, which is now spent. */
+  onCodeUsed?(): void
 }
 
 export interface EndpointTransport {
@@ -211,6 +213,7 @@ export class PhoneEndpoint {
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
     if (!registry.takeOffer(parsed.data.secret, this.deps.now())) return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted')
+    this.deps.onCodeUsed?.()
     if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows')
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()

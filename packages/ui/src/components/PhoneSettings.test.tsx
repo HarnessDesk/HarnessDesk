@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PhoneLinkState, ScreenState } from '@harnessdesk/protocol'
+import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
 import { PhoneSettings, PhoneSettingsSection } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
@@ -15,14 +15,18 @@ const linked: PhoneLinkState = {
   enabled: true, deskName: 'Studio', deskId: 'desk', port: 4455, relay: 'off',
   devices: [{ id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: null }],
   pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  usedCodes: [],
 }
-const mount = (state: PhoneLinkState, pairing: { url: string; expiresAt: number; addresses: []; away: boolean } | null = null) => {
+const code = (expiresAt: number, away = false): PhonePairing => ({ id: 'code-1', url: 'harnessdesk://pair?c=abc', expiresAt, addresses: [], away })
+const mount = (state: PhoneLinkState, pairing: PhonePairing | null = null) => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
-  const handlers = { onPair: vi.fn(), onAllow: vi.fn(), onDeny: vi.fn(), onRevoke: vi.fn() }
-  act(() => root.render(<PhoneSettings state={state} pairing={pairing} error={null} busy={false} {...handlers} />))
+  const handlers = { onPair: vi.fn(), onAllow: vi.fn(), onDeny: vi.fn(), onRevoke: vi.fn(), onCopyFailed: vi.fn() }
+  const render = (next: PhoneLinkState, shown: PhonePairing | null = pairing) =>
+    act(() => root.render(<PhoneSettings state={next} pairing={shown} error={null} busy={false} {...handlers} />))
+  render(state)
   clean.push(() => { act(() => root.unmount()); box.remove() })
-  return { box, ...handlers }
+  return { box, render, ...handlers }
 }
 const press = (label: string, scope: ParentNode = document) =>
   act(() => { [...scope.querySelectorAll('button')].find(b => b.textContent === label)!.click() })
@@ -40,7 +44,7 @@ it('lists paired phones and waiting ones, and answers each', () => {
   press('Not now', box); expect(onDeny).toHaveBeenCalledWith(linked.pending[0])
 })
 it('draws the code from the link and asks before removing a phone', () => {
-  const { box, onRevoke, onPair } = mount(linked, { url: 'harnessdesk://pair?c=abc', expiresAt: Date.now() + 1000, addresses: [], away: false })
+  const { box, onRevoke, onPair } = mount(linked, code(Date.now() + 1000))
   expect(box.querySelector('svg[aria-label="Pairing code"]')).not.toBeNull()
   press('New code', box); expect(onPair).toHaveBeenCalled()
   press('Remove', box)
@@ -49,11 +53,104 @@ it('draws the code from the link and asks before removing a phone', () => {
 })
 it('says how each phone is connected, and whether the code works away from this network', () => {
   const { box } = mount({ ...linked, devices: [{ ...linked.devices[0]!, route: 'account' }, { ...linked.devices[0]!, id: 'd3', name: 'Tablet', route: 'nearby' }] },
-    { url: 'harnessdesk://pair?c=abc', expiresAt: Date.now() + 1000, addresses: [], away: true })
+    code(Date.now() + 1000, true))
   expect(box.textContent).toContain('Connected through your account')
   expect(box.textContent).toContain('Connected on this network')
   expect(box.textContent).toContain('on this network or away from it')
 })
+/* Add a phone: the code on the page while it can pair, and only then. */
+
+const COPY = '[aria-label="Copy the pairing link"]'
+const qr = (box: ParentNode) => box.querySelector('svg[aria-label="Pairing code"]')
+const copyButton = (box: ParentNode) => box.querySelector<HTMLButtonElement>(COPY)
+const clipboard = (writeText: (text: string) => Promise<void>) => {
+  const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  clean.push(() => { if (before) Object.defineProperty(navigator, 'clipboard', before); else delete (navigator as { clipboard?: unknown }).clipboard })
+}
+
+it('copies exactly the pairing link, for pasting on the phone, without printing it', async () => {
+  const writeText = vi.fn(async (_text: string) => {}); clipboard(writeText)
+  const pairing = code(Date.now() + 60_000)
+  const { box, onCopyFailed } = mount(linked, pairing)
+  expect(box.textContent).toContain('Or paste the link on the phone')
+  expect(box.textContent).not.toContain(pairing.url)
+  expect(box.textContent).not.toContain('c=abc')
+  await act(async () => { copyButton(box)!.click() })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(writeText).toHaveBeenCalledWith(pairing.url)
+  expect(onCopyFailed).not.toHaveBeenCalled()
+})
+
+it('a clipboard that refuses is handed to the page to say so', async () => {
+  clipboard(vi.fn(async () => { throw new Error('denied') }))
+  const { box, onCopyFailed } = mount(linked, code(Date.now() + 60_000))
+  await act(async () => { copyButton(box)!.click() })
+  await act(async () => { await Promise.resolve() })
+  expect(onCopyFailed).toHaveBeenCalledTimes(1)
+})
+
+it('an expired code leaves the page at its time, and New code stays', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  clean.push(() => vi.useRealTimers())
+  const { box, onPair } = mount({ ...linked, pending: [] }, code(1_000_000 + 600_000))
+  expect(qr(box)).not.toBeNull(); expect(copyButton(box)).not.toBeNull()
+  act(() => { vi.advanceTimersByTime(599_999) })
+  expect(qr(box)).not.toBeNull()
+  act(() => { vi.advanceTimersByTime(1) })
+  expect(qr(box)).toBeNull(); expect(copyButton(box)).toBeNull()
+  expect(box.textContent).toContain('This code expired.')
+  expect(box.textContent).not.toContain('It works once, until')
+  press('New code', box); expect(onPair).toHaveBeenCalled()
+})
+
+it('a code a phone used leaves the page with the host’s word, and stays used past its time', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  clean.push(() => vi.useRealTimers())
+  const pairing = code(1_000_000 + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  expect(qr(box)).not.toBeNull()
+  // Another code used, or a used list that names a different code, leaves this one on the page.
+  render({ ...linked, pending: [], usedCodes: ['code-0'] })
+  expect(qr(box)).not.toBeNull()
+  // The host spends the code when the phone shows it; "Allow this phone?" follows with it still spent.
+  render({ ...linked, pending: [], usedCodes: ['code-0', pairing.id] })
+  expect(qr(box)).toBeNull(); expect(copyButton(box)).toBeNull()
+  expect(box.textContent).toContain('A phone used this code.')
+  render({ ...linked, usedCodes: ['code-0', pairing.id] })
+  expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
+  expect(qr(box)).toBeNull()
+  act(() => { vi.advanceTimersByTime(600_000) })
+  expect(box.textContent).toContain('A phone used this code.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'New code')).toBe(true)
+})
+
+it('a new code after a used one is on the page again, with its own link', async () => {
+  const writeText = vi.fn(async (_text: string) => {}); clipboard(writeText)
+  const used = code(Date.now() + 60_000)
+  const { box, render } = mount({ ...linked, usedCodes: [used.id] }, used)
+  expect(qr(box)).toBeNull()
+  const fresh = { ...used, id: 'code-2', url: 'harnessdesk://pair?c=def' }
+  render({ ...linked, usedCodes: [used.id] }, fresh)
+  expect(qr(box)).not.toBeNull()
+  await act(async () => { copyButton(box)!.click() })
+  expect(writeText).toHaveBeenCalledWith(fresh.url)
+})
+
+it('the page drops the code it showed once the host says a phone used it', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [] } })
+  const issued = vi.spyOn(store.phone, 'pairing')
+  const box = await openPage(store)
+  await act(async () => { [...box.querySelectorAll('button')].find(b => b.textContent === 'Show code')!.click() })
+  expect(qr(box)).not.toBeNull()
+  const { id } = await issued.mock.results[0]!.value as PhonePairing
+  await act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, usedCodes: [id] } }) })
+  expect(qr(box)).toBeNull()
+  expect(box.textContent).toContain('A phone used this code.')
+  expect(box.textContent).toContain('Allow Jane Doe’s tablet?')
+})
+
 it('the state follows the host: notifications replace it, a reset turns it off, actions name the method', async () => {
   const request = vi.fn(async () => linked) as never
   const phone = createPhoneState({ request })

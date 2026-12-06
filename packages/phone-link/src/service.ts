@@ -52,12 +52,15 @@ export interface AccountOffer {
 }
 
 export interface PairingCode {
+  /** Names the code to the window, as `usedCodes()` lists it; not its secret. */
+  readonly id: string
   readonly url: string
   readonly offer: PairingOffer
   readonly expiresAt: number
 }
 
-export type PhoneLinkChange = 'devices' | 'pending'
+/** `codes`: a phone used a pairing code. */
+export type PhoneLinkChange = 'devices' | 'pending' | 'codes'
 
 const PATH = '/phone'
 const FAILURES_PER_MINUTE = 10
@@ -135,6 +138,8 @@ export class PhoneLinkService {
 
   devices(): readonly Device[] { return this.registry.list() }
   pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
+  /** The latest pairing codes a phone has used, by id, oldest first. A code is used once a phone shows it, before "Allow this phone?". */
+  usedCodes(): readonly string[] { return this.registry.usedOffers }
 
   /** The addresses a phone on the same network can reach this desk at. */
   lanAddresses(): { host: string; port: number }[] {
@@ -162,7 +167,7 @@ export class PhoneLinkService {
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),
       lan: this.lanAddresses(), exp: Math.floor(expiresAt / 1000),
     }
-    return { url: encodePairingOffer(offer), offer, expiresAt }
+    return { id: issued.id, url: encodePairingOffer(offer), offer, expiresAt }
   }
 
   /**
@@ -317,6 +322,7 @@ export class PhoneLinkService {
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
       confirm: enrollment => this.#ask(enrollment),
+      onCodeUsed: () => this.#changed('codes'),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
       onAuthenticated: device => {
         this.#signedIn.set(endpoint, ++this.#signIns)

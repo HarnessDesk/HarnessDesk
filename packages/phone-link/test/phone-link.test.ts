@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
 import {
-  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, loadOrCreateDeskIdentity,
-  type PhonePolicy,
+  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, USED_OFFERS_KEPT, loadOrCreateDeskIdentity,
+  type PhoneLinkChange, type PhonePolicy,
 } from '../src/index.js'
 import { PhoneSim } from '../src/sim.js'
 
@@ -53,6 +53,26 @@ describe('device registry', () => {
     assert.equal(registry.takeOffer(text, 21), false)
     const late = registry.issueOffer(1000, 10)
     assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), false)
+  })
+
+  test('a used code is remembered by its id, never its secret, and only the latest few are kept', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const first = registry.issueOffer(1000, 10)
+    assert.notEqual(first.id, b64u(first.secret))
+    assert.deepEqual(registry.usedOffers, [])
+    // A wrong secret and an expired code spend nothing.
+    registry.takeOffer('x'.repeat(22), 20)
+    const late = registry.issueOffer(5, 10)
+    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
+    assert.deepEqual(registry.usedOffers, [])
+    assert.equal(registry.takeOffer(b64u(first.secret), 20), true)
+    assert.deepEqual(registry.usedOffers, [first.id])
+    const more = Array.from({ length: USED_OFFERS_KEPT }, () => registry.issueOffer(1000, 30))
+    for (const offer of more) registry.takeOffer(b64u(offer.secret), 40)
+    assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
+    // Past its ten minutes a used code is still a used one, when expired codes are swept: the window says used.
+    registry.takeOffer('y'.repeat(22), 10_000)
+    assert.deepEqual(registry.usedOffers, more.map(offer => offer.id))
   })
 
   test('remembers devices and removals across a restart, and refuses a file it cannot read', async () => {
@@ -188,16 +208,23 @@ describe('the LAN link', () => {
   test('a pairing code works once', async () => {
     await start()
     const code = service.createPairingCode()
+    const changes: { change: PhoneLinkChange; used: readonly string[]; pending: number }[] = []
+    service.onChange(change => changes.push({ change, used: service.usedCodes(), pending: service.pending().length }))
+    assert.deepEqual(service.usedCodes(), [])
     const first = await PhoneSim.fromCode(code.url)
     await first.open(service.port, service.deskPub)
     await first.enroll(first.offer!.enroll)
     await allowNext()
+    // The code is spent when the phone shows it, and said so before "Allow this phone?" is asked.
+    assert.deepEqual(changes.slice(0, 2), [{ change: 'codes', used: [code.id], pending: 0 }, { change: 'pending', used: [code.id], pending: 1 }])
     await first.next(m => m.t === 'enroll.ok')
     const second = await PhoneSim.fromCode(code.url)
     await second.open(service.port, service.deskPub)
     await second.enroll(second.offer!.enroll)
     assert.equal((await second.next(m => m.t === 'error')).code, 4401)
     assert.equal(service.devices().length, 1)
+    assert.deepEqual(service.usedCodes(), [code.id])
+    assert.equal(changes.filter(({ change }) => change === 'codes').length, 1)
   })
 
   test('media goes to the connection a phone has now, outside the JSON lane, and nowhere without one', async () => {
