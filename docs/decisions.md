@@ -7,6 +7,18 @@ the rule is the last line of its section.
 
 ---
 
+## Fork falls back to a transcript hand-off, not a refusal — 2026-12-06
+
+Fork is offered for every conversation, but only agents that declare
+`capabilities.fork` can branch one themselves. Where the capability is absent,
+`forkSession` opens a draft in the same agent carrying the full transcript, the
+same hand-off a move to another agent uses, instead of sending `session/fork`
+to be refused. A native fork continues the agent's own state exactly; a carried
+transcript is a reconstruction, so what the person gets is a copy, and the
+hand-off chip on the draft says so. The menu keeps the label and explains the
+difference in its `title`. `session/switchAgent` is not used for this: it closes
+the source conversation, and a fork leaves it open.
+
 ## Native computer use is a shared, app-scoped capability — 2026-11-26
 
 Native Mac apps are controlled by one bundled Swift helper behind the extension

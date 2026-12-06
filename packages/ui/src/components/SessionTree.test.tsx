@@ -2142,6 +2142,10 @@ it('renames an inactive session without opening it or changing active session (#
     .map((item) => item.querySelector('[data-menu-label]')?.textContent?.trim()))
     .toEqual(['Rename', 'Pin', 'Open on the right', 'Branch from here', 'Copy title', 'Archive', 'Remove from HarnessDesk', 'Delete everywhere…'])
   expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+  const branchOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent?.includes('Branch from here'))!
+  expect(branchOption.getAttribute('title')).toBe('This agent cannot branch a conversation, so Branch from here starts a new one that carries the full transcript.')
+  expect(branchOption.querySelector('[data-menu-hint]')).toBeNull()
   const deleteOption = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((item) => item.textContent?.includes('Delete everywhere…'))!
   expect(deleteOption.getAttribute('aria-disabled')).toBe('true')

@@ -5362,6 +5362,18 @@ export class AppStore {
   async forkSession(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
     const { runtime, id } = splitSessionKey(key)
+    /* An agent that cannot branch a conversation itself gets a copy instead of
+       a refusal: a new conversation in the same agent carrying the whole
+       transcript. Not `session/switchAgent` — that closes the source, and a
+       fork leaves it open. An unknown runtime keeps the native path, which
+       refuses in the host's own words. */
+    const info = this.#snapshot.runtimes.find((entry) => entry.id === runtime)
+    if (info && !info.capabilities.fork) {
+      // A copy of a conversation whose folder is gone must not start there.
+      const cwd = this.#snapshot.sessions.get(key)?.cwd
+      await this.handOff(runtime, 'transcript', key, cwd && this.#snapshot.foldersGone.has(cwd) ? { cwd: null } : {})
+      return
+    }
     try {
       const session = await this.transport.request('session/fork', { runtime, sessionId: id })
       this.#setSession(session)

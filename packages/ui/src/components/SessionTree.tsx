@@ -328,10 +328,11 @@ const SessionRow = memo(({
         <MenuItem
           icon={<ForkIcon size={13} />}
           label="Branch from here"
+          title={runtime && !runtime.capabilities.fork ? 'This agent cannot branch a conversation, so Branch from here starts a new one that carries the full transcript.' : undefined}
           onSelect={() => {
             void store
               .openSession(summary.id, { runtime: summary.runtime })
-              .then(() => store.forkSession())
+              .then(() => store.forkSession(activeSegmentKey(store.getSnapshot().conversationLineages, key)))
           }}
         />
         <MenuItem

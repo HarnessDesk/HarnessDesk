@@ -6,6 +6,7 @@ import {
   sessionKey,
   turnId,
   type HostMethodName,
+  type RuntimeInfo,
   type Session,
   type Turn,
 } from '@harnessdesk/protocol'
@@ -81,5 +82,46 @@ describe('a branch that arrived without its history', () => {
       { runtime: CODEX, sessionId: BRANCH },
     ])
     expect(store.getSnapshot().sessions.get(key)?.turns.map((entry) => String(entry.id))).toEqual(['t1', 't2'])
+  })
+})
+
+describe('Fork where the agent cannot branch natively', () => {
+  const declare = (fork: boolean) =>
+    Object.assign(store.getSnapshot(), {
+      runtimes: [{ id: CODEX, presentation: { name: 'Agent' }, capabilities: { fork } }] as unknown as RuntimeInfo[],
+    })
+
+  it('asks the agent to fork when it declares fork', async () => {
+    declare(true)
+    answers['session/fork'] = conversation(BRANCH, [], false)
+    await store.forkSession(sessionKey(CODEX, SOURCE))
+    expect(calls.map((call) => call.method)).toContain('session/fork')
+  })
+
+  it('carries the transcript into a draft in the same agent, leaving the source open', async () => {
+    answers['session/list'] = { data: [], nextCursor: null }
+    answers['session/read'] = (params: unknown) =>
+      conversation((params as { sessionId: typeof SOURCE }).sessionId, [turn('t1')], true)
+    answers['session/resume'] = answers['session/read']
+    await store.openSession(SOURCE, { runtime: CODEX })
+    declare(false)
+    const key = sessionKey(CODEX, SOURCE)
+    calls = []
+    await store.forkSession(key)
+    expect(calls.map((call) => call.method)).not.toContain('session/fork')
+    expect(store.getSnapshot().draftHandoff).toMatchObject({ runtime: CODEX, sessionId: SOURCE, carry: 'transcript' })
+    expect(store.getSnapshot().sessions.has(key)).toBe(true)
+  })
+
+  it('starts the copy in no folder when the source folder is gone', async () => {
+    answers['session/list'] = { data: [], nextCursor: null }
+    answers['session/read'] = (params: unknown) =>
+      conversation((params as { sessionId: typeof SOURCE }).sessionId, [turn('t1')], true)
+    answers['session/resume'] = answers['session/read']
+    await store.openSession(SOURCE, { runtime: CODEX })
+    declare(false)
+    Object.assign(store.getSnapshot(), { foldersGone: new Map([['/w', { reason: 'gone' }]]) as never })
+    await store.forkSession(sessionKey(CODEX, SOURCE))
+    expect(store.getSnapshot().draftHandoff?.cwd).toBeNull()
   })
 })
