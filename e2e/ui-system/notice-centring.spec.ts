@@ -75,12 +75,15 @@ const distinctLineRects = async (text: Locator) => {
   return rects.filter((rect, index) => index === 0 || Math.abs(rect.top - rects[index - 1]!.top) >= 1)
 }
 
-// Legacy composer hosts move in part 2 and retain their first-line contract.
-const expectLeadOnFirstLine = async (lead: Locator, text: Locator, label: string) => {
-  const [leadBox, lines] = await Promise.all([lead.boundingBox(), distinctLineRects(text)])
-  expect(lines.length, `${label} should contain multiple line tops`).toBeGreaterThan(1)
-  expect(leadBox).not.toBeNull()
-  expect(Math.abs(leadBox!.y + leadBox!.height / 2 - (lines[0]!.top + lines[0]!.height / 2)), `${label} lead follows line one`).toBeLessThanOrEqual(2)
+/** A notice's top inset: where a wrapped bar notice's dismiss (and a strip's pager) sit. */
+const expectAtTopInset = async (control: Locator, notice: Locator, label: string) => {
+  const [box, noticeBox, inset] = await Promise.all([
+    control.boundingBox(),
+    notice.boundingBox(),
+    notice.evaluate(element => parseFloat(getComputedStyle(element).paddingTop) + (parseFloat(getComputedStyle(element).borderTopWidth) || 0)),
+  ])
+  expect(box, `${label} should be visible`).not.toBeNull()
+  expect(Math.abs(box!.y - noticeBox!.y - inset), `${label} keeps the top inset`).toBeLessThanOrEqual(1)
 }
 
 test('one-line notices centre every part; wrapped banners centre the tile on the copy', async ({ page }) => {
@@ -167,14 +170,13 @@ test('one-line notices centre every part; wrapped banners centre the tile on the
     }
     return tops.sort((a, b) => a - b).filter((top, index, all) => index === 0 || Math.abs(top - all[index - 1]!) >= 1)
   })
-  const lead = await wrapped.locator('[data-slot="notice-lead"] [data-size="md"]').boundingBox()
-  const row = await wrapped.boundingBox()
-  const action = await wrapped.getByRole('button', { name: 'Continue with Alpha' }).boundingBox()
-  const dismiss = await wrapped.getByRole('button', { name: 'Dismiss' }).boundingBox()
   expect(lineTops).toHaveLength(2)
-  expect(Math.abs(lead!.y + lead!.height / 2 - (lineTops[0]! + 10)), 'wrapped lead stays on the first line').toBeLessThanOrEqual(2)
-  expect(Math.abs(action!.y + action!.height / 2 - (row!.y + row!.height / 2)), 'wrapped action centres on the row').toBeLessThanOrEqual(1)
-  expect(Math.abs(dismiss!.y + dismiss!.height / 2 - (row!.y + row!.height / 2)), 'wrapped dismiss centres on the row').toBeLessThanOrEqual(1)
+  // Rule C, as a wrapped strip and a wrapped Banner have it: the tile and the
+  // action centre on the copy, the dismiss keeps the top inset.
+  await expect(wrapped, 'composer notice must report wrapped copy').toHaveAttribute('data-wrapped', '')
+  await expectCentered(wrapped.locator('[data-slot="notice-lead"] [data-size="md"]'), line, 'wrapped composer tile')
+  await expectCentered(wrapped.getByRole('button', { name: 'Continue with Alpha' }), line, 'wrapped composer action')
+  await expectAtTopInset(wrapped.getByRole('button', { name: 'Dismiss' }), wrapped, 'wrapped composer dismiss')
 })
 
 test('composer action placement follows narrow and wide container resizes', async ({ page }) => {
@@ -191,7 +193,24 @@ test('composer action placement follows narrow and wide container resizes', asyn
   const narrowLine = (await line.boundingBox())!
   const narrowAction = (await composer.getByRole('button', { name: 'Continue with Alpha' }).boundingBox())!
   expect(narrowAction.y, 'the action leaves the full row for copy').toBeGreaterThanOrEqual(narrowLine.y + narrowLine.height)
-  await expectCentered(composer.getByRole('button', { name: 'Dismiss' }), line, 'narrow composer dismiss')
+  // At 320px the copy takes two lines, so the dismiss keeps the top inset.
+  await expect(composer).toHaveAttribute('data-wrapped', '')
+  await expectCentered(lead, line, 'narrow composer tile')
+  await expectAtTopInset(composer.getByRole('button', { name: 'Dismiss' }), composer, 'narrow composer dismiss')
+
+  // Wide enough for the words on one line, too narrow for them and the button
+  // side by side at a readable measure: the button folds, the words keep one
+  // line, and the notice, now two lines tall, keeps its dismiss at the top.
+  await parent.evaluate(element => { (element as HTMLElement).style.width = '420px' })
+  expect(await distinctLineRects(line), 'the words keep one line').toHaveLength(1)
+  const foldedLine = (await line.boundingBox())!
+  const foldedAction = (await composer.getByRole('button', { name: 'Continue with Alpha' }).boundingBox())!
+  expect(foldedAction.y, 'the button folds under the words').toBeGreaterThanOrEqual(foldedLine.y + foldedLine.height)
+  const row = (await composer.locator('[data-slot="notice-message"]').boundingBox())!
+  expect(Math.abs(foldedAction.x + foldedAction.width - (row.x + row.width)), 'a folded button keeps the right edge').toBeLessThanOrEqual(1)
+  await expect(composer).toHaveAttribute('data-wrapped', '')
+  await expectCentered(lead, line, 'folded composer tile')
+  await expectAtTopInset(composer.getByRole('button', { name: 'Dismiss' }), composer, 'folded composer dismiss')
 
   await parent.evaluate(element => { (element as HTMLElement).style.width = '900px' })
   await expect(composer).not.toHaveAttribute('data-wrapped', '')
@@ -205,7 +224,7 @@ test('unbreakable notice paths wrap before controls and a card keeps its copy in
   await expect(composer).toHaveAttribute('data-wrapped', '')
   const composerLine = composer.locator('[data-slot="notice-message-line"]')
   expect((await distinctLineRects(composerLine)).length).toBeGreaterThanOrEqual(3)
-  await expectLeadOnFirstLine(composer.locator('[data-slot="notice-lead"] [data-size="md"]'), composerLine, 'long-path composer')
+  await expectCentered(composer.locator('[data-slot="notice-lead"] [data-size="md"]'), composerLine, 'long-path composer tile')
   const composerAction = await composer.getByRole('button', { name: 'Continue with Alpha' }).boundingBox()
   expect(composerAction).not.toBeNull()
   for (const rect of await textRects(composerLine)) {
@@ -263,36 +282,36 @@ test('narrow Banner moves actions below wrapped copy and centres the tile on the
 
 test('a strip notice keeps its message on one line while the row has room', async ({ page }) => {
   await openBoard(page, 'Notice')
-  const strip = page.locator('[data-alignment-board-id="notices"] [data-slot="notice-strip"]')
-    .filter({ hasText: 'Alpha can continue.' }).first()
+  const holder = page.locator('[data-notice-case="strip-narrow"]')
+  const strip = holder.locator('[data-slot="notice-strip"]')
   await expect(strip).toBeVisible()
+  // A case is a flex item of its board row, so a wider width alone would shrink back to the row.
+  await holder.evaluate(element => { Object.assign((element as HTMLElement).style, { flex: 'none', width: '900px' }) })
   const line = strip.locator('[data-slot="notice-message-line"]')
+  const link = strip.getByRole('button', { name: 'Continue with Alpha' })
   // The message and the spacer that pushes the pager to the edge both grew, so
   // they split the slack: a sentence wider than half of it was squeezed into
   // that half while the other half of the row stood empty. Lengthen the
-  // message past half the row and check it still takes one whole line.
+  // message to three quarters of the room its row leaves it beside the link, a
+  // word at a time, and check it still takes one whole line, the link beside.
   await strip.evaluate((element) => {
     const title = element.querySelector('[data-part="notice-title"]')!
-    const message = element.querySelector('[data-slot="notice-message-line"]') as HTMLElement
-    const half = element.getBoundingClientRect().width / 2
-    while (message.scrollWidth < half) title.textContent = `${title.textContent} and then some`
+    const row = element.querySelector('[data-slot="notice-message"]') as HTMLElement
+    const message = row.querySelector('[data-slot="notice-message-line"]') as HTMLElement
+    const action = row.querySelector('[data-slot="notice-strip-action"]') as HTMLElement
+    const style = getComputedStyle(row)
+    const room = () => row.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd)
+      - parseFloat(style.columnGap) - action.getBoundingClientRect().width
+    while (message.scrollWidth < room() * 3 / 4) title.textContent = `${title.textContent} more`
   })
   const { shown, needed } = await line.evaluate((element) => ({ shown: element.clientWidth, needed: element.scrollWidth }))
   expect(shown, 'the message is not clipped while the row has room').toBeGreaterThanOrEqual(needed)
   expect(await distinctLineRects(line), 'the message does not wrap while the row has room').toHaveLength(1)
+  await expectCentered(link, line, 'the link')
+  const [lineBox, linkBox] = await Promise.all([line.boundingBox(), link.boundingBox()])
+  expect(linkBox!.x, 'the link follows the message').toBeGreaterThanOrEqual(lineBox!.x + lineBox!.width)
   await expect(strip).not.toHaveAttribute('data-wrapped', '')
 })
-
-/** The strip's top inset: where a wrapped strip's pager and dismiss sit. */
-const expectAtTopInset = async (control: Locator, strip: Locator, label: string) => {
-  const [box, stripBox, inset] = await Promise.all([
-    control.boundingBox(),
-    strip.boundingBox(),
-    strip.evaluate(element => parseFloat(getComputedStyle(element).paddingTop) + (parseFloat(getComputedStyle(element).borderTopWidth) || 0)),
-  ])
-  expect(box, `${label} should be visible`).not.toBeNull()
-  expect(Math.abs(box!.y - stripBox!.y - inset), `${label} keeps the top inset`).toBeLessThanOrEqual(1)
-}
 
 /** No glyph of the message reaches into a control beside it. */
 const expectClearOf = async (line: Locator, control: Locator, label: string) => {
@@ -365,6 +384,96 @@ test('a long strip message wraps beside its link, above a pane and over a compos
     const [stripBox, last] = await Promise.all([strip.boundingBox(), textRects(line).then(rects => rects.at(-1)!)])
     expect(last.top + last.height, `${name} keeps its last line inside`).toBeLessThanOrEqual(stripBox!.y + stripBox!.height)
   }
+})
+
+test('a wrapped strip and a wrapped composer notice follow one rule in the composer stack', async ({ page }) => {
+  await openBoard(page, 'Notice')
+  // The same long message as a strip and as a composer notice, at the same width.
+  const notices = [
+    { name: 'strip', notice: page.locator('[data-notice-case="strip-wrapped-composer"] [data-slot="notice-strip"]'), size: 'sm' },
+    { name: 'composer notice', notice: page.locator('[data-notice-case="composer-wrapped"] [data-slot="composer-notice"]'), size: 'md' },
+  ]
+  const dismissFromLine: number[] = []
+  for (const { name, notice, size } of notices) {
+    await expect(notice, name).toBeVisible()
+    await expect(notice, `${name} reports wrapped copy`).toHaveAttribute('data-wrapped', '')
+    const line = notice.locator('[data-slot="notice-message-line"]')
+    expect((await distinctLineRects(line)).length, `${name} wraps`).toBeGreaterThanOrEqual(2)
+    await expectCentered(notice.locator(`[data-slot="notice-lead"] [data-size="${size}"]`), line, `${name} tile`)
+    await expectCentered(notice.getByRole('button', { name: 'Choose Alpha' }), line, `${name} action`)
+    const dismiss = notice.getByRole('button', { name: 'Dismiss' })
+    await expectAtTopInset(dismiss, notice, `${name} dismiss`)
+    const [dismissBox, lineBox] = await Promise.all([dismiss.boundingBox(), line.boundingBox()])
+    dismissFromLine.push(dismissBox!.y - lineBox!.y)
+  }
+  expect(Math.abs(dismissFromLine[0]! - dismissFromLine[1]!), 'both dismisses sit level with the first line of copy').toBeLessThanOrEqual(1)
+})
+
+test('an action folds under the message by the room the message gets, not by the notice’s width', async ({ page }) => {
+  // The narrow board: every notice case is about 414px wide.
+  await page.setViewportSize({ width: 720, height: 900 })
+  await openBoard(page, 'Notice')
+  const expectFolded = async (notice: Locator, actionName: string, label: string) => {
+    const line = notice.locator('[data-slot="notice-message-line"]')
+    const action = notice.getByRole('button', { name: actionName })
+    const [lineBox, actionBox, firstText] = await Promise.all([line.boundingBox(), action.boundingBox(), textRects(line).then(rects => rects[0]!)])
+    expect(actionBox!.y, `${label}: the action is under the message`).toBeGreaterThanOrEqual(lineBox!.y + lineBox!.height)
+    // The words keep the row: never squeezed under the measure beside the action.
+    expect(lineBox!.width, `${label}: the message keeps a readable measure`).toBeGreaterThanOrEqual(240)
+    await expect(notice, `${label}: a folded notice is more than one line tall`).toHaveAttribute('data-wrapped', '')
+    await expectCentered(notice.locator('[data-slot="notice-lead"] > span'), line, `${label} tile`)
+    for (const control of [notice.locator('[data-slot="notice-pager"]'), notice.getByRole('button', { name: 'Dismiss' })]) {
+      if (!await control.count()) continue
+      await expectAtTopInset(control, notice, `${label} ${await control.getAttribute('aria-label') ?? 'pager'}`)
+      expect((await control.boundingBox())!.x, `${label}: the controls stay right of the message`).toBeGreaterThanOrEqual(lineBox!.x + lineBox!.width)
+    }
+    return { firstText, actionBox: actionBox! }
+  }
+  const expectBeside = async (notice: Locator, actionName: string, label: string) => {
+    const line = notice.locator('[data-slot="notice-message-line"]')
+    const action = notice.getByRole('button', { name: actionName })
+    await expectCentered(action, line, `${label} action`)
+    const [lineBox, actionBox] = await Promise.all([line.boundingBox(), action.boundingBox()])
+    expect(actionBox!.x, `${label}: the action follows the message`).toBeGreaterThanOrEqual(lineBox!.x + lineBox!.width)
+  }
+
+  // A long message with a link and a pager: beside the link the message would
+  // get a column a few words wide, so the link takes the line under it,
+  // starting where the message starts.
+  const long = page.locator('[data-notice-case="strip-wrapped"] [data-slot="notice-strip"]')
+  await expect(long).toBeVisible()
+  const width = (await long.boundingBox())!.width
+  expect(width, 'the case is narrower than the one-width threshold it replaced').toBeGreaterThan(400)
+  const { firstText, actionBox } = await expectFolded(long, 'Choose Alpha', 'long strip')
+  expect(Math.abs(actionBox.x - firstText.left), 'the link starts where the message starts').toBeLessThanOrEqual(1)
+
+  // A short message at the same width keeps its link beside it.
+  const holder = page.locator('[data-notice-case="strip-narrow"]')
+  await holder.evaluate((element, width) => { (element as HTMLElement).style.width = `${width}px` }, width)
+  const short = holder.locator('[data-slot="notice-strip"]')
+  await short.getByRole('button', { name: 'Next message' }).click()
+  await expect(short).toContainText('Cursor is not signed in.')
+  await expectBeside(short, 'Sign in', 'short strip')
+  await expect(short).not.toHaveAttribute('data-wrapped', '')
+
+  // The composer notice follows the same rule: its button folds under the long
+  // message, still at the right, and stays beside a short one.
+  const composer = page.locator('[data-notice-case="composer-wrapped"] [data-slot="composer-notice"]')
+  await expectFolded(composer, 'Choose Alpha', 'long composer notice')
+  const signIn = page.locator('[data-alignment-board-id="notices"] [data-slot="composer-notice"]').filter({ hasText: 'Cursor is not signed in.' }).first()
+  await expectBeside(signIn, 'Sign in', 'short composer notice')
+
+  // Room is what decides: widen the long strip's pane and the link comes back
+  // beside it; narrow the short strip's pane until its words would be squeezed
+  // and its link folds too.
+  await page.locator('[data-notice-case="strip-wrapped"]').evaluate(element => { Object.assign((element as HTMLElement).style, { flex: 'none', width: '900px' }) })
+  await expectBeside(long, 'Choose Alpha', 'widened long strip')
+  await holder.evaluate(element => { (element as HTMLElement).style.width = '320px' })
+  const line = short.locator('[data-slot="notice-message-line"]')
+  const [lineBox, linkBox] = await Promise.all([line.boundingBox(), short.getByRole('button', { name: 'Sign in' }).boundingBox()])
+  expect(linkBox!.y, 'narrowed short strip: the link is under the message').toBeGreaterThanOrEqual(lineBox!.y + lineBox!.height)
+  await expectAtTopInset(short.getByRole('button', { name: 'Dismiss' }), short, 'narrowed short strip dismiss')
+  await expectAtTopInset(short.locator('[data-slot="notice-pager"]'), short, 'narrowed short strip pager')
 })
 
 const specimen = (page: Page, name: string) => page.locator(`[data-notice-case="${name}"] [data-slot="alert"]`)

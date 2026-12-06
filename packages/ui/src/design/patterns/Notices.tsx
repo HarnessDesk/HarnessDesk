@@ -15,30 +15,53 @@ import { toast } from '../ui/toast'
 import { Chip, Text } from './Settings'
 import styles from './Notices.module.css'
 
-const useWrappedText = (ref: React.RefObject<HTMLElement | null>, dependencies: readonly unknown[]) => {
+/** How many lines a box's text takes, read from where its text lands; undefined where nothing is laid out. */
+const textLines = (element: HTMLElement): number | undefined => {
+  const tops: number[] = []
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (!node.textContent?.trim()) continue
+    const range = document.createRange()
+    if (typeof range.getClientRects !== 'function') return undefined
+    range.selectNodeContents(node)
+    tops.push(...[...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => rect.top))
+  }
+  tops.sort((a, b) => a - b)
+  return tops.filter((top, index) => index === 0 || Math.abs(top - tops[index - 1]!) >= 1).length
+}
+
+/**
+ * Whether a bar notice's message takes more than one line: its words wrap, or
+ * its action has moved to the line under them. Either way the notice is taller
+ * than one line, and its own controls go to the top inset (rule C).
+ */
+const useWrappedMessage = (
+  messageRef: React.RefObject<HTMLElement | null>,
+  lineRef: React.RefObject<HTMLElement | null>,
+  actionRef: React.RefObject<HTMLElement | null>,
+  dependencies: readonly unknown[],
+) => {
   const [wrapped, setWrapped] = useState(false)
   useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
+    const message = messageRef.current
+    const line = lineRef.current
+    if (!message || !line) return
     const update = () => {
-      const tops: number[] = []
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      while (walker.nextNode()) {
-        const node = walker.currentNode as Text
-        if (!node.textContent?.trim()) continue
-        const range = document.createRange()
-        if (typeof range.getClientRects !== 'function') return
-        range.selectNodeContents(node)
-        tops.push(...[...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => rect.top))
-      }
-      tops.sort((a, b) => a - b)
-      const lines = tops.filter((top, index) => index === 0 || Math.abs(top - tops[index - 1]!) >= 1).length
-      setWrapped(lines > 1)
+      const lines = textLines(line)
+      if (lines === undefined) return
+      const words = line.getBoundingClientRect()
+      const action = actionRef.current?.getBoundingClientRect()
+      const folded = action !== undefined && words.height > 0 && action.top >= words.bottom
+      setWrapped(lines > 1 || folded)
     }
     update()
     if (typeof ResizeObserver === 'undefined') return
+    // The message box changes size when the action folds even where the words
+    // keep their width; the line changes when the words wrap.
     const observer = new ResizeObserver(update)
-    observer.observe(element)
+    observer.observe(message)
+    observer.observe(line)
     return () => observer.disconnect()
   }, dependencies)
   return wrapped
@@ -217,6 +240,35 @@ const Pager = ({ at, count, onPrevious, onNext }: { at: number; count: number; o
   )
 }
 
+/**
+ * The message of a bar notice — `ComposerNotice` and `NoticeStrip` — and
+ * whether it takes more than one line. The tile, the words and the action are
+ * one row that folds by the room the words get (`.message` in the
+ * stylesheet), and the two notices measure it the same way, so they follow one
+ * rule (rule C): one line, and every part shares its centre; wrapped, the
+ * tile and the action stay centred on the copy while the notice's own
+ * controls keep its top inset.
+ */
+const useMessageLine = (message: NoticeMessage | undefined, ...actions: readonly unknown[]) => {
+  // The line is a flex item of the message row, so it is a box a
+  // ResizeObserver can follow as the bar narrows; the text span inside it may
+  // be inline.
+  const messageRef = useRef<HTMLDivElement>(null)
+  const lineRef = useRef<HTMLSpanElement>(null)
+  const actionRef = useRef<HTMLDivElement>(null)
+  const wrapped = useWrappedMessage(messageRef, lineRef, actionRef, [message?.title, message?.body, message?.action?.label, ...actions])
+  return { messageRef, lineRef, actionRef, wrappedAttribute: wrapped ? { 'data-wrapped': '' } : {} }
+}
+
+const MessageLine = ({ message, lineRef }: { message: NoticeMessage; lineRef: React.RefObject<HTMLSpanElement | null> }) => (
+  <span ref={lineRef} className={styles.line} data-slot="notice-message-line">
+    <span className={styles.lineText}>
+      <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
+      {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
+    </span>
+  </span>
+)
+
 const ActionButton = ({ action, variant, className }: { action: NoticeAct; variant: 'default' | 'outline'; className?: string }) => (
   <Button size="sm" variant={variant} type="button" className={className} onClick={action.onSelect}>
     {action.label}
@@ -266,9 +318,12 @@ export const NoticeCard = ({
  * A message about the conversation it sits over, fastened to the top of that
  * conversation's composer — the control it is about. A calm bar the
  * composer's own width: the tone is in the tile, the words wrap, and the
- * action sits at the right as a small button, moving below the copy in a
- * narrow container. An optional secondary action keeps the primary choice
- * prominent while retaining a distinct alternative in the same action group.
+ * action sits at the right as a small button, moving below the copy, still at
+ * the right, rather than leave the words narrower than a readable line — the
+ * strip's rule. Wrapped copy follows the strip's rule too (rule C): the tile
+ * and the action stay centred on it, the dismiss keeps the top inset. An
+ * optional secondary action keeps the primary choice prominent while
+ * retaining a distinct alternative in the same action group.
  */
 export const ComposerNotice = ({
   message,
@@ -287,21 +342,17 @@ export const ComposerNotice = ({
 )
 
 const ComposerNoticeRow = ({ message, secondaryAction, onDismiss, onMute }: { message: NoticeMessage; secondaryAction?: NoticeAct | undefined; onDismiss?: () => void; onMute?: (() => void) | undefined }) => {
-  const lineRef = useRef<HTMLSpanElement>(null)
-  const wrapped = useWrappedText(lineRef, [message.title, message.body])
+  const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message, secondaryAction?.label)
   return (
-    <div className={styles.composer} data-slot="composer-notice" data-surface="" data-tone={message.tone ?? 'neutral'} {...(wrapped ? { 'data-wrapped': '' } : {})} role="status">
-      <Lead message={message} />
-      <span className={styles.line} data-slot="notice-message-line">
-        <span ref={lineRef} className={styles.lineText}>
-          <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
-          {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
-        </span>
-      </span>
-      {message.action || secondaryAction ? <div className={styles.composerActions}>
-        {message.action && <ActionButton action={message.action} variant={secondaryAction ? 'default' : 'outline'} />}
-        {secondaryAction && <ActionButton action={secondaryAction} variant="outline" />}
-      </div> : null}
+    <div className={styles.composer} data-slot="composer-notice" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute} role="status">
+      <div ref={messageRef} className={styles.message} data-slot="notice-message">
+        <Lead message={message} />
+        <MessageLine message={message} lineRef={lineRef} />
+        {message.action || secondaryAction ? <div ref={actionRef} className={styles.composerActions} data-slot="notice-actions">
+          {message.action && <ActionButton action={message.action} variant={secondaryAction ? 'default' : 'outline'} />}
+          {secondaryAction && <ActionButton action={secondaryAction} variant="outline" />}
+        </div> : null}
+      </div>
       {onDismiss ? <Dismiss onDismiss={onDismiss} onMute={onMute} /> : null}
     </div>
   )
@@ -497,7 +548,11 @@ export const ComposerTail = ({ children, variant = 'default' }: { children: Reac
  * message fits and as many as the message needs when it does not: a sentence
  * wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
  * inline action stay centred on the copy, and the pager and dismiss keep the
- * top inset, where a wrapped `Banner` puts its dismiss.
+ * top inset, where a wrapped `Banner` puts its dismiss — the rule
+ * `ComposerNotice` follows too. The link never sits beside words left
+ * narrower than a readable line: when the room beside it is less, which a
+ * long link and a pager shrink as much as a narrow pane does, it moves onto
+ * its own line under the message, starting where the message starts.
  */
 export const NoticeStrip = ({
   messages,
@@ -510,26 +565,24 @@ export const NoticeStrip = ({
 }) => {
   const pager = usePager(messages.length)
   const message = messages[pager.at]
-  // The line is the strip's flex item, so it is a box a ResizeObserver can
-  // follow as the row narrows; the text span inside it is inline.
-  const lineRef = useRef<HTMLSpanElement>(null)
-  const wrapped = useWrappedText(lineRef, [message?.title, message?.body])
+  const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message)
   if (!message) return null
   return (
-    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...(wrapped ? { 'data-wrapped': '' } : {})} role="status">
-      <Lead message={message} size="sm" />
-      <span ref={lineRef} className={styles.line} data-slot="notice-message-line">
-        <span className={styles.lineText}>
-          <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
-          {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}
-        </span>
-      </span>
-      {message.action ? (
-        <Button variant="link" size="inline" type="button" className={cn(styles.link, 'h-auto p-0')} onClick={message.action.onSelect}>
-          {message.action.label}
-        </Button>
-      ) : null}
-      <span className={styles.fill} />
+    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute} role="status">
+      <div ref={messageRef} className={styles.message} data-slot="notice-message">
+        <Lead message={message} size="sm" />
+        <MessageLine message={message} lineRef={lineRef} />
+        {message.action ? (
+          // The link's own place in the message: beside the words, or on the
+          // line under them when they would be left too narrow. The place
+          // moves, never the link's hit area, which stays the size of its words.
+          <div ref={actionRef} className={styles.stripAction} data-slot="notice-strip-action">
+            <Button variant="link" size="inline" type="button" className={cn(styles.link, 'h-auto p-0')} onClick={message.action.onSelect}>
+              {message.action.label}
+            </Button>
+          </div>
+        ) : null}
+      </div>
       <Pager at={pager.at} count={messages.length} onPrevious={pager.previous} onNext={pager.next} />
       <Dismiss onDismiss={() => onDismiss(message.id)} onMute={onMute?.(message.id)} />
     </div>

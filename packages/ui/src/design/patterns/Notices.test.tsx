@@ -32,12 +32,14 @@ afterEach(async () => {
 const update: NoticeMessage = { id: 'update', tone: 'info', title: 'Relaunch to update', body: 'HarnessDesk 0.2.5 is ready.', action: { label: 'Relaunch', onSelect: vi.fn(), shortcut: '⌘R' } }
 const offer: NoticeMessage = { id: 'offer', title: 'Skills to share', body: 'Nothing is copied until you confirm.' }
 
-it('gives one-line composer copy a control-height box and moves its lead only when copy wraps', () => {
+it('gives one-line composer copy a control-height box and keeps its lead centred when copy wraps', () => {
   expect(noticeCss).toMatch(/\.composer\s*\{[^}]*align-items:\s*center/s)
   expect(noticeCss).toMatch(/\.composer \.line\s*\{[^}]*min-height:\s*var\(--hd-btn-h-sm\)/s)
   expect(noticeCss).toMatch(/\.composer \.lineText\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   expect(noticeCss).toMatch(/\.lineText\s*\{[^}]*min-width:\s*0/s)
-  expect(noticeCss).toMatch(/\.composer\[data-wrapped\] > \[data-slot='notice-lead'\]\s*\{[^}]*align-self:\s*flex-start/s)
+  // Rule C: the first-line pin is gone; a wrapped composer notice centres its
+  // tile on the copy, as a wrapped strip and a wrapped Banner do.
+  expect(noticeCss).not.toMatch(/\[data-wrapped\][^{]*notice-lead/)
 })
 
 /** A rule's declarations, read from the stylesheet with its comments taken out. */
@@ -54,16 +56,64 @@ it('lets unbreakable card and strip copy wrap, and never cuts a strip sentence',
   expect(noticeCss).toMatch(/\.cardBody\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   // The strip's message keeps the width it needs and wraps past the row:
   // nowrap plus an ellipsis cut the instruction off the end of a long one.
-  const line = ruleOf('.strip .line')
-  expect(line).toMatch(/flex:\s*0 1 auto/)
-  expect(line).toMatch(/overflow-wrap:\s*anywhere/)
-  expect(line).not.toMatch(/white-space|text-overflow|overflow:/)
+  const strip = ruleOf('.strip .line')
+  expect(strip).toMatch(/overflow-wrap:\s*anywhere/)
+  // The words keep their one-line width at most, so the link reads on from them.
+  const line = ruleOf('.line')
+  expect(line).toMatch(/max-width:\s*max-content/)
+  for (const rule of [strip, line]) expect(rule).not.toMatch(/white-space|text-overflow|overflow:/)
   expect(noticeCss).not.toMatch(/\.strip[^{]*\{[^}]*(text-overflow:\s*ellipsis|white-space:\s*nowrap)/s)
 })
 
-it('centres a wrapped strip’s tile and action on the copy and keeps its pager and dismiss at the top', () => {
+it('gives both bar notices one wrapped rule: tile and action centred, pager and dismiss at the top', () => {
   expect(ruleOf('.strip')).toMatch(/align-items:\s*center/)
-  expect(ruleOf('.strip[data-wrapped] > .pager,\n.strip[data-wrapped] > .dismiss')).toMatch(/align-self:\s*flex-start/)
+  expect(ruleOf('.composer')).toMatch(/align-items:\s*center/)
+  expect(ruleOf('.composer[data-wrapped] > .dismiss,\n.strip[data-wrapped] > .pager,\n.strip[data-wrapped] > .dismiss')).toMatch(/align-self:\s*flex-start/)
+})
+
+it('folds a bar notice’s action by the room its words get, never by a width', () => {
+  const message = ruleOf('.message')
+  // One row of tile, words and action that wraps on its own as the room changes.
+  expect(message).toMatch(/display:\s*flex/)
+  expect(message).toMatch(/flex-wrap:\s*wrap/)
+  expect(message).toMatch(/flex:\s*1 1 auto/)
+  expect(message).toMatch(/min-width:\s*0/)
+  // The measure the words are offered beside the action: 256px, from the scale.
+  expect(message).toMatch(/--notice-measure:\s*calc\(var\(--hd-space-16\) \* 4\)/)
+  const line = ruleOf('.line')
+  expect(line).toMatch(/flex:\s*1 1 min\(var\(--notice-measure\), 100%\)/)
+  expect(line).toMatch(/max-width:\s*max-content/)
+  expect(ruleOf('.stripAction')).toMatch(/flex:\s*none/)
+  // Folded or not, a composer notice's buttons keep its right edge.
+  const actions = ruleOf('.composerActions')
+  expect(actions).toMatch(/margin-inline-start:\s*auto/)
+  expect(actions).toMatch(/justify-content:\s*flex-end/)
+  // The tile hangs in the row's start padding: a folded action starts where
+  // the words start, and the tile stays centred on the words.
+  expect(message).toMatch(/padding-inline-start:\s*var\(--notice-lead-room\)/)
+  expect(ruleOf(".message > [data-slot='notice-lead']")).toMatch(/margin-inline-start:\s*calc\(-1 \* var\(--notice-lead-room\)\)/)
+  // Each notice's lead room is its tile and its row's column gap, so the words
+  // start where they did beside a tile.
+  expect(ruleOf('.strip .message')).toMatch(/--notice-lead-room:\s*calc\(var\(--hd-space-5\) \+ var\(--hd-space-2\)\);\s*gap:\s*var\(--hd-space-1\) var\(--hd-space-2\)/)
+  expect(ruleOf('.composer .message')).toMatch(/--notice-lead-room:\s*calc\(var\(--hd-space-6\) \+ var\(--hd-space-2-5\)\);\s*gap:\s*var\(--hd-space-2\) var\(--hd-space-2-5\)/)
+  expect(ruleOf('.tile')).toMatch(/width:\s*var\(--hd-space-6\)/)
+  expect(ruleOf(".tile[data-size='sm']")).toMatch(/width:\s*var\(--hd-space-5\)/)
+  // No width threshold and no reordering: the room decides, in reading order.
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  expect(css).not.toMatch(/@container|@media/)
+  expect(css).not.toMatch(/\border:/)
+  expect(ruleOf('.strip')).not.toMatch(/container|width:/)
+})
+
+it('puts a strip’s tile, words and link in one message row, ahead of the pager and dismiss', async () => {
+  await act(() => root.render(<NoticeStrip messages={[update, offer]} onDismiss={() => {}} />))
+  const strip = host.querySelector('[data-slot="notice-strip"]')!
+  const slots = (parent: Element) => [...parent.children].map(child => child.matches('[aria-label="Dismiss"]') ? 'Dismiss' : child.getAttribute('data-slot') ?? '')
+  expect(slots(strip)).toEqual(['notice-message', 'notice-pager', 'Dismiss'])
+  const message = strip.querySelector(':scope > [data-slot="notice-message"]')!
+  expect(slots(message)).toEqual(['notice-lead', 'notice-message-line', 'notice-strip-action'])
+  const action = message.querySelector(':scope > [data-slot="notice-strip-action"]')!
+  expect(action.querySelector('button')?.textContent).toBe('Relaunch')
 })
 
 /** Every text range reports these line tops, standing in for a layout jsdom does not do. */
@@ -77,7 +127,7 @@ const layOutLines = (tops: readonly number[]) => {
   }
 }
 
-it('marks a strip wrapped only when its message takes more than one line', async () => {
+it('marks a strip wrapped when its message takes more than one line', async () => {
   const long: NoticeMessage = { id: 'version', tone: 'danger', title: 'Alpha was found at /usr/bin/false but would not report its version.', body: 'Run alpha --version in a terminal to see why, then choose Alpha again.', action: { label: 'Choose Alpha', onSelect: () => {} } }
   let restore = layOutLines([0])
   try {
@@ -105,6 +155,68 @@ it('marks a strip wrapped only when its message takes more than one line', async
   } finally {
     restore()
   }
+})
+
+it('marks a composer notice wrapped by the same measure, with its dismiss its own child', async () => {
+  const long: NoticeMessage = { id: 'version', tone: 'danger', title: 'Alpha was found at /usr/bin/false but would not report its version.', body: 'Run alpha --version in a terminal to see why, then choose Alpha again.', action: { label: 'Choose Alpha', onSelect: () => {} } }
+  let restore = layOutLines([0])
+  try {
+    await act(() => root.render(<ComposerNotice message={long} onDismiss={() => {}} />))
+    expect(host.querySelector('[data-slot="composer-notice"]')!.hasAttribute('data-wrapped')).toBe(false)
+  } finally {
+    restore()
+  }
+  await act(() => root.unmount())
+  root = createRoot(host)
+  restore = layOutLines([0, 20])
+  try {
+    await act(() => root.render(<ComposerNotice message={long} onDismiss={() => {}} />))
+    const notice = host.querySelector('[data-slot="composer-notice"]')!
+    expect(notice.hasAttribute('data-wrapped')).toBe(true)
+    // The message row is the strip's, and the dismiss is the notice's own child, the one the wrapped rule pins.
+    const message = notice.querySelector(':scope > [data-slot="notice-message"]')!
+    expect([...message.children].map(child => child.getAttribute('data-slot'))).toEqual(['notice-lead', 'notice-message-line', 'notice-actions'])
+    expect(message.querySelector(':scope > [data-slot="notice-message-line"]')?.textContent).toContain('then choose Alpha again.')
+    expect(notice.querySelector(':scope > button[aria-label="Dismiss"]')).not.toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+/** The words' line and the action's box at these tops, standing in for the flex layout jsdom does not do. */
+const placeAction = (actionTop: number) => {
+  const original = Element.prototype.getBoundingClientRect
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const slot = this.getAttribute('data-slot')
+    if (slot === 'notice-message-line') return DOMRect.fromRect({ x: 28, y: 0, width: 240, height: 20 })
+    if (slot === 'notice-strip-action' || slot === 'notice-actions') return DOMRect.fromRect({ x: 28, y: actionTop, width: 80, height: 20 })
+    return original.call(this)
+  }
+  return () => { Element.prototype.getBoundingClientRect = original }
+}
+
+it('marks both bar notices wrapped when the action folds under one line of words', async () => {
+  const short: NoticeMessage = { id: 'continue', tone: 'warning', title: 'Alpha can continue.', body: 'Continue when ready.', action: { label: 'Continue with Alpha', onSelect: () => {} } }
+  const render = async (actionTop: number) => {
+    const restoreLines = layOutLines([0])
+    const restoreAction = placeAction(actionTop)
+    try {
+      await act(() => root.render(<>
+        <NoticeStrip messages={[short, offer]} onDismiss={() => {}} />
+        <ComposerNotice message={short} onDismiss={() => {}} />
+      </>))
+      return ['notice-strip', 'composer-notice'].map(slot => host.querySelector(`[data-slot="${slot}"]`)!.hasAttribute('data-wrapped'))
+    } finally {
+      restoreAction()
+      restoreLines()
+    }
+  }
+  // Beside the words, centred on their line: one line, so nothing is wrapped.
+  expect(await render(0)).toEqual([false, false])
+  await act(() => root.unmount())
+  root = createRoot(host)
+  // On the line under them: the notice is two lines tall, and its controls go to the top inset.
+  expect(await render(24)).toEqual([true, true])
 })
 
 const button = (name: string) =>

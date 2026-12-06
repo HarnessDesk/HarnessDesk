@@ -198,15 +198,18 @@
 }
 
 .composerFrame {
-  container: hd-composer-notice / inline-size;
   width: 100%;
 }
 
+/* Beside the words or under them, the buttons keep the notice's right edge;
+   alone on their line they may wrap among themselves. */
 .composerActions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--hd-space-2);
-  flex: none;
+  flex: 0 1 auto; /* desk: none → 0 1 auto, a folded button group may wrap inside the notice rather than overflow it */
+  margin-inline-start: auto;
 }
 
 .composer {
@@ -224,8 +227,49 @@
   color: var(--hd-foreground);
 }
 
+/* --- the message row both bar notices share ------------------------------ */
+
+/* A bar notice's tile, words and action, as one row that folds by the room
+   the words get. The words are offered a readable measure beside the action;
+   where the room beside it is less, the action takes the line under them,
+   which flex-wrap does on its own as the room changes. A notice's width alone
+   cannot say when: a long action and a strip's pager take that room as surely
+   as a narrow pane does. The tile hangs in the row's start padding, so a
+   folded action starts where the words start, and the tile stays on the
+   words' line: centred on the copy, never on the action under it (rule C). */
+.message {
+  /* 256px: about forty characters of the bar notices' 13px text, the shortest
+     line that still reads as a sentence rather than a column of words. */
+  --notice-measure: calc(var(--hd-space-16) * 4);
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  padding-inline-start: var(--notice-lead-room);
+}
+
+.message > [data-slot='notice-lead'] {
+  margin-inline-start: calc(-1 * var(--notice-lead-room));
+}
+
+.composer .message {
+  --notice-lead-room: calc(var(--hd-space-6) + var(--hd-space-2-5));
+  gap: var(--hd-space-2) var(--hd-space-2-5);
+}
+
+.strip .message {
+  --notice-lead-room: calc(var(--hd-space-5) + var(--hd-space-2));
+  gap: var(--hd-space-1) var(--hd-space-2);
+}
+
+/* The words take the width they need, up to the row: they grow from the
+   measure (or the row, when it is narrower) to their one-line width, and what
+   they leave goes to the action's place, so the action wraps under them only
+   when the measure and the action no longer fit side by side. */
 .line {
-  flex: 1;
+  flex: 1 1 min(var(--notice-measure), 100%); /* desk: 1 → 1 1 min(256px, 100%) under a max-content cap, the measure the action folds by */
+  max-width: max-content;
   min-width: 0;
   text-wrap: pretty;
 }
@@ -244,31 +288,12 @@
   overflow-wrap: anywhere;
 }
 
-.composer[data-wrapped] > [data-slot='notice-lead'] {
-  align-self: flex-start; /* desk: a wrapped notice lead stays with its first line */
-}
-
 .lineTitle {
   font-weight: var(--hd-weight-medium);
 }
 
 .lineBody {
   color: var(--hd-muted-foreground);
-}
-
-/* Match Banner's narrow measure: copy keeps the row and the action follows. */
-@container hd-composer-notice (max-width: 400px) {
-  .composer {
-    flex-wrap: wrap;
-    row-gap: var(--hd-space-2);
-  }
-
-  .composerActions {
-    order: 1;
-    flex-basis: 100%;
-    display: flex;
-    justify-content: flex-end;
-  }
 }
 
 .decisionAlways {
@@ -289,28 +314,36 @@
   color: var(--hd-foreground);
 }
 
-/* The message takes the width it needs and gives it up only when the row is
-   full. `.line` grows by default, and so does the spacer that pushes the pager
-   and dismiss to the far edge, so the two split the slack and the message was
-   squeezed into half of it, beside an empty spacer. Past the row's width the
-   message wraps onto as many lines as it needs: a sentence never ends in an
-   ellipsis, and an unbreakable path breaks before it reaches the controls. */
+/* Past the row's width the message wraps onto as many lines as it needs: a
+   sentence never ends in an ellipsis, and an unbreakable path breaks before
+   it reaches the controls. The message row grows to the pager, so the pager
+   and the dismiss stand at the far edge; the words in it keep their own width
+   (`.line`), so the link reads on from them. */
 .strip .line {
-  flex: 0 1 auto;
   overflow-wrap: anywhere;
 }
 
-/* With the message sized to its text, a sentence longer than the row leaves no
-   free space and everything that may shrink does. The message is the one part
-   that should: the pager's "1 of 2" breaks at its spaces, so left shrinkable it
-   wrapped and pushed the controls out of line. */
+/* With the message wrapping, everything that may shrink does. The message is
+   the one part that should: the pager's "1 of 2" breaks at its spaces, so
+   left shrinkable it wrapped and pushed the controls out of line. */
 .strip .pager {
   flex: none;
 }
 
-/* Wrapped copy is the tallest thing in the strip. The tile and the inline
-   action stay centred on it; the pager and the dismiss keep the strip's top
-   inset, as a wrapped Banner's dismiss does (rule C), and stay one pair. */
+/* The link's place: beside the words and centred on them, or the line under
+   them, starting where they start. */
+.stripAction {
+  display: flex;
+  flex: none;
+}
+
+/* Rule C, for both bar notices: this strip and ComposerNotice. Wrapped copy is
+   the tallest thing on its line, so the tile and the action stay centred on
+   it. A notice more than one line tall (`data-wrapped`: its words wrap, or its
+   action folded under them) keeps its own controls, the dismiss and the
+   strip's pager, at the top inset together, as a wrapped Banner's dismiss
+   does. */
+.composer[data-wrapped] > .dismiss,
 .strip[data-wrapped] > .pager,
 .strip[data-wrapped] > .dismiss {
   align-self: flex-start;

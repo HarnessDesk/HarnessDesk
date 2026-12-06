@@ -1012,6 +1012,18 @@ const LegacyNoticeHosts = () => {
           </ComposerNoticeStack>
         </div>
       </Case>
+      <Case label="composer: the same long message as a composer notice follows the strip's rule">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="composer-wrapped">
+          <ComposerNoticeStack>
+            <ComposerNotice message={NOTICE_STRIP_LONG} onDismiss={() => {}} />
+          </ComposerNoticeStack>
+        </div>
+      </Case>
+      <Case label="strip: in a narrow pane the link moves under the message; the pager and dismiss stay">
+        <div style={{ width: 'calc(var(--hd-space-16) * 5)' }} data-notice-case="strip-narrow">
+          <NoticeStrip messages={NOTICE_STRIP} onDismiss={() => {}} />
+        </div>
+      </Case>
       <Case label="inbox: the bell and its panel; unread tints the bell">
         <div className="flex items-start gap-(--hd-space-4)">
           <InboxPanel messages={inbox} now={NOTICE_NOW} onOpen={read} />

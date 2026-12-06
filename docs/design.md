@@ -1491,12 +1491,29 @@ designed stays neutral. Empty content draws no shell.
 The strip above a pane (`NoticeStrip`) is the slim member of the family: a
 20px tile, one message, an inline link for its action, then the pager and the
 dismiss pushed to the far edge. It stays one line while the message fits, and
-the message takes the width it needs before the spacer takes any. A longer
+the message takes the width it needs before the row gives any away. A longer
 message wraps onto as many lines as it needs and is never cut with an ellipsis.
 Wrapped (`data-wrapped`), it follows the table: the tile and the link stay
 centred on the copy, and the pager and the dismiss keep the strip's top inset,
 together, because they are the strip's own controls rather than the message's.
-Over a composer, the strip keeps the same layout in the stack's rounded shape.
+Over a composer, the strip keeps the same layout in the stack's rounded shape,
+and the composer notice beside it (`ComposerNotice`) follows the same rule:
+wrapped, its tile and buttons centre on the copy and its dismiss keeps the top
+inset, so two bars in one stack never disagree.
+
+An action never sits beside a message narrower than a readable line. Both bar
+notices hold the tile, the words and the action in one wrapping row
+(`notice-message`), and the words are offered 256px beside the action
+(`calc(var(--hd-space-16) * 4)`, about forty characters at 13px). Where the
+room beside the action is less, the action takes the line under the words: a
+strip's link starting where the words start, because a link reads on from the
+sentence; a composer notice's buttons at the right. The room decides, not the
+notice's width, because a long action and a strip's pager take that room as
+surely as a narrow pane does: a long message with a link and a pager folds in
+a 414px pane, while a short one keeps its link beside it at the same width.
+The tile hangs in the row's start padding, so it stays centred on the words,
+and a notice whose action has folded counts as wrapped: its dismiss and pager
+go to the top inset.
 
 ## Adding to the app
 
@@ -1525,8 +1542,11 @@ When adding a control, row or surface to HarnessDesk:
   and dismiss share one vertical centre. When copy wraps, the tile stays centred
   on the whole text block, actions sit beside it, and the dismiss follows the
   card's top inset. Three or more actions, or a container below about 400px,
-  move the actions below the copy, at the right. This is rule C, replacing
-  the first-line rule from #1222. Measure text by its cap-height glyph box;
+  move the actions below the copy, at the right; a bar notice moves its action
+  below whenever the room beside it would leave the words under 256px, a
+  strip's inline link at the words' edge. This is rule C, for the card, the
+  strip and the composer notice alike, replacing the first-line rule from #1222.
+  Measure text by its cap-height glyph box;
   the font's ascent/descent asymmetry is a separate correction.
   Trailing notice buttons use `edge="end"` so the glyph lands on the surface edge.
   Above a composer that edge is the toolbar's trailing inset, shared with Send.

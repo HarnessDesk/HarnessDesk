@@ -2309,9 +2309,12 @@ shows one, so the column never grows a stack; the pager says how many.
 A message about the conversation it sits over, fastened to the top of that
 conversation's composer — the control it is about. A calm bar the
 composer's own width: the tone is in the tile, the words wrap, and the
-action sits at the right as a small button, moving below the copy in a
-narrow container. An optional secondary action keeps the primary choice
-prominent while retaining a distinct alternative in the same action group.
+action sits at the right as a small button, moving below the copy, still at
+the right, rather than leave the words narrower than a readable line — the
+strip's rule. Wrapped copy follows the strip's rule too (rule C): the tile
+and the action stay centred on it, the dismiss keeps the top inset. An
+optional secondary action keeps the primary choice prominent while
+retaining a distinct alternative in the same action group.
 
 ### `DecisionNotice`
 
@@ -2357,7 +2360,11 @@ A slim bar above a pane, one message at a time. It is one line while the
 message fits and as many as the message needs when it does not: a sentence
 wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
 inline action stay centred on the copy, and the pager and dismiss keep the
-top inset, where a wrapped `Banner` puts its dismiss.
+top inset, where a wrapped `Banner` puts its dismiss — the rule
+`ComposerNotice` follows too. The link never sits beside words left
+narrower than a readable line: when the room beside it is less, which a
+long link and a pager shrink as much as a narrow pane does, it moves onto
+its own line under the message, starting where the message starts.
 
 ### `InboxList`
 
