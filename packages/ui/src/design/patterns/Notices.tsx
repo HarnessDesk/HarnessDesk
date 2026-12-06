@@ -55,8 +55,9 @@ const useWrappedText = (ref: React.RefObject<HTMLElement | null>, dependencies: 
  *             update to relaunch into, an offer). One at a time, paged.
  *   composer  above the composer of the conversation it blocks: a spent plan,
  *             an agent that is not signed in. Never over any other pane.
- *   strip     one slim line above the pane, one message at a time, paged: for
- *             a desk that would rather keep everything in one place.
+ *   strip     a slim bar above the pane, one message at a time, paged: for
+ *             a desk that would rather keep everything in one place. One
+ *             line while the message fits; a longer one wraps, never cut.
  *   inbox     kept: a message worth reading later, behind the bell in the
  *             seat menu, unread until opened.
  *   toast     the result of what was just done. It leaves on its own.
@@ -491,7 +492,13 @@ export const ComposerTail = ({ children, variant = 'default' }: { children: Reac
   </div>
 )
 
-/** One slim line above a pane, one message at a time. */
+/**
+ * A slim bar above a pane, one message at a time. It is one line while the
+ * message fits and as many as the message needs when it does not: a sentence
+ * wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
+ * inline action stay centred on the copy, and the pager and dismiss keep the
+ * top inset, where a wrapped `Banner` puts its dismiss.
+ */
 export const NoticeStrip = ({
   messages,
   onDismiss,
@@ -503,11 +510,15 @@ export const NoticeStrip = ({
 }) => {
   const pager = usePager(messages.length)
   const message = messages[pager.at]
+  // The line is the strip's flex item, so it is a box a ResizeObserver can
+  // follow as the row narrows; the text span inside it is inline.
+  const lineRef = useRef<HTMLSpanElement>(null)
+  const wrapped = useWrappedText(lineRef, [message?.title, message?.body])
   if (!message) return null
   return (
-    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} role="status">
+    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...(wrapped ? { 'data-wrapped': '' } : {})} role="status">
       <Lead message={message} size="sm" />
-      <span className={styles.line} data-slot="notice-message-line">
+      <span ref={lineRef} className={styles.line} data-slot="notice-message-line">
         <span className={styles.lineText}>
           <span className={styles.lineTitle} data-part="notice-title">{inlineNoticeTitle(message.title, message.body)}</span>
           {message.body ? <span className={styles.lineBody} data-part="notice-detail"> {message.body}</span> : null}

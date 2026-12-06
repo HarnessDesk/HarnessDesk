@@ -2353,7 +2353,11 @@ it, and two or more join: no gap, only the outer corners round.
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
-One slim line above a pane, one message at a time.
+A slim bar above a pane, one message at a time. It is one line while the
+message fits and as many as the message needs when it does not: a sentence
+wraps, never ends in an ellipsis. Wrapped (`data-wrapped`), the tile and the
+inline action stay centred on the copy, and the pager and dismiss keep the
+top inset, where a wrapped `Banner` puts its dismiss.
 
 ### `InboxList`
 

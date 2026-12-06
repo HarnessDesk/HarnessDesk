@@ -815,6 +815,15 @@ const NOTICE_STRIP_MANY: NoticeMessage[] = [
   { id: 'strip-limit', tone: 'warning', title: 'Runtime B has reached its weekly limit.' },
   { id: 'strip-signin', tone: 'danger', title: 'Runtime C is not signed in.' },
 ]
+/* Longer than any row it is shown in: the strip wraps it rather than cutting
+   off the instruction at its end. */
+const NOTICE_STRIP_LONG: NoticeMessage = {
+  id: 'strip-version',
+  tone: 'danger',
+  title: 'Alpha was found at /usr/bin/false but would not report its version: it exited with code 1.',
+  body: 'Run alpha --version in a terminal to see why, then choose Alpha again.',
+  action: { label: 'Choose Alpha', onSelect: () => {} },
+}
 const NOTICE_INBOX: InboxMessage[] = [
   { id: 'i0', tone: 'info', from: 'Reviewer', title: 'Keep the old retry count, or raise it to five?', body: 'Five covers the documented flaps; three matches the other clients.', action: { label: 'Start as a task', onSelect: () => {} }, at: NOTICE_NOW - 60_000 },
   { id: 'i1', tone: 'warning', title: 'On course to run out', body: 'Claude Code will run out in 51m, before the window resets.', action: { label: 'Switch runtime', onSelect: () => {} }, at: NOTICE_NOW - 4 * 60_000 },
@@ -990,6 +999,18 @@ const LegacyNoticeHosts = () => {
       </Case>
       <Case label="strip: several, paged">
         <NoticeStrip messages={NOTICE_STRIP_MANY} onDismiss={() => {}} />
+      </Case>
+      <Case label="strip: a long message wraps whole; the tile and link centre on it, the pager and dismiss keep the top">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="strip-wrapped">
+          <NoticeStrip messages={[NOTICE_STRIP_LONG, NOTICE_STRIP_MANY[0]!]} onDismiss={() => {}} />
+        </div>
+      </Case>
+      <Case label="composer: a long strip message wraps in the stack">
+        <div style={{ width: 'min(var(--hd-column), 100%)' }} data-notice-case="strip-wrapped-composer">
+          <ComposerNoticeStack>
+            <NoticeStrip messages={[NOTICE_STRIP_LONG]} onDismiss={() => {}} />
+          </ComposerNoticeStack>
+        </div>
       </Case>
       <Case label="inbox: the bell and its panel; unread tints the bell">
         <div className="flex items-start gap-(--hd-space-4)">

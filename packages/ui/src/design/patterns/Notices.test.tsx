@@ -40,10 +40,71 @@ it('gives one-line composer copy a control-height box and moves its lead only wh
   expect(noticeCss).toMatch(/\.composer\[data-wrapped\] > \[data-slot='notice-lead'\]\s*\{[^}]*align-self:\s*flex-start/s)
 })
 
-it('lets unbreakable card copy wrap while the one-line strip stays clipped', () => {
+/** A rule's declarations, read from the stylesheet with its comments taken out. */
+const ruleOf = (selector: string): string => {
+  const css = noticeCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  // From the start of a line, so `.strip` is not found inside `.composerStack .strip`.
+  const at = css.indexOf(`\n${selector} {`)
+  expect(at, `${selector} is gone from Notices.module.css`).toBeGreaterThan(-1)
+  return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+}
+
+it('lets unbreakable card and strip copy wrap, and never cuts a strip sentence', () => {
   expect(noticeCss).toMatch(/\.card \[data-part='notice-title'\]\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   expect(noticeCss).toMatch(/\.cardBody\s*\{[^}]*overflow-wrap:\s*anywhere/s)
-  expect(noticeCss).toMatch(/\.strip \.line\s*\{[^}]*overflow:\s*hidden[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/s)
+  // The strip's message keeps the width it needs and wraps past the row:
+  // nowrap plus an ellipsis cut the instruction off the end of a long one.
+  const line = ruleOf('.strip .line')
+  expect(line).toMatch(/flex:\s*0 1 auto/)
+  expect(line).toMatch(/overflow-wrap:\s*anywhere/)
+  expect(line).not.toMatch(/white-space|text-overflow|overflow:/)
+  expect(noticeCss).not.toMatch(/\.strip[^{]*\{[^}]*(text-overflow:\s*ellipsis|white-space:\s*nowrap)/s)
+})
+
+it('centres a wrapped strip’s tile and action on the copy and keeps its pager and dismiss at the top', () => {
+  expect(ruleOf('.strip')).toMatch(/align-items:\s*center/)
+  expect(ruleOf('.strip[data-wrapped] > .pager,\n.strip[data-wrapped] > .dismiss')).toMatch(/align-self:\s*flex-start/)
+})
+
+/** Every text range reports these line tops, standing in for a layout jsdom does not do. */
+const layOutLines = (tops: readonly number[]) => {
+  const prototype = Range.prototype as { getClientRects?: () => DOMRectList }
+  const original = Object.getOwnPropertyDescriptor(prototype, 'getClientRects')
+  prototype.getClientRects = () => tops.map(top => ({ top, left: 0, width: 120, height: 20 })) as unknown as DOMRectList
+  return () => {
+    if (original) Object.defineProperty(prototype, 'getClientRects', original)
+    else delete prototype.getClientRects
+  }
+}
+
+it('marks a strip wrapped only when its message takes more than one line', async () => {
+  const long: NoticeMessage = { id: 'version', tone: 'danger', title: 'Alpha was found at /usr/bin/false but would not report its version.', body: 'Run alpha --version in a terminal to see why, then choose Alpha again.', action: { label: 'Choose Alpha', onSelect: () => {} } }
+  let restore = layOutLines([0])
+  try {
+    await act(() => root.render(<NoticeStrip messages={[long, offer]} onDismiss={() => {}} />))
+    const strip = host.querySelector('[data-slot="notice-strip"]')!
+    expect(strip.hasAttribute('data-wrapped')).toBe(false)
+  } finally {
+    restore()
+  }
+  await act(() => root.unmount())
+  root = createRoot(host)
+  restore = layOutLines([0, 20, 40])
+  try {
+    await act(() => root.render(<NoticeStrip messages={[long, offer]} onDismiss={() => {}} />))
+    const strip = host.querySelector('[data-slot="notice-strip"]')!
+    expect(strip.hasAttribute('data-wrapped')).toBe(true)
+    // The whole message is in the line, and nothing on it asks to be cut.
+    const line = strip.querySelector<HTMLElement>('[data-slot="notice-message-line"]')!
+    expect(line.textContent).toContain('then choose Alpha again.')
+    expect(line.className).not.toMatch(/truncate|ellipsis|nowrap/)
+    expect(line.getAttribute('style')).toBeNull()
+    // The pager and the dismiss stay the strip's own children, the pair the wrapped rule pins.
+    expect(strip.querySelector(':scope > [data-slot="notice-pager"]')).not.toBeNull()
+    expect(strip.querySelector(':scope > button[aria-label="Dismiss"]')).not.toBeNull()
+  } finally {
+    restore()
+  }
 })
 
 const button = (name: string) =>

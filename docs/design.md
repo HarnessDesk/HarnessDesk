@@ -761,7 +761,9 @@ A line that passes the test still fails if it cannot be read. Two of them were
 set to `white-space: nowrap` with an ellipsis inside a fixed-width surface, so
 the sentence was cut every time: the account menu's *"Local only — nothing syncs
 betwe…"* and an agent card's tagline. A consequence delivered as an ellipsis is
-not delivered — it costs the height and pays nothing back.
+not delivered — it costs the height and pays nothing back. The notice strip
+above a pane was a third: a broken agent's message was cut before the
+instruction that said what to do. The strip now wraps.
 
 So the ellipsis is a fork in the road, not a layout detail, and it has three
 ways out rather than two:
@@ -1485,6 +1487,16 @@ tile. Other tones colour the tile only. Success uses `--hd-success-dim` and
 `--hd-success-ink`: a requested action has completed, such as a Library write
 or moving something to the Trash. A default state or a limit working as
 designed stays neutral. Empty content draws no shell.
+
+The strip above a pane (`NoticeStrip`) is the slim member of the family: a
+20px tile, one message, an inline link for its action, then the pager and the
+dismiss pushed to the far edge. It stays one line while the message fits, and
+the message takes the width it needs before the spacer takes any. A longer
+message wraps onto as many lines as it needs and is never cut with an ellipsis.
+Wrapped (`data-wrapped`), it follows the table: the tile and the link stay
+centred on the copy, and the pager and the dismiss keep the strip's top inset,
+together, because they are the strip's own controls rather than the message's.
+Over a composer, the strip keeps the same layout in the stack's rounded shape.
 
 ## Adding to the app
 

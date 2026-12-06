@@ -275,7 +275,7 @@
   align-self: flex-start;
 }
 
-/* --- strip: one slim line above a pane ------------------------------------ */
+/* --- strip: a slim bar above a pane --------------------------------------- */
 
 .strip {
   display: flex;
@@ -292,20 +292,28 @@
 /* The message takes the width it needs and gives it up only when the row is
    full. `.line` grows by default, and so does the spacer that pushes the pager
    and dismiss to the far edge, so the two split the slack and the message was
-   clipped at half of it, with an empty spacer beside the ellipsis. */
+   squeezed into half of it, beside an empty spacer. Past the row's width the
+   message wraps onto as many lines as it needs: a sentence never ends in an
+   ellipsis, and an unbreakable path breaks before it reaches the controls. */
 .strip .line {
   flex: 0 1 auto;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* With the message sized to its text, a sentence longer than the row leaves no
    free space and everything that may shrink does. The message is the one part
    that should: the pager's "1 of 2" breaks at its spaces, so left shrinkable it
-   wrapped and made the strip taller. */
+   wrapped and pushed the controls out of line. */
 .strip .pager {
   flex: none;
+}
+
+/* Wrapped copy is the tallest thing in the strip. The tile and the inline
+   action stay centred on it; the pager and the dismiss keep the strip's top
+   inset, as a wrapped Banner's dismiss does (rule C), and stay one pair. */
+.strip[data-wrapped] > .pager,
+.strip[data-wrapped] > .dismiss {
+  align-self: flex-start;
 }
 
 /* --- inbox: the bell, and what it keeps ----------------------------------- */

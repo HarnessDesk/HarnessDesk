@@ -261,16 +261,16 @@ test('narrow Banner moves actions below wrapped copy and centres the tile on the
   expect(action!.y, 'narrow Banner action follows the copy').toBeGreaterThanOrEqual(textBox!.y + textBox!.height)
 })
 
-test('a strip notice gives its message the room it needs before it clips', async ({ page }) => {
+test('a strip notice keeps its message on one line while the row has room', async ({ page }) => {
   await openBoard(page, 'Notice')
   const strip = page.locator('[data-alignment-board-id="notices"] [data-slot="notice-strip"]')
     .filter({ hasText: 'Alpha can continue.' }).first()
   await expect(strip).toBeVisible()
   const line = strip.locator('[data-slot="notice-message-line"]')
   // The message and the spacer that pushes the pager to the edge both grew, so
-  // they split the slack: a sentence wider than half of it was cut with an
-  // ellipsis while the other half of the row stood empty. Lengthen the message
-  // past half the row and check it still fits.
+  // they split the slack: a sentence wider than half of it was squeezed into
+  // that half while the other half of the row stood empty. Lengthen the
+  // message past half the row and check it still takes one whole line.
   await strip.evaluate((element) => {
     const title = element.querySelector('[data-part="notice-title"]')!
     const message = element.querySelector('[data-slot="notice-message-line"]') as HTMLElement
@@ -279,24 +279,92 @@ test('a strip notice gives its message the room it needs before it clips', async
   })
   const { shown, needed } = await line.evaluate((element) => ({ shown: element.clientWidth, needed: element.scrollWidth }))
   expect(shown, 'the message is not clipped while the row has room').toBeGreaterThanOrEqual(needed)
+  expect(await distinctLineRects(line), 'the message does not wrap while the row has room').toHaveLength(1)
+  await expect(strip).not.toHaveAttribute('data-wrapped', '')
 })
 
-test('a strip message too long for its row gives up its own width, never the pager', async ({ page }) => {
+/** The strip's top inset: where a wrapped strip's pager and dismiss sit. */
+const expectAtTopInset = async (control: Locator, strip: Locator, label: string) => {
+  const [box, stripBox, inset] = await Promise.all([
+    control.boundingBox(),
+    strip.boundingBox(),
+    strip.evaluate(element => parseFloat(getComputedStyle(element).paddingTop) + (parseFloat(getComputedStyle(element).borderTopWidth) || 0)),
+  ])
+  expect(box, `${label} should be visible`).not.toBeNull()
+  expect(Math.abs(box!.y - stripBox!.y - inset), `${label} keeps the top inset`).toBeLessThanOrEqual(1)
+}
+
+/** No glyph of the message reaches into a control beside it. */
+const expectClearOf = async (line: Locator, control: Locator, label: string) => {
+  const box = await control.boundingBox()
+  expect(box, `${label} should be visible`).not.toBeNull()
+  for (const rect of await textRects(line)) {
+    expect(rect.right <= box!.x || rect.left >= box!.x + box!.width || rect.top + rect.height <= box!.y || rect.top >= box!.y + box!.height,
+      `the message must not run into ${label}`).toBe(true)
+  }
+}
+
+test('a strip message too long for its row wraps whole; the pager keeps its width and the top', async ({ page }) => {
   await openBoard(page, 'Notice')
   const strip = page.locator('[data-alignment-board-id="notices"] [data-slot="notice-strip"]')
     .filter({ has: page.locator('[data-slot="notice-pager"]') }).first()
   await expect(strip).toBeVisible()
+  await expect(strip).not.toHaveAttribute('data-wrapped', '')
   const pager = strip.locator('[data-slot="notice-pager"]')
+  const line = strip.locator('[data-slot="notice-message-line"]')
   const [stripBefore, pagerBefore] = await Promise.all([strip.boundingBox(), pager.boundingBox()])
   // With the message sized to its text, a sentence longer than the row leaves
   // no free space, so everything that may shrink does. The pager's "1 of 2"
-  // breaks at its spaces, which made the strip taller.
+  // breaks at its spaces, so it must not; the message wraps instead, and the
+  // last of it — the instruction a person needs — is still on screen.
   await strip.locator('[data-part="notice-title"]').evaluate((title) => {
-    title.textContent = `${title.textContent} ${'and a great deal more to say about it '.repeat(40)}`
+    title.textContent = `${title.textContent} ${'and a great deal more to say about it '.repeat(40)}then choose Runtime B again.`
   })
+  await expect(strip).toHaveAttribute('data-wrapped', '')
   const [stripAfter, pagerAfter] = await Promise.all([strip.boundingBox(), pager.boundingBox()])
-  expect(stripAfter!.height, 'the strip stays one line tall').toBeCloseTo(stripBefore!.height, 0)
+  expect(stripAfter!.height, 'the strip grows to hold the message').toBeGreaterThan(stripBefore!.height)
   expect(pagerAfter!.width, 'the pager keeps its width').toBeCloseTo(pagerBefore!.width, 0)
+  expect(pagerAfter!.height, 'the pager keeps one line').toBeCloseTo(pagerBefore!.height, 0)
+  expect((await distinctLineRects(line)).length).toBeGreaterThanOrEqual(3)
+  const fit = await line.evaluate(element => ({
+    width: element.scrollWidth - element.clientWidth,
+    height: element.scrollHeight - element.clientHeight,
+    textOverflow: getComputedStyle(element).textOverflow,
+    whiteSpace: getComputedStyle(element).whiteSpace,
+  }))
+  expect(fit, 'nothing of the message is clipped or cut').toEqual({ width: 0, height: 0, textOverflow: 'clip', whiteSpace: 'normal' })
+  const last = (await textRects(line)).at(-1)!
+  expect(last.top + last.height, 'the last line is inside the strip').toBeLessThanOrEqual(stripAfter!.y + stripAfter!.height)
+  await expectAtTopInset(pager, strip, 'the pager')
+  await expectAtTopInset(strip.getByRole('button', { name: 'Dismiss' }), strip, 'the dismiss')
+  await expectCentered(strip.locator('[data-slot="notice-lead"] [data-size="sm"]'), line, 'the wrapped tile')
+  await expectClearOf(line, pager, 'the pager')
+})
+
+test('a long strip message wraps beside its link, above a pane and over a composer', async ({ page }) => {
+  await openBoard(page, 'Notice')
+  for (const name of ['strip-wrapped', 'strip-wrapped-composer']) {
+    const strip = page.locator(`[data-notice-case="${name}"] [data-slot="notice-strip"]`)
+    await expect(strip, name).toBeVisible()
+    await expect(strip, `${name} reports wrapped copy`).toHaveAttribute('data-wrapped', '')
+    const line = strip.locator('[data-slot="notice-message-line"]')
+    await expect(line).toContainText('then choose Alpha again.')
+    expect((await distinctLineRects(line)).length, `${name} wraps`).toBeGreaterThanOrEqual(2)
+    const link = strip.getByRole('button', { name: 'Choose Alpha' })
+    const dismiss = strip.getByRole('button', { name: 'Dismiss' })
+    await expectCentered(strip.locator('[data-slot="notice-lead"] [data-size="sm"]'), line, `${name} tile`)
+    await expectCentered(link, line, `${name} link`)
+    await expectAtTopInset(dismiss, strip, `${name} dismiss`)
+    await expectClearOf(line, link, `${name} link`)
+    await expectClearOf(line, dismiss, `${name} dismiss`)
+    const pager = strip.locator('[data-slot="notice-pager"]')
+    if (await pager.count()) {
+      await expectAtTopInset(pager, strip, `${name} pager`)
+      await expectClearOf(line, pager, `${name} pager`)
+    }
+    const [stripBox, last] = await Promise.all([strip.boundingBox(), textRects(line).then(rects => rects.at(-1)!)])
+    expect(last.top + last.height, `${name} keeps its last line inside`).toBeLessThanOrEqual(stripBox!.y + stripBox!.height)
+  }
 })
 
 const specimen = (page: Page, name: string) => page.locator(`[data-notice-case="${name}"] [data-slot="alert"]`)
