@@ -5,8 +5,17 @@
  * and its tests run without macOS, grants or a real app.
  *
  * Configuration, all optional:
- *   FAKE_SCREEN          JSON: { windows, apps, defaultBrowser, frameBytes, frameMs, startError, openDelayMs, stopDelayMs }
+ *   FAKE_SCREEN          JSON: { windows, apps, defaultBrowser, frameBytes, frameMs, startError, openDelayMs, stopDelayMs,
+ *                        receiptMs (how long a fit waits for the host's `recorded`, 5000 as in the helper),
+ *                        crashBeforeMove (exit once the host has saved fit number n, before that window moves),
+ *                        seqBefore (the number before the first frame's, 0; like the helper's, numbers wrap past
+ *                        4294967295 to 1 and skip 0) }
  *   FAKE_SCREEN_DIR      a directory where every restore is appended to restores.ndjson, and every command's op to ops.ndjson
+ *   FAKE_SCREEN_FITS     the host's phone-screen/fits.json: every move is appended to moves.ndjson with whether that
+ *                        file already held the move's record when the window moved
+ *
+ * As the helper does, every `fit` event carries a `seq`, and the window moves only once the host answers
+ * `{"op":"recorded","seq","saved":true}`. That answer is read as it arrives, not queued behind the command waiting on it.
  *
  * A test-only op, `simulate`, makes the "desktop" do things a real one does by itself:
  *   {follow: id}  another window of the app becomes key   {close: id}  a window closes
@@ -15,12 +24,13 @@
  *   {garbage: true}  write a record the host cannot accept
  * and `inspect` answers with what it holds: credit, rate, inputs, current window, fits.
  */
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const config = process.env.FAKE_SCREEN ? JSON.parse(process.env.FAKE_SCREEN) : {}
 const dir = process.env.FAKE_SCREEN_DIR
 const note = (file, value) => { if (dir) appendFileSync(join(dir, file), `${JSON.stringify(value)}\n`) }
+const fitsFile = process.env.FAKE_SCREEN_FITS
 
 const windows = config.windows ?? [
   { id: 11, pid: 501, app: 'TextEdit', bundleId: 'com.apple.TextEdit', title: 'Notes.txt', size: { width: 900, height: 700 }, frontmost: true, fullScreen: false },
@@ -41,11 +51,11 @@ const frameMs = config.frameMs ?? 4
 let stream = null
 let credit = 0
 let rate = null
-let seq = 0
+let seq = config.seqBefore ?? 0
 let keyframe = true
 let nextWindow = 100
 const inputs = []
-/** pid:window → {pid, window, before, after}, in fit order. */
+/** pid:window → {pid, window, before, afters}, in fit order: the first `before`, the latest four frames fitted to. */
 const fits = new Map()
 /** Windows shown in this session, most recent last. */
 const shown = []
@@ -65,15 +75,52 @@ const fitSize = viewport => ({ width: Math.round(viewport.width / viewport.textS
 const pixelsOf = (size, viewport) => ({ width: Math.min(size.width * 2, viewport.width * viewport.pixelScale), height: Math.min(size.height * 2, viewport.height * viewport.pixelScale) })
 const windowView = w => ({ id: w.id, app: w.app, bundleId: w.bundleId, title: w.title, size: w.size, frontmost: w.frontmost, fullScreen: w.fullScreen })
 
-const fit = (w, viewport) => {
+/** `fit` events the host has not answered yet: seq → resolve(saved). After a stop or the end of input, none moves. */
+const receipts = new Map()
+let fitSeq = 0
+let receiptsClosed = false
+const answer = (seq, saved) => {
+  const resolve = receipts.get(seq)
+  if (!resolve) return
+  receipts.delete(seq)
+  resolve(saved === true)
+}
+const closeReceipts = () => {
+  receiptsClosed = true
+  for (const resolve of receipts.values()) resolve(false)
+  receipts.clear()
+}
+const announce = entry => {
+  if (receiptsClosed) return Promise.resolve(false)
+  const seq = ++fitSeq
+  const saved = new Promise(resolve => { receipts.set(seq, resolve) })
+  setTimeout(() => answer(seq, false), config.receiptMs ?? 5000).unref()
+  json({ event: 'fit', seq, ...entry })
+  return saved
+}
+const sameFrame = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+const onDisk = entry => {
+  try {
+    return JSON.parse(readFileSync(fitsFile, 'utf8')).fits
+      .some(f => f.pid === entry.pid && f.window === entry.window && sameFrame(f.before, entry.before) && (f.afters ?? [f.after]).some(a => sameFrame(a, entry.after)))
+  } catch { return false }
+}
+
+const fit = async (w, viewport) => {
   if (w.fullScreen) return false
   const key = `${w.pid}:${w.id}`
-  const before = fits.get(key)?.before ?? frame(w.size.width, w.size.height)
+  const known = fits.get(key)
+  const before = known?.before ?? frame(w.size.width, w.size.height)
   const size = fitSize(viewport)
   const entry = { pid: w.pid, window: w.id, before, after: frame(size.width, size.height) }
+  const number = fitSeq + 1
+  // A window whose record the host could not keep stays where it is.
+  if (!await announce(entry)) return false
+  // A helper that dies between the host's answer and the move: the record is saved, the window is where it was.
+  if (config.crashBeforeMove === number) process.exit(3)
   fits.delete(key)
-  fits.set(key, entry)
-  json({ event: 'fit', ...entry })
+  fits.set(key, { pid: w.pid, window: w.id, before, afters: [...(known?.afters ?? []).filter(a => !sameFrame(a, entry.after)), entry.after].slice(-4) })
+  if (fitsFile) note('moves.ndjson', { window: w.id, after: entry.after, onDisk: onDisk(entry) })
   w.size = size
   return true
 }
@@ -101,7 +148,7 @@ const pump = () => {
     pumping = null
     if (!stream || credit <= 0) return
     credit -= 1
-    seq += 1
+    seq = seq >= 0xffff_ffff ? 1 : seq + 1
     const head = Buffer.alloc(20)
     head[0] = 1; head[1] = 1; head[2] = keyframe ? 1 : 0; head[3] = 0
     head.writeUInt32BE(seq, 4)
@@ -131,7 +178,7 @@ const start = async (id, command) => {
     w = windows.find(x => x.id === command.window)
     if (!w) return refuse(id, 'windowGone', 'That window has closed.')
   }
-  const fitted = fit(w, command.viewport)
+  const fitted = await fit(w, command.viewport)
   stream = { viewport: command.viewport, window: w, pixels: pixelsOf(w.size, command.viewport) }
   rate = { fps: command.fps, bitrate: command.bitrate }
   shown.length = 0
@@ -140,7 +187,7 @@ const start = async (id, command) => {
   reply(id, { size: w.size, pixels: stream.pixels, fitted, window: windowView(w) })
 }
 
-const simulate = (id, command) => {
+const simulate = async (id, command) => {
   if (command.crash) process.exit(3)
   if (command.garbage) { process.stdout.write(Buffer.from([0xff, 0xff, 0xff, 0xff, 1])); return }
   // A refusal of a line whose id could not be read carries none; one naming an id never sent is a broken helper.
@@ -159,7 +206,7 @@ const simulate = (id, command) => {
   if (command.follow !== undefined) {
     const w = windows.find(x => x.id === command.follow)
     if (!w) return
-    fit(w, stream.viewport)
+    await fit(w, stream.viewport)
     stream.pixels = pixelsOf(w.size, stream.viewport)
     show(w)
     json({ event: 'resized', size: w.size, pixels: stream.pixels, window: windowView(w) })
@@ -188,7 +235,7 @@ const handle = async command => {
     case 'start': return start(id, command)
     case 'viewport': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')
-      fit(stream.window, command.viewport)
+      await fit(stream.window, command.viewport)
       stream.viewport = command.viewport
       stream.pixels = pixelsOf(stream.window.size, command.viewport)
       keyframe = true
@@ -231,9 +278,13 @@ process.stdin.on('data', chunk => {
     buffered = buffered.slice(at + 1)
     if (!line.trim()) continue
     const command = JSON.parse(line)
+    // Answered at once, not queued: the command that sent the `fit` is waiting for it.
+    if (command.op === 'recorded') { answer(command.seq, command.saved); continue }
+    if (command.op === 'stop') closeReceipts()
     queue = queue.then(() => handle(command))
   }
 })
 process.stdin.on('end', () => {
+  closeReceipts()
   queue.then(() => { restoreAll(); process.stdout.write('', () => process.exit(0)) })
 })

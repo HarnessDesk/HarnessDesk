@@ -93,13 +93,19 @@ public enum ScreenRestore {
     public static func shouldRestore(after: ScreenRect, current: ScreenRect) -> Bool {
         classify(after: after, current: current) == .unchanged
     }
+    /// The rule for a record: back to `before` while the window sits at any frame
+    /// the session fitted it to (a refit the window never took leaves it at an
+    /// earlier one).
+    public static func shouldRestore(_ fit: FitRecord, current: ScreenRect) -> Bool {
+        fit.afters.contains { shouldRestore(after: $0, current: current) }
+    }
     public enum Step: Equatable { case restore(FitRecord), leave(FitRecord), missing(FitRecord) }
     /// What a stop does to every window fitted in the session, the most recently
     /// fitted first. `current` reads a window's frame now, nil once it is closed.
     public static func plan(_ fits: [FitRecord], current: (FitRecord) -> ScreenRect?) -> [Step] {
         fits.reversed().map { fit in
             guard let frame = current(fit) else { return .missing(fit) }
-            return shouldRestore(after: fit.after, current: frame) ? .restore(fit) : .leave(fit)
+            return shouldRestore(fit, current: frame) ? .restore(fit) : .leave(fit)
         }
     }
     /// `restored` for a stop, once every step ran: at least one window went

@@ -37,6 +37,8 @@ public enum ScreenLimits {
     public static let bitrate: ClosedRange<Double> = 100_000...20_000_000
     public static let credit: ClosedRange<Double> = 1...64
     public static let restoreEntries = 256
+    /// The frames one fit record keeps for a window: the latest this many.
+    public static let fitFrames = 4
     public static let frameCoordinate = 100_000.0
     public static let defaultFps = 30
     public static let defaultBitrate = 2_000_000
@@ -105,9 +107,25 @@ public enum ScreenInputEvent: Equatable, CustomStringConvertible {
         }
     }
 }
+/// Where a session fitted a window: the frame it had before the session first
+/// fitted it, and the frames the session fitted it to since, oldest first, the
+/// latest `ScreenLimits.fitFrames` of them. A restore puts the window back while
+/// it sits at any of them.
 public struct FitRecord: Equatable {
-    public let pid: Int32; public let window: UInt32; public let before: ScreenRect; public let after: ScreenRect
-    public init(pid: Int32, window: UInt32, before: ScreenRect, after: ScreenRect) { self.pid = pid; self.window = window; self.before = before; self.after = after }
+    public let pid: Int32; public let window: UInt32; public let before: ScreenRect
+    public let afters: [ScreenRect]
+    /// The frame the window was fitted to last.
+    public var after: ScreenRect { afters[afters.count - 1] }
+    public init(pid: Int32, window: UInt32, before: ScreenRect, after: ScreenRect) { self.init(pid: pid, window: window, before: before, afters: [after]) }
+    public init(pid: Int32, window: UInt32, before: ScreenRect, afters: [ScreenRect]) {
+        precondition(!afters.isEmpty, "A fit names at least one frame.")
+        self.pid = pid; self.window = window; self.before = before
+        var kept: [ScreenRect] = []
+        for frame in afters { kept.removeAll { $0 == frame }; kept.append(frame) }
+        self.afters = Array(kept.suffix(ScreenLimits.fitFrames))
+    }
+    /// The same window fitted again: its first `before` stays, `frame` becomes the latest.
+    public func adding(_ frame: ScreenRect) -> FitRecord { FitRecord(pid: pid, window: window, before: before, afters: afters + [frame]) }
 }
 public enum ScreenCommand: Equatable {
     case windows(icons: Bool)
@@ -120,9 +138,77 @@ public enum ScreenCommand: Equatable {
     case rate(fps: Int?, bitrate: Int?)
     case stop(restore: Bool)
     case restore([FitRecord])
+    /// The host's answer to the `fit` event numbered `seq`: whether its record is on disk.
+    case recorded(seq: Int64, saved: Bool)
     /// Commands the host sends without waiting for a reply.
     public var replies: Bool {
-        switch self { case .credit, .keyframe, .rate: return false; default: return true }
+        switch self { case .credit, .keyframe, .rate, .recorded: return false; default: return true }
+    }
+}
+
+/// The host's answers to `fit` events (docs/phone-screen.md). Each `fit` carries a `seq`, and the helper moves the
+/// window only once the host answers `{"op":"recorded","seq":…,"saved":true}`: the record a crash recovery needs is
+/// on disk before the window moves. Answers arrive on the stdin reader's thread; the fit waits on the main actor. A
+/// fit the host could not save, one unanswered within `timeout`, and one still open when the session stops are not
+/// saved, and their windows stay where they are.
+public final class FitReceipts: @unchecked Sendable {
+    private let lock = NSLock()
+    private let timeout: TimeInterval
+    private var last: Int64 = 0
+    private var closed = false
+    private var open: Set<Int64> = []
+    private var early: [Int64: Bool] = [:]
+    private var waiting: [Int64: CheckedContinuation<Bool, Never>] = [:]
+
+    public init(timeout: TimeInterval = 5) { self.timeout = timeout }
+
+    /// The number for the next `fit` event; nil once the session is stopping, when no window moves any more.
+    public func next() -> Int64? {
+        lock.lock(); defer { lock.unlock() }
+        guard !closed else { return nil }
+        last += 1
+        open.insert(last)
+        return last
+    }
+
+    /// The host's answer. An answer to a fit that is not open (never sent, already answered, timed out) is ignored.
+    public func answer(_ seq: Int64, saved: Bool) {
+        lock.lock()
+        guard open.remove(seq) != nil else { lock.unlock(); return }
+        if let waiter = waiting.removeValue(forKey: seq) { lock.unlock(); waiter.resume(returning: saved); return }
+        early[seq] = saved
+        lock.unlock()
+    }
+
+    /// A stop or the end of input: every open fit is refused, and so is every later one.
+    public func close() {
+        lock.lock()
+        closed = true
+        open.removeAll(); early.removeAll()
+        let waiters = Array(waiting.values)
+        waiting.removeAll()
+        lock.unlock()
+        for waiter in waiters { waiter.resume(returning: false) }
+    }
+
+    /// Whether the host saved the fit numbered `seq`: its answer, or false after a refusal, a stop or the timeout.
+    public func saved(_ seq: Int64) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            lock.lock()
+            if let answer = early.removeValue(forKey: seq) { lock.unlock(); continuation.resume(returning: answer); return }
+            guard open.contains(seq) else { lock.unlock(); continuation.resume(returning: false); return }
+            waiting[seq] = continuation
+            lock.unlock()
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.expire(seq) }
+        }
+    }
+
+    private func expire(_ seq: Int64) {
+        lock.lock()
+        open.remove(seq)
+        let waiter = waiting.removeValue(forKey: seq)
+        lock.unlock()
+        waiter?.resume(returning: false)
     }
 }
 public struct ScreenRequest: Equatable {
@@ -285,13 +371,19 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         command = .rate(fps: fps, bitrate: bitrate)
     case "stop":
         command = .stop(restore: try flag(object["restore"], default: true, "restore"))
+    case "recorded":
+        command = .recorded(seq: Int64(try boundedInteger(object["seq"], 1...9_007_199_254_740_991, "seq")),
+                            saved: try flag(object["saved"], default: false, "saved"))
     case "restore":
         guard let fits = object["fits"] as? [Any], fits.count <= ScreenLimits.restoreEntries else { throw bad("restore takes at most 256 fits.") }
         command = .restore(try fits.map { entry in
-            guard let fit = entry as? [String: Any] else { throw bad("Each fit is {pid, window, before, after}.") }
+            guard let fit = entry as? [String: Any] else { throw bad("Each fit is {pid, window, before, afters}.") }
+            guard let afters = fit["afters"] as? [Any], (1...ScreenLimits.fitFrames).contains(afters.count) else {
+                throw bad("afters is a list of one to \(ScreenLimits.fitFrames) frames.")
+            }
             return FitRecord(pid: Int32(try boundedInteger(fit["pid"], 1...Double(Int32.max), "pid")),
                              window: UInt32(try boundedInteger(fit["window"], 1...Double(UInt32.max), "window")),
-                             before: try parseRect(fit["before"], "before"), after: try parseRect(fit["after"], "after"))
+                             before: try parseRect(fit["before"], "before"), afters: try afters.map { try parseRect($0, "afters") })
         })
     default:
         throw bad("Unknown op.")

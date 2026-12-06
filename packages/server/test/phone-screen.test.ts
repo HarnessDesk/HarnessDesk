@@ -1,13 +1,13 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdirSync, readdirSync } from 'node:fs'
+import { readFile, rename, rmdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ComputerEngine, ScreenStreams, type ComputerControl as ComputerLease, type ComputerHelperTransport, type ScreenStream } from '@harnessdesk/cordis-host'
 import type { LeadDeviceRef, PhoneTier, ScreenEvent, ScreenViewport } from '@harnessdesk/protocol'
 import { Logger } from '../src/log.js'
-import { PhoneScreen, SCREEN_FLOW, type PhoneScreenLink } from '../src/phone-screen.js'
+import { PhoneScreen, PhoneScreenFits, SCREEN_FLOW, type PhoneScreenLink } from '../src/phone-screen.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -58,7 +58,9 @@ async function rig(t: TestContext, options: RigOptions = {}) {
   const dir = options.dir ?? tempDir('hd-phone-screen-')
   const helperDir = join(dir, 'helper')
   mkdirSync(helperDir, { recursive: true })
-  const real = options.streams ?? new ScreenStreams({ executable: process.execPath, args: [fake], env: { ...process.env, FAKE_SCREEN: JSON.stringify(options.config ?? {}), FAKE_SCREEN_DIR: helperDir } })
+  const real = options.streams ?? new ScreenStreams({ executable: process.execPath, args: [fake], env: {
+    ...process.env, FAKE_SCREEN: JSON.stringify(options.config ?? {}), FAKE_SCREEN_DIR: helperDir, FAKE_SCREEN_FITS: join(dir, 'phone-screen', 'fits.json'),
+  } })
   const opened: ScreenStream[] = []
   const streams = { supported: () => real.supported(), once: real.once.bind(real), open: (handlers: Parameters<ScreenStreams['open']>[0]) => { const s = real.open(handlers); opened.push(s); return s } }
   const permissions = { accessibility: true, screenRecording: true, ...options.permissions }
@@ -201,6 +203,24 @@ test('credit returns only while the phone keeps up: eight unacknowledged frames 
   assert.equal(first.length, 4 + 20 + 512)
   r.screen.stats({ device: ref(), stream: started.stream, seq: 9 })
   await until(() => r.link.media.length > 9, 5000, 'more frames')
+})
+
+test('acknowledgements count across the wrap of the frame number: after 4294967295 comes 1', async t => {
+  const r = await rig(t, { config: { seqBefore: 0xffff_fffd } })
+  const started = await r.start()
+  await until(() => r.screen.flow()?.stalled === true, 5000, 'a stall')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  const seqs = r.link.media.map(body => new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(8))
+  assert.deepEqual(seqs.slice(0, 4), [0xffff_fffe, 0xffff_ffff, 1, 2], 'the helper skips 0')
+  assert.equal(r.screen.flow()!.unacknowledged, seqs.length)
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 0 })
+  assert.equal(r.screen.flow()!.unacknowledged, seqs.length, '0 acknowledges no frame')
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 0xffff_ffff })
+  assert.equal(r.screen.flow()!.unacknowledged, seqs.length - 2, 'the frames numbered after the wrap still wait')
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 2 })
+  assert.equal(r.screen.flow()!.unacknowledged, seqs.length - 4)
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 0xffff_fffe })
+  assert.equal(r.screen.flow()!.unacknowledged, seqs.length - 4, 'an older acknowledgement takes nothing back')
 })
 
 test('transport pressure and a missing connection hold credit; the session waits for the phone to come back', async t => {
@@ -393,6 +413,81 @@ test('a locked screen is refused at start, reported in the state, and cleared by
   assert.equal((await r.screen.state()).available, true)
 })
 
+test('a window moves only once the host has its record on disk: at a start, a refit and a followed window', async t => {
+  const windows = [
+    { id: 11, pid: 501, app: 'TextEdit', bundleId: 'com.apple.TextEdit', title: 'Notes.txt', size: { width: 900, height: 700 }, frontmost: true, fullScreen: false },
+    { id: 21, pid: 501, app: 'TextEdit', bundleId: 'com.apple.TextEdit', title: 'Untitled', size: { width: 800, height: 600 }, frontmost: false, fullScreen: false },
+  ]
+  const r = await rig(t, { config: { windows, frameMs: 1000 } })
+  const started = await r.start()
+  assert.equal(started.fitted, true)
+  await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...viewport, width: 420 } })
+  await r.helper().request('simulate', { follow: 21 })
+  await until(() => r.link.events.some(e => e.kind === 'resized'), 5000, 'the follow')
+  const moves = await r.lines('moves.ndjson')
+  assert.deepEqual(moves.map(move => [move.window, move.after.width, move.onDisk]), [[11, 390, true], [11, 420, true], [21, 420, true]],
+    'every move found its record already in fits.json')
+})
+
+test('a window whose record cannot be saved is not moved: the start answers unfitted and the session goes on', async t => {
+  const dir = tempDir('hd-phone-screen-unsaved-')
+  // A folder where the record file goes, so every save of fits.json fails.
+  mkdirSync(join(dir, 'phone-screen', 'fits.json'), { recursive: true })
+  const r = await rig(t, { dir, config: { frameMs: 1000 } })
+  const started = await r.start()
+  assert.equal(started.fitted, false)
+  assert.deepEqual(started.size, { width: 900, height: 700 }, 'the window kept its size')
+  assert.deepEqual(await r.lines('moves.ndjson'), [])
+  assert.equal((await r.screen.state()).session?.device, PHONE, 'the phone uses the window as it is')
+  assert.deepEqual(await r.screen.stop({ device: ref(), stream: started.stream }), { restored: false })
+  assert.deepEqual(await r.lines('restores.ndjson'), [], 'nothing was moved, so nothing goes back')
+})
+
+test('a refit whose helper stops before the window moves still puts the window back: the record holds every frame it was fitted to', async t => {
+  const r = await rig(t, { config: { frameMs: 1000, crashBeforeMove: 2 } })
+  const started = await r.start()
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...viewport, width: 420 } }), code('failed'))
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.equal(r.link.ended()[0]!.reason, 'failed')
+  assert.deepEqual((await r.lines('moves.ndjson')).map(move => move.after.width), [390], 'the window never took the refit')
+  await until(async () => (await r.lines('restores.ndjson')).length === 1, 5000, 'the restore')
+  const frame = (width: number) => ({ x: 40, y: 60, width, height: 700 })
+  assert.deepEqual((await r.lines('restores.ndjson'))[0], { from: 'restore', fits: [{ pid: 501, window: 11, before: frame(900), afters: [frame(390), frame(420)] }] },
+    'the first frame, and the frame the window still sits at beside the one it never took')
+  assert.deepEqual(JSON.parse(await readFile(join(r.dir, 'phone-screen', 'fits.json'), 'utf8')), { fits: [] })
+})
+
+test('fits.json: a window fitted again keeps its first frame and its latest four, and a save that fails changes neither memory nor disk', async () => {
+  const path = join(tempDir('hd-phone-screen-fits-'), 'phone-screen', 'fits.json')
+  const at = (width: number) => ({ x: 40, y: 60, width, height: 700 })
+  const fits = new PhoneScreenFits(path)
+  await fits.record({ pid: 501, window: 11, before: at(900), afters: [at(390)] })
+  // A helper that reports the phone-sized frame as `before` does not replace the first one.
+  await fits.record({ pid: 501, window: 11, before: at(390), afters: [at(420)] })
+  await fits.record({ pid: 501, window: 11, before: at(900), afters: [at(390)] })
+  assert.deepEqual(fits.list(), [{ pid: 501, window: 11, before: at(900), afters: [at(420), at(390)] }])
+  for (const width of [440, 460, 480]) await fits.record({ pid: 501, window: 11, before: at(900), afters: [at(width)] })
+  const kept = [{ pid: 501, window: 11, before: at(900), afters: [at(390), at(440), at(460), at(480)] }]
+  assert.deepEqual(fits.list(), kept)
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { fits: kept })
+  const saved = await readFile(path, 'utf8')
+
+  // A folder where the file goes: the next save cannot replace it.
+  await rename(path, `${path}.kept`)
+  mkdirSync(path)
+  await assert.rejects(fits.record({ pid: 501, window: 11, before: at(900), afters: [at(500)] }))
+  await assert.rejects(fits.forget(new Set(['501:11'])))
+  assert.deepEqual(fits.list(), kept, 'memory as it was')
+  assert.deepEqual(readdirSync(dirname(path)).sort(), ['fits.json', 'fits.json.kept'], 'nothing written beside it')
+  await rmdir(path)
+  await rename(`${path}.kept`, path)
+  assert.equal(await readFile(path, 'utf8'), saved)
+  // The next save that works writes what memory holds, without the change that failed.
+  await fits.record({ pid: 502, window: 12, before: at(800), afters: [at(390)] })
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { fits: [...kept, { pid: 502, window: 12, before: at(800), afters: [at(390)] }] })
+  assert.deepEqual(new PhoneScreenFits(path).list(), fits.list(), 'read back as written')
+})
+
 test('a helper crash ends the session as failed and the host puts every fitted window back from fits.json', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const started = await r.start()
@@ -420,6 +515,8 @@ test('a host that stopped mid-session puts the windows back at its next start, a
   const restore = (await r.lines('restores.ndjson'))[0]
   // Oldest first, in fit order: the helper walks the list backwards, so the most recently fitted goes back first.
   assert.deepEqual(restore.fits.map((one: { window: number }) => one.window), [11, 21], 'in fit order')
+  // A file written with one `after` per window reads as a list of one.
+  assert.deepEqual(restore.fits[0], { pid: 501, window: 11, before: fit(11, 40).before, afters: [fit(11, 40).after] })
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'phone-screen', 'fits.json'), 'utf8')), { fits: [] })
 })
 
@@ -523,7 +620,7 @@ test('quitting the desk ends a session at the desk and puts its windows back', a
  * scripted helper above stands in for it everywhere else.
  */
 const realHelper = process.env.HD_SCREEN_HELPER
-const synthetic = () => new ScreenStreams({ executable: realHelper!, env: { ...process.env, HD_SCREEN_SYNTHETIC: '1' } })
+const synthetic = () => new ScreenStreams({ executable: realHelper!, synthetic: true })
 const skipReal = realHelper ? false : 'set HD_SCREEN_HELPER to a built hd-mac-control to run against the real helper'
 const key = (name: string) => ({ k: 'key' as const, key: name, modifiers: ['command' as const] })
 
@@ -577,4 +674,17 @@ test('the real helper, synthetic desk: a lock ends the session at the desk and r
   assert.equal((await r.screen.state()).reason, 'locked')
   await until(async () => { try { await r.screen.windows({ device: ref() }); return true } catch { return false } }, 15_000, 'the lock to lift')
   assert.equal((await r.screen.state()).reason, undefined)
+})
+
+test('the real helper, synthetic desk: a window whose record cannot be saved is streamed where it is', { skip: skipReal, timeout: 60_000 }, async t => {
+  const dir = tempDir('hd-phone-screen-real-unsaved-')
+  // A folder where the record file goes, so every save of fits.json fails.
+  mkdirSync(join(dir, 'phone-screen', 'fits.json'), { recursive: true })
+  const r = await rig(t, { dir, streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  assert.equal(started.fitted, false)
+  assert.deepEqual(started.size, { width: 1280, height: 800 }, 'the synthetic window kept its frame')
+  await until(() => r.link.media.length >= 3, 10_000, 'frames of the window as it is')
+  assert.deepEqual(await r.screen.stop({ device: ref(), stream: started.stream }), { restored: false })
 })

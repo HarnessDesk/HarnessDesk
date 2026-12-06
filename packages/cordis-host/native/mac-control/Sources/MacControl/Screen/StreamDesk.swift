@@ -87,7 +87,7 @@ struct CaptureTarget: Equatable {
 /// so the session and the wire do not change.
 @MainActor protocol Stage: AnyObject {
     /// Fits (or places) the window for the viewport; returns its frame after and whether the fit took.
-    func present(_ window: DeskWindow, viewport: ScreenViewport) -> (frame: ScreenRect, fitted: Bool)
+    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> (frame: ScreenRect, fitted: Bool)
     /// Every window this session fitted, most recently fitted last.
     var fits: [FitRecord] { get }
     /// Puts every fitted window back by the restore rule; true when at least one went back and none was left.
@@ -96,22 +96,28 @@ struct CaptureTarget: Equatable {
 
 /// The fit in place: `round(pane ÷ textScale)` clamped to the visible frame,
 /// position then size through Accessibility, read back, nudged on screen. A
-/// `fit` event goes out before every move, and again when the frame taken
-/// differs from the frame asked for.
+/// `fit` event goes out before every move and the move waits for the host to
+/// say its record is saved; a window the host could not record is not moved.
+/// Another `fit` follows when the frame taken differs from the frame asked for.
 @MainActor final class FitStage: Stage {
     private unowned let desk: Desk
-    private let announce: (FitRecord) -> Void
+    /// Sends a `fit` event; true once the host has its record on disk.
+    private let announce: (FitRecord) async -> Bool
     private(set) var fits: [FitRecord] = []
-    init(desk: Desk, announce: @escaping (FitRecord) -> Void) { self.desk = desk; self.announce = announce }
+    init(desk: Desk, announce: @escaping (FitRecord) async -> Bool) { self.desk = desk; self.announce = announce }
 
-    func present(_ window: DeskWindow, viewport: ScreenViewport) -> (frame: ScreenRect, fitted: Bool) {
+    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> (frame: ScreenRect, fitted: Bool) {
         guard let current = desk.axFrame(window) else { return (window.frame, false) }
         if desk.isFullScreen(window) { return (current, false) }
         guard let display = desk.display(for: current) else { return (current, false) }
         let target = ScreenFit.target(window: current, viewport: viewport, visible: display.visible)
         if ScreenFit.same(target, current) { return (current, true) }
-        let before = fits.first { $0.pid == window.pid && $0.window == window.id }?.before ?? current
-        record(FitRecord(pid: window.pid, window: window.id, before: before, after: target))
+        // A window fitted again keeps the frame it had before the first fit, and every frame it was fitted to since.
+        let known = fits.first { $0.pid == window.pid && $0.window == window.id }
+        let fit = known?.adding(target) ?? FitRecord(pid: window.pid, window: window.id, before: current, after: target)
+        // The host's record of where the window was comes first: if the host cannot keep it, the window stays put.
+        guard await announce(fit) else { return (current, false) }
+        keep(fit)
         _ = desk.setFrame(window, to: target)
         var actual = desk.axFrame(window) ?? target
         if !display.visible.contains(actual) {
@@ -121,13 +127,17 @@ struct CaptureTarget: Equatable {
                 actual = desk.axFrame(window) ?? nudged
             }
         }
-        if !ScreenFit.same(actual, target) { record(FitRecord(pid: window.pid, window: window.id, before: before, after: actual)) }
+        if !ScreenFit.same(actual, target) {
+            // The window already moved: this session's own restore needs the frame it took whatever the host answers.
+            let taken = fit.adding(actual)
+            keep(taken)
+            _ = await announce(taken)
+        }
         return (actual, ScreenFit.accepted(target: target.size, actual: actual.size))
     }
-    private func record(_ fit: FitRecord) {
+    private func keep(_ fit: FitRecord) {
         fits.removeAll { $0.pid == fit.pid && $0.window == fit.window }
         fits.append(fit)
-        announce(fit)
     }
     func restoreAll() -> Bool {
         let result = restore(fits)

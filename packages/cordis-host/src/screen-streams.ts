@@ -68,8 +68,8 @@ export interface ScreenStreamHandlers {
    */
   onExit(expected: boolean): void
   /**
-   * A refusal that answers no request: a command with no reply (`credit`, `keyframe`, `rate`) that failed validation,
-   * or a line the helper could not read an id from. The stream goes on; the code is all there is to record.
+   * A refusal that answers no request: a command with no reply (`credit`, `keyframe`, `rate`, `recorded`) that failed
+   * validation, or a line the helper could not read an id from. The stream goes on; the code is all there is to record.
    */
   onRefused?(code: string): void
 }
@@ -133,7 +133,7 @@ export class ScreenStream {
     })
   }
 
-  /** A command with no reply: `credit`, `keyframe`, `rate`. False once the helper is gone. */
+  /** A command with no reply: `credit`, `keyframe`, `rate`, `recorded`. False once the helper is gone or ending. */
   send(op: string, args: Record<string, unknown> = {}): boolean {
     if (this.#gone || this.#ending) return false
     return this.#write(op, args) !== null
@@ -210,7 +210,13 @@ export interface ScreenStreamsOptions {
   readonly executable?: string
   /** Arguments before `--stream`; tests run a fake helper as `node <script>`. */
   readonly args?: readonly string[]
+  /** The helper's environment; this process's when absent. `HD_SCREEN_SYNTHETIC` in it is never passed on. */
   readonly env?: NodeJS.ProcessEnv
+  /**
+   * The helper's synthetic desk (docs/phone-screen.md): a drawn pattern in place of the real desk. Development and test
+   * runs only; the shell passes it for a build that runs out of a checkout, never for the packaged app.
+   */
+  readonly synthetic?: boolean
   readonly spawn?: typeof spawn
   readonly platform?: string
   readonly release?: string
@@ -231,8 +237,10 @@ export class ScreenStreams {
 
   open(handlers: ScreenStreamHandlers): ScreenStream {
     if (!this.supported()) throw new ScreenHelperError('failed', 'This computer cannot stream its apps.')
+    // The synthetic desk is this option or nothing: a variable the host was started with never reaches the helper.
+    const { HD_SCREEN_SYNTHETIC: _inherited, ...env } = this.options.env ?? process.env
     const child = (this.options.spawn ?? spawn)(macControlExecutable(this.options.executable), [...(this.options.args ?? []), '--stream'], {
-      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(this.options.env ? { env: this.options.env } : {}),
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: this.options.synthetic === true ? { ...env, HD_SCREEN_SYNTHETIC: '1' } : env,
     })
     return new ScreenStream(child, handlers, this.options.timeoutMs)
   }

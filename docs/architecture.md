@@ -1134,8 +1134,10 @@ id-less `screen/stop`. `PhoneScreen` (`packages/server/src/phone-screen.ts`)
 owns the session and reaches the handlers through `ctx.screen`. It takes the
 computer-use lease as `phone:<device>`, drives one `hd-mac-control --stream`
 process through `ScreenStreams` in `packages/cordis-host`, and records each
-fitted window in `phone-screen/fits.json` before answering, so a crash still
-puts windows back. Frames leave on a media lane beside the JSON lane: plaintext
+fitted window in `phone-screen/fits.json` before the helper may move it (the
+helper waits for the host's `recorded`; a frame macOS gives instead of the one
+asked for is written just after), so a crash still puts windows back.
+Frames leave on a media lane beside the JSON lane: plaintext
 kind `0x02` in the same end-to-end session, with its own send budget, sealed
 only while the transport (LAN or relay) has room. The host hands the helper
 one frame of credit at a time while the phone's connection keeps up and its

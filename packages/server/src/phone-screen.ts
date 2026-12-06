@@ -100,17 +100,29 @@ const windowOf = (value: unknown): ScreenWindow | null => {
   return { id: v.id, app, bundleId: v.bundleId, title, size, frontmost: v.frontmost, fullScreen: v.fullScreen }
 }
 interface Frame { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-interface Fit { readonly pid: number; readonly window: number; readonly before: Frame; readonly after: Frame }
+/**
+ * Where a session fitted a window: the frame it had before the first fit, and the frames it was fitted to since,
+ * oldest first, the latest `FIT_FRAMES`. The helper puts the window back while it sits at any of them, so a refit the
+ * window never took (the helper stopped first) still leaves it restorable.
+ */
+interface Fit { readonly pid: number; readonly window: number; readonly before: Frame; readonly afters: readonly Frame[] }
+const FIT_FRAMES = 4
 const frameOf = (value: unknown): Frame | null => {
   const v = record(value)
   const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e6
   return v && finite(v.x) && finite(v.y) && finite(v.width) && finite(v.height) && v.width > 0 && v.height > 0 ? { x: v.x, y: v.y, width: v.width, height: v.height } : null
 }
+const sameFrame = (a: Frame, b: Frame) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+/** Each frame once, at its latest place, the latest `FIT_FRAMES`. */
+const framesOf = (frames: readonly Frame[]): Frame[] =>
+  frames.filter((frame, at) => !frames.slice(at + 1).some(later => sameFrame(later, frame))).slice(-FIT_FRAMES)
+/** A record in fits.json (`afters`, or the single `after` it held before), or a `fit` event, which names one frame. */
 const fitOf = (value: unknown): Fit | null => {
   const v = record(value)
   if (!v || !whole(v.pid, 1, 0x7fff_ffff) || !whole(v.window, 1, SCREEN_LIMITS.u32)) return null
-  const before = frameOf(v.before), after = frameOf(v.after)
-  return before && after ? { pid: v.pid, window: v.window, before, after } : null
+  const before = frameOf(v.before)
+  const afters = framesOf((Array.isArray(v.afters) ? v.afters : [v.after]).map(frameOf).filter((frame): frame is Frame => frame !== null))
+  return before && afters.length > 0 ? { pid: v.pid, window: v.window, before, afters } : null
 }
 
 /** The switch: off by default, and a file that cannot be read is off. */
@@ -136,10 +148,14 @@ export class PhoneScreenSettings {
   }
 }
 
-/** Every window a session fitted, so a crash still puts it back: the latest record per process and window. */
+/**
+ * Every window a session fitted, so a crash still puts it back: one record per process and window. A change is made
+ * on disk first and kept in memory only once the file holds it, so a save that fails leaves both as they were, and a
+ * later save never carries it.
+ */
 export class PhoneScreenFits {
   static readonly MAX = 64
-  #fits: Fit[]
+  #fits: readonly Fit[]
   #writing: Promise<void> = Promise.resolve()
   constructor(readonly path: string) {
     let fits: Fit[] = []
@@ -152,22 +168,38 @@ export class PhoneScreenFits {
   /** Oldest first, in fit order: the helper walks the list backwards, so the most recently fitted window goes back first. */
   list(): readonly Fit[] { return [...this.#fits] }
   get size(): number { return this.#fits.length }
+  /** A window fitted again keeps its first `before` and adds the new frames to the ones it was fitted to. */
   record(fit: Fit): Promise<void> {
-    this.#fits = [...this.#fits.filter(known => known.pid !== fit.pid || known.window !== fit.window), fit].slice(-PhoneScreenFits.MAX)
-    return this.#save()
+    return this.#change(fits => {
+      const known = fits.find(other => fitKey(other) === fitKey(fit))
+      const merged = known ? { ...fit, before: known.before, afters: framesOf([...known.afters, ...fit.afters]) } : fit
+      return [...fits.filter(other => fitKey(other) !== fitKey(fit)), merged].slice(-PhoneScreenFits.MAX)
+    })
   }
-  forget(keys: ReadonlySet<string>): Promise<void> {
-    this.#fits = this.#fits.filter(fit => !keys.has(fitKey(fit)))
-    return this.#save()
-  }
-  clear(): Promise<void> { this.#fits = []; return this.#save() }
+  forget(keys: ReadonlySet<string>): Promise<void> { return this.#change(fits => fits.filter(fit => !keys.has(fitKey(fit)))) }
+  clear(): Promise<void> { return this.#change(() => []) }
   idle(): Promise<void> { return this.#writing.catch(() => {}) }
-  #save(): Promise<void> {
-    this.#writing = this.#writing.catch(() => {}).then(() => replace(this.path, `${JSON.stringify({ fits: this.#fits })}\n`))
-    return this.#writing
+  #change(next: (fits: readonly Fit[]) => readonly Fit[]): Promise<void> {
+    const work = this.#writing.catch(() => {}).then(async () => {
+      const fits = next(this.#fits)
+      await replace(this.path, `${JSON.stringify({ fits })}\n`)
+      this.#fits = fits
+    })
+    this.#writing = work
+    return work
   }
 }
 const fitKey = (fit: { pid: number; window: number }) => `${fit.pid}:${fit.window}`
+
+/**
+ * Whether frame `seq` comes after frame `than`. The helper numbers a stream's frames itself, a u32 from 1 that wraps
+ * past 4294967295 to 1 and never uses 0 (docs/phone-screen.md, "Media frames"); the host only reads the number. So
+ * the order is serial-number arithmetic over u32 (RFC 1982): newer when less than half the number space ahead.
+ */
+const newerFrame = (seq: number, than: number): boolean => {
+  const ahead = (seq - than) >>> 0
+  return ahead !== 0 && ahead < 0x8000_0000
+}
 
 async function replace(path: string, contents: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
@@ -363,7 +395,8 @@ export class PhoneScreen {
   stats(params: ScreenStatsParams): Record<string, never> {
     const live = this.#session(params.device, params.stream)
     live.lastStatsAt = this.#now()
-    live.handed = live.handed.filter(seq => seq > params.seq)
+    // 0 is no frame: a phone that has decoded nothing yet acknowledges nothing.
+    if (params.seq !== 0) live.handed = live.handed.filter(seq => newerFrame(seq, params.seq))
     this.#pump(live)
     return {}
   }
@@ -458,17 +491,26 @@ export class PhoneScreen {
       helper = this.options.streams.open({
         onEvent: event => {
           if (event.event === 'fit') {
+            // The helper moves the window only once this answers that the record is on disk (docs/phone-screen.md), so
+            // fits.json knows a window before it moves; the frame a nudged window took is the one written after. A fit
+            // that cannot be read or saved is answered too, as not saved: that window stays where it is.
             const fit = fitOf(event)
-            if (!fit) return
-            fitted.add(fitKey(fit))
-            void this.#fits.record(fit).catch(error => this.options.logger.info('phone screen fit not saved', { error: error instanceof Error ? error.name : 'error' }))
+            if (fit) fitted.add(fitKey(fit))
+            const saved = fit
+              ? this.#fits.record(fit).then(() => true, error => {
+                this.options.logger.info('phone screen fit not saved', { error: error instanceof Error ? error.name : 'error' })
+                return false
+              })
+              : Promise.resolve(false)
+            const seq = event.seq
+            if (whole(seq, 1, Number.MAX_SAFE_INTEGER)) void saved.then(ok => { helper.send('recorded', { seq, saved: ok }) })
             return
           }
           if (live) this.#event(live, event)
         },
         onFrame: unit => { if (live) this.#frame(live, unit) },
         onExit: () => { if (live && !live.ending) void this.#end(live, 'failed') },
-        // A refused `credit`, `keyframe` or `rate`: a host bug worth seeing, not a reason to end the session.
+        // A refused `credit`, `keyframe`, `rate` or `recorded`: a host bug worth seeing, not a reason to end the session.
         onRefused: code => this.options.logger.info('phone screen helper refused a command', { code }),
       })
     } catch {

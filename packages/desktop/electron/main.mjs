@@ -25,6 +25,7 @@ import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } fr
 import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
 import { leadEnabled } from './lead-feature.mjs'
+import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
 
@@ -750,6 +751,8 @@ const start = async () => {
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
     ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),
+    // The phone screen's drawn test desk, for a build run out of a checkout; the packaged app never takes it.
+    syntheticScreen: syntheticScreen({ packaged: app.isPackaged, env: process.env }),
     // Control is granted once every display shows the indicator.
     onComputerControl: control => computerIndicator.show(control),
     // The host pins the service origin and sign-in path before calling this.

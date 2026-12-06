@@ -225,9 +225,13 @@ typed text never appears in a log, the stats or an error.
 
 The one thing written down is where a fitted window was: the helper reports a
 window's frame before it moves it, and the host keeps those frames in
-`phone-screen/fits.json` in the desk home — process id, window number and two
-rectangles, no titles or pictures — so a crash still puts the window back. The
-list empties as windows are restored. See [this computer's apps on a phone](phone-screen.md).
+`phone-screen/fits.json` in the desk home — process id, window number, the
+frame before the fit and up to four frames it was fitted to, no titles or
+pictures — so a crash still puts the window back. The window moves only once
+that file holds the frame asked for (the frame of a window macOS places
+elsewhere is written just after); a window the host cannot record is streamed
+where it is. The list empties as windows are restored. See
+[this computer's apps on a phone](phone-screen.md).
 
 ### Optional Lead provider requests
 

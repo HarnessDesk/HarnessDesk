@@ -14,15 +14,20 @@ final class StreamFlag: @unchecked Sendable {
 /// One phone session: the commands, the window shown, the fits and the watch
 /// for locks, closed windows, followed windows and resizes. Commands run one at
 /// a time; `credit`, `keyframe` and `rate` reach the video pipeline straight
-/// from the reader so a long command never starves the picture.
+/// from the reader so a long command never starves the picture, and `recorded`
+/// reaches the fit waiting for it the same way.
 @MainActor final class StreamSession {
     let desk: Desk
     let output: StreamOutput
     let pipeline: VideoPipeline
     let policy: AppPolicy
     let stopping = StreamFlag()
-    private lazy var stage = FitStage(desk: desk) { [output] fit in
-        output.event("fit", ["pid": fit.pid, "window": fit.window, "before": fit.before.json, "after": fit.after.json])
+    /// The host's `recorded` answers, handed over by the stdin reader.
+    let receipts = FitReceipts()
+    private lazy var stage = FitStage(desk: desk) { [output, receipts] fit in
+        guard let seq = receipts.next() else { return false }
+        output.event("fit", ["seq": seq, "pid": fit.pid, "window": fit.window, "before": fit.before.json, "after": fit.after.json])
+        return await receipts.saved(seq)
     }
     private let limiter = InputRateLimiter()
     private var viewport: ScreenViewport?
@@ -84,7 +89,7 @@ final class StreamFlag: @unchecked Sendable {
             case .rate(let fps, _):
                 // The pipeline already has the new rate; capture follows a new frame rate.
                 if let fps, streaming { await desk.setCaptureRate(fps: fps) }
-            case .credit, .keyframe:
+            case .credit, .keyframe, .recorded:
                 break
             case .stop(let restore):
                 await finish(restore: restore, replyTo: request.id)
@@ -115,7 +120,7 @@ final class StreamFlag: @unchecked Sendable {
         self.viewport = viewport
         pipeline.queue.sync { [pipeline] in pipeline.setRate(fps: fps, bitrate: bitrate) }
         do {
-            let (frame, fitted) = stage.present(window, viewport: viewport)
+            let (frame, fitted) = await stage.present(window, viewport: viewport)
             desk.raise(window)
             guard let display = desk.display(for: frame) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
             let shown = desk.window(window.id) ?? window
@@ -142,7 +147,7 @@ final class StreamFlag: @unchecked Sendable {
     @discardableResult private func show(_ window: DeskWindow, raise: Bool, announce: Bool, refit: Bool = true) async throws -> CaptureTarget {
         guard let viewport else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
         let frame: ScreenRect
-        if refit { frame = stage.present(window, viewport: viewport).frame } else { frame = window.frame }
+        if refit { frame = await stage.present(window, viewport: viewport).frame } else { frame = window.frame }
         if raise { desk.raise(window) }
         guard let display = desk.display(for: frame) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
         let shown = desk.window(window.id) ?? window
@@ -231,6 +236,7 @@ final class StreamFlag: @unchecked Sendable {
         guard !finished else { return }
         finished = true; streaming = false
         stopping.set()
+        receipts.close()
         desk.releaseInput()
         let stats = pipeline.queue.sync { [pipeline] () -> VideoPipeline.Stats in pipeline.stop(); return pipeline.stats }
         await desk.stopCapture()
@@ -244,7 +250,9 @@ final class StreamFlag: @unchecked Sendable {
 /// `hd-mac-control --stream`: reads commands until stdin ends.
 @MainActor func runScreenStream() async {
     let output = StreamOutput()
-    let synthetic = ProcessInfo.processInfo.environment["HD_SCREEN_SYNTHETIC"] == "1"
+    // Development and test runs only: inside the packaged app the helper always streams the real desk.
+    let synthetic = syntheticDeskRequested(environment: ProcessInfo.processInfo.environment,
+                                           executablePath: Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? "")
     guard let policy = try? AppPolicy.bundled() else {
         output.fail(nil, ControlFailure(ScreenCode.failed, "The app policy is missing."))
         return
@@ -278,6 +286,7 @@ final class StreamFlag: @unchecked Sendable {
 
     let (requests, continuation) = AsyncStream<ScreenRequest>.makeStream(bufferingPolicy: .unbounded)
     let stopping = current.stopping
+    let receipts = current.receipts
     let reader = Thread {
         // read(2) returns what the pipe holds; FileHandle would wait for a full buffer.
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -307,8 +316,10 @@ final class StreamFlag: @unchecked Sendable {
                 case .rate(let fps, let bitrate):
                     pipeline.queue.async { pipeline.setRate(fps: fps, bitrate: bitrate) }
                     if fps != nil { continuation.yield(request) }
+                // Answered here, not queued: the command that sent the `fit` is waiting for it.
+                case .recorded(let seq, let saved): receipts.answer(seq, saved: saved)
                 case .stop:
-                    stopping.set(); continuation.yield(request)
+                    stopping.set(); receipts.close(); continuation.yield(request)
                 default:
                     continuation.yield(request)
                 }
@@ -318,6 +329,7 @@ final class StreamFlag: @unchecked Sendable {
                 output.fail(screenRequestId(line), ControlFailure(ScreenCode.badInput, "The command could not be read."))
             }
         }
+        receipts.close()
         continuation.finish()
     }
     reader.stackSize = 1 << 20

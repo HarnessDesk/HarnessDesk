@@ -239,6 +239,12 @@ export interface BootstrapOptions {
    */
   readonly iosHelperPath?: string
   readonly macHelperPath?: string
+  /**
+   * The phone screen's synthetic desk (docs/phone-screen.md), for development and test rigs: the helper draws a pattern
+   * and the host treats the macOS grants as given. The desktop passes it only when it is not packaged; the host never
+   * reads `HD_SCREEN_SYNTHETIC` itself.
+   */
+  readonly syntheticScreen?: boolean
   /** Shows or withdraws the stop indicator; control waits for a returned promise. */
   readonly onComputerControl?: (control: ComputerLease | null) => unknown
   readonly browserEngine?: BrowserEngine
@@ -305,13 +311,13 @@ export const createDefaultHost = (
   })
   const computer = new ComputerControl(computerEngine, computerSettings, options.accountOpenExternal)
   // A phone using this computer's apps holds the same lease, indicator and grants as computer use, through the same
-  // bundled helper in its stream mode. The helper's synthetic desk (HD_SCREEN_SYNTHETIC=1, docs/phone-screen.md)
-  // streams a drawn pattern and needs no macOS grant, so a test rig checks the phone end to end without them;
-  // computer use still asks macOS.
-  const syntheticScreen = process.env['HD_SCREEN_SYNTHETIC'] === '1'
+  // bundled helper in its stream mode. The helper's synthetic desk (`syntheticScreen`, docs/phone-screen.md) streams
+  // a drawn pattern and needs no macOS grant, so a development rig checks the phone end to end without them; computer
+  // use still asks macOS. Only an unpackaged build turns it on.
+  const syntheticScreen = options.syntheticScreen === true
   const phoneScreen = new PhoneScreen({
     stateDir,
-    streams: new ScreenStreams(options.macHelperPath ? { executable: options.macHelperPath } : {}),
+    streams: new ScreenStreams({ ...(options.macHelperPath ? { executable: options.macHelperPath } : {}), synthetic: syntheticScreen }),
     lease: {
       holder: () => computerEngine.holder(),
       claimExternal: (control, lost) => computerEngine.claimExternal(control, lost),

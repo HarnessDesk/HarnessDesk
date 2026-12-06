@@ -103,12 +103,26 @@ screen/stop ──────────────────────�
    then size through Accessibility (one-second messaging timeout per element),
    reads the frame back (apps enforce minimums and grids) and nudges it inside the
    visible frame. A full-screen window is not fitted: it streams as it is, and
-   the phone says so. The frame before the first fit reaches the host as a `fit`
-   event written before the window moves, and the host records it in
-   `<home>/phone-screen/fits.json` before it answers the phone, so a crash still
-   puts it back: a helper whose host goes away restores its windows itself before
-   exiting, and a host restores what a crashed helper left, then and on its next
-   start.
+   the phone says so. Each fit reaches the host as a `fit` event (the frame
+   before the session's first fit, and the frame asked for), and the window does
+   not move until the host has written it to `<home>/phone-screen/fits.json` and
+   said so (`recorded`). A window the host could not record is not fitted: it
+   streams as it is, and the start answers `fitted: false`. A helper whose host
+   goes away restores its windows itself before exiting, and a host restores
+   what a crashed helper left, then and on its next start.
+
+   One move is recorded after it happens: when macOS gives the window a frame
+   other than the one asked for, or the nudge moves it, the second `fit` naming
+   the frame it took is written after the move. If both the helper and the host
+   end between that move and that save, the file knows only the frame asked
+   for, and the window, which is not at it, stays phone-sized. Every other move
+   is on disk first. A record for a window that never moved (its save finished
+   after the helper gave up waiting) is harmless: restore finds the window at
+   none of its frames and leaves it, and the session's end clears it.
+
+   While the helper waits for a record, the commands behind it wait too: input,
+   `viewport`, and the stream following a window. Each wait lasts at most five
+   seconds; a nudged window waits twice.
 2. **Raise.** The app is activated and the window raised and made key, so it is
    painting and receives input. (A covered window can stop painting.)
 3. **Capture.** ScreenCaptureKit on the window's display, including every
@@ -322,13 +336,17 @@ u8  version = 1
 u8  codec        1 = H.264 (2 = HEVC, reserved)
 u8  flags        bit 0: keyframe
 u8  reserved = 0
-u32be seq        per stream, from 1
+u32be seq        per stream, from 1; after 4294967295 comes 1, never 0
 u64be ptsMicros
 u16be width      pixels
 u16be height
 ...              access unit: NAL units, each u32be length + NAL (AVCC);
                  a keyframe starts with its SPS and PPS
 ```
+
+The helper numbers the frames; the host and the phone only compare the
+numbers, with serial-number arithmetic over u32 (a number is newer when it is
+less than half the number space ahead), so the order holds across the wrap.
 
 A frame larger than the transport's 1 MiB frame limit is never produced: the
 encoder's data-rate limit and the keyframe cap hold it under 900 KiB, and an
@@ -339,7 +357,8 @@ oversize unit is dropped with a keyframe requested.
 The host starts the helper with two credits and returns one when a frame was
 handed to the transport **and** the transport holds less than 512 KiB **and**
 fewer than 8 frames are unacknowledged by the phone's `screen/stats` (which the
-phone sends at least every 250 ms while streaming). Unacknowledged frames
+phone sends at least every 250 ms while streaming; its `seq` acknowledges that
+frame and every one before it, and 0 acknowledges none). Unacknowledged frames
 holding the credit for 2 s halve the bitrate (floor 300 kbit/s); 2 s without a
 stall raise it by a quarter (ceiling 8 Mbit/s on the local network, 3 Mbit/s
 through the relay). A decode error on the phone asks `screen/keyframe`, which
@@ -367,7 +386,7 @@ once the phone has a connection again.
   results sit beside `id` and `ok` at the top level: `{"id":1,"ok":true,"size":{…},…}`
   or `{"id":1,"ok":false,"code":"noWindow","message":"…"}`, `code` one of the
   error codes above. An event is `{"event": …}` with no `id`. A command with no
-  reply (`credit`, `keyframe`, `rate`) is still answered when it fails
+  reply (`credit`, `keyframe`, `rate`, `recorded`) is still answered when it fails
   validation, `{"id":…,"ok":false,"code":"badInput"}`, and a line whose id
   cannot be read is refused without one; the host records the code and carries
   on. A reply naming an id the host never sent is a broken helper.
@@ -385,20 +404,32 @@ once the phone has a connection again.
 | `credit` | `{n}` | none |
 | `keyframe` | `{}` | none |
 | `rate` | `{fps, bitrate}` | none |
+| `recorded` | `{seq, saved}` | none; the host's answer to the `fit` event numbered `seq`, read as soon as it arrives |
 | `stop` | `{restore}` | `{restored}`: true when at least one window went back and none was left in place; then the process exits |
-| `restore` | `{fits: [{pid, window, before, after}]}`, oldest first in fit order | `{restored: number}`, the count put back |
+| `restore` | `{fits: [{pid, window, before, afters}]}`, oldest first in fit order; `afters` holds one to four frames | `{restored: number}`, the count put back |
 
 Events:
 
-- `{"event":"fit","pid","window","before","after"}` — written whenever the
-  helper is about to set a window's frame (the first fit, a refit for
-  `viewport`, a followed window), before it moves the window: `before` is the
-  frame the window had before this session first fitted it, unchanged by later
-  refits; `after` is the frame asked for. Once the frame is read back, if it
-  differs, another `fit` carries the frame the window took. Frames are
-  `{x, y, width, height}` in desk points, global, top-left origin, as
-  Accessibility reports them. The host keeps the latest per `pid` and `window`
-  in `fits.json`, and `restore` takes that list back.
+- `{"event":"fit","seq","pid","window","before","after"}` — written whenever
+  the helper is about to set a window's frame (the first fit, a refit for
+  `viewport`, a followed window): `before` is the frame the window had before
+  this session first fitted it, unchanged by later refits; `after` is the frame
+  asked for. `seq` counts the session's fits from 1. The host keeps one record
+  per `pid` and `window` in `fits.json`: the first `before`, and in `afters` the
+  frames the session fitted the window to, oldest first, the latest four (a file
+  an older desk wrote with a single `after` reads as a list of one). It answers
+  every `fit` with
+  `{"op":"recorded","seq","saved"}` once the file is written, `saved: false`
+  when it could not be. The helper moves the window only on `saved: true`; on
+  `saved: false`, on no answer within five seconds, or once `stop` or the end of
+  stdin has arrived, the window stays where it is and the fit reports
+  `fitted: false`. Once the frame is read back, if it differs, another `fit`
+  carries the frame the window took. That one is sent after the move: the
+  helper waits for its answer too, and its own restore uses the frame taken
+  whatever the answer. A command behind a fit waits for its answer, at most
+  five seconds per wait. Frames are `{x, y, width, height}` in desk points,
+  global, top-left origin, as Accessibility reports them. `restore` takes the
+  list in `fits.json` back.
 - `{"event":"resized","size","pixels","window"}` — the window changed by itself,
   or the stream followed another window; `window` is the `ScreenWindow` shown
   now. A window resized at the desk is not refitted; only `viewport` refits.
@@ -409,13 +440,23 @@ Events:
 - `{"event":"error","code","message"}` — the stream cannot continue.
 
 Restoring puts each fitted window back to `before` only if its frame is still
-`after` (the person did not move or resize it at the desk meanwhile), the most
-recently fitted first.
+one the session fitted it to, any of `afters` (the person did not move or
+resize it at the desk meanwhile; a refit the window never took leaves it at an
+earlier one), the most recently fitted first.
 
-With `HD_SCREEN_SYNTHETIC=1` in its environment, `windows` lists one synthetic
-window (id 1), `apps` one synthetic app, and `start` — for window 1 or any
-`open` target — streams a drawn test pattern through the real encoder,
-marking each input point on the picture. It needs no macOS grants, and a host
-started with the same variable reports both grants to the phone (computer use
-still asks macOS), so the phone and the host can be developed and checked end to
-end without touching a real app.
+The synthetic desk is for development and tests. With `HD_SCREEN_SYNTHETIC=1`,
+`windows` lists one synthetic window (id 1), `apps` one synthetic app, and
+`start` — for window 1 or any `open` target — streams a drawn test pattern
+through the real encoder, marking each input point on the picture. It needs no
+macOS grants, and the host reports both grants to the phone (computer use still
+asks macOS), so the phone and the host can be developed and checked end to end
+without touching a real app.
+
+Only a build that runs out of a checkout takes the switch. The desktop reads
+the variable only when `app.isPackaged` is false and passes the answer to the
+host as `syntheticScreen`; the standalone server (`packages/server/src/bin.ts`)
+reads it too. The host never reads the variable itself: it removes it from the
+helper's environment and adds it back only when `syntheticScreen` is set. The
+helper also ignores it when it runs from inside an app bundle, so a packaged
+app with the variable in its environment still streams the real desk and still
+asks macOS for its grants.

@@ -4,6 +4,17 @@ import CoreText
 import CoreVideo
 import ImageIO
 
+/// Whether stream mode draws the synthetic desk: `HD_SCREEN_SYNTHETIC=1`, and only for a helper built in a checkout.
+/// The packaged app carries this same release build inside its bundle, where the variable is ignored, so a variable
+/// that reaches the packaged app's helper some other way still leaves it on the real desk. A location that cannot be
+/// read is not a checkout.
+public func syntheticDeskRequested(environment: [String: String], executablePath: String) -> Bool {
+    guard environment["HD_SCREEN_SYNTHETIC"] == "1", !executablePath.isEmpty else { return false }
+    let parts = executablePath.split(separator: "/")
+    // macOS volumes are usually case-insensitive: `Foo.APP/contents` is still a bundle.
+    return !zip(parts, parts.dropFirst()).contains { $0.lowercased().hasSuffix(".app") && $1.lowercased() == "contents" }
+}
+
 /// What the synthetic window shows: a test pattern with a 10 % grid, colour
 /// bars, a sweeping bar (so every frame differs), a frame counter and the input
 /// points the phone sent, so phone and host can be checked end to end without

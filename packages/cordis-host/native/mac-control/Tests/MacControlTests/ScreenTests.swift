@@ -118,6 +118,30 @@ final class ScreenRestoreTests: XCTestCase {
         XCTAssertEqual(ScreenRestore.plan([]) { _ in nil }, [])
     }
 
+    func testAWindowStillAtAnyFrameItWasFittedToGoesBack() {
+        // Fitted at 390, then refitted to 420 by a helper that stopped before the window moved.
+        let before = ScreenRect(x: 100, y: 100, width: 1280, height: 800)
+        let refit = ScreenRect(x: 100, y: 100, width: 420, height: 844)
+        let fit = FitRecord(pid: 42, window: 1, before: before, after: after).adding(refit)
+        XCTAssertEqual(ScreenRestore.plan([fit]) { _ in after }, [.restore(fit)])
+        XCTAssertEqual(ScreenRestore.plan([fit]) { _ in refit }, [.restore(fit)])
+        XCTAssertEqual(ScreenRestore.plan([fit]) { _ in ScreenRect(x: 300, y: 100, width: 390, height: 844) }, [.leave(fit)])
+        XCTAssertEqual(ScreenRestore.plan([fit]) { _ in before }, [.leave(fit)], "a window already back is left alone")
+    }
+
+    func testAFitRecordKeepsTheFirstFrameAndTheLatestFourItWasFittedTo() {
+        let before = ScreenRect(x: 100, y: 100, width: 1280, height: 800)
+        let at = { (width: Double) in ScreenRect(x: 100, y: 100, width: width, height: 844) }
+        var fit = FitRecord(pid: 42, window: 1, before: before, after: at(390))
+        fit = fit.adding(at(420)).adding(at(390))
+        XCTAssertEqual(fit.afters, [at(420), at(390)], "a frame fitted to again is the latest, once")
+        XCTAssertEqual(fit.after, at(390))
+        for width in [440.0, 460, 480] { fit = fit.adding(at(width)) }
+        XCTAssertEqual(fit.afters, [at(390), at(440), at(460), at(480)])
+        XCTAssertEqual(fit.before, before)
+        XCTAssertEqual(ScreenLimits.fitFrames, 4)
+    }
+
     func testRestoredMeansSomethingWentBackAndNothingWasLeft() {
         let fit = FitRecord(pid: 1, window: 1, before: after, after: after)
         XCTAssertFalse(ScreenRestore.restored([]))
@@ -153,6 +177,76 @@ final class WindowStackTests: XCTestCase {
         XCTAssertEqual(stack.current, 7)
         XCTAssertEqual(stack.reconcile(open: [], appWindows: []), .gone)
         XCTAssertNil(stack.current)
+    }
+}
+
+final class SyntheticDeskSwitchTests: XCTestCase {
+    private let checkout = "/Volumes/Work/HarnessDesk/packages/cordis-host/dist/native/darwin-arm64/hd-mac-control"
+    private let packaged = "/Applications/HarnessDesk.app/Contents/Resources/native/mac/hd-mac-control"
+
+    func testOnlyTheExactValueInADevelopmentBuildTurnsItOn() {
+        XCTAssertTrue(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: checkout))
+        for value in ["", "0", "true", " 1", "01"] {
+            XCTAssertFalse(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": value], executablePath: checkout), value)
+        }
+        XCTAssertFalse(syntheticDeskRequested(environment: [:], executablePath: checkout))
+    }
+
+    func testAHelperInsideAnAppBundleAlwaysDrawsTheRealDesk() {
+        XCTAssertFalse(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: packaged))
+        XCTAssertFalse(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: "/Volumes/Work/Downloads/HarnessDesk 2.app/Contents/Resources/native/mac/hd-mac-control"))
+        XCTAssertFalse(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: "/Applications/HarnessDesk.APP/contents/Resources/native/mac/hd-mac-control"), "in any case")
+        XCTAssertFalse(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: ""), "an unknown location is not a checkout")
+        XCTAssertTrue(syntheticDeskRequested(environment: ["HD_SCREEN_SYNTHETIC": "1"], executablePath: "/Volumes/Work/notes.app.d/hd-mac-control"))
+    }
+}
+
+/// The record of a fit is on disk before the window moves: the helper waits for the host's answer to each `fit`.
+final class FitReceiptsTests: XCTestCase {
+    func testAFitIsSavedOnlyWhenTheHostAnswersThatItIs() async {
+        let receipts = FitReceipts(timeout: 5)
+        let first = receipts.next()!, second = receipts.next()!
+        XCTAssertEqual([first, second], [1, 2])
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { receipts.answer(first, saved: true) }
+        let saved = await receipts.saved(first)
+        XCTAssertTrue(saved)
+        receipts.answer(second, saved: false)
+        let refused = await receipts.saved(second)
+        XCTAssertFalse(refused, "a record the host could not write moves nothing")
+    }
+
+    func testAnAnswerCountsOnceAndOnlyForAFitThatWasSent() async {
+        let receipts = FitReceipts(timeout: 0.2)
+        receipts.answer(1, saved: true)
+        let seq = receipts.next()!
+        receipts.answer(seq, saved: false)
+        receipts.answer(seq, saved: true)
+        let saved = await receipts.saved(seq)
+        XCTAssertFalse(saved, "the first answer stands")
+        let never = await receipts.saved(99)
+        XCTAssertFalse(never)
+    }
+
+    func testAnUnansweredFitIsNotSavedAndALateAnswerChangesNothing() async {
+        let receipts = FitReceipts(timeout: 0.05)
+        let seq = receipts.next()!
+        let saved = await receipts.saved(seq)
+        XCTAssertFalse(saved)
+        receipts.answer(seq, saved: true)
+        let again = await receipts.saved(seq)
+        XCTAssertFalse(again)
+    }
+
+    func testAStopRefusesEveryOpenFitAndEveryLaterOne() async {
+        let receipts = FitReceipts(timeout: 5)
+        let waiting = receipts.next()!, answered = receipts.next()!
+        receipts.answer(answered, saved: true)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { receipts.close() }
+        let saved = await receipts.saved(waiting)
+        XCTAssertFalse(saved)
+        let early = await receipts.saved(answered)
+        XCTAssertFalse(early, "after a stop nothing moves")
+        XCTAssertNil(receipts.next())
     }
 }
 
@@ -226,17 +320,32 @@ final class ScreenCommandTests: XCTestCase {
         XCTAssertEqual(try parse(["id": 11, "op": "stop"]).command, .stop(restore: true))
         XCTAssertEqual(try parse(["id": 12, "op": "stop", "restore": false]).command, .stop(restore: false))
         let frame: [String: Any] = ["x": 10, "y": 20, "width": 300, "height": 400]
-        XCTAssertEqual(try parse(["id": 13, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "after": frame]]]).command,
-                       .restore([FitRecord(pid: 42, window: 3, before: ScreenRect(x: 10, y: 20, width: 300, height: 400), after: ScreenRect(x: 10, y: 20, width: 300, height: 400))]))
+        let later: [String: Any] = ["x": 10, "y": 20, "width": 320, "height": 400]
+        XCTAssertEqual(try parse(["id": 13, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": [frame, later]]]]).command,
+                       .restore([FitRecord(pid: 42, window: 3, before: ScreenRect(x: 10, y: 20, width: 300, height: 400),
+                                           afters: [ScreenRect(x: 10, y: 20, width: 300, height: 400), ScreenRect(x: 10, y: 20, width: 320, height: 400)])]))
         XCTAssertEqual(try parse(["id": 14, "op": "input", "events": [] as [Any]]).command, .input([]))
+        XCTAssertEqual(try parse(["id": 15, "op": "recorded", "seq": 3, "saved": true]).command, .recorded(seq: 3, saved: true))
+        XCTAssertEqual(try parse(["id": 16, "op": "recorded", "seq": 4, "saved": false]).command, .recorded(seq: 4, saved: false))
     }
 
-    func testOnlyCreditKeyframeAndRateGoUnanswered() {
+    func testOnlyCreditKeyframeRateAndRecordedGoUnanswered() {
         XCTAssertFalse(ScreenCommand.credit(1).replies)
         XCTAssertFalse(ScreenCommand.keyframe.replies)
         XCTAssertFalse(ScreenCommand.rate(fps: 1, bitrate: nil).replies)
+        XCTAssertFalse(ScreenCommand.recorded(seq: 1, saved: true).replies)
         XCTAssertTrue(ScreenCommand.apps.replies)
         XCTAssertTrue(ScreenCommand.stop(restore: true).replies)
+    }
+
+    func testRecordedNamesOneFitAndSavedOnlyWhenTheHostSaysSo() throws {
+        XCTAssertEqual(try parse(["id": 1, "op": "recorded", "seq": 9_007_199_254_740_991, "saved": true]).command, .recorded(seq: 9_007_199_254_740_991, saved: true))
+        XCTAssertEqual(try parse(["id": 1, "op": "recorded", "seq": 2]).command, .recorded(seq: 2, saved: false), "no answer is not a save")
+        refused(["id": 1, "op": "recorded", "saved": true])
+        refused(["id": 1, "op": "recorded", "seq": 0, "saved": true])
+        refused(["id": 1, "op": "recorded", "seq": 1.5, "saved": true])
+        refused(["id": 1, "op": "recorded", "seq": 1, "saved": "yes"])
+        refused(["id": 1, "op": "recorded", "seq": 1, "saved": 1])
     }
 
     func testIdsArePositiveIntegers() throws {
@@ -289,11 +398,17 @@ final class ScreenCommandTests: XCTestCase {
 
     func testRestoreBounds() {
         let frame: [String: Any] = ["x": 10, "y": 20, "width": 300, "height": 400]
-        let fit: [String: Any] = ["pid": 42, "window": 3, "before": frame, "after": frame]
+        let fit: [String: Any] = ["pid": 42, "window": 3, "before": frame, "afters": [frame]]
+        XCTAssertNoThrow(try parse(["id": 1, "op": "restore", "fits": Array(repeating: fit, count: 256)]))
         refused(["id": 1, "op": "restore", "fits": Array(repeating: fit, count: 257)])
-        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "after": frame]]])
-        refused(["id": 1, "op": "restore", "fits": [["pid": 0, "window": 3, "before": frame, "after": frame]]])
-        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": ["x": 0, "y": 0, "width": 0, "height": 10], "after": frame]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "afters": [frame]]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 0, "window": 3, "before": frame, "afters": [frame]]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": ["x": 0, "y": 0, "width": 0, "height": 10], "afters": [frame]]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "after": frame]]]) // afters, not a single after
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": [] as [Any]]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": Array(repeating: frame, count: 5)]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": frame]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "afters": [frame, ["x": 0, "y": 0, "width": 0, "height": 10]]]]])
         refused(["id": 1, "op": "restore"])
     }
 }
