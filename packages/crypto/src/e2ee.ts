@@ -11,6 +11,11 @@ export const HELLO_LENGTH = 50
 export const READY_LENGTH = 114
 /** Plaintext kind byte: a UTF-8 JSON application message. */
 export const KIND_JSON = 0x01
+/**
+ * Plaintext kind byte: one media frame, desk to phone only (docs/phone-screen.md). It shares the session's
+ * counter with JSON; `openJson` refuses it, so a media frame is never read as a message.
+ */
+export const KIND_MEDIA = 0x02
 const MAX_FRAMES_PER_SESSION = 2n ** 32n
 
 export type E2eeErrorCode = 'format' | 'version' | 'desk-signature' | 'desk-mismatch' | 'counter' | 'decrypt' | 'exhausted'

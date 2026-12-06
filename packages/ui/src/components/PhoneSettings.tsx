@@ -2,13 +2,13 @@ import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { PhoneDeviceView, PhoneLinkState, PhonePairing, PhonePendingView, PhoneTier } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, InlineParts, QrCode, Row, Rows, Section, Text } from '../design'
+import type { PhoneDeviceView, PhoneLinkState, PhonePairing, PhonePendingView, PhoneTier, ScreenState } from '@harnessdesk/protocol'
+import { Banner, Button, Chip, ConfirmDialog, InlineParts, QrCode, Row, Rows, Section, SectionHead, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
 
-const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer' }
+const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps' }
 const tiersText = (tiers: readonly PhoneTier[]) => tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'None'
 const lastSeen = (at: number | null) => at === null ? 'Not connected yet' : `Last seen ${new Date(at).toLocaleString()}`
 const connection = (device: PhoneDeviceView) => device.route === 'nearby' ? 'Connected on this network'
@@ -25,7 +25,64 @@ const refusal = (error: unknown): string => {
   return error instanceof Error ? error.message : 'The phone link did not answer.'
 }
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, onDeny, onRevoke }: {
+type ScreenPermission = keyof ScreenState['permissions']
+const PERMISSION_NAMES: Readonly<Record<ScreenPermission, string>> = { screenRecording: 'Screen Recording', accessibility: 'Accessibility' }
+const SWITCH_LABEL = 'Use this computer\'s apps from a phone'
+const SWITCH_DESC = 'A phone you allow shows one app\'s window and operates it. Press Esc at the desk to stop it.'
+
+export interface PhoneScreenActions {
+  readonly onEnable: (enabled: boolean) => void
+  /** Asks macOS for the grant, or opens its pane in System Settings once macOS has asked before. */
+  readonly onAllowPermission: (permission: ScreenPermission) => void
+  readonly onUseApps: (device: PhoneDeviceView, allowed: boolean) => void
+  readonly onStop: () => void
+}
+
+/**
+ * Use this computer's apps from a phone: the desk's switch, what macOS still
+ * needs, which phones may, and the session one is running. Until the host's
+ * first answer the switch is drawn, held, so the section never waits on it.
+ */
+const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
+  readonly screen: ScreenState | null
+  readonly devices: readonly PhoneDeviceView[]
+  readonly busy: boolean
+  readonly actions: PhoneScreenActions
+}) => {
+  if (!screen) return <Section title="This computer's apps">
+    <Rows><Row title={SWITCH_LABEL} desc={SWITCH_DESC} control={<Switch aria-label={SWITCH_LABEL} checked={false} disabled />} /></Rows>
+  </Section>
+  const missing = !screen.permissions.screenRecording || !screen.permissions.accessibility
+  const session = screen.session
+  return <Section title="This computer's apps">
+    <Rows>
+      <Row title={SWITCH_LABEL} desc={SWITCH_DESC}
+        control={<Switch aria-label={SWITCH_LABEL} checked={screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} />} />
+      {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc
+        control={<Button variant="outline" disabled={busy} onClick={actions.onStop}>Stop</Button>} />}
+    </Rows>
+    {screen.enabled && screen.reason === 'macos' && <Banner tone="warning">This computer needs macOS 14 or later to share its apps with a phone.</Banner>}
+    {screen.enabled && screen.reason !== 'macos' && missing && <div>
+      <SectionHead name="macOS permissions" level="label" />
+      <Rows>{(['screenRecording', 'accessibility'] as const).map(permission => {
+        const granted = screen.permissions[permission]
+        return <Row key={permission} title={PERMISSION_NAMES[permission]} titleChip={<Chip tone="neutral">{granted ? 'Granted' : 'Not granted'}</Chip>}
+          control={granted ? undefined : <Button variant="outline" disabled={busy} title="Asks macOS, or opens System Settings if macOS has asked before"
+            onClick={() => actions.onAllowPermission(permission)}>Allow {PERMISSION_NAMES[permission]}</Button>} />
+      })}</Rows>
+    </div>}
+    {screen.enabled && devices.length > 0 && <div>
+      <SectionHead name="Use apps" level="label" />
+      <Rows>{devices.map(device => {
+        const allowed = device.tiers.includes('screen')
+        return <Row key={device.id} title={device.name}
+          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy} onCheckedChange={next => actions.onUseApps(device, next)} />} />
+      })}</Rows>
+    </div>}
+  </Section>
+}
+
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, onDeny, onRevoke, screen = null, screenActions }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -34,6 +91,8 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
   readonly onAllow: (pending: PhonePendingView) => void
   readonly onDeny: (pending: PhonePendingView) => void
   readonly onRevoke: (device: PhoneDeviceView) => void
+  readonly screen?: ScreenState | null
+  readonly screenActions?: PhoneScreenActions
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
@@ -56,6 +115,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
         <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral">{tiersText(device.tiers)}</Chip>} desc={connection(device)}
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>}
     </Section>
+    {screenActions && <PhoneScreenSettings screen={screen} devices={state.devices} busy={busy} actions={screenActions} />}
     {removing && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove phone" cancelLabel="Keep phone" tone="destructive" busy={busy}
       onConfirm={() => { onRevoke(removing); setRemoving(null) }} onCancel={() => setRemoving(null)}>
       <Text role="prose">The phone is disconnected now and has to be paired again to come back.</Text>
@@ -66,24 +126,52 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
 const usePhone = () => {
   const store = useStore()
   const state = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
+  const screen = useSyncExternalStore(store.phone.subscribe, () => store.phone.screen)
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [pairing, setPairing] = useState<PhonePairing | null>(null)
-  const generation = store.phone.generation
+  // Subscribed, not read in passing: a reset that ends on the same state would otherwise let React bail out of the
+  // render and skip the effects keyed on it.
+  const generation = useSyncExternalStore(store.phone.subscribe, () => store.phone.generation)
   useEffect(() => { setPairing(null) }, [store, generation])
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true); setError(null)
     try { await action() } catch (cause) { setError(refusal(cause)) } finally { setBusy(false) }
   }
-  return { store, state, error, busy, pairing, setPairing, run }
+  return { store, state, screen, error, setError, busy, pairing, setPairing, run, generation }
 }
 
 const EnabledPhoneSettingsSection = () => {
-  const { store, state, error, busy, pairing, setPairing, run } = usePhone(), active = useDestinationActive()
-  useEffect(() => { if (active) void run(() => store.phone.refresh()) }, [active, store])
+  const { store, state, screen, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
+  // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
+  // and a read still out must not disable what can already be pressed. A reset (the link went away, Mobile turned
+  // off and on) discards whatever was in flight, so the page reads again in the new generation rather than keep
+  // what it showed before — and the discarded read's refusal is not shown.
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    const read = (what: () => Promise<unknown>) => { void what().catch(cause => { if (current) setError(refusal(cause)) }) }
+    read(() => store.phone.refresh())
+    // Grants change in System Settings, outside this window: read them again whenever the window comes back.
+    const reread = () => read(() => store.phone.refreshScreen())
+    reread()
+    window.addEventListener('focus', reread)
+    return () => { current = false; window.removeEventListener('focus', reread) }
+  }, [active, store, generation])
   if (!state.enabled && !error) return <Banner>Reading phone connections…</Banner>
   return <PhoneSettings state={state} pairing={pairing} error={error} busy={busy}
     onPair={() => void run(async () => setPairing(await store.phone.pairing()))}
     onAllow={pending => void run(() => store.phone.allow(pending.id))} onDeny={pending => void run(() => store.phone.deny(pending.id))}
-    onRevoke={device => void run(() => store.phone.revoke(device.id))} />
+    onRevoke={device => void run(() => store.phone.revoke(device.id))}
+    screen={screen} screenActions={{
+      onEnable: enabled => void run(() => store.phone.setScreenEnabled(enabled)),
+      onAllowPermission: permission => void run(async () => {
+        const asked = await store.requestComputerPermissions()
+        if (!asked.permissions[permission]) await store.openComputerPermissionSettings(permission)
+        await store.phone.refreshScreen()
+      }),
+      onUseApps: (device, allowed) => void run(() => store.phone.setTiers(device.id,
+        allowed ? [...device.tiers.filter(tier => tier !== 'screen'), 'screen'] : device.tiers.filter(tier => tier !== 'screen'))),
+      onStop: () => void run(() => store.phone.stopScreen()),
+    }} />
 }
 
 /** A phone is asking to join. Whatever page is open, the person at the desk is asked once. */

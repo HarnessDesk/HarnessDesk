@@ -1,6 +1,6 @@
 import { FirstPhoneMessage, PhoneToDesk, CloseCode } from '@harnessdesk/contract'
 import {
-  E2eeError, HELLO_LENGTH, FRAME_HELLO, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
+  E2eeError, HELLO_LENGTH, FRAME_HELLO, KIND_MEDIA, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
@@ -48,7 +48,23 @@ export interface EndpointTransport {
   /** False when this transport cannot retain another frame. */
   send(bytes: Uint8Array): void | false
   close(code: number, reason: string): void
+  /**
+   * Bytes this transport holds that have not gone out yet, ahead of the next frame. The media lane reads it before
+   * sealing a frame; a transport without it never carries media.
+   */
+  pressure?(): number
+  /** The largest sealed frame this transport carries without closing; 1 MiB when absent. */
+  maxFrameBytes?(): number
 }
+
+/** The media lane's own budget, apart from the JSON lane's: frames being sealed, and what the transport may hold. */
+export const MEDIA_IN_FLIGHT_FRAMES = 8
+export const MEDIA_IN_FLIGHT_BYTES = 4 * 1024 * 1024
+/** A media frame is sealed only while the transport holds less than this, so the transport can always take it. */
+export const MEDIA_PRESSURE_LIMIT = 4 * 1024 * 1024
+/** A sealed frame is its body plus the kind byte, the frame header and the tag. */
+export const SEALED_OVERHEAD = 1 + 9 + 16
+const DEFAULT_MAX_FRAME = 1_048_576
 
 /** A refusal the phone should read: a short stable code and a sentence. */
 export class PhoneCallError extends Error {
@@ -76,6 +92,7 @@ export class PhoneEndpoint {
   #queuedBytes = 0
   #confirming = false
   readonly #sendBudget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES)
+  readonly #mediaBudget = new SendBudget(MEDIA_IN_FLIGHT_BYTES, MEDIA_IN_FLIGHT_FRAMES)
 
   constructor(private readonly deps: EndpointDeps, private readonly transport: EndpointTransport) {
     this.#arm(deps.handshakeMs ?? 10_000, 'no handshake')
@@ -103,6 +120,35 @@ export class PhoneEndpoint {
   deliver(event: RingEvent): void {
     if (this.#stage !== 'open' || event.seq <= this.#liveFrom) return
     this.#sendEvent(event)
+  }
+
+  /**
+   * One media frame (plaintext kind 0x02), outside the JSON lane's budget. False when it was not taken: the session is
+   * not open, the lane is full, the frame is too large for the transport, or the transport is behind. A frame that is
+   * not taken is dropped, never queued, and never a reason to close the session. Media shares the session's counter
+   * with JSON, so a frame is sealed only once the transport is known to take it: a sealed frame that went missing would
+   * leave the phone unable to open the next.
+   */
+  sendMedia(body: Uint8Array): boolean {
+    const session = this.#session
+    const pressure = this.transport.pressure
+    if (this.#stage !== 'open' || !session || !pressure) return false
+    const limit = Math.min(this.transport.maxFrameBytes?.() ?? DEFAULT_MAX_FRAME, DEFAULT_MAX_FRAME)
+    if (body.byteLength + SEALED_OVERHEAD > limit) return false
+    if (pressure.call(this.transport) + body.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return false
+    if (!this.#mediaBudget.take(body.byteLength)) return false
+    // Copied now: the caller may reuse its buffer before this frame's turn.
+    const plain = new Uint8Array(body)
+    this.#outbound = this.#outbound.then(async () => {
+      if (this.closed) return
+      // Checked again in the frame's turn, before it takes a counter: what went ahead of it may still be waiting.
+      if (pressure.call(this.transport) + plain.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return
+      const frame = await session.seal(plain, KIND_MEDIA)
+      // Below the pressure limit, a transport takes the frame. If one ever refuses a sealed frame, the counter has a gap
+      // the phone cannot open past, so the session is ended the way a refused JSON frame ends it.
+      if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
+    }).catch(error => this.#fail(error)).finally(() => this.#mediaBudget.release(plain.byteLength))
+    return true
   }
 
   /** End the session with a code the phone understands (4423: this phone was removed). */

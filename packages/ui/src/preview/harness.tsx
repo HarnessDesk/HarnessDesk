@@ -963,9 +963,34 @@ class PreviewStore {
   /** The same unavailable facade as a flag-off real desk; opt-in fixtures replace it. */
   readonly lead = createLeadState({ request: (method, params) => this.transport.request(method, params) as never }, () => this.getSnapshot().leadAvailable)
 
+  /**
+   * Use this computer's apps from a phone, as a frame sets it: off, with both
+   * grants, until then. The switch, Use apps and Stop answer from here.
+   */
+  screenState: import('@harnessdesk/protocol').ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
+  #screen(enabled: boolean): import('@harnessdesk/protocol').ScreenState {
+    const { permissions, session } = this.screenState
+    const reason = !enabled ? 'off' : this.screenState.reason === 'macos' ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
+    return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
+  }
+
+  /** The desk's answer to a phone-link or screen method, from what a frame put there; undefined for any other method. */
+  answerPhone(method: string, params?: unknown): unknown {
+    if (method === 'phone/state') return this.phone.state
+    if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'screen/state') return this.screenState
+    if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
+    if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
+    if (method === 'phone/device/update') {
+      const { device, tiers } = params as { device: string; tiers: import('@harnessdesk/protocol').PhoneTier[] }
+      return { ...this.phone.state, devices: this.phone.state.devices.map(phone => phone.id === device ? { ...phone, tiers } : phone) }
+    }
+    return undefined
+  }
+
   /** The phone link, answered from what a frame puts there with `phone.changed`. */
   readonly phone: ReturnType<typeof createPhoneState> = createPhoneState({
-    request: async (method: string) => { if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [] } as never; return this.phone.state as never },
+    request: async (method: string, params?: unknown) => (this.answerPhone(method, params) ?? this.phone.state) as never,
   })
   #snapshot: AppSnapshot
   #teamFrameSerial = 0
@@ -2342,8 +2367,8 @@ class PreviewStore {
         return this.#snapshot.features
       }
       if (method === 'app/features/repair') { await this.repairFeatures(); return this.#snapshot.features }
-      if (method === 'phone/state') return this.phone.state
-      if (method === 'phone/pairing') return { url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+      const phone = this.answerPhone(method, params)
+      if (phone !== undefined) return phone
       if (method.startsWith('account/')) {
         if (method === 'account/signIn') await this.signInToHarnessDesk()
         if (method === 'account/cancel' || method === 'account/signOut') await this.cancelHarnessDeskSignIn()
@@ -2518,7 +2543,7 @@ class PreviewStore {
  * empty — takes one of these instead, so its state cannot leak into a screen
  * or a spec that did not ask for it.
  */
-export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<PreviewStore, 'patch'> => new Proxy(new PreviewStore(seed), {
+export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<PreviewStore, 'patch' | 'screenState'> => new Proxy(new PreviewStore(seed), {
   get(target, property, receiver) {
     if (Reflect.has(target, property)) {
       const value = Reflect.get(target, property, target)
@@ -2543,7 +2568,7 @@ export const previewStore = (seed: Partial<AppSnapshot> = {}): AppStore & Pick<P
       console.warn(`[preview] store.${String(property)} is not implemented here`, ...args)
     }
   },
-}) as unknown as AppStore & Pick<PreviewStore, 'patch'>
+}) as unknown as AppStore & Pick<PreviewStore, 'patch' | 'screenState'>
 
 export const store = previewStore()
 

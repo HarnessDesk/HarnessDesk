@@ -1,9 +1,28 @@
 import { useEffect, useMemo } from 'react'
-import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import type { HarnessDeskAccountStatus, PhoneDeviceView } from '@harnessdesk/protocol'
 import { StoreProvider, useStore } from '../state/context'
 import { App } from '../app/App'
 import { previewStore } from './harness'
 import { frameDestinationStore } from './frame-destination-store'
+
+/**
+ * Settings › Mobile › This computer's apps, one scene per state: `off`, `permissions` (Screen Recording missing),
+ * `macos`, `ready` (two phones, one allowed), `ready-empty` (no phone paired) and `session` (a phone using Safari).
+ */
+const phoneScreenScene = (store: ReturnType<typeof previewStore>, scene: string) => {
+  const now = Date.now()
+  const devices: PhoneDeviceView[] = scene === 'ready-empty' ? [] : [
+    { id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Jane’s iPhone', tiers: ['read', 'run', 'answer', 'screen'], createdAt: now - 86_400_000, lastSeenAt: now, route: 'nearby' },
+    { id: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane’s iPad', tiers: ['read', 'run', 'answer'], createdAt: now - 3 * 86_400_000, lastSeenAt: now - 7_200_000, route: null },
+  ]
+  store.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices, pending: [] } })
+  const granted = { screenRecording: true, accessibility: true }
+  store.screenState = scene === 'off' ? { enabled: false, available: false, reason: 'off', permissions: granted, session: null }
+    : scene === 'permissions' ? { enabled: true, available: false, reason: 'permissions', permissions: { screenRecording: false, accessibility: true }, session: null }
+      : scene === 'macos' ? { enabled: true, available: false, reason: 'macos', permissions: { screenRecording: false, accessibility: false }, session: null }
+        : { enabled: true, available: true, permissions: granted,
+          session: scene === 'session' ? { device: 'AAAAAAAAAAAAAAAAAAAAAA', deviceName: 'Jane’s iPhone', app: 'Safari', title: 'Sign in – Example' } : null }
+}
 
 /** Every identity and phone here is synthetic; this preview never opens a real sign-in page. */
 export const HarnessDeskAccountPreview = () => {
@@ -21,9 +40,14 @@ export const HarnessDeskAccountPreview = () => {
       ...(stage === 'settings-offline' ? { error: 'Your account is unavailable. Retrying when connected.' } : {}),
     }
     const mobile = params.get('feature-mobile')
-    const features = mobile === 'problem' ? { lead: true, mobile: true, problem: { kind: 'preferences' as const, message: 'The saved feature settings need repair.' } } : mobile === 'off' ? { lead: false, mobile: false } : fixture.getSnapshot().features
-    const next = frameDestinationStore(previewStore({ ...fixture.getSnapshot(), harnessDeskAccount: status, features, phoneLink: features?.mobile === true && !features.problem, leadAvailable: features?.lead === true && !features.problem,
-      theme: params.get('theme') === 'dark' ? 'dark' : 'light' }))
+    const screen = params.get('phone-screen')
+    const features = mobile === 'problem' ? { lead: true, mobile: true, problem: { kind: 'preferences' as const, message: 'The saved feature settings need repair.' } } : mobile === 'off' ? { lead: false, mobile: false }
+      : screen ? { lead: false, mobile: true } : fixture.getSnapshot().features
+    const base = previewStore({ ...fixture.getSnapshot(), harnessDeskAccount: status, features, phoneLink: features?.mobile === true && !features.problem, leadAvailable: features?.lead === true && !features.problem,
+      theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
+    // The page's store asks the fixture for the phone link and the screen state, so the scene is the fixture's.
+    if (screen) phoneScreenScene(base, screen)
+    const next = frameDestinationStore(base)
     // Keep every deletion scenario in this synthetic account preview.
     const request = next.transport.request.bind(next.transport)
     next.transport.request = (async (method, args) => {

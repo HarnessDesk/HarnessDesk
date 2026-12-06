@@ -202,6 +202,33 @@ the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own
 account sign-in and Reachable requirements.
 
+### Optional phone use of this computer's apps
+
+Off until Settings › Mobile › **Use this computer's apps from a phone** is
+turned on, and then only for a paired phone granted **Use apps** (its own
+`screen` tier, never a default). The switch lives in `phone-screen.json` in the
+desk home, apart from restorable preferences, so importing a backup never turns
+it on; a file that cannot be read counts as off. Settings shows the Screen
+Recording and Accessibility grants; requesting one is an explicit desktop
+settings operation, and the helper never prompts. No remote endpoint is added.
+
+A phone with Use apps receives the open windows (app name, bundle id, title,
+size, whether frontmost or full screen) and the installed and running apps
+(name and bundle id), with 64×64 icons on request — never those of the apps
+computer use blocks outright, HarnessDesk included. During a session it receives one app window's picture as H.264
+frames, sealed in the paired phone's existing end-to-end session (plaintext
+kind `0x02`), over the local network or the account relay, which sees only
+ciphertext and frame sizes. The phone sends pointer, scroll, key and text
+events into that window. Frames exist only in memory between capture and the
+socket: nothing is recorded, transcribed or sent to an agent or provider, and
+typed text never appears in a log, the stats or an error.
+
+The one thing written down is where a fitted window was: the helper reports a
+window's frame before it moves it, and the host keeps those frames in
+`phone-screen/fits.json` in the desk home — process id, window number and two
+rectangles, no titles or pictures — so a crash still puts the window back. The
+list empties as windows are restored. See [this computer's apps on a phone](phone-screen.md).
+
 ### Optional Lead provider requests
 
 Lead requires Settings › Lead › Enable Lead (or the launch default

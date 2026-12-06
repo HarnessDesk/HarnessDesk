@@ -11,6 +11,7 @@ import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from 
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
 import { PhonePushSender } from './phone-push.js'
+import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
@@ -20,7 +21,11 @@ export interface PhoneLinkControl {
   allow(id: string, tiers?: readonly PhoneTier[]): PhoneLinkState
   deny(id: string): PhoneLinkState
   revoke(device: string): Promise<PhoneLinkState>
+  /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
+  setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
   onChange(listener: () => void): () => void
+  /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
+  readonly screen: PhoneScreenLink
 }
 
 /**
@@ -98,8 +103,19 @@ export const PHONE_POLICY: PhonePolicy = {
     // Apply or No on the Lead's own proposal card: it applies exactly the change the card shows, as the window's does.
     // Writing rules or modes freely stays on the desk.
     'lead/settings/decide': 'answer',
+    // This computer's apps on the phone (docs/phone-screen.md). Whether the desk offers it is readable by any phone; the
+    // rest needs `screen`, which is never a default tier and is granted per phone at the desk.
+    'screen/state': 'read',
+    'screen/windows': 'screen',
+    'screen/apps': 'screen',
+    'screen/start': 'screen',
+    'screen/viewport': 'screen',
+    'screen/input': 'screen',
+    'screen/keyframe': 'screen',
+    'screen/stats': 'screen',
+    'screen/stop': 'screen',
   },
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read' },
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -156,7 +172,11 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
  * The methods whose receipts and marks name the device that made them, and the one that lets a phone do less:
  * `lead/settings/decide` refuses a phone's Apply of a section's whole new words, which are read in full at the desk.
  */
-const PHONE_DEVICE_METHODS = new Set(['lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide'])
+const PHONE_DEVICE_METHODS = new Set([
+  'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
+  // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
+  'screen/state', 'screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
+])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
@@ -217,9 +237,16 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     let parsed
     const refusal = phoneActionRefusal(method, params)
     if (refusal) throw new PhoneCallError('notOnPhoneSurface', refusal)
-    // Who is asking is what the link proved, never what the phone's request says about itself.
-    if (PHONE_DEVICE_METHODS.has(method) && params && typeof params === 'object' && !Array.isArray(params)) params = { ...params, device: phoneDeviceRef(device) }
+    // Who is asking is what the link proved, never what the phone's request says about itself, and a request that
+    // leaves its params out says it all the same: these methods never run without the phone's own name.
+    if (PHONE_DEVICE_METHODS.has(method)) {
+      if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
+        throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
+      params = { ...(params ?? {}), device: phoneDeviceRef(device) }
+    }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
+      // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
+      if (method.startsWith('screen/')) throw new PhoneCallError('badInput', 'The request is not valid.')
       throw new PhoneCallError('badRequest', error instanceof Error ? error.message : String(error))
     }
     try { return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never)) } catch (error) {
@@ -335,10 +362,24 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       void unlinks?.flush()
       return state()
     }),
+    setTiers: (device, tiers) => controlWork(async () => {
+      if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
+      return state()
+    }),
     onChange: listener => {
       listeners.add(listener)
       const off = service.onChange(() => listener())
       return () => { listeners.delete(listener); off() }
+    },
+    screen: {
+      device: id => {
+        const device = service.devices().find(known => known.id === id)
+        return device ? { id: device.id, name: device.name, tiers: device.tiers } : null
+      },
+      sendMedia: (device, body) => service.sendMedia(device, body),
+      connection: device => service.connection(device),
+      publish: event => service.publish('screen', event),
+      onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
     },
   }
   // A phone paired or removed changes who a push goes to.

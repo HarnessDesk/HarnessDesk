@@ -75,6 +75,10 @@ export class PhoneLinkService {
   readonly #endpoints = new Set<PhoneEndpoint>()
   readonly #sockets = new Map<PhoneEndpoint, WebSocket>()
   readonly #routes = new Map<PhoneEndpoint, PhoneRoute>()
+  readonly #pressure = new Map<PhoneEndpoint, () => number>()
+  /** When each endpoint signed in, in order, so the latest connection of a phone is the one it is reached on. */
+  readonly #signedIn = new Map<PhoneEndpoint, number>()
+  #signIns = 0
   readonly #pending = new Map<string, PendingEnrollment & { settle(tiers: readonly PhoneTier[] | null): void }>()
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
@@ -159,6 +163,40 @@ export class PhoneLinkService {
       lan: this.lanAddresses(), exp: Math.floor(expiresAt / 1000),
     }
     return { url: encodePairingOffer(offer), offer, expiresAt }
+  }
+
+  /**
+   * The connection a phone has now: the open session it signed in on last. A phone that came back on a new connection
+   * is reached there, never on one that has not noticed yet that it is gone.
+   */
+  #current(deviceId: string): PhoneEndpoint | null {
+    let found: PhoneEndpoint | null = null
+    let order = -1
+    for (const endpoint of this.#endpoints) {
+      if (!endpoint.open || endpoint.device?.id !== deviceId) continue
+      const at = this.#signedIn.get(endpoint) ?? -1
+      if (at > order) { found = endpoint; order = at }
+    }
+    return found
+  }
+
+  /**
+   * One media frame for a phone, on the connection it has now. False when it was not taken (no connection, or that
+   * connection is behind): the frame is dropped, and the session stays as it was.
+   */
+  sendMedia(deviceId: string, body: Uint8Array): boolean {
+    if (this.#closed) return false
+    return this.#current(deviceId)?.sendMedia(body) ?? false
+  }
+
+  /** What the phone's current connection holds that has not gone out yet, and how it is connected; null without one. */
+  connection(deviceId: string): { readonly route: PhoneRoute; readonly pressure: number } | null {
+    const endpoint = this.#current(deviceId)
+    if (!endpoint) return null
+    const route = this.#routes.get(endpoint)
+    const pressure = this.#pressure.get(endpoint)
+    if (!route || !pressure) return null
+    return { route, pressure: pressure() }
   }
 
   /** How a paired phone is connected now, or null when it is not. The same network wins over the relay. */
@@ -261,6 +299,7 @@ export class PhoneLinkService {
         socket.send(bytes)
       },
       close: (code, reason) => { try { socket.close(code, reason) } catch { socket.terminate() } },
+      pressure: () => socket.bufferedAmount,
     }, 'nearby')
     this.#sockets.set(endpoint, socket)
     socket.on('message', (data, isBinary) => {
@@ -279,10 +318,15 @@ export class PhoneLinkService {
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
       confirm: enrollment => this.#ask(enrollment),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
-      onAuthenticated: device => { this.options.log?.('phone signed in', { device: device.id, route }); this.#changed('devices') },
+      onAuthenticated: device => {
+        this.#signedIn.set(endpoint, ++this.#signIns)
+        this.options.log?.('phone signed in', { device: device.id, route })
+        this.#changed('devices')
+      },
     }, transport)
     this.#endpoints.add(endpoint)
     this.#routes.set(endpoint, route)
+    if (transport.pressure) this.#pressure.set(endpoint, () => transport.pressure!())
     return endpoint
   }
 
@@ -295,6 +339,8 @@ export class PhoneLinkService {
     void draining.finally(() => this.#draining.delete(draining)).catch(() => {})
     this.#sockets.delete(endpoint)
     this.#routes.delete(endpoint)
+    this.#pressure.delete(endpoint)
+    this.#signedIn.delete(endpoint)
     // The window shows how each phone is connected, so a phone leaving is a change too.
     if (signedIn) this.#changed('devices')
   }

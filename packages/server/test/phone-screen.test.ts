@@ -1,0 +1,580 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ComputerEngine, ScreenStreams, type ComputerControl as ComputerLease, type ComputerHelperTransport, type ScreenStream } from '@harnessdesk/cordis-host'
+import type { LeadDeviceRef, PhoneTier, ScreenEvent, ScreenViewport } from '@harnessdesk/protocol'
+import { Logger } from '../src/log.js'
+import { PhoneScreen, SCREEN_FLOW, type PhoneScreenLink } from '../src/phone-screen.js'
+import { tempDir } from './scratch.js'
+
+/*
+ * The phone screen end to end on the host's side, against the scripted stream-mode helper: a real ComputerEngine
+ * for the lease, a fake phone link for the phone, an injected clock, and no timers (each test ticks by itself).
+ */
+
+const fake = fileURLToPath(new URL('../../../cordis-host/dist/test/fixtures/fake-screen-helper.mjs', import.meta.url))
+const PHONE = 'AAAAAAAAAAAAAAAAAAAAAA'
+const OTHER = 'BBBBBBBBBBBBBBBBBBBBBB'
+const ref = (id = PHONE): LeadDeviceRef => ({ id: `phone:${id}`, label: 'Jane’s iPhone' })
+const viewport: ScreenViewport = { width: 390, height: 700, pixelScale: 3, textScale: 1 }
+
+class FakeLink implements PhoneScreenLink {
+  readonly phones = new Map<string, { id: string; name: string; tiers: PhoneTier[] }>()
+  readonly connections = new Map<string, { route: 'nearby' | 'account'; pressure: number }>()
+  readonly media: Uint8Array[] = []
+  readonly events: ScreenEvent[] = []
+  readonly listeners = new Set<() => void>()
+  /** A phone that acknowledges every frame as it arrives. */
+  ack: ((stream: number, seq: number) => void) | null = null
+  device(id: string) { return this.phones.get(id) ?? null }
+  sendMedia(device: string, body: Uint8Array): boolean {
+    if (!this.connections.has(device)) return false
+    this.media.push(body)
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength)
+    const ack = this.ack
+    // A session that has just ended answers noStream; a phone would drop that answer too.
+    if (ack) queueMicrotask(() => { try { ack(view.getUint32(0), view.getUint32(8)) } catch { /* ended */ } })
+    return true
+  }
+  connection(device: string) { return this.connections.get(device) ?? null }
+  publish(event: ScreenEvent): void { this.events.push(event) }
+  onDevicesChanged(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  changed(): void { for (const listener of this.listeners) listener() }
+  ended() { return this.events.filter((event): event is Extract<ScreenEvent, { kind: 'ended' }> => event.kind === 'ended') }
+}
+
+interface RigOptions {
+  readonly config?: Record<string, unknown>
+  readonly enabled?: boolean
+  readonly permissions?: { accessibility: boolean; screenRecording: boolean }
+  readonly streams?: ScreenStreams
+  readonly dir?: string
+}
+
+async function rig(t: TestContext, options: RigOptions = {}) {
+  const dir = options.dir ?? tempDir('hd-phone-screen-')
+  const helperDir = join(dir, 'helper')
+  mkdirSync(helperDir, { recursive: true })
+  const real = options.streams ?? new ScreenStreams({ executable: process.execPath, args: [fake], env: { ...process.env, FAKE_SCREEN: JSON.stringify(options.config ?? {}), FAKE_SCREEN_DIR: helperDir } })
+  const opened: ScreenStream[] = []
+  const streams = { supported: () => real.supported(), once: real.once.bind(real), open: (handlers: Parameters<ScreenStreams['open']>[0]) => { const s = real.open(handlers); opened.push(s); return s } }
+  const permissions = { accessibility: true, screenRecording: true, ...options.permissions }
+  const asked: string[] = []
+  const transport: ComputerHelperTransport = { async request(request) { asked.push(String(request['operation'])); return request['operation'] === 'permissions' ? permissions : {} } }
+  const controls: (ComputerLease | null)[] = []
+  const engine = new ComputerEngine({ helper: transport, getSettings: () => ({ enabled: true, alwaysAllow: [], alwaysDeny: [] }), onControl: control => { controls.push(control) } })
+  const clock = { now: 1_000_000 }
+  const logFile = join(dir, 'host.log')
+  const logger = new Logger('test', { level: 'debug', console: false, file: logFile })
+  const takeOvers: string[] = []
+  const screen = new PhoneScreen({
+    stateDir: dir, streams, logger, now: () => clock.now, timers: false,
+    lease: { holder: () => engine.holder(), claimExternal: (control, lost) => engine.claimExternal(control, lost), releaseExternal: id => engine.releaseExternal(id), permissions: () => engine.permissions() },
+    takeOver: async id => { takeOvers.push(id); engine.stopOwner(id) },
+  })
+  const link = new FakeLink()
+  link.phones.set(PHONE, { id: PHONE, name: 'Jane’s iPhone', tiers: ['read', 'screen'] })
+  link.connections.set(PHONE, { route: 'nearby', pressure: 0 })
+  const detach = screen.attach(link)
+  if (options.enabled !== false) await screen.setEnabled(true)
+  t.after(async () => { await screen.dispose(); engine.dispose() })
+  const lines = async (file: string): Promise<any[]> => {
+    try { return (await readFile(join(helperDir, file), 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) } catch { return [] }
+  }
+  const helper = () => opened.at(-1)!
+  const start = (extra: Record<string, unknown> = { window: 11 }, device = ref()) => screen.start({ device, viewport, ...extra } as never)
+  return { dir, screen, link, engine, controls, clock, logFile, takeOvers, opened, helper, lines, start, detach, permissions, asked }
+}
+
+const until = async (check: () => boolean | Promise<boolean>, ms = 5000, what = 'a condition') => {
+  const end = Date.now() + ms
+  while (!await check()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise(resolve => setTimeout(resolve, 5)) }
+}
+const code = (expected: string) => (error: unknown) => (error as { wireCode?: string }).wireCode === expected
+const flagsOf = (body: Uint8Array) => body[6]!
+
+test('the switch is off by default, persisted, and a damaged file reads as off', async t => {
+  const r = await rig(t, { enabled: false })
+  const off = await r.screen.state()
+  assert.deepEqual({ enabled: off.enabled, available: off.available, reason: off.reason, session: off.session }, { enabled: false, available: false, reason: 'off', session: null })
+  for (const call of [
+    () => r.screen.windows({ device: ref() }), () => r.screen.apps({ device: ref() }), () => r.start(),
+    () => r.screen.viewport({ device: ref(), stream: 1, viewport }), () => r.screen.input({ device: ref(), stream: 1, events: [{ k: 'text', text: 'x' }] }),
+    async () => r.screen.keyframe({ device: ref(), stream: 1 }), async () => r.screen.stats({ device: ref(), stream: 1, seq: 0 }), () => r.screen.stop({ device: ref(), stream: 1 }),
+  ]) await assert.rejects(call, code('screenOff'))
+  assert.equal((await r.screen.setEnabled(true)).enabled, true)
+  assert.deepEqual(JSON.parse(await readFile(join(r.dir, 'phone-screen.json'), 'utf8')), { enabled: true })
+  const again = await rig(t, { dir: r.dir, enabled: false })
+  assert.equal((await again.screen.state()).enabled, true)
+  await writeFile(join(r.dir, 'phone-screen.json'), '{ not json')
+  const damaged = await rig(t, { dir: r.dir, enabled: false })
+  assert.equal((await damaged.screen.state()).reason, 'off')
+})
+
+test('off, the state answers without asking macOS: the grants wait for the switch', async t => {
+  const r = await rig(t, { enabled: false })
+  assert.deepEqual((await r.screen.state()).permissions, { screenRecording: false, accessibility: false })
+  assert.equal(r.asked.length, 0, 'the helper was not asked')
+  await r.screen.setEnabled(true)
+  assert.deepEqual((await r.screen.state()).permissions, { screenRecording: true, accessibility: true })
+  assert.ok(r.asked.includes('permissions'))
+})
+
+test('below macOS 14 and without both grants, the state says why and every call is refused', async t => {
+  const old = await rig(t, { streams: new ScreenStreams({ executable: process.execPath, platform: 'darwin', release: '22.6.0' }) })
+  const state = await old.screen.state()
+  assert.equal(state.reason, 'macos')
+  assert.deepEqual(state.permissions, { screenRecording: false, accessibility: false })
+  await assert.rejects(old.screen.windows({ device: ref() }), (error: Error & { wireCode?: string }) => error.wireCode === 'screenOff' && /macOS 14/.test(error.message))
+  const missing = await rig(t, { permissions: { accessibility: true, screenRecording: false } })
+  assert.equal((await missing.screen.state()).reason, 'permissions')
+  await assert.rejects(missing.screen.apps({ device: ref() }), code('permissions'))
+  await assert.rejects(missing.start(), code('permissions'))
+  missing.permissions.screenRecording = true
+  const ready = await missing.screen.state({ device: ref() })
+  assert.deepEqual({ available: ready.available, reason: ready.reason, allowed: ready.allowed }, { available: true, reason: undefined, allowed: true })
+})
+
+test('the window and a phone are told apart: a call without a device is refused, and an unknown phone is off', async t => {
+  const r = await rig(t)
+  await assert.rejects(r.screen.windows({}), code('badInput'))
+  await assert.rejects(r.screen.start({ viewport, window: 11 }), code('badInput'))
+  await assert.rejects(r.screen.windows({ device: ref(OTHER) }), code('screenOff'))
+  assert.equal((await r.screen.state({ device: ref(OTHER) })).allowed, false)
+  assert.equal((await r.screen.state()).allowed, undefined)
+})
+
+test('windows and apps leave never-allowed apps out, HarnessDesk included, and list running apps first', async t => {
+  const apps = [
+    { bundleId: 'com.example.Idle', name: 'Idle', running: false },
+    { bundleId: 'com.apple.Safari', name: 'Safari', running: true },
+    { bundleId: 'com.1password.1password', name: 'Vault', running: true },
+    { bundleId: 'app.harnessdesk.desktop', name: 'HarnessDesk', running: true },
+    { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: true },
+    { bundleId: 'not a bundle id', name: 'Broken', running: true },
+  ]
+  const r = await rig(t, { config: { apps } })
+  const listed = await r.screen.windows({ device: ref(), icons: true })
+  assert.deepEqual(listed.windows.map(w => w.id), [11, 12])
+  assert.deepEqual(Object.keys(listed.icons ?? {}).sort(), ['com.apple.Safari', 'com.apple.TextEdit'])
+  assert.deepEqual((await r.screen.apps({ device: ref() })).apps.map(a => a.bundleId), ['com.apple.Safari', 'com.apple.TextEdit', 'com.example.Idle'])
+  const many = await rig(t, { config: { apps: Array.from({ length: 600 }, (_, i) => ({ bundleId: `com.example.App${i}`, name: `App ${i}`, running: i >= 550 })) } })
+  const capped = (await many.screen.apps({ device: ref() })).apps
+  assert.equal(capped.length, 500)
+  assert.equal(capped[0]!.bundleId, 'com.example.App550')
+})
+
+test('a start fits the window, keeps the fit on disk before it answers, and holds the lease in the phone’s name', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  assert.equal(started.window.id, 11)
+  assert.deepEqual(started.size, { width: 390, height: 700 })
+  assert.deepEqual(started.pixels, { width: 780, height: 1400 })
+  assert.equal(started.fitted, true)
+  const fits = JSON.parse(await readFile(join(r.dir, 'phone-screen', 'fits.json'), 'utf8')).fits
+  assert.deepEqual(fits.map((fit: { pid: number; window: number }) => [fit.pid, fit.window]), [[501, 11]])
+  assert.deepEqual(r.engine.holder(), { conversationId: `phone:${PHONE}`, agentName: 'Jane’s iPhone' })
+  assert.deepEqual(r.controls.at(-1), { conversationId: `phone:${PHONE}`, agentName: 'Jane’s iPhone' })
+  const state = await r.screen.state()
+  assert.deepEqual(state.session, { device: PHONE, deviceName: 'Jane’s iPhone', app: 'TextEdit', title: 'Notes.txt' })
+  await until(async () => (await r.lines('ops.ndjson')).some(o => o.op === 'credit'), 5000, 'the first credit')
+  const ops = (await r.lines('ops.ndjson')).map(o => o.op)
+  assert.deepEqual(ops.slice(0, 2), ['start', 'credit'], 'credit only once the start has answered')
+})
+
+test('credit returns only while the phone keeps up: eight unacknowledged frames hold it, a stat releases it', async t => {
+  const r = await rig(t)
+  const started = await r.start()
+  await until(() => r.screen.flow()?.stalled === true, 5000, 'a stall')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  // Two credits in flight: the eighth unacknowledged frame holds one back, the frame already paid for is the ninth.
+  assert.equal(r.link.media.length, 9)
+  assert.deepEqual(r.screen.flow(), { bitrate: SCREEN_FLOW.startBitrate, owed: 2, unacknowledged: 9, stalled: true })
+  const first = r.link.media[0]!
+  const view = new DataView(first.buffer, first.byteOffset, first.byteLength)
+  assert.equal(view.getUint32(0), started.stream)
+  assert.equal(first[4], 1)
+  assert.equal(flagsOf(first), 1, 'the first frame is a keyframe')
+  assert.equal(first.length, 4 + 20 + 512)
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 9 })
+  await until(() => r.link.media.length > 9, 5000, 'more frames')
+})
+
+test('transport pressure and a missing connection hold credit; the session waits for the phone to come back', async t => {
+  const r = await rig(t)
+  r.link.connections.set(PHONE, { route: 'nearby', pressure: SCREEN_FLOW.pressureBytes })
+  const started = await r.start()
+  await until(() => r.screen.flow()?.owed === 2, 5000, 'both credits owed')
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(r.link.media.length, 2)
+  r.link.connections.set(PHONE, { route: 'nearby', pressure: SCREEN_FLOW.pressureBytes - 1 })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  r.screen.tick()
+  await until(() => r.link.media.length > 6, 5000, 'frames after the pressure drops')
+
+  // The phone goes to the background: no connection, no credit, the session stays.
+  r.link.ack = null
+  r.link.connections.delete(PHONE)
+  await until(() => r.screen.flow()?.owed === 2, 5000, 'credit held while away')
+  const before = r.link.media.length
+  r.clock.now += SCREEN_FLOW.awayMs - 1000
+  r.screen.tick()
+  assert.equal(r.link.ended().length, 0)
+  assert.ok((await r.screen.state()).session)
+
+  // Back within the minute: it asks for a keyframe and its viewport, and the picture resumes from a keyframe.
+  r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
+  await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...viewport, width: 400 } })
+  r.screen.keyframe({ device: ref(), stream: started.stream })
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 0 })
+  await until(() => r.link.media.length > before, 5000, 'frames after the return')
+  assert.equal(flagsOf(r.link.media[before]!), 1)
+  assert.equal(r.screen.flow()!.bitrate <= SCREEN_FLOW.relayCeiling, true)
+
+  // A minute with no stats ends it as phoneAway.
+  r.clock.now += SCREEN_FLOW.awayMs
+  r.screen.tick()
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason: 'phoneAway' })
+  assert.equal(r.engine.holder(), null)
+})
+
+test('the bitrate halves after a two-second stall down to the floor, and rises by a quarter after two calm seconds up to the route’s ceiling', async t => {
+  const r = await rig(t)
+  const started = await r.start()
+  await until(() => r.screen.flow()?.stalled === true, 5000, 'a stall')
+  const seen: number[] = []
+  for (let i = 0; i < 4; i++) {
+    r.clock.now += SCREEN_FLOW.stallMs
+    r.screen.tick()
+    seen.push(r.screen.flow()!.bitrate)
+  }
+  assert.deepEqual(seen, [1_000_000, 500_000, SCREEN_FLOW.floorBitrate, SCREEN_FLOW.floorBitrate])
+  await until(async () => (await r.lines('ops.ndjson')).filter(o => o.op === 'rate').length === 3, 5000, 'three rate commands')
+
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  r.screen.stats({ device: ref(), stream: started.stream, seq: 1_000 })
+  const rising: number[] = []
+  for (let i = 0; i < 18; i++) {
+    r.clock.now += SCREEN_FLOW.calmMs
+    const count = r.link.media.length
+    await until(() => r.link.media.length > count, 5000, 'a frame in the calm')
+    r.screen.tick()
+    rising.push(r.screen.flow()!.bitrate)
+  }
+  assert.equal(rising[0], Math.round(SCREEN_FLOW.floorBitrate * 1.25))
+  assert.equal(rising.at(-1), SCREEN_FLOW.nearbyCeiling)
+  assert.ok(rising.every((value, i) => i === 0 || value >= rising[i - 1]!))
+  r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
+  r.screen.tick()
+  assert.equal(r.screen.flow()!.bitrate, SCREEN_FLOW.relayCeiling)
+})
+
+test('a frame the link cannot send, or one over a megabyte, is dropped for a keyframe and never stops the session', async t => {
+  const r = await rig(t, { config: { frameBytes: 1024 * 1024, frameMs: 20 } })
+  const started = await r.start()
+  await until(async () => (await r.lines('ops.ndjson')).filter(o => o.op === 'keyframe').length >= 3, 5000, 'keyframes for dropped frames')
+  assert.equal(r.link.media.length, 0)
+  assert.ok((await r.screen.state()).session)
+  assert.deepEqual(r.screen.flow(), { ...r.screen.flow()!, unacknowledged: 0, stalled: false })
+  await r.screen.stop({ device: ref(), stream: started.stream })
+})
+
+test('an agent holding the computer makes a start busy until the phone takes over; a second phone is phoneBusy, take over or not; Esc ends the session', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const agent = JSON.stringify(['fixture', 'session-1'])
+  let agentLost = false
+  await r.engine.claimExternal({ conversationId: agent, agentName: 'An agent' }, () => { agentLost = true })
+  await assert.rejects(r.start(), code('busy'))
+  const started = await r.start({ window: 11, takeOver: true })
+  assert.deepEqual(r.takeOvers, [agent])
+  assert.equal(agentLost, true)
+  assert.equal(r.engine.holder()?.conversationId, `phone:${PHONE}`)
+
+  r.link.phones.set(OTHER, { id: OTHER, name: 'Jane’s iPad', tiers: ['read', 'screen'] })
+  await assert.rejects(r.start({ window: 12 }, ref(OTHER)), code('phoneBusy'))
+  await assert.rejects(r.start({ window: 12, takeOver: true }, ref(OTHER)), code('phoneBusy'))
+  assert.equal(r.engine.holder()?.conversationId, `phone:${PHONE}`)
+
+  // Esc at the desk: the engine takes control back, and the phone's session ends with its windows back.
+  assert.equal(r.engine.stopOwner(`phone:${PHONE}`), true)
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason: 'stoppedAtDesk' })
+  assert.equal((await r.screen.state()).session, null)
+  await until(async () => (await r.lines('restores.ndjson')).length === 1, 5000, 'the restore')
+  assert.deepEqual((await r.lines('restores.ndjson'))[0].fits.map((fit: { window: number }) => fit.window), [11])
+})
+
+test('the same phone starting again replaces its own session', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const first = await r.start()
+  const second = await r.start({ window: 12 })
+  assert.notEqual(second.stream, first.stream)
+  assert.deepEqual(r.link.ended(), [{ kind: 'ended', device: PHONE, stream: first.stream, reason: 'stopped' }])
+  await assert.rejects(async () => r.screen.keyframe({ device: ref(), stream: first.stream }), code('noStream'))
+  assert.equal((await r.screen.state()).session?.app, 'Safari')
+})
+
+test('the running session is told to the desk, to its phone and to a phone that may use apps, never to one that may only read', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  await r.start()
+  r.link.phones.set(OTHER, { id: OTHER, name: 'Jane’s iPad', tiers: ['read'] })
+  assert.equal((await r.screen.state({ device: ref(OTHER) })).session, null)
+  assert.equal((await r.screen.state({ device: ref() })).session?.device, PHONE)
+  assert.equal((await r.screen.state()).session?.device, PHONE)
+  r.link.phones.set(OTHER, { id: OTHER, name: 'Jane’s iPad', tiers: ['read', 'screen'] })
+  assert.equal((await r.screen.state({ device: ref(OTHER) })).session?.device, PHONE)
+})
+
+test('a start while the same phone’s last session is still ending waits for it, and keeps its own lease', async t => {
+  const r = await rig(t, { config: { frameMs: 1000, stopDelayMs: 300 } })
+  await r.start()
+  // A minute without stats: the end runs in the background while the phone, back in front, opens a window again.
+  r.clock.now += SCREEN_FLOW.awayMs
+  r.screen.tick()
+  const second = await r.start({ window: 12 })
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.equal(r.link.ended()[0]!.reason, 'phoneAway')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(r.link.ended().length, 1)
+  assert.equal(r.engine.holder()?.conversationId, `phone:${PHONE}`)
+  assert.equal((await r.screen.state()).session?.device, PHONE)
+  await r.screen.keyframe({ device: ref(), stream: second.stream })
+})
+
+type Live = Awaited<ReturnType<typeof rig>> & { started: { stream: number } }
+const endings: [string, string, (r: Live) => Promise<void>][] = [
+  ['the phone’s Stop', 'stopped', async r => { assert.deepEqual(await r.screen.stop({ device: ref(), stream: r.started.stream }), { restored: true }) }],
+  ['Stop in Settings › Mobile', 'stoppedAtDesk', async r => { assert.deepEqual(await r.screen.stop({}), { restored: true }) }],
+  ['the app’s last window closing', 'windowClosed', async r => { await r.helper().request('simulate', { close: 11 }) }],
+  ['Use apps taken back', 'revoked', async r => { r.link.phones.set(PHONE, { id: PHONE, name: 'Jane’s iPhone', tiers: ['read'] }); r.link.changed() }],
+  ['the phone unpaired', 'revoked', async r => { r.link.phones.delete(PHONE); r.link.changed() }],
+  ['the switch turned off', 'turnedOff', async r => { await r.screen.setEnabled(false) }],
+  ['a minute without stats', 'phoneAway', async r => { r.clock.now += SCREEN_FLOW.awayMs; r.screen.tick() }],
+  ['the helper reporting an error', 'failed', async r => { await r.helper().request('simulate', { error: 'captureFailed' }) }],
+  ['a followed window of a never-allowed app', 'failed', async r => { await r.helper().request('simulate', { follow: 13 }) }],
+  ['the screen locking', 'stoppedAtDesk', async r => { await r.helper().request('simulate', { locked: true }) }],
+]
+for (const [what, reason, end] of endings) {
+  test(`${what} ends the session as ${reason}, with the lease back and the windows restored`, async t => {
+    const r = await rig(t, { config: { frameMs: 1000 } })
+    const started = await r.start()
+    await end({ ...r, started })
+    await until(() => r.link.ended().length === 1, 5000, 'the end')
+    assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason })
+    assert.equal((await r.screen.state()).session, null)
+    assert.equal(r.engine.holder(), null)
+    await until(async () => (await r.lines('restores.ndjson')).length >= 1, 5000, 'the restore')
+    await assert.rejects(async () => r.screen.stats({ device: ref(), stream: started.stream, seq: 1 }), (error: { wireCode?: string }) => error.wireCode === (reason === 'turnedOff' ? 'screenOff' : 'noStream'))
+    if (reason === 'stoppedAtDesk' && what.includes('lock')) assert.equal((await r.screen.state()).reason, 'locked')
+  })
+}
+
+test('Mobile turning off ends the session as turnedOff, though no phone can hear it', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  await r.start()
+  r.detach()
+  await until(async () => /"reason":"turnedOff"/.test(await readFile(r.logFile, 'utf8').catch(() => '')), 5000, 'the log')
+  assert.equal((await r.lines('restores.ndjson')).length, 1)
+  assert.equal((await r.screen.state()).session, null)
+  assert.equal(r.engine.holder(), null)
+  assert.deepEqual(r.link.ended(), [])
+})
+
+test('a locked screen is refused at start, reported in the state, and cleared by the next answer', async t => {
+  const r = await rig(t, { config: { startError: { code: 'locked', message: 'The screen is locked.' } } })
+  await assert.rejects(r.start(), code('locked'))
+  assert.equal((await r.screen.state()).reason, 'locked')
+  assert.equal(r.engine.holder(), null)
+  await r.screen.windows({ device: ref() })
+  assert.equal((await r.screen.state()).available, true)
+})
+
+test('a helper crash ends the session as failed and the host puts every fitted window back from fits.json', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.helper().request('simulate', { crash: true }).catch(() => {})
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.equal(r.link.ended()[0]!.reason, 'failed')
+  await until(async () => (await r.lines('restores.ndjson')).length === 1, 5000, 'the restore')
+  const restore = (await r.lines('restores.ndjson'))[0]
+  assert.equal(restore.from, 'restore')
+  assert.deepEqual(restore.fits.map((fit: { pid: number; window: number }) => [fit.pid, fit.window]), [[501, 11]])
+  assert.deepEqual(JSON.parse(await readFile(join(r.dir, 'phone-screen', 'fits.json'), 'utf8')), { fits: [] })
+  assert.ok(started.stream > 0)
+})
+
+test('a host that stopped mid-session puts the windows back at its next start, and keeps them when no helper can run', async t => {
+  const dir = tempDir('hd-phone-screen-restart-')
+  const fit = (window: number, at: number) => ({ pid: 501, window, before: { x: at, y: 60, width: 900, height: 700 }, after: { x: at, y: 60, width: 390, height: 700 } })
+  mkdirSync(join(dir, 'phone-screen'), { recursive: true })
+  await writeFile(join(dir, 'phone-screen', 'fits.json'), JSON.stringify({ fits: [fit(11, 40), fit(21, 80), { pid: 'nope' }] }))
+  const unable = await rig(t, { dir, streams: new ScreenStreams({ executable: process.execPath, platform: 'darwin', release: '22.6.0' }) })
+  assert.equal(await unable.screen.restoreLeftovers(), false)
+  assert.equal(JSON.parse(await readFile(join(dir, 'phone-screen', 'fits.json'), 'utf8')).fits.length, 3, 'kept as it was')
+  const r = await rig(t, { dir })
+  assert.equal(await r.screen.restoreLeftovers(), true)
+  const restore = (await r.lines('restores.ndjson'))[0]
+  // Oldest first, in fit order: the helper walks the list backwards, so the most recently fitted goes back first.
+  assert.deepEqual(restore.fits.map((one: { window: number }) => one.window), [11, 21], 'in fit order')
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'phone-screen', 'fits.json'), 'utf8')), { fits: [] })
+})
+
+test('the stream follows the app’s key window, returns to the previous one, and ends only when none is left', async t => {
+  const windows = [
+    { id: 11, pid: 501, app: 'TextEdit', bundleId: 'com.apple.TextEdit', title: 'Notes.txt', size: { width: 900, height: 700 }, frontmost: true, fullScreen: false },
+    { id: 21, pid: 501, app: 'TextEdit', bundleId: 'com.apple.TextEdit', title: 'Untitled', size: { width: 800, height: 600 }, frontmost: false, fullScreen: false },
+  ]
+  const r = await rig(t, { config: { windows, frameMs: 1000 } })
+  const started = await r.start()
+  const changes: number[] = []
+  r.screen.onChange(() => changes.push(1))
+  await r.helper().request('simulate', { follow: 21 })
+  await until(() => r.link.events.some(e => e.kind === 'resized'), 5000, 'the follow')
+  const followed = r.link.events.find(e => e.kind === 'resized') as Extract<ScreenEvent, { kind: 'resized' }>
+  assert.equal(followed.stream, started.stream, 'the stream id stays')
+  assert.equal(followed.window.id, 21)
+  assert.equal((await r.screen.state()).session?.title, 'Untitled')
+  assert.ok(changes.length >= 1)
+  await until(async () => JSON.parse(await readFile(join(r.dir, 'phone-screen', 'fits.json'), 'utf8')).fits.length === 2, 5000, 'both fits on disk')
+
+  await r.helper().request('simulate', { close: 21 })
+  await until(() => r.link.events.filter(e => e.kind === 'resized').length === 2, 5000, 'the return')
+  assert.equal((r.link.events.at(-1) as Extract<ScreenEvent, { kind: 'resized' }>).window.id, 11)
+  assert.equal(r.link.ended().length, 0)
+
+  await r.helper().request('simulate', { close: 11 })
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.equal(r.link.ended()[0]!.reason, 'windowClosed')
+  await until(async () => (await r.lines('restores.ndjson')).length === 1, 5000, 'the restore')
+  assert.deepEqual((await r.lines('restores.ndjson'))[0].fits.map((fit: { window: number }) => fit.window).sort(), [11, 21], 'every fitted window goes back')
+})
+
+test('open: a link in the default browser, an app, and every refusal', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const link = await r.start({ open: { url: 'https://accounts.example.com/sign-in?next=%2F' } })
+  assert.equal(link.window.bundleId, 'com.apple.Safari')
+  assert.equal(link.window.title, 'Sign in')
+  assert.ok(link.window.id >= 100)
+  await r.screen.stop({ device: ref(), stream: link.stream })
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.Missing' } }), code('appNotFound'))
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.NoWindow' } }), code('noWindow'))
+  const asked = (await r.lines('ops.ndjson')).filter(o => o.op === 'start').length
+  await assert.rejects(r.start({ open: { bundleId: 'com.apple.keychainaccess' } }), code('appNotAllowed'))
+  await assert.rejects(r.start({ open: { bundleId: 'app.harnessdesk.desktop', url: 'https://example.com' } }), code('appNotAllowed'))
+  await assert.rejects(r.start({ window: 14 }), code('appNotAllowed'))
+  assert.equal((await r.lines('ops.ndjson')).filter(o => o.op === 'start').length, asked + 1, 'a named never-allowed app never reaches the helper')
+  assert.equal(r.engine.holder(), null)
+  // A browser the policy blocks that the helper let through is still refused by the host.
+  const vault = await rig(t, { config: { defaultBrowser: 'com.1password.1password', apps: [{ bundleId: 'com.1password.1password', name: 'Vault', running: true }] } })
+  await assert.rejects(vault.start({ open: { url: 'https://example.com' } }), code('appNotAllowed'))
+  assert.equal(vault.engine.holder(), null)
+  assert.equal(vault.link.ended().length, 0)
+})
+
+test('typed text reaches the helper as text input and is never written to the log; input is held to 240 events a second', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const secret = 'correct horse battery staple 914270'
+  await r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'click', x: 0.5, y: 0.5, button: 'left', count: 1 }, { k: 'text', text: secret }] })
+  const inspected = await r.helper().request('inspect')
+  assert.deepEqual((inspected.inputs as { k: string; text?: string }[]).map(e => e.text ?? e.k), ['click', secret])
+  const burst = Array.from({ length: 60 }, () => ({ k: 'text' as const, text: secret }))
+  for (let i = 0; i < 3; i++) await r.screen.input({ device: ref(), stream: started.stream, events: burst })
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: burst }), (error: Error & { wireCode?: string }) => error.wireCode === 'badInput' && !error.message.includes(secret))
+  r.clock.now += 1000
+  await r.screen.input({ device: ref(), stream: started.stream, events: burst })
+  await r.screen.stop({ device: ref(), stream: started.stream })
+  await until(async () => (await readFile(r.logFile, 'utf8')).includes('phone screen ended'), 5000, 'the log')
+  const log = await readFile(r.logFile, 'utf8')
+  assert.match(log, /phone screen started/)
+  assert.match(log, /phone screen ended/)
+  assert.equal(log.includes(secret), false)
+  assert.equal(log.includes('correct horse'), false)
+  assert.equal(JSON.stringify(r.link.events).includes('correct horse'), false)
+})
+
+test('viewport refits the window; a stale or foreign stream is noStream', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  const refit = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 600, height: 800, pixelScale: 2, textScale: 2 } })
+  assert.deepEqual(refit, { size: { width: 300, height: 400 }, pixels: { width: 600, height: 800 } })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream + 1, viewport }), code('noStream'))
+  r.link.phones.set(OTHER, { id: OTHER, name: 'Jane’s iPad', tiers: ['read', 'screen'] })
+  await assert.rejects(r.screen.stop({ device: ref(OTHER), stream: started.stream }), code('noStream'))
+  assert.deepEqual(r.link.ended(), [])
+})
+
+test('quitting the desk ends a session at the desk and puts its windows back', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.screen.dispose()
+  assert.deepEqual(r.link.ended(), [{ kind: 'ended', device: PHONE, stream: started.stream, reason: 'stoppedAtDesk' }])
+  assert.equal((await r.lines('restores.ndjson')).length, 1)
+  assert.equal(r.engine.holder(), null)
+})
+
+/*
+ * The host against the real helper's synthetic desk (docs/phone-screen.md, "The helper's stream mode"): a drawn test
+ * pattern through the real encoder, no macOS grants. Runs when HD_SCREEN_HELPER names a built `hd-mac-control`; the
+ * scripted helper above stands in for it everywhere else.
+ */
+const realHelper = process.env.HD_SCREEN_HELPER
+const synthetic = () => new ScreenStreams({ executable: realHelper!, env: { ...process.env, HD_SCREEN_SYNTHETIC: '1' } })
+const skipReal = realHelper ? false : 'set HD_SCREEN_HELPER to a built hd-mac-control to run against the real helper'
+const key = (name: string) => ({ k: 'key' as const, key: name, modifiers: ['command' as const] })
+
+test('the real helper, synthetic desk: lists, open refusals, a fitted stream with credit, follow and return, refit, stop', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  const listed = await r.screen.windows({ device: ref(), icons: true })
+  assert.deepEqual(listed.windows.map(window => [window.id, window.bundleId]), [[1, 'com.example.TestPattern']])
+  assert.ok((await r.screen.apps({ device: ref() })).apps.some(app => app.bundleId === 'com.example.TestPattern'))
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.missing' } }), code('appNotFound'))
+  await assert.rejects(r.start({ open: { bundleId: 'com.example.nowindow' } }), code('noWindow'))
+  assert.equal(r.engine.holder(), null, 'a refused start gives the lease back')
+
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  assert.equal(started.window.bundleId, 'com.example.TestPattern')
+  const fitsFile = join(r.dir, 'phone-screen', 'fits.json')
+  const fits = async () => (JSON.parse(await readFile(fitsFile, 'utf8')) as { fits: { pid: number; window: number }[] }).fits
+  assert.deepEqual((await fits()).map(fit => fit.window), [1], 'the fit is on disk before the phone hears of the window')
+  await until(() => r.link.media.length >= 10, 10_000, 'ten frames')
+  const first = new DataView(r.link.media[0]!.buffer, r.link.media[0]!.byteOffset)
+  assert.equal(flagsOf(r.link.media[0]!) & 1, 1, 'the first frame is a keyframe')
+  assert.equal(first.getUint32(8), 1, 'seq starts at 1')
+  const seqs = r.link.media.slice(0, 10).map(body => new DataView(body.buffer, body.byteOffset).getUint32(8))
+  assert.deepEqual(seqs, seqs.map((_, index) => index + 1), 'gapless')
+
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('n')] })
+  await until(() => r.link.events.some(event => event.kind === 'resized' && event.window.id === 2), 10_000, 'the follow to window 2')
+  await until(async () => (await fits()).some(fit => fit.window === 2), 5000, 'the fit of window 2')
+  assert.equal((await r.screen.state()).session?.device, PHONE)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('w')] })
+  await until(() => r.link.events.at(-1)?.kind === 'resized' && (r.link.events.at(-1) as { window: { id: number } }).window.id === 1, 10_000, 'the return to window 1')
+
+  const refit = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 600, height: 750, pixelScale: 1, textScale: 1 } })
+  assert.ok(refit.size.width >= 320 && refit.pixels.width > 0)
+  const before = r.link.media.length
+  await until(() => r.link.media.length > before + 3, 10_000, 'frames after the refit')
+
+  assert.deepEqual(await r.screen.stop({ device: ref(), stream: started.stream }), { restored: true })
+  assert.deepEqual(r.link.ended(), [{ kind: 'ended', device: PHONE, stream: started.stream, reason: 'stopped' }])
+  assert.deepEqual(await fits(), [])
+  assert.equal(r.engine.holder(), null)
+})
+
+test('the real helper, synthetic desk: a lock ends the session at the desk and refuses until it lifts', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('l')] })
+  await until(() => r.link.ended().length === 1, 10_000, 'the end')
+  assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason: 'stoppedAtDesk' })
+  assert.equal((await r.screen.state()).reason, 'locked')
+  await until(async () => { try { await r.screen.windows({ device: ref() }); return true } catch { return false } }, 15_000, 'the lock to lift')
+  assert.equal((await r.screen.state()).reason, undefined)
+})

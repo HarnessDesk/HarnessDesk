@@ -1,0 +1,344 @@
+import AppKit
+import ApplicationServices
+import CoreMedia
+import ScreenCaptureKit
+import MacControlCore
+
+/// The desk itself. Grants are checked with the preflight calls only, which
+/// never prompt; ScreenCaptureKit is not touched without Screen Recording.
+@MainActor final class RealDesk: Desk {
+    private let policy: AppPolicy
+    nonisolated let inputDevice = StreamInput()
+    var onCaptureFailure: ((ControlFailure) -> Void)?
+    private var elements: [UInt32: AXUIElement] = [:]
+    private var capture: SCStream?
+    private var captureOutput: CaptureOutput?
+    private var captureTarget: CaptureTarget?
+    private var captureFps = ScreenLimits.defaultFps
+    /// The Accessibility timeout for a fit (the spec's one second per element)
+    /// and for the four-times-a-second watch.
+    private let fitTimeout: Float = 1.0, watchTimeout: Float = 0.25
+
+    init(policy: AppPolicy) { self.policy = policy }
+
+    func availability() -> ControlFailure? {
+        if let reason = desktopLockReason() { return ControlFailure(ScreenCode.locked, reason) }
+        guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
+            return ControlFailure(ScreenCode.permissions, "Screen Recording and Accessibility are needed. Turn them on in Settings › Mobile on this computer.")
+        }
+        return nil
+    }
+    func locked() -> Bool { desktopLockReason() != nil }
+
+    // MARK: Windows
+
+    private struct Listed { let window: DeskWindow; let denied: Bool }
+    /// On-screen layer-0 windows at least 100 points a side, front to back.
+    private func listed() -> [Listed] {
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let ownPid = getpid(), frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let displays = activeDisplayFrames()
+        var apps: [Int32: NSRunningApplication?] = [:], frontSeen = false, result: [Listed] = []
+        for info in infos {
+            guard let id = info[kCGWindowNumber as String] as? UInt32, let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPid,
+                  info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let boundsObject = info[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: boundsObject as CFDictionary), bounds.width >= 100, bounds.height >= 100 else { continue }
+            if apps[pid] == nil { apps[pid] = NSRunningApplication(processIdentifier: pid) }
+            guard let app = apps[pid] ?? nil, let bundleId = app.bundleIdentifier, validBundleId(bundleId) else { continue }
+            let frame = ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+            let frontmost = pid == frontPid && !frontSeen
+            if frontmost { frontSeen = true }
+            let window = DeskWindow(id: id, pid: pid, bundleId: bundleId, app: String((app.localizedName ?? bundleId).prefix(256)),
+                                    title: String((info[kCGWindowName as String] as? String ?? "").prefix(512)), frame: frame, frontmost: frontmost,
+                                    fullScreen: displays.contains { ScreenFit.same($0, frame) })
+            result.append(Listed(window: window, denied: policy.neverAllowed(bundleId)))
+        }
+        return result
+    }
+    private func activeDisplayFrames() -> [ScreenRect] {
+        NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            let bounds = CGDisplayBounds(number.uint32Value)
+            return ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+        }
+    }
+    func windows() -> [DeskWindow] { listed().filter { !$0.denied }.map(\.window) }
+    /// Any eligible window, never-allowed ones included, so a start can say why it is refused.
+    func window(_ id: UInt32) -> DeskWindow? { listed().first { $0.window.id == id }?.window }
+    func appWindows(pid: Int32) -> [UInt32] { listed().filter { $0.window.pid == pid && !$0.denied }.map(\.window.id) }
+    func restoreTarget(pid: Int32, window: UInt32) -> DeskWindow? {
+        guard let found = self.window(window), found.pid == pid else { return nil }
+        return found
+    }
+
+    func keyWindow(pid: Int32) -> UInt32? {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, watchTimeout)
+        guard let value = copy(root, kAXFocusedWindowAttribute) ?? copy(root, kAXMainWindowAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let element = unsafeBitCast(value, to: AXUIElement.self)
+        if let cached = elements.first(where: { CFEqual($0.value, element) }) { return cached.key }
+        let candidates = listed().filter { $0.window.pid == pid }.map(\.window)
+        guard let id = match(element, among: candidates, timeout: watchTimeout) else { return nil }
+        elements[id] = element
+        return id
+    }
+
+    // MARK: Accessibility
+
+    private func copy(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    private func frame(of element: AXUIElement, timeout: Float) -> ScreenRect? {
+        AXUIElementSetMessagingTimeout(element, timeout)
+        guard let position = copy(element, kAXPositionAttribute), let size = copy(element, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &extent) else { return nil }
+        return ScreenRect(x: point.x, y: point.y, width: extent.width, height: extent.height)
+    }
+    /// Which CoreGraphics window an Accessibility window is: by frame, then by title.
+    private func match(_ element: AXUIElement, among windows: [DeskWindow], timeout: Float) -> UInt32? {
+        guard let axFrame = frame(of: element, timeout: timeout) else { return nil }
+        let sameFrame = windows.filter { ScreenFit.same($0.frame, axFrame) }
+        if sameFrame.count == 1 { return sameFrame[0].id }
+        let title = copy(element, kAXTitleAttribute) as? String
+        return sameFrame.first { $0.title == title }?.id ?? sameFrame.first?.id
+    }
+    private func element(_ window: DeskWindow) -> AXUIElement? {
+        // A cached element stays right while it answers: a closed window's element goes invalid.
+        if let cached = elements[window.id], frame(of: cached, timeout: fitTimeout) != nil { return cached }
+        let root = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(root, fitTimeout)
+        guard let list = copy(root, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        let candidates = listed().filter { $0.window.pid == window.pid }.map(\.window)
+        for candidate in list.prefix(64) where match(candidate, among: candidates, timeout: fitTimeout) == window.id {
+            elements[window.id] = candidate
+            return candidate
+        }
+        return nil
+    }
+    func axFrame(_ window: DeskWindow) -> ScreenRect? {
+        guard let element = element(window) else { return nil }
+        return frame(of: element, timeout: fitTimeout)
+    }
+    func setFrame(_ window: DeskWindow, to rect: ScreenRect) -> Bool {
+        guard let element = element(window) else { return false }
+        AXUIElementSetMessagingTimeout(element, fitTimeout)
+        var point = CGPoint(x: rect.x, y: rect.y), size = CGSize(width: rect.width, height: rect.height)
+        guard let position = AXValueCreate(.cgPoint, &point), let extent = AXValueCreate(.cgSize, &size) else { return false }
+        let moved = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success
+        let sized = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, extent) == .success
+        // Some apps clamp the size against the old position; place it again.
+        if let now = frame(of: element, timeout: fitTimeout), abs(now.x - rect.x) > ScreenFit.tolerance || abs(now.y - rect.y) > ScreenFit.tolerance {
+            _ = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
+        }
+        return moved && sized
+    }
+    func isFullScreen(_ window: DeskWindow) -> Bool {
+        if window.fullScreen { return true }
+        guard let element = element(window) else { return false }
+        return copy(element, "AXFullScreen") as? Bool ?? false
+    }
+    func display(for frame: ScreenRect) -> DeskDisplay? {
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return nil }
+        let displays: [DeskDisplay] = screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            let bounds = CGDisplayBounds(number.uint32Value)
+            let visible = screen.visibleFrame
+            return DeskDisplay(id: number.uint32Value, frame: ScreenRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
+                               visible: ScreenFit.globalRect(cocoa: ScreenRect(x: visible.minX, y: visible.minY, width: visible.width, height: visible.height), primaryHeight: primary.frame.height),
+                               backingScale: screen.backingScaleFactor)
+        }
+        guard let index = ScreenFit.displayIndex(for: frame, displays: displays.map(\.frame)) else { return nil }
+        return displays[index]
+    }
+    func raise(_ window: DeskWindow) {
+        if let app = NSRunningApplication(processIdentifier: window.pid), !app.isActive { app.activate(options: []) }
+        let root = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(root, fitTimeout)
+        AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        guard let element = element(window) else { return }
+        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    }
+
+    // MARK: Apps and open
+
+    func icons(_ bundleIds: [String]) -> [String: String] {
+        var icons: [String: String] = [:], total = 0
+        for bundleId in bundleIds {
+            guard total < 600_000, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId),
+                  let png = iconPNG(NSWorkspace.shared.icon(forFile: url.path)) else { continue }
+            let encoded = png.base64EncodedString()
+            guard total + encoded.utf8.count <= 600_000 else { continue }
+            icons[bundleId] = encoded; total += encoded.utf8.count
+        }
+        return icons
+    }
+    private func iconPNG(_ image: NSImage) -> Data? {
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        bitmap.size = NSSize(width: 64, height: 64)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64))
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap.representation(using: .png, properties: [:])
+    }
+    func apps() -> [CatalogApp] {
+        let running = NSWorkspace.shared.runningApplications.compactMap { app -> CatalogApp? in
+            guard app.activationPolicy == .regular, let bundleId = app.bundleIdentifier else { return nil }
+            return CatalogApp(bundleId: bundleId, name: app.localizedName ?? bundleId, running: true)
+        }
+        var installed: [CatalogApp] = [], visited = 0
+        for folder in ["/Applications", NSHomeDirectory() + "/Applications"] {
+            guard let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in enumerator {
+                visited += 1
+                if visited > 5000 { break }
+                if enumerator.level > 2 { enumerator.skipDescendants(); continue }
+                guard url.pathExtension.lowercased() == "app" else { continue }
+                guard let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else { continue }
+                let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? url.deletingPathExtension().lastPathComponent
+                installed.append(CatalogApp(bundleId: bundleId, name: name, running: false))
+            }
+        }
+        return screenAppCatalog(running: running, installed: installed, neverAllowed: policy.neverAllowed)
+    }
+
+    func open(bundleId: String?, url: String?) async throws -> DeskWindow {
+        if let bundleId, policy.neverAllowed(bundleId) { throw ControlFailure(ScreenCode.appNotAllowed, "This app cannot be used from a phone.") }
+        let link = url.flatMap(validOpenURL)
+        if url != nil && link == nil { throw ControlFailure(ScreenCode.badInput, "The link must be http or https.") }
+        var appURL: URL?
+        if let bundleId {
+            appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+                ?? NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier?.caseInsensitiveCompare(bundleId) == .orderedSame }?.bundleURL
+            guard appURL != nil else { throw ControlFailure(ScreenCode.appNotFound, "That app is not installed on this computer.") }
+        } else if let link {
+            guard let browser = NSWorkspace.shared.urlForApplication(toOpen: link) else { throw ControlFailure(ScreenCode.appNotFound, "No app on this computer opens that link.") }
+            guard let browserId = Bundle(url: browser)?.bundleIdentifier, !policy.neverAllowed(browserId) else { throw ControlFailure(ScreenCode.appNotAllowed, "The app that opens this link cannot be used from a phone.") }
+            appURL = browser
+        }
+        guard let appURL else { throw ControlFailure(ScreenCode.badInput, "open needs a bundleId, a url or both.") }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        let opened: NSRunningApplication
+        do {
+            if let link { opened = try await NSWorkspace.shared.open([link], withApplicationAt: appURL, configuration: configuration) }
+            else { opened = try await NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) }
+        } catch {
+            throw ControlFailure(ScreenCode.appNotFound, "The app could not be opened.")
+        }
+        if let openedId = opened.bundleIdentifier, policy.neverAllowed(openedId) { throw ControlFailure(ScreenCode.appNotAllowed, "This app cannot be used from a phone.") }
+        let pid = opened.processIdentifier
+        // The app's first normal window, within ten seconds. A link may open a
+        // new window in a running browser, so a window that was already there
+        // is taken only once the app has had a moment to bring its own forward.
+        let existing = Set(appWindows(pid: pid))
+        let begin = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - begin < 10 {
+            let windows = appWindows(pid: pid)
+            let fresh = windows.filter { !existing.contains($0) }
+            let settled = ProcessInfo.processInfo.systemUptime - begin > 0.8
+            if let key = keyWindow(pid: pid), windows.contains(key), !existing.contains(key) || settled, let window = window(key) { return window }
+            if let id = fresh.first ?? (settled ? windows.first : nil), let window = window(id) { return window }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw ControlFailure(ScreenCode.noWindow, "The app opened no window within ten seconds.")
+    }
+
+    // MARK: Capture
+
+    private func configuration(_ target: CaptureTarget, fps: Int) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = target.pixels.width; config.height = target.pixels.height
+        let area = target.area
+        config.sourceRect = CGRect(x: area.x - target.display.frame.x, y: area.y - target.display.frame.y, width: area.width, height: area.height)
+        config.scalesToFit = true
+        config.showsCursor = false
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.queueDepth = 6
+        return config
+    }
+    private func filter(_ target: CaptureTarget) async throws -> SCContentFilter {
+        guard CGPreflightScreenCaptureAccess() else { throw ControlFailure(ScreenCode.permissions, "Screen Recording is needed. Turn it on in Settings › Mobile on this computer.") }
+        let content: SCShareableContent
+        do { content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
+        catch { throw ControlFailure(ScreenCode.permissions, "Screen Recording is needed. Turn it on in Settings › Mobile on this computer.") }
+        guard let display = content.displays.first(where: { $0.displayID == target.display.id }) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
+        guard let app = content.applications.first(where: { $0.processID == target.window.pid }) else { throw ControlFailure(ScreenCode.windowGone, "The window's app is no longer running.") }
+        // The app's own windows only — its menus, pop-ups and sheets show; other apps' windows never do.
+        return SCContentFilter(display: display, including: [app], exceptingWindows: [])
+    }
+    func startCapture(_ target: CaptureTarget, fps: Int, pipeline: VideoPipeline) async throws {
+        await stopCapture()
+        let output = CaptureOutput(pipeline: pipeline) { [weak self] failure in
+            Task { @MainActor in self?.onCaptureFailure?(failure) }
+        }
+        let stream = SCStream(filter: try await filter(target), configuration: configuration(target, fps: fps), delegate: output)
+        do {
+            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: pipeline.queue)
+            try await stream.startCapture()
+        } catch {
+            throw ControlFailure(ScreenCode.failed, "Screen capture could not start.")
+        }
+        capture = stream; captureOutput = output; captureTarget = target; captureFps = fps
+    }
+    func retarget(_ target: CaptureTarget) async throws {
+        guard let capture else { return }
+        do {
+            if captureTarget?.display.id != target.display.id || captureTarget?.window.pid != target.window.pid {
+                try await capture.updateContentFilter(try await filter(target))
+            }
+            try await capture.updateConfiguration(configuration(target, fps: captureFps))
+        } catch let failure as ControlFailure { throw failure }
+        catch { throw ControlFailure(ScreenCode.failed, "Screen capture could not follow the window.") }
+        captureTarget = target
+    }
+    func setCaptureRate(fps: Int) async {
+        captureFps = fps
+        guard let capture, let captureTarget else { return }
+        try? await capture.updateConfiguration(configuration(captureTarget, fps: fps))
+    }
+    func stopCapture() async {
+        guard let stream = capture else { return }
+        capture = nil; captureOutput = nil; captureTarget = nil
+        try? await stream.stopCapture()
+    }
+
+    // MARK: Input
+
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws {
+        if let reason = desktopLockReason() { throw ControlFailure(ScreenCode.locked, reason) }
+        guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.window.pid { raise(target.window) }
+        try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid, cancelled: cancelled)
+    }
+    func releaseInput() { inputDevice.release() }
+}
+
+/// ScreenCaptureKit's callbacks, on the video queue: complete frames go to the
+/// pipeline; idle and blank ones are skipped.
+final class CaptureOutput: NSObject, SCStreamOutput, SCStreamDelegate {
+    private let pipeline: VideoPipeline
+    private let failed: (ControlFailure) -> Void
+    init(pipeline: VideoPipeline, failed: @escaping (ControlFailure) -> Void) { self.pipeline = pipeline; self.failed = failed }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid, let buffer = sampleBuffer.imageBuffer else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete { return }
+        pipeline.offer(VideoPipeline.Frame(buffer: buffer, time: CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)))
+    }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        failed(ControlFailure(ScreenCode.failed, "Screen capture stopped."))
+    }
+}

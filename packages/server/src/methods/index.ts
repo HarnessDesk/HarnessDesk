@@ -5,6 +5,7 @@ import { carryOnMethods } from './carry-on.js'
 import { leadMethods } from './lead.js'
 import { phoneMethods } from './phone.js'
 import { phoneWorkspaceMethods } from './phone-workspace.js'
+import { screenMethods } from './screen.js'
 import type { HostMethodName, HostParams, HostResult } from '@harnessdesk/protocol'
 
 import { clientMethods } from './client.js'
@@ -69,6 +70,7 @@ export const hostMethods: HostMethodTable = {
   ...leadMethods,
   ...phoneMethods,
   ...phoneWorkspaceMethods,
+  ...screenMethods,
   ...appMethods,
   ...runtimeMethods,
   ...runtimeExtensionMethods,
@@ -114,6 +116,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   leadMethods,
   phoneMethods,
   phoneWorkspaceMethods,
+  screenMethods,
   appMethods,
   runtimeMethods,
   runtimeExtensionMethods,

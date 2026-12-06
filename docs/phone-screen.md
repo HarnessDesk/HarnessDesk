@@ -1,0 +1,421 @@
+# This computer's apps on your phone
+
+A paired phone can show one app from this computer and operate it by touch. The
+app is not a shrunken picture of the desktop: the desk reshapes the app's window
+to the phone's screen, so a web page lays itself out as it would on a phone, a
+terminal wraps at the phone's width, and a finger acts where it lands.
+
+It is **off** until the person turns it on at the desk, and a phone can use it
+only after the person grants that phone **Use apps** at the desk.
+
+The use it is built for first: **signing in from the phone.** Away from the
+desk, the person opens Chrome on the desk from the phone and signs in — to
+finish an agent's sign-in, or a site's, before the desk can use it. The browser
+runs on the desk, so a sign-in that ends at a `localhost` address on the desk
+reaches the program waiting there, exactly as if the person were sitting at it.
+
+## What the person sees
+
+On the phone, **Computer** lists the open windows on the desk, grouped by app,
+and **Open** lists the desk's apps and takes a link. Tapping a window opens it
+full screen; opening an app or a link starts that app on the desk (a link in the
+desk's default browser) and shows its first window. On the desk, the window
+changes shape to the phone's (top-left corner kept, nudged onto its display if
+it would hang off) and comes to the front, and every display shows
+**“Jane’s iPhone is using your computer · Esc to stop”** (the phone's own name). When the phone stops,
+the window goes back to the frame it had, unless the person moved or resized it
+at the desk meanwhile.
+
+When the app opens another window of its own and makes it the one in front — a
+sign-in pop-up, a new browser window, a dialog — the phone follows it, and goes
+back to the window before it when that one closes. The session ends only when
+the app has no window left.
+
+Switching to another app on the phone — a password manager, Messages for a code
+— pauses the picture; it does not stop. The phone's keyboard offers AutoFill
+(user name, password, one-time code) and a Paste key. Coming back within a
+minute picks up where it was; after a minute away the desk ends the session.
+
+| On the phone | Does on the desk |
+| --- | --- |
+| Tap | Click there (two quick taps: double click) |
+| Drag one finger | Scroll the content under it, with the finger |
+| Hold, then move | Press and drag (select text, move a slider or a window part) |
+| Hold and lift | Right click |
+| Two-finger tap | Right click |
+| Pinch | Zoom the *picture* on the phone (up to 4×); the window is unchanged |
+| Two-finger drag | Pan a zoomed picture; nothing goes to the desk for it |
+| Keyboard button | The phone's own keyboard types into the focused field, input methods, dictation and AutoFill included |
+| Paste key | Types the phone's clipboard into the focused field |
+| Keys row | Esc, Tab, ⌘ ⌥ ⌃ ⇧ (latched for the next key), arrows, Return, Delete |
+| **Aa** | Text size: the window is refitted at 75 %, 100 %, 125 %, 150 % or 200 % |
+| Turning the phone | The window is refitted to the new shape |
+| Back | The same as Stop: the session ends and the window goes back |
+
+The phone keeps the last picture while the screen is still; nothing is sent then.
+
+## Why it is part of the desk, not a plugin
+
+A plugin was considered and rejected. Four facts decide it:
+
+1. **The consumer is the person, not an agent.** Plugins contribute tools,
+   hooks, chips and panels to agents' conversations. Nothing here is offered to
+   an agent; the phone is the only caller.
+2. **A plugin cannot reach the phone.** What a phone may call is the desk's
+   `PHONE_POLICY`, decided by the host, and its transport is the host's
+   end-to-end-encrypted session. A plugin's interface is data (`ctx.ui` blocks),
+   which cannot carry a video stream.
+3. **Screen capture and input injection of any app are primitives.** Plugins get
+   capabilities that consult the permission gate at the point of use (rule 6).
+   Handing a plugin "stream any window and inject input" would create the very
+   primitive the model exists to withhold.
+4. **It shares everything with computer use.** The native helper and its macOS
+   grants (Screen Recording, Accessibility), the never-allowed app list, the
+   one-owner lease and the Esc indicator already live in the host. A second
+   holder of those would be a second, weaker copy.
+
+So the capability lives in `packages/cordis-host` (the native helper and its
+driver), the policy and sessions in `packages/server`, the encrypted media lane in
+`packages/phone-link`, and the person's switch in Settings › Mobile. An agent-facing
+plugin can be layered on later (for example "show the app the agent is using on
+my phone") by calling the same host service; it would not own any of it.
+
+## How it works
+
+```
+phone                                   desk host                                   native helper (per phone session)
+─────                                   ─────────                                   ───────────────────────────────
+screen/windows · screen/apps ─ e2ee JSON ─► PhoneScreen ─► ScreenStreams ─ stdin NDJSON ─► windows · apps
+screen/start {window | open, viewport} ──►  lease + settings + policy  ─────────────────► (open) · fit (AX) · raise · capture (SCK) · encode (VT)
+picture ◄──── e2ee kind 0x02 frames ────── media lane (credit-gated) ◄── stdout records ── H.264 access units
+screen/input {events} ──────────────────► mapped, bounded ────────────────────────────► CGEvent at window points
+screen/stats {seq} ─────────────────────► flow control: credit, bitrate
+screen/stop ────────────────────────────► release lease ──────────────────────────────► restore frame · exit
+```
+
+0. **Open** (only for an `open` target). A link opens in the app named, or in
+   the desk's default browser; an app alone is launched or brought forward. The
+   helper waits up to ten seconds for the app's first normal window and then
+   carries on with that window as if the phone had picked it.
+1. **Fit.** The phone sends its picture pane in points and a text scale. The
+   window's target size in desk points is `round(pane ÷ textScale)`, clamped to
+   the visible frame of the display the window is on. The helper sets position
+   then size through Accessibility (one-second messaging timeout per element),
+   reads the frame back (apps enforce minimums and grids) and nudges it inside the
+   visible frame. A full-screen window is not fitted: it streams as it is, and
+   the phone says so. The frame before the first fit reaches the host as a `fit`
+   event written before the window moves, and the host records it in
+   `<home>/phone-screen/fits.json` before it answers the phone, so a crash still
+   puts it back: a helper whose host goes away restores its windows itself before
+   exiting, and a host restores what a crashed helper left, then and on its next
+   start.
+2. **Raise.** The app is activated and the window raised and made key, so it is
+   painting and receives input. (A covered window can stop painting.)
+3. **Capture.** ScreenCaptureKit on the window's display, including every
+   on-screen window owned by the app's process, cropped to the window's frame.
+   The app's own menus, pop-ups and sheets therefore show; other apps' windows
+   never do. The pointer is left out. Output size is the window's pixels, never
+   larger than the phone pane's pixels.
+4. **Encode.** VideoToolbox H.264, real time, no reordering, a keyframe on
+   demand and at least every ten seconds. Parameter sets travel in front of
+   every keyframe.
+5. **Send.** The host seals each access unit in the phone's existing
+   end-to-end session as plaintext kind `0x02` and hands it to the transport
+   (local network or the account relay, which sees only ciphertext). Frames are
+   dropped **before encoding** when the link is behind: the helper encodes only
+   while it holds credit, and keeps just the newest captured image meanwhile, so
+   the picture is never more than one frame stale and no reference frame is
+   ever lost.
+6. **Input.** Phone events carry picture-normalised coordinates (0–1); the
+   helper maps them onto the window frame it last captured and posts CGEvents.
+   A point outside the window is refused, never sent to the desktop.
+7. **Follow.** When another window of the streamed app's process (normal layer)
+   becomes its key or main window — a sign-in pop-up, a new browser window, a
+   dialog window — the stream moves to it: the helper fits it (recording its
+   frame with a `fit` event first), moves capture to its frame, sends a keyframe
+   and reports `resized` with the new window. The stream id stays the same. When
+   a followed window closes, the stream goes back to the most recent still-open
+   window it showed; only an app with no window left ends the session
+   (`windowClosed`).
+8. **Pause.** A session belongs to the phone (the device), not to its
+   connection. While the phone sends no `screen/stats` — it is in the
+   background, or has no live connection — its frames go unacknowledged, credit
+   runs out and the desk sends nothing. A phone that comes back sends
+   `screen/keyframe` for its stream (and `screen/viewport` if its pane changed)
+   and carries on; media and `screen` events go to whichever connection the
+   phone has now.
+9. **Stop.** On stop, 60 seconds without `screen/stats` from the phone, Esc at
+   the desk, revocation, the switch turned off, or the app having no window
+   left: capture ends, the lease is released, and every window fitted during the
+   session goes back.
+
+### Phase 2 (not in the first build)
+
+A private-API virtual display per phone, at the phone's size and HiDPI, looked
+up at run time and falling back to the fit above on any mismatch. The window
+moves there while shown: the desk's own monitors are untouched and the window
+keeps painting while covered. The wire contract below does not change.
+
+## Access and safety
+
+- **Off by default.** Settings › Mobile › **Use this computer's apps from a
+  phone**, persisted by the host. It needs macOS 14, Screen Recording and
+  Accessibility — the same grants as computer use. While the switch is on, a
+  missing grant is listed under it with a button that asks macOS, or opens its
+  pane in System Settings once macOS has asked before (the helper never
+  prompts); below macOS 14 the reason shows with no button. The page reads the
+  state again whenever the desk window regains focus, and draws the switch
+  held until the first answer; reads never disable the page's controls. A running session shows
+  under the switch — the phone, the app and the window title — with **Stop**,
+  which ends it as `stoppedAtDesk`.
+- **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per
+  phone at the desk, in the **Use apps** list under the switch (one switch per
+  paired phone, shown while the switch is on), removable at any time; removing
+  it ends that phone's session at once. A phone's row in the Phones list names
+  the tier with its others.
+- **Never allowed**, whatever the phone asks: HarnessDesk itself, Keychain
+  Access, the system password app, known password managers and System Settings —
+  the computer-use policy table's blocked entries. Its *agent* tiers (view-only
+  browsers, click-only terminals) do not apply: they exist to fence agents, and
+  this is the person. They are left out of `screen/windows` and `screen/apps`, so
+  the titles of their windows never leave the desk, and nothing in either list
+  marks an app as allowed or not: the phone learns of one only from an
+  `appNotAllowed` refusal. A start that names one, or opens a link into one, is
+  refused, and a followed window never moves the stream into one.
+- **HarnessDesk's own window stays never-allowed, even for the person.** It
+  holds the phone grants, including this one, and a phone must never be able to
+  widen its own access through it. A sign-in the desk app starts opens the
+  browser, which the phone can reach.
+- **Typed text is never written down.** Text events — AutoFill, a password, a
+  one-time code, the phone's clipboard — arrive as ordinary `text` input under
+  the same bound. The host and the helper never put their contents in a log, a
+  transcript, the stats or an error message.
+- **A locked screen or screensaver** refuses (“Unlock this computer first.”). A
+  lock or screensaver during a session ends it as `stoppedAtDesk`.
+- **One owner.** The phone session holds the computer-use lease as
+  `phone:<device>` with the phone's name. While an agent holds it, a start is
+  refused with `busy` unless the phone asks to take over, which stops the agent's
+  control as Esc would. While a phone holds it, agents' computer calls are busy.
+  One phone session per desk; a second phone is refused with `phoneBusy`, which
+  `takeOver` never ends: one phone cannot take the computer from another.
+- **Esc at the desk wins** and ends the phone session.
+- **Bounds.** Viewport sides 100–4096 points, pixel scale 1–4, text scale
+  0.5–2, at most 64 input events per call and 240 a second, text 1–4,096 UTF-8
+  bytes per event, coordinates inside 0–1, scroll travel at most 10,000 points
+  each way, a key name 1–32 UTF-8 bytes with at most four distinct modifiers.
+  An `open` target has a bundle id of 1–255 characters from `A–Z a–z 0–9 . -`
+  and a link of at most 2,048 UTF-8 bytes whose scheme is `http` or `https`,
+  with no spaces or control characters; at least one of the two. Anything else
+  is refused whole with `badInput`.
+- **Nothing is recorded.** Frames exist in memory between capture and the
+  socket. The data boundary: [data boundaries](data-boundaries.md).
+
+## Wire contract
+
+### Phone methods (host wire methods, under `screen/`)
+
+The phone link injects `device`; a call without it (the window) is refused for
+everything but `screen/state` and `screen/settings/update`.
+
+| Method | Phone tier | Params | Result |
+| --- | --- | --- | --- |
+| `screen/state` | `read` | `{}` | `ScreenState` |
+| `screen/windows` | `screen` | `{icons?: boolean}` | `{windows: ScreenWindow[], icons?: Record<bundleId, base64 PNG 64×64>}` |
+| `screen/apps` | `screen` | `{}` | `{apps: ScreenApp[]}` |
+| `screen/start` | `screen` | `{window: number, viewport: ScreenViewport, takeOver?: boolean}` or `{open: ScreenOpen, viewport, takeOver?}` — exactly one of `window` and `open` | `ScreenStarted` |
+| `screen/viewport` | `screen` | `{stream: number, viewport: ScreenViewport}` | `{size, pixels}` |
+| `screen/input` | `screen` | `{stream: number, events: ScreenInput[]}` | `{}` |
+| `screen/keyframe` | `screen` | `{stream: number}` | `{}` |
+| `screen/stats` | `screen` | `{stream: number, seq: number, decodeMs?: number}` | `{}` |
+| `screen/stop` | `screen` | `{stream?: number}`; without it, the phone's own session | `{restored: boolean}` |
+| `screen/settings/update` | window only | `{enabled: boolean}` | `ScreenState` |
+| `phone/device/update` | window only | `{device: string, tiers: PhoneTier[]}` | `PhoneLinkState` |
+
+```ts
+type ScreenState = {
+  enabled: boolean            // the desk's switch
+  available: boolean          // enabled, macOS 14+, both grants, not locked
+  reason?: 'off' | 'macos' | 'permissions' | 'locked'
+  permissions: { screenRecording: boolean; accessibility: boolean }
+  allowed?: boolean           // phone only: this phone holds the `screen` tier
+  session: null | { device: string; deviceName: string; app: string; title: string }
+}
+type ScreenWindow = { id: number; app: string; bundleId: string; title: string;
+  size: { width: number; height: number }; frontmost: boolean; fullScreen: boolean }
+type ScreenApp = { bundleId: string; name: string; running: boolean }
+type ScreenOpen = { bundleId?: string; url?: string }   // at least one
+type ScreenViewport = { width: number; height: number; pixelScale: number; textScale: number }
+type ScreenStarted = { stream: number; window: ScreenWindow;
+  size: { width: number; height: number }     // the window in desk points, after the fit
+  pixels: { width: number; height: number }   // the video
+  fitted: boolean }                           // false: full screen, or the app refused the size
+type ScreenInput =
+  | { k: 'pointer'; phase: 'down' | 'move' | 'up'; x: number; y: number; button: 'left' | 'right' }
+  | { k: 'click'; x: number; y: number; button: 'left' | 'right'; count: 1 | 2 | 3 }
+  | { k: 'scroll'; x: number; y: number; dx: number; dy: number }  // finger travel, desk points
+  | { k: 'text'; text: string }
+  | { k: 'key'; key: string; modifiers: ('command' | 'option' | 'control' | 'shift')[] }
+```
+
+`key` names are the computer-use helper's (`return`, `escape`, `tab`, `delete`,
+`forwardDelete`, `left`, `right`, `up`, `down`, `home`, `end`, `pageUp`,
+`pageDown`, `space`, single characters). Click and pointer events carry no
+modifiers. Error codes: `screenOff`, `permissions`, `locked`, `appNotAllowed`,
+`appNotFound`, `noWindow`, `busy`, `phoneBusy`, `windowGone`, `noStream`,
+`badInput`, `failed`. `busy` is an agent holding the computer, which `takeOver`
+ends, and the only code for which the phone offers Take over; `phoneBusy` is
+another phone's session. `failed` is a native failure on the desk — no encoder,
+the display went away, capture stopped — and the phone says only that something
+went wrong on the computer. A `start` naming a window that has closed since the
+list is `windowGone`, which the phone words as it words `ended: windowGone`.
+Every refusal carries the host's own sentence, never the helper's text.
+
+While the switch is off every method but `screen/state` and
+`screen/settings/update` is `screenOff`, `screen/stop` included, and
+`screen/state` says `enabled: false`, reason `off`, without asking the helper
+for the grants (both read false), so the switch never waits on macOS. Below macOS 14 the calls
+are `screenOff` as well, with a sentence naming the floor, and the state's
+reason is `macos`. The lock is what the helper last said: its `locked` event or
+a `locked` refusal sets it, and any later answer from the helper clears it. A
+`phone-screen.json` the host cannot read counts as off.
+
+`screen/apps` lists the running regular apps, then the apps installed in
+`/Applications` and `~/Applications`, at most 500, never-allowed apps left out.
+An `open` target: `url` without `bundleId` opens in the desk's default browser;
+`bundleId` without `url` launches or activates the app; both open the link in
+that app. No window within ten seconds is `noWindow`; an app that is not
+installed is `appNotFound`; a never-allowed app — named, or the browser a link
+would open in — is `appNotAllowed`. `ScreenStarted.window` is the window that
+was opened.
+
+`device` in a result or event is the phone's own device id, as pairing gave it.
+Topic `screen` (tier `screen`) carries
+`{kind: 'ended', device, stream, reason}` with reason `stopped | stoppedAtDesk |
+windowClosed | revoked | turnedOff | phoneAway | failed`, and
+`{kind: 'resized', device, stream, size, pixels, window}` when the window changed
+by itself or the stream followed another window of the app (`window` is the
+`ScreenWindow` now shown, so the phone can update its title). A phone ignores
+events naming another device. Events are filtered by tier like every topic, so a
+phone whose **Use apps** was just removed does not hear its own
+`ended: revoked`; its next call is refused with the tier error, which the phone
+treats as the end. Turning Mobile off disconnects every phone, so no `ended`
+goes out for that either; the session ends at the desk as `turnedOff`.
+
+The window's Stop (`screen/stop` without `device`) ends the session as
+`stoppedAtDesk`. The window hears `screen/changed` with the desk's
+`ScreenState` whenever the switch, the grants, the lock or the session changes.
+
+A session belongs to the device, not the connection: losing the connection does
+not end it, and the session, its stream id and its events carry over to the
+phone's next connection. `phoneAway` ends it after 60 seconds without
+`screen/stats`. The phone does not call `screen/stop` when it goes to the
+background; only Stop and leaving the viewer do. Coming back, it sends
+`screen/keyframe` (and `screen/viewport` if its pane changed).
+
+### Media frames (desk → phone)
+
+Inside the e2ee session, plaintext kind `0x02` (kind `0x01` is JSON). The body:
+
+```
+u32be stream
+u8  version = 1
+u8  codec        1 = H.264 (2 = HEVC, reserved)
+u8  flags        bit 0: keyframe
+u8  reserved = 0
+u32be seq        per stream, from 1
+u64be ptsMicros
+u16be width      pixels
+u16be height
+...              access unit: NAL units, each u32be length + NAL (AVCC);
+                 a keyframe starts with its SPS and PPS
+```
+
+A frame larger than the transport's 1 MiB frame limit is never produced: the
+encoder's data-rate limit and the keyframe cap hold it under 900 KiB, and an
+oversize unit is dropped with a keyframe requested.
+
+### Flow control
+
+The host starts the helper with two credits and returns one when a frame was
+handed to the transport **and** the transport holds less than 512 KiB **and**
+fewer than 8 frames are unacknowledged by the phone's `screen/stats` (which the
+phone sends at least every 250 ms while streaming). Unacknowledged frames
+holding the credit for 2 s halve the bitrate (floor 300 kbit/s); 2 s without a
+stall raise it by a quarter (ceiling 8 Mbit/s on the local network, 3 Mbit/s
+through the relay). A decode error on the phone asks `screen/keyframe`, which
+also forgets the frames still unacknowledged: the phone has dropped them.
+
+The stream starts at 30 frames a second and 2 Mbit/s. The helper holds no credit
+until the host's first `credit {n: 2}`, sent right after the `start` reply;
+credit carries over a `viewport` change and a followed window. A frame the
+transport cannot take (no connection, or the media lane is full) is dropped,
+never queued, and asks for a keyframe; its credit comes back by the same rule,
+once the phone has a connection again.
+
+### The helper's stream mode
+
+`hd-mac-control --stream`: one process per phone session.
+
+- **stdin**: NDJSON commands, one JSON object per line, arguments beside `id`
+  and `op` at the top level: `{"id":1,"op":"start","window":42,"viewport":{…},"fps":30,"bitrate":2000000}`.
+  `id` is a positive integer, rising; every command carries one, including those
+  with no reply.
+- **stdout**: records `u32be length · u8 type · payload`, where `length` counts
+  the type byte and the payload (everything after the length field), at most
+  2 MiB. Type 1 is a JSON reply or event in UTF-8; type 2 is a video access unit
+  whose payload is the media body above without its leading `stream`. A reply's
+  results sit beside `id` and `ok` at the top level: `{"id":1,"ok":true,"size":{…},…}`
+  or `{"id":1,"ok":false,"code":"noWindow","message":"…"}`, `code` one of the
+  error codes above. An event is `{"event": …}` with no `id`. A command with no
+  reply (`credit`, `keyframe`, `rate`) is still answered when it fails
+  validation, `{"id":…,"ok":false,"code":"badInput"}`, and a line whose id
+  cannot be read is refused without one; the host records the code and carries
+  on. A reply naming an id the host never sent is a broken helper.
+- **stderr** is diagnostics only; the host neither parses nor logs it.
+- **End of stdin** — the host went away — restores every window fitted in the
+  session and exits, as `stop {restore: true}` would.
+
+| op | Args | Reply |
+| --- | --- | --- |
+| `windows` | `{icons?}` | `{windows, icons?}`; allowed apps only, layer-0 windows at least 100 points a side |
+| `apps` | `{}` | `{apps}`; running regular apps first, then those in `/Applications` and `~/Applications`; allowed apps only; at most 500 |
+| `start` | `{window, viewport, fps, bitrate}` or `{open: {bundleId?, url?}, viewport, fps, bitrate}` | `{size, pixels, fitted, window}`; `window` is the `ScreenWindow` streamed |
+| `viewport` | `{viewport}` | `{size, pixels}`; the next frame is a keyframe |
+| `input` | `{events}` | `{}`; more than 240 events in a second refuses the whole call with `badInput` |
+| `credit` | `{n}` | none |
+| `keyframe` | `{}` | none |
+| `rate` | `{fps, bitrate}` | none |
+| `stop` | `{restore}` | `{restored}`: true when at least one window went back and none was left in place; then the process exits |
+| `restore` | `{fits: [{pid, window, before, after}]}`, oldest first in fit order | `{restored: number}`, the count put back |
+
+Events:
+
+- `{"event":"fit","pid","window","before","after"}` — written whenever the
+  helper is about to set a window's frame (the first fit, a refit for
+  `viewport`, a followed window), before it moves the window: `before` is the
+  frame the window had before this session first fitted it, unchanged by later
+  refits; `after` is the frame asked for. Once the frame is read back, if it
+  differs, another `fit` carries the frame the window took. Frames are
+  `{x, y, width, height}` in desk points, global, top-left origin, as
+  Accessibility reports them. The host keeps the latest per `pid` and `window`
+  in `fits.json`, and `restore` takes that list back.
+- `{"event":"resized","size","pixels","window"}` — the window changed by itself,
+  or the stream followed another window; `window` is the `ScreenWindow` shown
+  now. A window resized at the desk is not refitted; only `viewport` refits.
+- `{"event":"gone"}` — the app has no window left.
+- `{"event":"locked"}` — the screen locked or the screensaver started; once per
+  lock, and the helper only reports it. The host ends the session as
+  `stoppedAtDesk`.
+- `{"event":"error","code","message"}` — the stream cannot continue.
+
+Restoring puts each fitted window back to `before` only if its frame is still
+`after` (the person did not move or resize it at the desk meanwhile), the most
+recently fitted first.
+
+With `HD_SCREEN_SYNTHETIC=1` in its environment, `windows` lists one synthetic
+window (id 1), `apps` one synthetic app, and `start` — for window 1 or any
+`open` target — streams a drawn test pattern through the real encoder,
+marking each input point on the picture. It needs no macOS grants, and a host
+started with the same variable reports both grants to the phone (computer use
+still asks macOS), so the phone and the host can be developed and checked end to
+end without touching a real app.

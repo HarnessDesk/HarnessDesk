@@ -49,7 +49,8 @@ import type { ReviewRequest } from './runtime.js'
 import { parseLeadWorkClose, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
 import { parseLeadAutonomySet, parseLeadDeadlineSet, parseLeadRulesUpdate } from './lead-autonomy.js'
 import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide } from './lead-autonomy.js'
-import { parseLeadBriefUpdate, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
+import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
+import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
 
 /**
@@ -1134,7 +1135,85 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
-const phoneTier = literalUnion('read', 'run', 'answer')
+const phoneTier = literalUnion('read', 'run', 'answer', 'screen')
+
+/*
+ * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
+ * passwords and one-time codes, and a link can carry a token, so no message below quotes a value.
+ */
+const screenAt = (path: string, key: string) => path ? `${path}.${key}` : key
+// The protocol runs in the window as well as the host, so bytes are counted without Node's Buffer.
+const utf8Length = (value: string) => new TextEncoder().encode(value).byteLength
+const screenOneOf = <const T extends readonly string[]>(...allowed: T): Validator<T[number]> => (value, path = '') => {
+  if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) throw new ValidationError(path, `expected one of ${allowed.join(' | ')}`)
+  return value as T[number]
+}
+const screenNumber = (min: number, max: number, whole = false): Validator<number> => (value, path = '') => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value)))
+    throw new ValidationError(path, `expected ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}`)
+  return value
+}
+const screenBytes = (min: number, max: number, what: string): Validator<string> => (value, path = '') => {
+  if (typeof value !== 'string') throw new ValidationError(path, `expected ${what}`)
+  const bytes = utf8Length(value)
+  if (bytes < min || bytes > max) throw new ValidationError(path, `expected ${what} of ${min} to ${max} UTF-8 bytes`)
+  return value
+}
+const screenId = screenNumber(1, SCREEN_LIMITS.u32, true)
+const screenUnit = screenNumber(0, 1)
+const screenButton = screenOneOf('left', 'right')
+const screenModifiers: Validator<ScreenModifier[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length > SCREEN_LIMITS.modifiers) throw new ValidationError(path, `expected at most ${SCREEN_LIMITS.modifiers} modifiers`)
+  const modifier = screenOneOf('command', 'option', 'control', 'shift')
+  return [...new Set(value.map((entry, index) => modifier(entry, `${path}[${index}]`)))]
+}
+const screenViewport: Validator<ScreenViewport> = phoneShape({
+  width: screenNumber(SCREEN_LIMITS.viewportMin, SCREEN_LIMITS.viewportMax),
+  height: screenNumber(SCREEN_LIMITS.viewportMin, SCREEN_LIMITS.viewportMax),
+  pixelScale: screenNumber(SCREEN_LIMITS.pixelScaleMin, SCREEN_LIMITS.pixelScaleMax),
+  textScale: screenNumber(SCREEN_LIMITS.textScaleMin, SCREEN_LIMITS.textScaleMax),
+})
+const screenInputs: Record<ScreenInput['k'], Validator<ScreenInput>> = {
+  pointer: phoneShape({ k: screenOneOf('pointer'), phase: screenOneOf('down', 'move', 'up'), x: screenUnit, y: screenUnit, button: screenButton }),
+  click: phoneShape({ k: screenOneOf('click'), x: screenUnit, y: screenUnit, button: screenButton, count: screenNumber(1, 3, true) as Validator<1 | 2 | 3> }),
+  scroll: phoneShape({ k: screenOneOf('scroll'), x: screenUnit, y: screenUnit, dx: screenNumber(-SCREEN_LIMITS.scroll, SCREEN_LIMITS.scroll), dy: screenNumber(-SCREEN_LIMITS.scroll, SCREEN_LIMITS.scroll) }),
+  text: phoneShape({ k: screenOneOf('text'), text: screenBytes(1, SCREEN_LIMITS.textBytes, 'text') }),
+  key: phoneShape({ k: screenOneOf('key'), key: screenBytes(1, SCREEN_LIMITS.keyBytes, 'a key name'), modifiers: screenModifiers }),
+}
+const screenInput: Validator<ScreenInput> = (value, path = '') => {
+  const source = isObject(value, path)
+  return screenInputs[screenOneOf('pointer', 'click', 'scroll', 'text', 'key')(source.k, screenAt(path, 'k'))](source, path)
+}
+const screenEvents: Validator<ScreenInput[]> = (value, path = '') => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > SCREEN_LIMITS.eventsPerCall) throw new ValidationError(path, `expected 1 to ${SCREEN_LIMITS.eventsPerCall} events`)
+  return value.map((entry, index) => screenInput(entry, `${path}[${index}]`))
+}
+/** A bundle id as macOS spells one; dots are not required (some apps have none). */
+export const screenBundleId: Validator<string> = (value, path = '') => {
+  if (typeof value !== 'string' || value.length < 1 || value.length > SCREEN_LIMITS.bundleIdChars || !/^[A-Za-z0-9.-]+$/.test(value))
+    throw new ValidationError(path, `expected a bundle id of 1 to ${SCREEN_LIMITS.bundleIdChars} letters, digits, dots and hyphens`)
+  return value
+}
+/** An http or https link with no spaces or control characters, at most 2,048 UTF-8 bytes. */
+export const screenUrl: Validator<string> = (value, path = '') => {
+  const refuse = () => new ValidationError(path, `expected an http or https link of at most ${SCREEN_LIMITS.urlBytes} UTF-8 bytes, with no spaces`)
+  if (typeof value !== 'string' || !value || utf8Length(value) > SCREEN_LIMITS.urlBytes || /[\s\u0000-\u001f\u007f-\u009f]/u.test(value) || !/^https?:\/\//i.test(value)) throw refuse()
+  let url: URL
+  try { url = new URL(value) } catch { throw refuse() }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) throw refuse()
+  return value
+}
+const screenOpen: Validator<ScreenOpen> = (value, path = '') => {
+  const open = phoneShape({ bundleId: optional(screenBundleId), url: optional(screenUrl) })(value, path)
+  if (open.bundleId === undefined && open.url === undefined) throw new ValidationError(path, 'expected a bundle id, a link, or both')
+  return open.bundleId === undefined ? { url: open.url } : open.url === undefined ? { bundleId: open.bundleId } : { bundleId: open.bundleId, url: open.url }
+}
+const screenCaller = { device: optional(parseLeadDeviceRef) }
+const screenStart: Validator<ScreenStartParams> = (value, path = '') => {
+  const start = phoneShape({ ...screenCaller, window: optional(screenId), open: optional(screenOpen), viewport: screenViewport, takeOver: optional(isBoolean) })(value, path)
+  if ((start.window === undefined) === (start.open === undefined)) throw new ValidationError(path, 'expected exactly one of window and open')
+  return start as ScreenStartParams
+}
 const phoneTriageLimit: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
   if (!Number.isSafeInteger(number) || number < 1 || number > 100) throw new ValidationError(path, 'expected a whole number from 1 to 100')
@@ -1173,6 +1252,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
+  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
@@ -1907,6 +1987,16 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'computer/configure': shape({ settings: shape({ enabled: isBoolean, alwaysAllow: computerApps, alwaysDeny: computerApps }) }),
   'computer/requestPermissions': isObject,
   'computer/openPermissionSettings': shape({ permission: literalUnion('accessibility', 'screenRecording') }),
+  'screen/state': phoneShape(screenCaller),
+  'screen/windows': phoneShape({ ...screenCaller, icons: optional(isBoolean) }),
+  'screen/apps': phoneShape(screenCaller),
+  'screen/start': screenStart,
+  'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport }),
+  'screen/input': phoneShape({ ...screenCaller, stream: screenId, events: screenEvents }),
+  'screen/keyframe': phoneShape({ ...screenCaller, stream: screenId }),
+  'screen/stats': phoneShape({ ...screenCaller, stream: screenId, seq: screenNumber(0, SCREEN_LIMITS.u32, true), decodeMs: optional(screenNumber(0, 60_000)) }),
+  'screen/stop': phoneShape({ ...screenCaller, stream: optional(screenId) }),
+  'screen/settings/update': shape({ enabled: isBoolean }),
   'simulator/state': isObject,
   'simulator/setDefault': shape({ udid: nullableSimulatorUdid }),
   'simulator/boot': shape({ udid: simulatorUdid }),

@@ -728,10 +728,22 @@ ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which.
 Then choose Allow or Not now on the desk. The global **Allow this phone?**
 confirmation also appears when another page is open. Phones lists the name,
-Read/Run/Answer grants, and **Connected on this network**, **Connected through
-your account** or the last-seen time. Remove asks for confirmation,
-disconnects the device and requires a new pairing to return. This local pairing
-requires no account link.
+Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
+**Connected through your account** or the last-seen time. Remove asks for
+confirmation, disconnects the device and requires a new pairing to return. This
+local pairing requires no account link.
+
+**This computer's apps** holds one switch, **Use this computer's apps from a
+phone**, off until turned on and kept across launches ([phone
+screen](phone-screen.md)). Turning it off ends a running session. While it is
+on, a missing Screen Recording or Accessibility grant is listed under
+**macOS permissions** with **Allow …**, which asks macOS, or opens the pane in
+System Settings once macOS has asked before; below macOS 14 a warning says so,
+with no button. The page reads the state again when the window regains focus.
+**Use apps** then lists each paired phone with its own switch, off until turned
+on; it is absent while no phone is paired, since Phones already says so. A
+running session shows as, say, **Jane’s iPhone is using Safari** with the window title and
+**Stop**, which ends it as if Esc were pressed at the desk.
 
 Mobile also contains the account-owned **Reachable from your phone** control,
 off until turned on, and **Linked phones**. With Reachable on and Mobile

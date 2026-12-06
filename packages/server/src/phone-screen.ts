@@ -1,0 +1,685 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { ComputerBusyError, computerNeverAllowed, ScreenHelperError, type ComputerControl, type ScreenStream, type ScreenStreams } from '@harnessdesk/cordis-host'
+import {
+  SCREEN_ERROR_CODES, SCREEN_LIMITS, type ComputerPermissions, type LeadDeviceRef, type PhoneTier, type ScreenApp, type ScreenAppsParams,
+  type ScreenEndedReason, type ScreenErrorCode, type ScreenEvent, type ScreenInputParams, type ScreenKeyframeParams, type ScreenSize,
+  type ScreenStartParams, type ScreenStarted, type ScreenState, type ScreenStateParams, type ScreenStatsParams, type ScreenStopParams,
+  type ScreenViewport, type ScreenViewportParams, type ScreenWindow, type ScreenWindowList, type ScreenWindowsParams,
+} from '@harnessdesk/protocol'
+import type { Logger } from './log.js'
+
+/*
+ * This computer's apps on a paired phone (docs/phone-screen.md): the switch, the lease, the session, flow control,
+ * and every way a session ends. The helper is driven through `ScreenStreams`; the phone is reached through the
+ * phone link's screen facet. Nothing typed on the phone is ever put in a log, a stats line or an error message.
+ */
+
+/** The phone link as the screen uses it: who a phone is, its media lane, its connection, the `screen` topic. */
+export interface PhoneScreenLink {
+  device(id: string): { readonly id: string; readonly name: string; readonly tiers: readonly PhoneTier[] } | null
+  sendMedia(device: string, body: Uint8Array): boolean
+  connection(device: string): { readonly route: 'nearby' | 'account'; readonly pressure: number } | null
+  publish(event: ScreenEvent): void
+  onDevicesChanged(listener: () => void): () => void
+}
+
+/** The computer-use lease and grants, as the screen uses them. */
+export interface PhoneScreenLease {
+  holder(): ComputerControl | null
+  claimExternal(control: ComputerControl, lost: () => void): Promise<void>
+  releaseExternal(conversationId: string): void
+  permissions(): Promise<ComputerPermissions>
+}
+
+export interface PhoneScreenOptions {
+  /** The desk's state directory: `phone-screen.json` and `phone-screen/fits.json` live here. */
+  readonly stateDir: string
+  readonly streams: Pick<ScreenStreams, 'supported' | 'open' | 'once'>
+  readonly lease: PhoneScreenLease
+  /** Stops an agent's control as Esc would, for a phone that asked to take over. */
+  readonly takeOver: (conversationId: string) => Promise<void>
+  readonly logger: Logger
+  readonly now?: () => number
+  /** False in tests, which call `tick()` themselves. */
+  readonly timers?: boolean
+}
+
+/** Flow control and pacing (docs/phone-screen.md, "Flow control"). */
+export const SCREEN_FLOW = Object.freeze({
+  startFps: 30,
+  startBitrate: 2_000_000,
+  floorBitrate: 300_000,
+  nearbyCeiling: 8_000_000,
+  relayCeiling: 3_000_000,
+  initialCredit: 2,
+  pressureBytes: 512 * 1024,
+  unacknowledged: 8,
+  stallMs: 2000,
+  calmMs: 2000,
+  awayMs: 60_000,
+  tickMs: 250,
+  /** The transport's frame limit, less the stream id the host puts in front. */
+  maxMediaBytes: 1024 * 1024 - 64,
+})
+
+const SENTENCES: Record<ScreenErrorCode, string> = {
+  screenOff: 'Using this computer\'s apps from a phone is off. Turn it on in Settings › Mobile.',
+  permissions: 'This computer needs Screen Recording and Accessibility for HarnessDesk. Allow them in Settings › Mobile.',
+  locked: 'Unlock this computer first.',
+  appNotAllowed: 'That app can never be used from a phone.',
+  appNotFound: 'That app is not installed on this computer.',
+  noWindow: 'The app opened no window.',
+  busy: 'An agent is using this computer. Take over to stop it.',
+  phoneBusy: 'Another phone is using this computer.',
+  windowGone: 'That window has closed.',
+  noStream: 'That stream has ended.',
+  badInput: 'The request is not valid.',
+  failed: 'Something went wrong on this computer.',
+}
+const screenError = (code: ScreenErrorCode, message = SENTENCES[code]) => Object.assign(new Error(message), { wireCode: code })
+const isCode = (code: string): code is ScreenErrorCode => (SCREEN_ERROR_CODES as readonly string[]).includes(code)
+/** A helper refusal in the contract's words: its code with the host's own sentence, never the helper's text. */
+const fromHelper = (error: unknown): Error =>
+  screenError(error instanceof ScreenHelperError && isCode(error.code) ? error.code : 'failed')
+
+const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+const whole = (value: unknown, min: number, max: number): value is number => Number.isInteger(value) && (value as number) >= min && (value as number) <= max
+const text = (value: unknown, max: number): string | null => typeof value === 'string' ? value.slice(0, max) : null
+const sizeOf = (value: unknown): ScreenSize | null => {
+  const v = record(value)
+  return v && whole(v.width, 1, 100_000) && whole(v.height, 1, 100_000) ? { width: v.width, height: v.height } : null
+}
+const windowOf = (value: unknown): ScreenWindow | null => {
+  const v = record(value)
+  if (!v || !whole(v.id, 1, SCREEN_LIMITS.u32) || typeof v.bundleId !== 'string' || !v.bundleId || v.bundleId.length > SCREEN_LIMITS.bundleIdChars) return null
+  const size = sizeOf(v.size), app = text(v.app, 200), title = text(v.title, 300)
+  if (!size || app === null || title === null || typeof v.frontmost !== 'boolean' || typeof v.fullScreen !== 'boolean') return null
+  return { id: v.id, app, bundleId: v.bundleId, title, size, frontmost: v.frontmost, fullScreen: v.fullScreen }
+}
+interface Frame { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+interface Fit { readonly pid: number; readonly window: number; readonly before: Frame; readonly after: Frame }
+const frameOf = (value: unknown): Frame | null => {
+  const v = record(value)
+  const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e6
+  return v && finite(v.x) && finite(v.y) && finite(v.width) && finite(v.height) && v.width > 0 && v.height > 0 ? { x: v.x, y: v.y, width: v.width, height: v.height } : null
+}
+const fitOf = (value: unknown): Fit | null => {
+  const v = record(value)
+  if (!v || !whole(v.pid, 1, 0x7fff_ffff) || !whole(v.window, 1, SCREEN_LIMITS.u32)) return null
+  const before = frameOf(v.before), after = frameOf(v.after)
+  return before && after ? { pid: v.pid, window: v.window, before, after } : null
+}
+
+/** The switch: off by default, and a file that cannot be read is off. */
+export class PhoneScreenSettings {
+  #enabled: boolean | undefined
+  #queue: Promise<unknown> = Promise.resolve()
+  constructor(readonly path: string) {}
+  enabled(): boolean {
+    if (this.#enabled !== undefined) return this.#enabled
+    try {
+      const value = record(JSON.parse(readFileSync(this.path, 'utf8')))
+      this.#enabled = value?.enabled === true
+    } catch { this.#enabled = false }
+    return this.#enabled
+  }
+  write(enabled: boolean): Promise<void> {
+    const work = this.#queue.catch(() => {}).then(async () => {
+      await replace(this.path, `${JSON.stringify({ enabled }, null, 2)}\n`)
+      this.#enabled = enabled
+    })
+    this.#queue = work
+    return work
+  }
+}
+
+/** Every window a session fitted, so a crash still puts it back: the latest record per process and window. */
+export class PhoneScreenFits {
+  static readonly MAX = 64
+  #fits: Fit[]
+  #writing: Promise<void> = Promise.resolve()
+  constructor(readonly path: string) {
+    let fits: Fit[] = []
+    try {
+      const value = record(JSON.parse(readFileSync(path, 'utf8')))
+      if (Array.isArray(value?.fits)) fits = value.fits.map(fitOf).filter((fit): fit is Fit => fit !== null).slice(-PhoneScreenFits.MAX)
+    } catch { /* none, or unreadable: nothing to put back */ }
+    this.#fits = fits
+  }
+  /** Oldest first, in fit order: the helper walks the list backwards, so the most recently fitted window goes back first. */
+  list(): readonly Fit[] { return [...this.#fits] }
+  get size(): number { return this.#fits.length }
+  record(fit: Fit): Promise<void> {
+    this.#fits = [...this.#fits.filter(known => known.pid !== fit.pid || known.window !== fit.window), fit].slice(-PhoneScreenFits.MAX)
+    return this.#save()
+  }
+  forget(keys: ReadonlySet<string>): Promise<void> {
+    this.#fits = this.#fits.filter(fit => !keys.has(fitKey(fit)))
+    return this.#save()
+  }
+  clear(): Promise<void> { this.#fits = []; return this.#save() }
+  idle(): Promise<void> { return this.#writing.catch(() => {}) }
+  #save(): Promise<void> {
+    this.#writing = this.#writing.catch(() => {}).then(() => replace(this.path, `${JSON.stringify({ fits: this.#fits })}\n`))
+    return this.#writing
+  }
+}
+const fitKey = (fit: { pid: number; window: number }) => `${fit.pid}:${fit.window}`
+
+async function replace(path: string, contents: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, contents, { mode: 0o600 })
+    await rename(temporary, path)
+  } finally { await rm(temporary, { force: true }).catch(() => {}) }
+}
+
+interface Live {
+  readonly device: string
+  deviceName: string
+  readonly stream: number
+  readonly lease: string
+  readonly helper: ScreenStream
+  readonly fitted: Set<string>
+  window: ScreenWindow
+  size: ScreenSize
+  pixels: ScreenSize
+  /** Credits the helper spent whose return waits on the link. */
+  owed: number
+  /** Frames handed to the transport that the phone has not acknowledged, by seq. */
+  handed: number[]
+  lastStatsAt: number
+  lastHandedAt: number
+  stallSince: number | null
+  calmSince: number
+  bitrate: number
+  fps: number
+  inputFrom: number
+  inputCount: number
+  ending: Promise<boolean> | null
+}
+
+export class PhoneScreen {
+  readonly #settings: PhoneScreenSettings
+  readonly #fits: PhoneScreenFits
+  readonly #now: () => number
+  readonly #listeners = new Set<() => void>()
+  #link: PhoneScreenLink | null = null
+  #unlink: (() => void) | null = null
+  #live: Live | null = null
+  /** Sessions whose ending has not yet given the lease back. */
+  readonly #endings = new Set<Promise<boolean>>()
+  #starting: Promise<ScreenStarted> | null = null
+  #locked = false
+  #nextStream = 1 + Math.floor(Math.random() * 0xffff)
+  #timer: ReturnType<typeof setInterval> | null = null
+  #disposed = false
+
+  constructor(private readonly options: PhoneScreenOptions) {
+    this.#settings = new PhoneScreenSettings(join(options.stateDir, 'phone-screen.json'))
+    this.#fits = new PhoneScreenFits(join(options.stateDir, 'phone-screen', 'fits.json'))
+    this.#now = options.now ?? Date.now
+  }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => { this.#listeners.delete(listener) }
+  }
+
+  /** The phone link is running: phones can reach the screen through it. */
+  attach(link: PhoneScreenLink): () => void {
+    this.#unlink?.()
+    this.#link = link
+    const off = link.onDevicesChanged(() => this.#devicesChanged())
+    const detach = () => {
+      off()
+      if (this.#link !== link) return
+      this.#link = null
+      this.#unlink = null
+      // Mobile turned off: the phone cannot be reached, so its session ends.
+      if (this.#live) void this.#end(this.#live, 'turnedOff')
+    }
+    this.#unlink = detach
+    return detach
+  }
+
+  /** Windows a crashed helper or host left fitted, put back. Called at host start and before each session. */
+  async restoreLeftovers(): Promise<boolean> {
+    if (this.#fits.size === 0 || !this.options.streams.supported()) return false
+    const fits = this.#fits.list()
+    try {
+      const reply = await this.options.streams.once('restore', { fits })
+      await this.#fits.clear()
+      return whole(reply.restored, 1, PhoneScreenFits.MAX)
+    } catch (error) {
+      // Kept for the next start: a helper that cannot run now may run then.
+      this.options.logger.info('phone screen restore failed', { code: error instanceof ScreenHelperError ? error.code : 'failed' })
+      return false
+    }
+  }
+
+  async state(params: ScreenStateParams = {}): Promise<ScreenState> {
+    const enabled = this.#settings.enabled()
+    const supported = this.options.streams.supported()
+    // Off, the grants answer nothing anyone is shown, and asking the helper can take its whole timeout: a desk
+    // opening Settings › Mobile must not wait on macOS to learn that the switch is off.
+    const permissions = enabled && supported ? await this.#permissions() : { screenRecording: false, accessibility: false }
+    const reason = !enabled ? 'off' : !supported ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : this.#locked ? 'locked' : undefined
+    const phone = params.device ? this.#link?.device(deviceId(params.device)) : undefined
+    const allowed = phone?.tiers.includes('screen') ?? false
+    const live = this.#live
+    // A window's title can name a document or a page: the session is told to the desk, to the phone using it, and to a
+    // phone that may use apps itself (it is why that phone is told phoneBusy), never to one that may only read.
+    const told = live !== null && (!params.device || allowed || live.device === deviceId(params.device))
+    return {
+      enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions,
+      ...(params.device ? { allowed } : {}),
+      session: live && told ? { device: live.device, deviceName: live.deviceName, app: live.window.app, title: live.window.title } : null,
+    }
+  }
+
+  /** Settings › Mobile › Use this computer's apps from a phone. Off ends any session at once. */
+  async setEnabled(enabled: boolean): Promise<ScreenState> {
+    await this.#settings.write(enabled)
+    if (!enabled && this.#live) await this.#end(this.#live, 'turnedOff')
+    this.#changed()
+    return this.state()
+  }
+
+  async windows(params: ScreenWindowsParams): Promise<ScreenWindowList> {
+    this.#phone(params.device)
+    await this.#ready()
+    const reply = await this.#once('windows', params.icons ? { icons: true } : {})
+    const windows = (Array.isArray(reply.windows) ? reply.windows : []).map(windowOf)
+      .filter((w): w is ScreenWindow => w !== null && computerNeverAllowed(w.bundleId) === null).slice(0, SCREEN_LIMITS.apps)
+    const icons: Record<string, string> = {}
+    const given = record(reply.icons)
+    if (params.icons && given) for (const w of windows) {
+      const icon = given[w.bundleId]
+      if (typeof icon === 'string' && icon.length <= 64 * 1024 && /^[A-Za-z0-9+/=]+$/.test(icon)) icons[w.bundleId] = icon
+    }
+    return { windows, ...(params.icons ? { icons } : {}) }
+  }
+
+  async apps(params: ScreenAppsParams): Promise<{ apps: ScreenApp[] }> {
+    this.#phone(params.device)
+    await this.#ready()
+    const reply = await this.#once('apps', {})
+    const apps = (Array.isArray(reply.apps) ? reply.apps : []).flatMap((value): ScreenApp[] => {
+      const v = record(value)
+      if (!v || typeof v.bundleId !== 'string' || !/^[A-Za-z0-9.-]{1,255}$/.test(v.bundleId) || typeof v.running !== 'boolean') return []
+      if (computerNeverAllowed(v.bundleId) !== null) return []
+      return [{ bundleId: v.bundleId, name: text(v.name, 200) ?? v.bundleId, running: v.running }]
+    })
+    // Running apps first, each group in the helper's order.
+    return { apps: [...apps.filter(a => a.running), ...apps.filter(a => !a.running)].slice(0, SCREEN_LIMITS.apps) }
+  }
+
+  async start(params: ScreenStartParams): Promise<ScreenStarted> {
+    const phone = this.#phone(params.device)
+    await this.#ready()
+    if (params.open?.bundleId && computerNeverAllowed(params.open.bundleId) !== null) throw screenError('appNotAllowed')
+    if (this.#starting) throw screenError('busy', 'Another start is under way.')
+    const starting = this.#start(phone, params)
+    this.#starting = starting
+    try { return await starting } finally { if (this.#starting === starting) this.#starting = null }
+  }
+
+  async viewport(params: ScreenViewportParams): Promise<{ size: ScreenSize; pixels: ScreenSize }> {
+    const live = this.#session(params.device, params.stream)
+    let reply
+    try { reply = await live.helper.request('viewport', { viewport: params.viewport }) } catch (error) { throw fromHelper(error) }
+    const size = sizeOf(reply.size), pixels = sizeOf(reply.pixels)
+    if (!size || !pixels) throw screenError('failed')
+    await this.#fits.idle()
+    live.size = size
+    live.pixels = pixels
+    return { size, pixels }
+  }
+
+  async input(params: ScreenInputParams): Promise<Record<string, never>> {
+    const live = this.#session(params.device, params.stream)
+    const now = this.#now()
+    if (now - live.inputFrom >= 1000) { live.inputFrom = now; live.inputCount = 0 }
+    if (live.inputCount + params.events.length > SCREEN_LIMITS.eventsPerSecond) throw screenError('badInput', 'Too much input at once.')
+    live.inputCount += params.events.length
+    try { await live.helper.request('input', { events: params.events }) } catch (error) { throw fromHelper(error) }
+    return {}
+  }
+
+  /** A decode error, or a phone back from the background: the next frame is a keyframe, and older frames are not waited on. */
+  keyframe(params: ScreenKeyframeParams): Record<string, never> {
+    const live = this.#session(params.device, params.stream)
+    live.helper.send('keyframe')
+    live.handed = []
+    this.#pump(live)
+    return {}
+  }
+
+  stats(params: ScreenStatsParams): Record<string, never> {
+    const live = this.#session(params.device, params.stream)
+    live.lastStatsAt = this.#now()
+    live.handed = live.handed.filter(seq => seq > params.seq)
+    this.#pump(live)
+    return {}
+  }
+
+  /** The phone's Stop (`stopped`), or the window's Stop with no device (`stoppedAtDesk`). */
+  async stop(params: ScreenStopParams): Promise<{ restored: boolean }> {
+    if (!params.device) {
+      const live = this.#live
+      return { restored: live ? await this.#end(live, 'stoppedAtDesk') : false }
+    }
+    if (!this.#settings.enabled()) throw screenError('screenOff')
+    const id = deviceId(params.device)
+    const live = this.#live
+    if (!live || live.device !== id || (params.stream !== undefined && live.stream !== params.stream)) throw screenError('noStream')
+    return { restored: await this.#end(live, 'stopped') }
+  }
+
+  /** Paces credit, adapts the bitrate and notices a phone that went away. Runs every 250 ms while a session is live. */
+  tick(): void {
+    const live = this.#live
+    if (!live || live.ending) return
+    const now = this.#now()
+    if (now - live.lastStatsAt >= SCREEN_FLOW.awayMs) { void this.#end(live, 'phoneAway'); return }
+    const connection = this.#link?.connection(live.device) ?? null
+    const ceiling = connection?.route === 'account' ? SCREEN_FLOW.relayCeiling : SCREEN_FLOW.nearbyCeiling
+    this.#pump(live)
+    let bitrate = live.bitrate
+    if (live.stallSince !== null && now - live.stallSince >= SCREEN_FLOW.stallMs) {
+      bitrate = Math.max(SCREEN_FLOW.floorBitrate, Math.floor(live.bitrate / 2))
+      live.stallSince = now
+      live.calmSince = now
+    } else if (live.stallSince === null && now - live.calmSince >= SCREEN_FLOW.calmMs && now - live.lastHandedAt < SCREEN_FLOW.calmMs) {
+      bitrate = Math.min(ceiling, Math.round(live.bitrate * 1.25))
+      live.calmSince = now
+    }
+    if (connection) bitrate = Math.min(bitrate, ceiling)
+    if (bitrate !== live.bitrate) {
+      live.bitrate = bitrate
+      live.helper.send('rate', { fps: live.fps, bitrate })
+    }
+  }
+
+  /** What the flow control holds now; for tests and diagnostics, never the picture or the input. */
+  flow(): { bitrate: number; owed: number; unacknowledged: number; stalled: boolean } | null {
+    const live = this.#live
+    return live ? { bitrate: live.bitrate, owed: live.owed, unacknowledged: live.handed.length, stalled: live.stallSince !== null } : null
+  }
+
+  async dispose(): Promise<void> {
+    this.#disposed = true
+    const live = this.#live
+    if (live) await this.#end(live, 'stoppedAtDesk')
+    this.#unlink?.()
+    this.#stopTimer()
+    await this.#fits.idle()
+  }
+
+  // ── the session ──
+
+  async #start(phone: { id: string; name: string }, params: ScreenStartParams): Promise<ScreenStarted> {
+    const lease = `phone:${phone.id}`
+    const current = this.#live
+    if (current && current.device !== phone.id) throw screenError('phoneBusy')
+    // The same phone starting again replaces its session.
+    if (current) await this.#end(current, 'stopped')
+    // A session still ending gives its lease back when it is done; a start that claimed first would lose its own.
+    while (this.#endings.size > 0) await Promise.allSettled([...this.#endings])
+    const holder = this.options.lease.holder()
+    if (holder && holder.conversationId !== lease) {
+      if (holder.conversationId.startsWith('phone:')) throw screenError('phoneBusy')
+      if (!params.takeOver) throw screenError('busy')
+      await this.options.takeOver(holder.conversationId)
+      if (this.options.lease.holder()) throw screenError('busy')
+    }
+    await this.restoreLeftovers()
+    let lost = false
+    try {
+      // Esc at the desk, or anything else that takes control back, ends the session as stopped at the desk.
+      await this.options.lease.claimExternal({ conversationId: lease, agentName: phone.name }, () => {
+        lost = true
+        const live = this.#live
+        if (live?.lease === lease) void this.#end(live, 'stoppedAtDesk')
+      })
+    } catch (error) {
+      if (error instanceof ComputerBusyError) throw screenError('busy')
+      throw screenError('failed', 'This computer could not show who is using it, so the phone was not let in.')
+    }
+    const fitted = new Set<string>()
+    let live: Live | null = null
+    let helper: ScreenStream
+    try {
+      helper = this.options.streams.open({
+        onEvent: event => {
+          if (event.event === 'fit') {
+            const fit = fitOf(event)
+            if (!fit) return
+            fitted.add(fitKey(fit))
+            void this.#fits.record(fit).catch(error => this.options.logger.info('phone screen fit not saved', { error: error instanceof Error ? error.name : 'error' }))
+            return
+          }
+          if (live) this.#event(live, event)
+        },
+        onFrame: unit => { if (live) this.#frame(live, unit) },
+        onExit: () => { if (live && !live.ending) void this.#end(live, 'failed') },
+        // A refused `credit`, `keyframe` or `rate`: a host bug worth seeing, not a reason to end the session.
+        onRefused: code => this.options.logger.info('phone screen helper refused a command', { code }),
+      })
+    } catch {
+      this.options.lease.releaseExternal(lease)
+      throw screenError('failed', 'This computer cannot share its apps right now.')
+    }
+    const target = params.window !== undefined ? { window: params.window } : { open: params.open }
+    let reply: Record<string, unknown>
+    try {
+      reply = await helper.request('start', { ...target, viewport: params.viewport, fps: SCREEN_FLOW.startFps, bitrate: SCREEN_FLOW.startBitrate })
+    } catch (error) {
+      if (error instanceof ScreenHelperError && error.code === 'locked') { this.#locked = true; this.#changed() }
+      await this.#abandon(helper, fitted, lease)
+      throw fromHelper(error)
+    }
+    const window = windowOf(reply.window), size = sizeOf(reply.size), pixels = sizeOf(reply.pixels)
+    if (!window || !size || !pixels || typeof reply.fitted !== 'boolean') {
+      await this.#abandon(helper, fitted, lease)
+      throw screenError('failed')
+    }
+    // The helper refuses these itself; the host does not take its word for it.
+    if (computerNeverAllowed(window.bundleId) !== null) {
+      await this.#abandon(helper, fitted, lease)
+      throw screenError('appNotAllowed')
+    }
+    // Every fit is on disk before the phone hears the window moved.
+    await this.#fits.idle()
+    if (lost || this.#disposed || !this.#settings.enabled()) {
+      await this.#abandon(helper, fitted, lease)
+      throw screenError(lost ? 'busy' : 'screenOff', lost ? 'Stopped at the desk.' : undefined)
+    }
+    const now = this.#now()
+    live = {
+      device: phone.id, deviceName: phone.name, stream: this.#nextStream, lease, helper, fitted, window, size, pixels,
+      owed: 0, handed: [], lastStatsAt: now, lastHandedAt: now, stallSince: null, calmSince: now,
+      bitrate: SCREEN_FLOW.startBitrate, fps: SCREEN_FLOW.startFps, inputFrom: now, inputCount: 0, ending: null,
+    }
+    this.#nextStream = this.#nextStream >= SCREEN_LIMITS.u32 ? 1 : this.#nextStream + 1
+    this.#live = live
+    this.#locked = false
+    helper.send('credit', { n: SCREEN_FLOW.initialCredit })
+    this.#startTimer()
+    this.options.logger.info('phone screen started', { device: phone.id })
+    this.#changed()
+    return { stream: live.stream, window, size, pixels, fitted: reply.fitted }
+  }
+
+  /** A start that did not become a session: the helper puts back what it fitted, the lease goes back. */
+  async #abandon(helper: ScreenStream, fitted: Set<string>, lease: string): Promise<void> {
+    await this.#finishHelper(helper, fitted)
+    this.options.lease.releaseExternal(lease)
+  }
+
+  /** Ends a helper and makes sure every window it fitted is back. True when a window was put back. */
+  async #finishHelper(helper: ScreenStream, fitted: Set<string>): Promise<boolean> {
+    if (helper.running) {
+      try {
+        const reply = await helper.request('stop', { restore: true })
+        await this.#fits.idle()
+        await this.#fits.forget(fitted)
+        return reply.restored === true
+      } catch { helper.kill() }
+    }
+    // The helper is gone without putting its windows back: the host does, from what it recorded.
+    await this.#fits.idle()
+    return this.restoreLeftovers()
+  }
+
+  #end(live: Live, reason: ScreenEndedReason): Promise<boolean> {
+    if (live.ending) return live.ending
+    if (this.#live === live) this.#live = null
+    this.#stopTimer()
+    const ending = live.ending = (async () => {
+      const restored = await this.#finishHelper(live.helper, live.fitted).catch(() => false)
+      this.options.lease.releaseExternal(live.lease)
+      this.#link?.publish({ kind: 'ended', device: live.device, stream: live.stream, reason })
+      this.options.logger.info('phone screen ended', { device: live.device, reason })
+      this.#changed()
+      return restored
+    })()
+    this.#endings.add(ending)
+    void ending.finally(() => this.#endings.delete(ending)).catch(() => {})
+    return ending
+  }
+
+  #event(live: Live, event: Record<string, unknown>): void {
+    if (live.ending) return
+    switch (event.event) {
+      case 'resized': {
+        const window = windowOf(event.window), size = sizeOf(event.size), pixels = sizeOf(event.pixels)
+        if (!window || !size || !pixels) return
+        // The helper follows only the app's own windows; one of a never-allowed app ends the session instead.
+        if (computerNeverAllowed(window.bundleId) !== null) { void this.#end(live, 'failed'); return }
+        const titled = live.window.id !== window.id || live.window.title !== window.title || live.window.app !== window.app
+        live.window = window
+        live.size = size
+        live.pixels = pixels
+        this.#link?.publish({ kind: 'resized', device: live.device, stream: live.stream, size, pixels, window })
+        if (titled) this.#changed()
+        return
+      }
+      case 'gone': void this.#end(live, 'windowClosed'); return
+      case 'locked': this.#locked = true; void this.#end(live, 'stoppedAtDesk'); return
+      case 'error': void this.#end(live, 'failed'); return
+    }
+  }
+
+  #frame(live: Live, unit: Uint8Array): void {
+    if (live.ending || unit.length < 20) return
+    const seq = new DataView(unit.buffer, unit.byteOffset, unit.byteLength).getUint32(4)
+    live.owed += 1
+    const body = new Uint8Array(4 + unit.length)
+    new DataView(body.buffer).setUint32(0, live.stream)
+    body.set(unit, 4)
+    const handed = body.length <= SCREEN_FLOW.maxMediaBytes && (this.#link?.sendMedia(live.device, body) ?? false)
+    if (handed) {
+      live.handed.push(seq)
+      live.lastHandedAt = this.#now()
+    } else {
+      // Dropped, never queued: the next frame the phone gets must stand on its own.
+      live.helper.send('keyframe')
+    }
+    this.#pump(live)
+  }
+
+  /** Returns credit while the phone has a connection, its transport is not behind, and it keeps up with acknowledgements. */
+  #pump(live: Live): void {
+    if (live.ending) return
+    while (live.owed > 0) {
+      const connection = this.#link?.connection(live.device)
+      if (!connection || connection.pressure >= SCREEN_FLOW.pressureBytes) return
+      if (live.handed.length >= SCREEN_FLOW.unacknowledged) {
+        live.stallSince ??= this.#now()
+        return
+      }
+      live.owed -= 1
+      live.helper.send('credit', { n: 1 })
+    }
+    if (live.stallSince !== null) { live.stallSince = null; live.calmSince = this.#now() }
+  }
+
+  #devicesChanged(): void {
+    const live = this.#live
+    if (!live || !this.#link) return
+    const phone = this.#link.device(live.device)
+    if (!phone || !phone.tiers.includes('screen')) { void this.#end(live, 'revoked'); return }
+    if (phone.name !== live.deviceName) { live.deviceName = phone.name; this.#changed() }
+  }
+
+  // ── checks ──
+
+  #phone(ref: LeadDeviceRef | undefined): { id: string; name: string } {
+    if (!ref) throw screenError('badInput', 'Only a paired phone can do that.')
+    const phone = this.#link?.device(deviceId(ref))
+    if (!phone) throw screenError('screenOff', 'Mobile is off on this computer.')
+    if (!this.#settings.enabled()) throw screenError('screenOff')
+    return { id: phone.id, name: phone.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone' }
+  }
+
+  async #ready(): Promise<void> {
+    if (!this.#settings.enabled()) throw screenError('screenOff')
+    if (!this.options.streams.supported()) throw screenError('screenOff', 'This computer needs macOS 14 or later to share its apps with a phone.')
+    const permissions = await this.#permissions()
+    if (!permissions.screenRecording || !permissions.accessibility) throw screenError('permissions')
+  }
+
+  #session(ref: LeadDeviceRef | undefined, stream: number): Live {
+    if (!ref) throw screenError('badInput', 'Only a paired phone can do that.')
+    if (!this.#settings.enabled()) throw screenError('screenOff')
+    const live = this.#live
+    if (!live || live.ending || live.device !== deviceId(ref) || live.stream !== stream) throw screenError('noStream')
+    return live
+  }
+
+  async #permissions(): Promise<{ screenRecording: boolean; accessibility: boolean }> {
+    try {
+      const p = await this.options.lease.permissions()
+      return { screenRecording: p.screenRecording === true, accessibility: p.accessibility === true }
+    } catch { return { screenRecording: false, accessibility: false } }
+  }
+
+  async #once(op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    try {
+      const reply = await this.options.streams.once(op, args)
+      if (this.#locked) { this.#locked = false; this.#changed() }
+      return reply
+    } catch (error) {
+      if (error instanceof ScreenHelperError && error.code === 'locked' && !this.#locked) { this.#locked = true; this.#changed() }
+      throw fromHelper(error)
+    }
+  }
+
+  #startTimer(): void {
+    if (this.options.timers === false || this.#timer) return
+    this.#timer = setInterval(() => this.tick(), SCREEN_FLOW.tickMs)
+    this.#timer.unref?.()
+  }
+
+  #stopTimer(): void {
+    if (this.#timer) clearInterval(this.#timer)
+    this.#timer = null
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) {
+      try { listener() } catch { /* a listener's failure is its own */ }
+    }
+  }
+}
+
+/** The phone's own device id: the link names a caller `phone:<id>`. */
+const deviceId = (ref: LeadDeviceRef): string => ref.id.startsWith('phone:') ? ref.id.slice('phone:'.length) : ref.id
+
+export type { ScreenViewport }

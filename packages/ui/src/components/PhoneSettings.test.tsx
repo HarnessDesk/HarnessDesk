@@ -1,10 +1,13 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PhoneLinkState } from '@harnessdesk/protocol'
+import type { PhoneLinkState, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PhoneSettings } from './PhoneSettings'
+import { PhoneSettings, PhoneSettingsSection } from './PhoneSettings'
+import { StoreProvider } from '../state/context'
+import { previewStore } from '../preview/harness'
 
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const clean: (() => void)[] = []
 afterEach(() => { clean.splice(0).forEach(fn => fn()); document.body.innerHTML = '' })
 
@@ -60,4 +63,158 @@ it('the state follows the host: notifications replace it, a reset turns it off, 
   await phone.allow('p1'); await phone.revoke('d1'); await phone.deny('p1'); await phone.pairing()
   expect((request as unknown as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])).toEqual(['phone/allow', 'phone/revoke', 'phone/deny', 'phone/pairing'])
   phone.reset(); expect(phone.state.enabled).toBe(false)
+})
+
+/* Settings › Mobile › This computer's apps. */
+
+const granted = { screenRecording: true, accessibility: true }
+const screenOff: ScreenState = { enabled: false, available: false, reason: 'off', permissions: granted, session: null }
+const ready: ScreenState = { enabled: true, available: true, permissions: granted, session: null }
+const mountScreen = (screen: ScreenState, state: PhoneLinkState = linked) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const actions = { onEnable: vi.fn(), onAllowPermission: vi.fn(), onUseApps: vi.fn(), onStop: vi.fn() }
+  act(() => root.render(<PhoneSettings state={state} pairing={null} error={null} busy={false} onPair={vi.fn()} onAllow={vi.fn()} onDeny={vi.fn()} onRevoke={vi.fn()}
+    screen={screen} screenActions={actions} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  return { box, ...actions }
+}
+const toggle = (label: string, scope: ParentNode = document) => {
+  const control = scope.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+  act(() => { control.click() })
+  return control
+}
+const SWITCH = 'Use this computer\'s apps from a phone'
+
+it('off: the switch alone, unchecked; turning it on asks the host', () => {
+  const { box, onEnable } = mountScreen(screenOff)
+  const control = box.querySelector(`[aria-label="${SWITCH}"]`)!
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(box.textContent).not.toContain('macOS permissions')
+  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  toggle(SWITCH, box)
+  expect(onEnable).toHaveBeenCalledWith(true)
+})
+
+it('on with a grant missing: each grant says where it stands, and only the missing one has a button', () => {
+  const { box, onAllowPermission } = mountScreen({ ...ready, available: false, reason: 'permissions', permissions: { screenRecording: false, accessibility: true } })
+  expect(box.textContent).toContain('macOS permissions')
+  expect(box.textContent).toContain('Not granted')
+  expect(box.textContent).toContain('Granted')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Allow Accessibility')).toBe(false)
+  press('Allow Screen Recording', box)
+  expect(onAllowPermission).toHaveBeenCalledWith('screenRecording')
+})
+
+it('on below macOS 14: the reason, with nothing to press', () => {
+  const { box } = mountScreen({ ...ready, available: false, reason: 'macos', permissions: { screenRecording: false, accessibility: false } })
+  expect(box.textContent).toContain('This computer needs macOS 14 or later to share its apps with a phone.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent?.startsWith('Allow '))).toBe(false)
+})
+
+it('on and ready with phones: no grants to show, and Use apps per phone, off unless granted', () => {
+  const state: PhoneLinkState = { ...linked, devices: [linked.devices[0]!, { ...linked.devices[0]!, id: 'd3', name: 'Jane Doe’s tablet', tiers: ['read', 'screen'] }] }
+  const { box, onUseApps } = mountScreen(ready, state)
+  expect(box.textContent).not.toContain('macOS permissions')
+  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')!.getAttribute('aria-checked')).toBe('false')
+  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s tablet"]')!.getAttribute('aria-checked')).toBe('true')
+  expect(box.textContent).toContain('Read, Use apps')
+  toggle('Use apps on Jane Doe’s phone', box)
+  expect(onUseApps).toHaveBeenCalledWith(state.devices[0], true)
+})
+
+it('on and ready without phones: no Use apps list, and the Phones group alone says none is paired', () => {
+  const { box } = mountScreen(ready, { ...linked, devices: [], pending: [] })
+  expect(box.textContent).toContain(SWITCH)
+  expect(box.textContent).not.toContain('Use apps')
+  expect(box.querySelector('[aria-label^="Use apps on"]')).toBeNull()
+  expect(box.textContent?.match(/No phone is paired\./g)).toHaveLength(1)
+})
+
+it('a live session names the phone, the app and the window, and Stop ends it', () => {
+  const { box, onStop } = mountScreen({ ...ready, session: { device: 'd1', deviceName: 'Jane Doe’s phone', app: 'Safari', title: 'Sign in – Example' } })
+  expect(box.textContent).toContain('Jane Doe’s phone is using Safari')
+  expect(box.textContent).toContain('Sign in – Example')
+  press('Stop', box)
+  expect(onStop).toHaveBeenCalled()
+})
+
+it('the screen state follows the host: screen/changed replaces it, a reset clears it, actions name their methods', async () => {
+  const request = vi.fn(async (method: string) => method === 'phone/device/update' ? linked : method === 'screen/stop' ? { restored: true } : ready) as never
+  const phone = createPhoneState({ request })
+  expect(phone.screen).toBeNull()
+  phone.changed({ method: 'screen/changed', params: ready })
+  expect(phone.screen).toEqual(ready)
+  await phone.refreshScreen(); await phone.setScreenEnabled(false); await phone.stopScreen(); await phone.setTiers('d1', ['read', 'screen'])
+  const calls = (request as unknown as ReturnType<typeof vi.fn>).mock.calls
+  expect(calls.map(c => c[0])).toEqual(['screen/state', 'screen/settings/update', 'screen/stop', 'screen/state', 'phone/device/update'])
+  expect(calls[1]![1]).toEqual({ enabled: false })
+  expect(calls[2]![1]).toEqual({})
+  expect(calls[4]![1]).toEqual({ device: 'd1', tiers: ['read', 'screen'] })
+  phone.reset(); expect(phone.screen).toBeNull()
+})
+
+it('the page asks macOS for a missing grant, opens System Settings when macOS has asked before, and reads the state again on focus', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  store.screenState = { ...ready, available: false, reason: 'permissions', permissions: { screenRecording: false, accessibility: true } }
+  const asked = vi.spyOn(store, 'requestComputerPermissions').mockResolvedValue({ settings: { enabled: false, alwaysAllow: [], alwaysDeny: [] }, permissions: { screenRecording: false, accessibility: true }, available: true })
+  const opened = vi.spyOn(store, 'openComputerPermissionSettings').mockResolvedValue()
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  await act(async () => root.render(<StoreProvider store={store}><PhoneSettingsSection /></StoreProvider>))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  expect(box.textContent).toContain('Not granted')
+  await act(async () => { [...box.querySelectorAll('button')].find(b => b.textContent === 'Allow Screen Recording')!.click() })
+  expect(asked).toHaveBeenCalled()
+  expect(opened).toHaveBeenCalledWith('screenRecording')
+  store.screenState = ready
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(box.textContent).not.toContain('Not granted')
+  expect(box.querySelector('[aria-label="Use apps on Jane Doe’s phone"]')).not.toBeNull()
+})
+
+const openPage = async (store: ReturnType<typeof previewStore>) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  await act(async () => root.render(<StoreProvider store={store}><PhoneSettingsSection /></StoreProvider>))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  return box
+}
+const switchOf = (box: ParentNode) => box.querySelector(`[aria-label="Use this computer's apps from a phone"]`)
+const held = (box: ParentNode) => switchOf(box)!.hasAttribute('disabled') || switchOf(box)!.getAttribute('aria-disabled') === 'true'
+
+it('a read still out holds nothing: the switch is drawn held until the screen state answers, and the page can be pressed meanwhile', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  // The host's screen state waits on macOS's grants and can take seconds; the link's own read is also slow here.
+  let answer!: (state: ScreenState) => void
+  vi.spyOn(store.phone, 'refreshScreen').mockImplementationOnce(() => new Promise<ScreenState>(resolve => { answer = resolve }).then(state => store.phone.changed({ method: 'screen/changed', params: state })))
+  vi.spyOn(store.phone, 'refresh').mockImplementationOnce(() => new Promise(() => {}))
+  const box = await openPage(store)
+  expect(switchOf(box)).not.toBeNull()
+  expect(held(box)).toBe(true)
+  expect([...box.querySelectorAll('button')].find(b => b.textContent === 'Show code')!.disabled).toBe(false)
+  await act(async () => answer({ ...ready, enabled: false, reason: 'off' }))
+  expect(held(box)).toBe(false)
+})
+
+it('a read the store discarded is read again: a reset while the page is open does not leave the switch unread', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  store.screenState = { ...ready, enabled: false, reason: 'off' }
+  const reads = vi.spyOn(store.phone, 'refreshScreen')
+  // The first read is out when the store resets and the link comes back as it was: the read is discarded, and the
+  // page has to notice the reset even though the state it shows did not change.
+  let discard!: (error: Error) => void
+  reads.mockImplementationOnce(() => new Promise((_, reject) => { discard = reject }))
+  const box = await openPage(store)
+  await act(async () => {
+    store.phone.reset()
+    discard(new Error('Mobile settings changed. Try again.'))
+    store.phone.changed({ method: 'phone/changed', params: linked })
+  })
+  expect(reads.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(box.textContent).not.toContain('Mobile settings changed')
+  expect(held(box)).toBe(false)
 })

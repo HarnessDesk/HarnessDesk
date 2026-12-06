@@ -925,6 +925,8 @@ export interface HostMethods {
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }
+  /** The window only: a paired phone's tiers, which is how the person grants or takes back Use apps (`screen`). */
+  'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[] }; result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */
   'phone/sessions/list': { params: { readonly state?: PhoneSessionState; readonly limit?: number; readonly cursor?: string }; result: PhoneSessionsList }
   /** What a paired phone reads of the Teams: stage, progress, workers and cost, no paths or transcripts. */
@@ -3248,6 +3250,18 @@ export interface HostMethods {
   'computer/configure': { params: { settings: ComputerSettings }; result: ComputerState }
   'computer/requestPermissions': { params: Record<string, never>; result: ComputerState }
   'computer/openPermissionSettings': { params: { permission: ComputerPermission }; result: void }
+  // This computer's apps on a paired phone (docs/phone-screen.md). The phone link adds `device`; the window's calls
+  // carry none and reach only `screen/state`, `screen/settings/update` and Stop.
+  'screen/state': { params: import('./screen.js').ScreenStateParams; result: import('./screen.js').ScreenState }
+  'screen/windows': { params: import('./screen.js').ScreenWindowsParams; result: import('./screen.js').ScreenWindowList }
+  'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
+  'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
+  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
+  'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }
+  'screen/keyframe': { params: import('./screen.js').ScreenKeyframeParams; result: Record<string, never> }
+  'screen/stats': { params: import('./screen.js').ScreenStatsParams; result: Record<string, never> }
+  'screen/stop': { params: import('./screen.js').ScreenStopParams; result: { readonly restored: boolean } }
+  'screen/settings/update': { params: { readonly enabled: boolean }; result: import('./screen.js').ScreenState }
   'simulator/state': { params: Record<string, never>; result: SimulatorState }
   'simulator/setDefault': { params: { udid: string | null }; result: string | null }
   'simulator/boot': { params: { udid: string }; result: void }
@@ -3397,6 +3411,8 @@ export type WireNotification =
     }
   | { readonly method: 'account/changed'; readonly params: { readonly status: HarnessDeskAccountStatus } }
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
+  /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
+  | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
   | { readonly method: 'lead/changed'; readonly params: LeadChanged }
   | { method: 'storage/usageChanged'; params: StorageUsage }
   | { readonly method: 'seat/activity'; readonly params: SeatActivity }

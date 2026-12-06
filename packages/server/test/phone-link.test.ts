@@ -38,6 +38,7 @@ const desk = async () => {
   const performed: unknown[] = []
   const presenceCalls: { method: string; device: unknown }[] = []
   const sends: Record<string, unknown>[] = []
+  const screenCalls: { method: string; params: unknown }[] = []
   let personActions: any[] = [{ kind: 'worker-approval', id: 'worker', runId: 'run', role: 'code reviewer', request: 'read the git log', choices: ['yes-once', 'yes-goal', 'no'] }, { kind: 'check', id: 'check', runId: 'run', name: 'verify', command: 'node --test' }]
   const records: LeadJournalRecord[] = []
   const journal = await createLeadJournal({ async read() { return records }, async append(record: LeadJournalRecord) { records.push(record) } })
@@ -57,7 +58,13 @@ const desk = async () => {
   let attached: PhoneLinkControl | null = null
   const ctx = {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
-      deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
+      deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d), setTiers: (d: string, tiers: never) => attached!.setTiers(d, tiers) },
+    screen: {
+      state: async (p: unknown) => { screenCalls.push({ method: 'state', params: p }); return { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, allowed: true, session: null } },
+      windows: async (p: unknown) => { screenCalls.push({ method: 'windows', params: p }); return { windows: [] } },
+      input: async (p: unknown) => { screenCalls.push({ method: 'input', params: p }); return {} },
+      stop: async (p: unknown) => { screenCalls.push({ method: 'stop', params: p }); return { restored: false } },
+    },
     leadPresence: { read: async (device: unknown) => { presenceCalls.push({ method: 'read', device }); return { version: 1, digest: null, asks: [], brief: { enabled: false, at: '07:30' } } },
       dismiss: async (device: unknown) => { presenceCalls.push({ method: 'dismiss', device }); return { version: 1, digest: null, asks: [], brief: { enabled: false, at: '07:30' } } } },
     leadApprovalRevoke: (p: any) => controls.revokeApproval(p), leadActionPerform: (p: unknown) => (controls as any).perform(p), leadThreadRead: () => controls.readThread(), leadThreadSend: (p: unknown) => { sends.push(p as Record<string, unknown>); return controls.send(p as never) }, leadCardDecide: (p: unknown) => controls.decide(p as never),
@@ -69,7 +76,7 @@ const desk = async () => {
     addBroadcaster: (f: (n: WireNotification) => void) => { broadcasters.add(f); return () => { broadcasters.delete(f) } },
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }
-  return { host, journal, controls, ctx, performed, presenceCalls, sends, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
+  return { host, journal, controls, ctx, performed, presenceCalls, sends, screenCalls, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
 }
 
 const rig = async (name: string | (() => string) = 'Test desk') => {
@@ -344,5 +351,74 @@ test('local metadata and newly issued pairing codes follow the current desk name
     assert.equal(s.running.control.state().deskName, 'Travel desk')
     const second = await PhoneSim.fromCode((await s.running.control.pairing()).url)
     assert.equal(second.offer?.name, 'Travel desk')
+  } finally { await s.done() }
+})
+
+test('a phone never gets screen by default: it reads the state, is refused the rest, and gets it only from the desk', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.defaultTiers.includes('screen'), false)
+    assert.equal(PHONE_POLICY.methods['screen/state'], 'read')
+    for (const method of ['screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop'])
+      assert.equal(PHONE_POLICY.methods[method], 'screen', method)
+    for (const method of ['screen/settings/update', 'phone/device/update']) assert.equal(PHONE_POLICY.methods[method], undefined, method)
+    assert.equal(PHONE_POLICY.topics.screen, 'screen')
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    assert.deepEqual(device.tiers, ['read', 'run', 'answer'])
+    const state = await phone.request('screen/state', { device: { id: 'phone:someone-else', label: 'Spoofed' } })
+    assert.equal(state.ok, true, JSON.stringify(state))
+    assert.deepEqual(s.screenCalls.at(-1), { method: 'state', params: { device: { id: `phone:${device.id}`, label: 'Jane’s phone' } } })
+    assert.equal((await phone.request('screen/windows', {})).error.code, 'tierNotGranted')
+    assert.equal((await phone.request('screen/settings/update', { enabled: true })).error.code, 'notOnPhoneSurface')
+    assert.equal((await phone.request('phone/device/update', { device: device.id, tiers: ['read', 'screen'] })).error.code, 'notOnPhoneSurface')
+
+    const granted = await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run', 'answer', 'screen'] })
+    assert.deepEqual(granted.devices[0]!.tiers, ['read', 'run', 'answer', 'screen'])
+    const listed = await phone.request('screen/windows', { icons: false })
+    assert.equal(listed.ok, true, JSON.stringify(listed))
+    await assert.rejects(dispatch(s.ctx, 'phone/device/update', { device: 'not-paired', tiers: ['read'] }), (error: { wireCode?: string }) => error.wireCode === 'badInput')
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a phone’s screen call always carries the phone’s own name, whatever its params say or leave out', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair(['read', 'screen'])
+    const device = s.running.control.state().devices[0]!
+    const own = { device: { id: `phone:${device.id}`, label: 'Jane’s phone' } }
+    for (const params of [undefined, null, {}, { device: { id: 'phone:someone-else', label: 'Spoofed' } }]) {
+      const before = s.screenCalls.length
+      const stopped = await phone.request('screen/stop', params)
+      assert.equal(stopped.ok, true, JSON.stringify(stopped))
+      assert.equal(s.screenCalls.length, before + 1)
+      const call = s.screenCalls.at(-1) as { method: string; params: { device?: unknown; stream?: unknown } }
+      assert.equal(call.method, 'stop')
+      assert.deepEqual(call.params.device, own.device)
+      assert.equal(call.params.stream, undefined)
+    }
+    const before = s.screenCalls.length
+    for (const params of [[], 'stop', 7]) assert.equal((await phone.request('screen/stop', params)).error.code, 'badInput', JSON.stringify(params))
+    assert.equal(s.screenCalls.length, before)
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a screen call past a bound is refused as badInput, and the refusal never repeats what was typed', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair(['read', 'screen'])
+    const secret = 'hunter2-one-time-604193' // hd-secrets-ok: a made-up value the refusal must not echo
+    const over = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret + 'x'.repeat(4096) }] })
+    assert.equal(over.error.code, 'badInput')
+    assert.equal(JSON.stringify(over).includes('hunter2'), false)
+    const extra = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret }], note: secret })
+    assert.equal(extra.error.code, 'badInput')
+    assert.equal(JSON.stringify(extra).includes('hunter2'), false)
+    const fine = await phone.request('screen/input', { stream: 7, events: [{ k: 'text', text: secret }] })
+    assert.equal(fine.ok, true, JSON.stringify(fine))
+    assert.equal(s.screenCalls.at(-1)!.method, 'input')
+    phone.close()
   } finally { await s.done() }
 })

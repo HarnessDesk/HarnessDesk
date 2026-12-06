@@ -2,8 +2,11 @@ import type { TriggerUnconfirmedStop } from './intake.js'
 import type { LeadStage } from './lead-stage.js'
 import type { UsageStandingStatus } from './usage.js'
 
-/** What a paired phone may do. `answer` is the verb that settles a decision for the person. */
-export type PhoneTier = 'read' | 'run' | 'answer'
+/**
+ * What a paired phone may do. `answer` is the verb that settles a decision for the person. `screen` uses this
+ * computer's apps from the phone; it is never a default tier, and the person grants it per phone at the desk.
+ */
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
 
 /** How a phone reaches the desk now: on the same network, or through the account's relay. */
 export type PhoneRoute = 'nearby' | 'account'

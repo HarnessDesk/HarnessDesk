@@ -21,9 +21,27 @@ function loadPolicy(): readonly PolicyEntry[] {
     return value as PolicyEntry[]
   } catch { throw new Error('Computer use safety policy is unavailable.') }
 }
+/**
+ * Why an app is never allowed, or null. The policy table's blocked entries only: its view-only and click-only tiers
+ * fence agents, and the phone screen is the person.
+ */
+export function computerNeverAllowed(bundleId: string): string | null {
+  const id = bundleId.toLowerCase()
+  const policy = loadPolicy().find(entry => entry.tier === 'deny' && (entry.prefix ? id.startsWith(entry.bundleId.toLowerCase()) : id === entry.bundleId.toLowerCase()))
+  return policy ? policy.reason : null
+}
 export interface ComputerApproval { readonly conversationId: string; readonly app: ComputerApp; readonly tier: ComputerTier; readonly signal: AbortSignal }
 export type ComputerApprovalDecision = 'allowed' | 'denied' | 'unanswered'
-interface ComputerOwner extends ComputerControl { controller: AbortController; cleanup: () => void; ready: Promise<unknown> }
+interface ComputerOwner extends ComputerControl {
+  controller: AbortController; cleanup: () => void; ready: Promise<unknown>
+  /** Set for a holder outside agents' conversations (a phone): told when control is taken from it. */
+  lost?: () => void
+}
+/** Thrown when a holder outside agents' conversations cannot have the computer because someone else holds it. */
+export class ComputerBusyError extends Error {
+  readonly wireCode = 'busy'
+  constructor() { super('The computer is busy.') }
+}
 interface ComputerAuthorization { app:ComputerApp; signal:AbortSignal; acquired:ComputerOwner|null }
 export interface ComputerControl { readonly conversationId: string; readonly agentName: string }
 export interface ComputerEngineDependencies {
@@ -62,7 +80,7 @@ export class ComputerEngine implements ComputerCapability {
   #settings(): ComputerSettings { return this.dependencies.getSettings?.() ?? defaultSettings() }
   #enabled(): void {
     if (this.#disposed) throw new Error('Computer use has stopped.')
-    if (!this.#settings().enabled) { this.stop(); this.#grants.clear(); throw new Error('Computer use is off. Turn it on in Settings › Computer use.') }
+    if (!this.#settings().enabled) { this.stopAgents(); this.#grants.clear(); throw new Error('Computer use is off. Turn it on in Settings › Computer use.') }
   }
   #caller(checkBusy=true): {conversationId:string;signal:AbortSignal} {
     this.#enabled()
@@ -255,6 +273,41 @@ export class ComputerEngine implements ComputerCapability {
     if (!owner) return
     this.#owner = null; owner.cleanup(); owner.controller.abort()
     try { void Promise.resolve(this.dependencies.onControl?.(null)).catch(() => {}) } catch { /* Cleanup may run after the shell has closed. */ }
+    try { owner.lost?.() } catch { /* The holder's own cleanup cannot keep control. */ }
+  }
+  /** Who holds the computer now: an agent's conversation, or a phone (`phone:<device>`). */
+  holder(): ComputerControl | null {
+    return this.#owner ? { conversationId: this.#owner.conversationId, agentName: this.#owner.agentName } : null
+  }
+  /**
+   * Control for a holder outside agents' conversations: a phone using this computer, named `phone:<device>`. It takes
+   * the same one-owner lease and the same indicator, so while it holds control agents' computer calls are busy, and Esc
+   * at the desk ends it. Throws `ComputerBusyError` while anyone else holds it; the caller stops an agent first if the
+   * person asked to take over. `lost` is told when control is taken from it (Esc, stop, disposal), never when it
+   * releases control itself.
+   */
+  async claimExternal(control: ComputerControl, lost: () => void): Promise<void> {
+    if (this.#disposed) throw new Error('Computer use has stopped.')
+    if (this.#owner) {
+      if (this.#owner.conversationId !== control.conversationId) throw new ComputerBusyError()
+      await this.#owner.ready
+      return
+    }
+    const owner: ComputerOwner = { ...control, controller: new AbortController(), cleanup: () => {}, ready: Promise.resolve(), lost }
+    this.#owner = owner
+    try { owner.ready = Promise.resolve(this.dependencies.onControl?.({ conversationId: control.conversationId, agentName: control.agentName })) }
+    catch (error) { owner.ready = Promise.reject(error) }
+    try { await owner.ready } catch (error) {
+      if (this.#owner === owner) { owner.lost = undefined; this.#release() }
+      throw error
+    }
+    if (this.#owner !== owner) throw new Error('Stopped by the person.')
+  }
+  /** The external holder gives control back; it is not told, since it asked. */
+  releaseExternal(conversationId: string): void {
+    if (this.#owner?.conversationId !== conversationId || !this.#owner.lost) return
+    this.#owner.lost = undefined
+    this.#release()
   }
   startTurn(conversationId:string):void {
     this.#stopped.delete(conversationId)
@@ -273,8 +326,17 @@ export class ComputerEngine implements ComputerCapability {
   }
   stop(conversationId?: string): void {
     const targets=conversationId===undefined ? [...new Set([...this.#calls.values(),...(this.#owner?[this.#owner.conversationId]:[])])] : [conversationId]
-    for(const target of targets)if(this.#turns.has(target)||this.#owner?.conversationId===target){this.#stopped.add(target);this.#turns.get(target)?.abort()}
+    // A phone's hold has no turn to stop and nothing to refuse later; it only loses control.
+    for(const target of targets)if(this.#turns.has(target)||this.#owner?.conversationId===target && !this.#owner.lost){this.#stopped.add(target);this.#turns.get(target)?.abort()}
     if(this.#owner && (conversationId===undefined || this.#owner.conversationId===conversationId))this.#release()
+  }
+  /**
+   * Stops agents' computer use only: what changing computer-use settings, or turning it off, withdraws. A phone's hold
+   * answers to its own switch in Settings › Mobile, and to Esc.
+   */
+  stopAgents(): void {
+    const targets=[...new Set([...this.#calls.values(),...(this.#owner && !this.#owner.lost?[this.#owner.conversationId]:[])])]
+    for(const target of targets)this.stop(target)
   }
   dispose(): void { this.#disposed = true; this.#release(); this.#grants.clear();for(const turn of this.#turns.values())turn.abort();this.#turns.clear();this.#helper.dispose?.() }
 }

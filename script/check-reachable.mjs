@@ -96,6 +96,20 @@ const UNREACHED = {
     'likewise — every room a workspace holds arrives by push, so nothing needs to ask',
   'phone/triage/list':
     'likewise — the native phone lists mention triage decisions read only; the window reads them per trigger through trigger/decisions',
+  'screen/windows':
+    'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
+  'screen/apps':
+    'likewise — a paired phone with Use apps lists the apps it may open here',
+  'screen/start':
+    'likewise — a paired phone with Use apps starts its session here; the window never starts one',
+  'screen/viewport':
+    'likewise — a paired phone refits the window it shows to its own pane here',
+  'screen/input':
+    'likewise — a paired phone sends its taps, keys and text into the shown window here',
+  'screen/keyframe':
+    'likewise — a paired phone asks for a fresh picture after a decode error or a pause',
+  'screen/stats':
+    'likewise — a paired phone acknowledges the frames it decoded, which paces the stream',
 }
 
 /**

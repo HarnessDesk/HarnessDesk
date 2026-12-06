@@ -574,6 +574,8 @@ export type QuestionTimers = Pick<QuestionPort, 'setTimer' | 'clearTimer'>
 
 export interface HostOptions {
   readonly computer?: ComputerControl
+  /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
+  readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
   readonly simulator?: HostContext['simulator']
   /** Global logical UTF-8 budget for retained transcript recovery descriptors. */
   readonly transcriptDescriptorBudgetBytes?: number
@@ -1292,6 +1294,9 @@ export class Host {
 
   constructor(private readonly options: HostOptions) {
     this.#recoveryDescriptors = new DescriptorCache(options.transcriptDescriptorBudgetBytes ?? 8 * 1024 * 1024)
+    // Settings › Mobile follows the switch, what is missing and the phone using the computer, as they change.
+    const screen = options.phoneScreen
+    screen?.onChange(() => void screen.state().then(state => { if (!this.#disposed) this.#push({ method: 'screen/changed', params: state }) }, () => {}))
     this.registry.onBodyChanged(record => { if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record) })
     this.registry.onDeleted(record => {
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
@@ -4222,6 +4227,9 @@ export class Host {
 
   async #finishShutdown(): Promise<void> {
     this.#computerTurns.clear()
+    // A phone's session starts ending first, so its windows go back while the helper can still be asked; it is
+    // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
+    const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     this.options.computer?.engine.dispose()
     const featuresClosed = this.#features.close()
     this.#leadLifetime?.seal()
@@ -4309,6 +4317,7 @@ export class Host {
         this.#logger.warn('a removed runtime still did not shut down cleanly', { runtime: runtime.info.id, error: String(error) })
       })))
     })
+    await phoneScreenGone
     // Every runtime is now fenced. Drain a pending feature transition before reading
     // its final Mobile owner: an already-admitted enable may still publish that owner.
     await featuresClosed
@@ -7127,6 +7136,7 @@ export class Host {
       options: this.options,
       computerStop: (runtime, id) => this.options.computer?.engine.stop(JSON.stringify([String(runtime), String(id)])),
       ...(this.options.computer ? { computer: this.options.computer } : {}),
+      ...(this.options.phoneScreen ? { screen: this.options.phoneScreen } : {}),
       ...(this.options.simulator ? { simulator: this.options.simulator } : {}),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
@@ -7289,6 +7299,7 @@ export class Host {
         allow: (id, tiers) => this.#requirePhoneLink().allow(id, tiers),
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
+        setTiers: (device, tiers) => this.#requirePhoneLink().setTiers(device, tiers),
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
@@ -9372,6 +9383,8 @@ export class Host {
 
   async stopComputerUse(conversationId: string): Promise<void> {
     if (!this.options.computer?.engine.stopOwner(conversationId)) return
+    // A phone holds the lease as `phone:<device>`: losing it ends the phone's session, and there is no turn to interrupt.
+    if (conversationId.startsWith('phone:')) return
     const [runtime, sessionId] = JSON.parse(conversationId) as [string, string]
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     await record?.live?.interrupt().catch(() => {})
@@ -14644,8 +14657,10 @@ export class Host {
     this.#phoneLink = control
     const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
     this.#phoneUnsubscribe = unsubscribe
+    const detachScreen = this.options.phoneScreen?.attach(control.screen)
     return () => {
       unsubscribe()
+      detachScreen?.()
       if (this.#phoneLink !== control) return
       this.#phoneLink = null
       this.#phoneUnsubscribe = null

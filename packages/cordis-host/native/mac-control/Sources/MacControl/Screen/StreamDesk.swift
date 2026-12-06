@@ -1,0 +1,156 @@
+import Foundation
+import MacControlCore
+
+/// A window the phone may stream: on screen, layer 0, at least 100 points a
+/// side, owned by an allowed app.
+struct DeskWindow: Equatable {
+    let id: UInt32
+    let pid: Int32
+    let bundleId: String
+    let app: String
+    let title: String
+    /// Global desk points, top-left origin.
+    let frame: ScreenRect
+    let frontmost: Bool
+    let fullScreen: Bool
+    func json(size: ScreenSize? = nil) -> [String: Any] {
+        let shown = size ?? frame.size
+        return ["id": id, "app": app, "bundleId": bundleId, "title": title, "size": shown.json, "frontmost": frontmost, "fullScreen": fullScreen]
+    }
+}
+/// The display a window is on.
+struct DeskDisplay: Equatable {
+    let id: UInt32
+    /// Global top-left points.
+    let frame: ScreenRect
+    let visible: ScreenRect
+    let backingScale: Double
+}
+/// Where the captured picture comes from.
+struct CaptureTarget: Equatable {
+    let window: DeskWindow
+    /// The window's frame.
+    let frame: ScreenRect
+    let display: DeskDisplay
+    let pixels: PixelSize
+    /// What is captured, and what input maps onto: the window's frame on its
+    /// display (a window dragged partly off the display is cropped, never
+    /// mapped onto a neighbouring display).
+    var area: ScreenRect { frame.intersection(display.frame) ?? frame }
+
+    init(window: DeskWindow, frame: ScreenRect, display: DeskDisplay, viewport: ScreenViewport) {
+        self.window = window; self.frame = frame; self.display = display
+        let area = frame.intersection(display.frame) ?? frame
+        pixels = ScreenFit.pixels(window: area.size, backingScale: display.backingScale, viewport: viewport)
+    }
+}
+
+/// What the stream needs from macOS. `RealDesk` is the desk itself;
+/// `SyntheticDesk` (HD_SCREEN_SYNTHETIC=1) is a drawn test pattern that needs
+/// no grant and touches no app. Everything runs on the main actor.
+@MainActor protocol Desk: AnyObject {
+    /// A refusal before anything native happens: a lock, a screensaver, a missing grant.
+    func availability() -> ControlFailure?
+    func locked() -> Bool
+    func windows() -> [DeskWindow]
+    func window(_ id: UInt32) -> DeskWindow?
+    /// The app's eligible windows, front to back.
+    func appWindows(pid: Int32) -> [UInt32]
+    func keyWindow(pid: Int32) -> UInt32?
+    func icons(_ bundleIds: [String]) -> [String: String]
+    func apps() -> [CatalogApp]
+    func open(bundleId: String?, url: String?) async throws -> DeskWindow
+
+    // Window frames through Accessibility.
+    func axFrame(_ window: DeskWindow) -> ScreenRect?
+    func setFrame(_ window: DeskWindow, to frame: ScreenRect) -> Bool
+    func isFullScreen(_ window: DeskWindow) -> Bool
+    func display(for frame: ScreenRect) -> DeskDisplay?
+    func raise(_ window: DeskWindow)
+    /// A fit from an earlier helper: the window as it is now, or nil once closed.
+    func restoreTarget(pid: Int32, window: UInt32) -> DeskWindow?
+
+    // Capture into the pipeline.
+    func startCapture(_ target: CaptureTarget, fps: Int, pipeline: VideoPipeline) async throws
+    func retarget(_ target: CaptureTarget) async throws
+    func setCaptureRate(fps: Int) async
+    func stopCapture() async
+
+    // Input at the window's frame.
+    func input(_ events: [ScreenInputEvent], target: CaptureTarget, cancelled: @escaping () -> Bool) async throws
+    func releaseInput()
+}
+
+/// Where a streamed window is shown. Phase 1 fits it in place on the desk
+/// (`FitStage`). Phase 2's virtual display per phone would be another Stage —
+/// move the window there while shown, back on release — behind the same calls,
+/// so the session and the wire do not change.
+@MainActor protocol Stage: AnyObject {
+    /// Fits (or places) the window for the viewport; returns its frame after and whether the fit took.
+    func present(_ window: DeskWindow, viewport: ScreenViewport) -> (frame: ScreenRect, fitted: Bool)
+    /// Every window this session fitted, most recently fitted last.
+    var fits: [FitRecord] { get }
+    /// Puts every fitted window back by the restore rule; true when at least one went back and none was left.
+    func restoreAll() -> Bool
+}
+
+/// The fit in place: `round(pane ÷ textScale)` clamped to the visible frame,
+/// position then size through Accessibility, read back, nudged on screen. A
+/// `fit` event goes out before every move, and again when the frame taken
+/// differs from the frame asked for.
+@MainActor final class FitStage: Stage {
+    private unowned let desk: Desk
+    private let announce: (FitRecord) -> Void
+    private(set) var fits: [FitRecord] = []
+    init(desk: Desk, announce: @escaping (FitRecord) -> Void) { self.desk = desk; self.announce = announce }
+
+    func present(_ window: DeskWindow, viewport: ScreenViewport) -> (frame: ScreenRect, fitted: Bool) {
+        guard let current = desk.axFrame(window) else { return (window.frame, false) }
+        if desk.isFullScreen(window) { return (current, false) }
+        guard let display = desk.display(for: current) else { return (current, false) }
+        let target = ScreenFit.target(window: current, viewport: viewport, visible: display.visible)
+        if ScreenFit.same(target, current) { return (current, true) }
+        let before = fits.first { $0.pid == window.pid && $0.window == window.id }?.before ?? current
+        record(FitRecord(pid: window.pid, window: window.id, before: before, after: target))
+        _ = desk.setFrame(window, to: target)
+        var actual = desk.axFrame(window) ?? target
+        if !display.visible.contains(actual) {
+            let nudged = ScreenFit.nudge(actual, inside: display.visible)
+            if !ScreenFit.same(nudged, actual) {
+                _ = desk.setFrame(window, to: nudged)
+                actual = desk.axFrame(window) ?? nudged
+            }
+        }
+        if !ScreenFit.same(actual, target) { record(FitRecord(pid: window.pid, window: window.id, before: before, after: actual)) }
+        return (actual, ScreenFit.accepted(target: target.size, actual: actual.size))
+    }
+    private func record(_ fit: FitRecord) {
+        fits.removeAll { $0.pid == fit.pid && $0.window == fit.window }
+        fits.append(fit)
+        announce(fit)
+    }
+    func restoreAll() -> Bool {
+        let result = restore(fits)
+        fits = []
+        return result.restored
+    }
+    /// The restore rule over a list of fits (this session's, or `restore`'s from
+    /// an earlier helper), the most recently fitted first.
+    func restore(_ list: [FitRecord]) -> (restored: Bool, count: Int) {
+        var windows: [String: DeskWindow] = [:]
+        let steps = ScreenRestore.plan(list) { fit in
+            guard let window = self.desk.restoreTarget(pid: fit.pid, window: fit.window), let frame = self.desk.axFrame(window) else { return nil }
+            windows["\(fit.pid):\(fit.window)"] = window
+            return frame
+        }
+        var outcomes: [(step: ScreenRestore.Step, succeeded: Bool)] = [], count = 0
+        for step in steps {
+            guard case .restore(let fit) = step, let window = windows["\(fit.pid):\(fit.window)"] else { outcomes.append((step, true)); continue }
+            _ = desk.setFrame(window, to: fit.before)
+            let back = desk.axFrame(window).map { ScreenFit.same($0, fit.before, tolerance: 2) } ?? false
+            if back { count += 1 }
+            outcomes.append((step, back))
+        }
+        return (ScreenRestore.restored(outcomes), count)
+    }
+}

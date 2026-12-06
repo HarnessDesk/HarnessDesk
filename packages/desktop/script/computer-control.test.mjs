@@ -202,3 +202,14 @@ test('a page that dies before it shows refuses control', async () => {
   assert.equal(r.stopped(), 0)
   assert.equal(r.shortcuts.size, 0)
 })
+
+test('a phone using this computer shows its own name, and Esc stops it by the phone’s lease', async () => {
+  const r = rig()
+  const phone = { conversationId: 'phone:AAAAAAAAAAAAAAAAAAAAAA', agentName: 'Jane’s iPhone <b>' }
+  await r.control.show(phone)
+  const html = decodeURIComponent(r.windows[0].url.slice(r.windows[0].url.indexOf(',') + 1))
+  assert.match(html, /aria-label="Jane’s iPhone &lt;b&gt; is using your computer · Esc to stop"/)
+  assert.equal(html.includes('<b>'), false)
+  r.shortcuts.get('Escape')()
+  assert.deepEqual(r.stoppedConversations, ['phone:AAAAAAAAAAAAAAAAAAAAAA'])
+})

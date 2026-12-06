@@ -81,24 +81,25 @@ public final class BoundedLines {
     private let read: () throws -> Data?
     private var chunk: [UInt8] = []
     private var cursor = 0
-    public init(read: @escaping () throws -> Data?) { self.read = read }
+    private let limit: Int
+    public init(limit: Int = 100000, read: @escaping () throws -> Data?) { self.limit = limit; self.read = read }
     public func next() throws -> String? {
         var bytes: [UInt8] = [], overflow = false
         while true {
             if cursor >= chunk.count {
                 guard let data = try read(), !data.isEmpty else {
-                    if overflow { throw ControlFailure("request", "The computer helper request exceeds 100000 bytes.") }
+                    if overflow { throw ControlFailure("request", "The computer helper request exceeds \(limit) bytes.") }
                     return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
                 }
                 chunk = Array(data); cursor = 0
             }
             let byte = chunk[cursor]; cursor += 1
             if byte == 10 {
-                if overflow { throw ControlFailure("request", "The computer helper request exceeds 100000 bytes.") }
+                if overflow { throw ControlFailure("request", "The computer helper request exceeds \(limit) bytes.") }
                 return String(decoding: bytes, as: UTF8.self)
             }
             if !overflow {
-                if bytes.count >= 100000 { overflow = true; bytes.removeAll(keepingCapacity: false) }
+                if bytes.count >= limit { overflow = true; bytes.removeAll(keepingCapacity: false) }
                 else { bytes.append(byte) }
             }
         }

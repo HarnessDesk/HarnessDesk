@@ -1124,6 +1124,24 @@ when it can make one and the link is still trying. A phone removed on the desk i
 refused at once; its account link is removed when the account can be reached
 (`relay-unlinks.json`, saved before the phone is removed).
 
+A fourth tier, `screen`, lets a phone use one of this computer's app windows
+([phone screen](phone-screen.md)). It is never a default: the person grants it
+per phone on the desk (`phone/device/update`, a window-only method), and
+removing it ends that phone's session. `PHONE_POLICY` gives `screen/state` to
+`read` and every other `screen/*` method, and the `screen` event topic, to
+`screen`; the window keeps the switch (`screen/settings/update`) and an
+id-less `screen/stop`. `PhoneScreen` (`packages/server/src/phone-screen.ts`)
+owns the session and reaches the handlers through `ctx.screen`. It takes the
+computer-use lease as `phone:<device>`, drives one `hd-mac-control --stream`
+process through `ScreenStreams` in `packages/cordis-host`, and records each
+fitted window in `phone-screen/fits.json` before answering, so a crash still
+puts windows back. Frames leave on a media lane beside the JSON lane: plaintext
+kind `0x02` in the same end-to-end session, with its own send budget, sealed
+only while the transport (LAN or relay) has room. The host hands the helper
+one frame of credit at a time while the phone's connection keeps up and its
+`screen/stats` acknowledgements arrive, so the helper drops frames before
+encoding rather than queueing them.
+
 The phone's `workspace/read` snapshot carries capabilities, Teams and recent
 sessions, and its usage. Every `PhoneWorkItem` carries the host's `stage` and
 `stageReason`: `you-answer`, `you-review`, `you-blocked`, `working`, `queued`

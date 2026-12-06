@@ -118,6 +118,8 @@ export interface HostContext {
     requestPermissions(): Promise<import('@harnessdesk/protocol').ComputerState>
     openPermissionSettings(permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void>
   }
+  /** This computer's apps on a paired phone: the switch, the session and its flow; absent where no stream helper is wired in. */
+  readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
   }
@@ -181,7 +183,7 @@ export interface HostContext {
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */

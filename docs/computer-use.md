@@ -124,6 +124,17 @@ successive steps in one turn.
 A headless host uses the same helper, policy and approvals without a shell
 indicator or global shortcut. Its connected client's Stop remains available.
 
+A paired phone using this computer's apps ([phone screen](phone-screen.md))
+holds the same one-owner lease as `phone:<device>`, under the phone's own name,
+so the indicator reads, for example, **“Jane’s iPhone is using your computer · Esc to stop”**
+and an agent's computer calls answer busy meanwhile. Esc, the desk's Stop and
+host disposal end the phone's session as stopped at the desk. A phone asking
+while an agent holds the computer is refused as busy unless the person on the
+phone chose Take over, which stops that agent first; a phone never takes the
+computer from another phone. The phone's session uses its own streaming helper
+process, not the agent's one-shot helper, and the [policy table](#access-and-tiers)'s
+never-allowed apps stay off its lists; agent tiers do not apply to the person.
+
 ## Redaction and local transport
 
 Secure text fields and fields carrying the accessibility protected-content flag

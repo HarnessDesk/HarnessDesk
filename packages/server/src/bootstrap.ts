@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -44,6 +44,7 @@ import { StateStore, defaultStateDir } from './state.js'
 import { UpdateChecker } from './updates.js'
 import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
+import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
 
 /**
@@ -303,6 +304,23 @@ export const createDefaultHost = (
     ...(options.onComputerControl ? { onControl: options.onComputerControl } : {}),
   })
   const computer = new ComputerControl(computerEngine, computerSettings, options.accountOpenExternal)
+  // A phone using this computer's apps holds the same lease, indicator and grants as computer use, through the same
+  // bundled helper in its stream mode. The helper's synthetic desk (HD_SCREEN_SYNTHETIC=1, docs/phone-screen.md)
+  // streams a drawn pattern and needs no macOS grant, so a test rig checks the phone end to end without them;
+  // computer use still asks macOS.
+  const syntheticScreen = process.env['HD_SCREEN_SYNTHETIC'] === '1'
+  const phoneScreen = new PhoneScreen({
+    stateDir,
+    streams: new ScreenStreams(options.macHelperPath ? { executable: options.macHelperPath } : {}),
+    lease: {
+      holder: () => computerEngine.holder(),
+      claimExternal: (control, lost) => computerEngine.claimExternal(control, lost),
+      releaseExternal: id => computerEngine.releaseExternal(id),
+      permissions: () => syntheticScreen ? Promise.resolve({ accessibility: true, screenRecording: true }) : computerEngine.permissions(),
+    },
+    takeOver: id => host.stopComputerUse(id),
+    logger: logger.child('phone-screen'),
+  })
   const extensions = new SupervisedExtensionHost(
     new ExtensionKernel({ logger: logger.child('extensions'), iosEngine, computerEngine }),
     {
@@ -745,6 +763,7 @@ export const createDefaultHost = (
 
   const host: Host = new Host({
     computer,
+    phoneScreen,
     simulator: {
       diagnose: () => iosEngine.diagnose(),
       devices: () => iosEngine.devices(),
@@ -886,6 +905,10 @@ export const createDefaultHost = (
       logger.child('path').warn('asking the missing agents again failed', { error: String(error) })
     })
   })
+
+  // Windows a phone session left fitted when the host or its helper stopped
+  // without putting them back go back now. Nothing waits on it.
+  void phoneScreen.restoreLeftovers()
 
   // Nothing waits on this; it is returned so a test can, and so the shape of
   // the promise is visible to whoever reads the wiring. See `shell-path.ts`.

@@ -200,6 +200,31 @@ describe('the LAN link', () => {
     assert.equal(service.devices().length, 1)
   })
 
+  test('media goes to the connection a phone has now, outside the JSON lane, and nowhere without one', async () => {
+    await start()
+    const phone = await pair()
+    await allowNext()
+    await phone.next(m => m.t === 'enroll.ok')
+    assert.equal(service.connection(phone.id)?.route, 'nearby')
+    assert.equal(typeof service.connection(phone.id)?.pressure, 'number')
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(1, 2, 3)), true)
+    assert.deepEqual([...(await phone.mediaCount(1))[0]!], [1, 2, 3])
+    // The phone comes back on a new connection before the old one has gone: media follows it there.
+    const back = await PhoneSim.create(phone.key)
+    await back.open(service.port, service.deskPub)
+    await back.auth()
+    await back.next(m => m.t === 'auth.ok')
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(4)), true)
+    assert.deepEqual([...(await back.mediaCount(1))[0]!], [4])
+    assert.equal(phone.media.length, 1)
+    assert.ok(await back.request('lead/thread/read'))
+    back.close(); phone.close()
+    for (let i = 0; i < 100 && service.connection(phone.id); i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(service.connection(phone.id), null)
+    assert.equal(service.sendMedia(phone.id, Uint8Array.of(5)), false)
+    assert.equal(service.sendMedia('unknown-device', Uint8Array.of(5)), false)
+  })
+
   test('a known phone signs in with its key, and a wrong key is refused', async () => {
     await start()
     const phone = await pair()

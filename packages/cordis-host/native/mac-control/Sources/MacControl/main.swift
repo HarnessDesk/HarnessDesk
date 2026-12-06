@@ -8,6 +8,11 @@ if CommandLine.arguments.contains("--version") {
     print("{\"protocolVersion\":1,\"name\":\"hd-mac-control\"}")
     exit(0)
 }
+if CommandLine.arguments.contains("--stream") {
+    // One phone session: framed records on stdout (docs/phone-screen.md).
+    await runScreenStream()
+    exit(0)
+}
 HDMacInstallCancellation()
 let input = NativeInput()
 // A blocked AX or capture call must not delay a person's stop. The signal handler

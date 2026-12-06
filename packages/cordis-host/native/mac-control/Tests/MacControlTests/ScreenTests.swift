@@ -1,0 +1,691 @@
+import XCTest
+import CoreMedia
+import CoreVideo
+import VideoToolbox
+@testable import MacControlCore
+
+/// Stream mode's pure logic (docs/phone-screen.md): the fit, restore, the
+/// window stack, framing, command bounds, input mapping, H.264 packaging and
+/// the credit gate, plus one encode → decode round trip through VideoToolbox.
+final class ScreenFitTests: XCTestCase {
+    let visible = ScreenRect(x: 0, y: 25, width: 1920, height: 1055)
+    func viewport(_ width: Double, _ height: Double, pixelScale: Double = 2, textScale: Double = 1) -> ScreenViewport {
+        ScreenViewport(width: width, height: height, pixelScale: pixelScale, textScale: textScale)
+    }
+
+    func testTargetIsThePaneOverTextScaleWithTheTopLeftKept() {
+        let window = ScreenRect(x: 100, y: 100, width: 1280, height: 800)
+        XCTAssertEqual(ScreenFit.target(window: window, viewport: viewport(390, 844), visible: visible), ScreenRect(x: 100, y: 100, width: 390, height: 844))
+        XCTAssertEqual(ScreenFit.target(window: window, viewport: viewport(300, 500, textScale: 1.25), visible: visible), ScreenRect(x: 100, y: 100, width: 240, height: 400))
+        // Rounded, not truncated.
+        XCTAssertEqual(ScreenFit.target(window: window, viewport: viewport(391, 845, textScale: 2), visible: visible).size, ScreenSize(width: 196, height: 423))
+    }
+
+    func testTargetIsClampedToTheVisibleFrameAndNudgedOntoIt() {
+        let tall = ScreenFit.target(window: ScreenRect(x: 100, y: 300, width: 800, height: 600), viewport: viewport(390, 2000), visible: visible)
+        XCTAssertEqual(tall, ScreenRect(x: 100, y: 25, width: 390, height: 1055))
+        let offCorner = ScreenFit.target(window: ScreenRect(x: 1800, y: 900, width: 800, height: 600), viewport: viewport(390, 844), visible: visible)
+        XCTAssertEqual(offCorner, ScreenRect(x: 1530, y: 236, width: 390, height: 844))
+        let above = ScreenFit.target(window: ScreenRect(x: -50, y: 0, width: 800, height: 600), viewport: viewport(390, 844), visible: visible)
+        XCTAssertEqual(above, ScreenRect(x: 0, y: 25, width: 390, height: 844))
+    }
+
+    func testNudgeMovesTheLeastDistance() {
+        XCTAssertEqual(ScreenFit.nudge(ScreenRect(x: 10, y: 40, width: 100, height: 100), inside: visible), ScreenRect(x: 10, y: 40, width: 100, height: 100))
+        XCTAssertEqual(ScreenFit.nudge(ScreenRect(x: 1900, y: 1000, width: 100, height: 100), inside: visible), ScreenRect(x: 1820, y: 980, width: 100, height: 100))
+        XCTAssertEqual(ScreenFit.nudge(ScreenRect(x: 300, y: 300, width: 2500, height: 1200), inside: visible), ScreenRect(x: 0, y: 25, width: 2500, height: 1200))
+    }
+
+    func testAcceptedAllowsAnAppsSnapButNotAMinimum() {
+        XCTAssertTrue(ScreenFit.accepted(target: ScreenSize(width: 390, height: 844), actual: ScreenSize(width: 400, height: 850)))
+        XCTAssertTrue(ScreenFit.accepted(target: ScreenSize(width: 1000, height: 800), actual: ScreenSize(width: 1040, height: 800)))
+        XCTAssertFalse(ScreenFit.accepted(target: ScreenSize(width: 240, height: 400), actual: ScreenSize(width: 320, height: 400)))
+        XCTAssertFalse(ScreenFit.accepted(target: ScreenSize(width: 390, height: 844), actual: ScreenSize(width: 390, height: 600)))
+    }
+
+    func testPixelsNeverExceedThePaneAndAreEven() {
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 390, height: 844), backingScale: 2, viewport: viewport(390, 844)), PixelSize(width: 780, height: 1688))
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 390, height: 844), backingScale: 2, viewport: viewport(390, 844, pixelScale: 1)), PixelSize(width: 390, height: 844))
+        // A window wider than the pane keeps its aspect inside the pane.
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 1000, height: 500), backingScale: 1, viewport: viewport(400, 800, pixelScale: 1)), PixelSize(width: 400, height: 200))
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 391, height: 845), backingScale: 1, viewport: viewport(1000, 1000)), PixelSize(width: 390, height: 844))
+        // A bad backing scale counts as 1.
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 400, height: 300), backingScale: .nan, viewport: viewport(1000, 1000)), PixelSize(width: 400, height: 300))
+        let huge = ScreenFit.pixels(window: ScreenSize(width: 3000, height: 2000), backingScale: 2, viewport: viewport(4096, 4096, pixelScale: 4))
+        XCTAssertLessThanOrEqual(max(huge.width, huge.height), ScreenFit.maxPixelSide)
+        XCTAssertLessThanOrEqual(huge.width * huge.height, ScreenFit.maxPixelArea)
+        XCTAssertEqual(huge.width % 2, 0); XCTAssertEqual(huge.height % 2, 0)
+        XCTAssertEqual(Double(huge.width) / Double(huge.height), 1.5, accuracy: 0.01)
+    }
+
+    func testPointsMapOntoTheCapturedFrameAndStayInside() throws {
+        let frame = ScreenRect(x: 100, y: 200, width: 400, height: 800)
+        let origin = try ScreenFit.point(x: 0, y: 0, on: frame)
+        XCTAssertEqual(origin.x, 100); XCTAssertEqual(origin.y, 200)
+        let middle = try ScreenFit.point(x: 0.5, y: 0.25, on: frame)
+        XCTAssertEqual(middle.x, 300); XCTAssertEqual(middle.y, 400)
+        let far = try ScreenFit.point(x: 1, y: 1, on: frame)
+        XCTAssertEqual(far.x, 499.5); XCTAssertEqual(far.y, 999.5)
+        for (x, y) in [(-0.01, 0.5), (0.5, 1.01), (Double.nan, 0.5), (0.5, Double.infinity)] {
+            XCTAssertThrowsError(try ScreenFit.point(x: x, y: y, on: frame)) { XCTAssertEqual(($0 as? ControlFailure)?.code, ScreenCode.badInput) }
+        }
+    }
+
+    func testWheelFollowsTheFingerAndIsBounded() {
+        let wheel = ScreenFit.wheel(dx: 30, dy: -50)
+        XCTAssertEqual(wheel.vertical, -50); XCTAssertEqual(wheel.horizontal, 30)
+        XCTAssertEqual(ScreenFit.wheel(dx: 20_000, dy: -20_000).horizontal, 10_000)
+        XCTAssertEqual(ScreenFit.wheel(dx: 20_000, dy: -20_000).vertical, -10_000)
+        XCTAssertEqual(ScreenFit.wheel(dx: .nan, dy: .infinity).horizontal, 0)
+    }
+
+    func testDisplaysAndCocoaRects() {
+        XCTAssertEqual(ScreenFit.globalRect(cocoa: ScreenRect(x: 0, y: 0, width: 1920, height: 1055), primaryHeight: 1080), visible)
+        let displays = [ScreenRect(x: 0, y: 0, width: 1920, height: 1080), ScreenRect(x: 1920, y: 0, width: 2560, height: 1440)]
+        XCTAssertEqual(ScreenFit.displayIndex(for: ScreenRect(x: 1800, y: 100, width: 800, height: 600), displays: displays), 1)
+        XCTAssertEqual(ScreenFit.displayIndex(for: ScreenRect(x: 100, y: 100, width: 800, height: 600), displays: displays), 0)
+        XCTAssertEqual(ScreenFit.displayIndex(for: ScreenRect(x: -5000, y: -5000, width: 10, height: 10), displays: displays), 0)
+        XCTAssertNil(ScreenFit.displayIndex(for: ScreenRect(x: 0, y: 0, width: 10, height: 10), displays: []))
+    }
+}
+
+final class ScreenRestoreTests: XCTestCase {
+    let after = ScreenRect(x: 100, y: 100, width: 390, height: 844)
+
+    func testClassifyTellsMovesFromResizes() {
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: after), .unchanged)
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: ScreenRect(x: 100.6, y: 99.5, width: 390.4, height: 844)), .unchanged)
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: ScreenRect(x: 300, y: 100, width: 390, height: 844)), .moved)
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: ScreenRect(x: 100, y: 100, width: 500, height: 844)), .resized)
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: ScreenRect(x: 50, y: 100, width: 440, height: 844)), .resized)
+        XCTAssertEqual(ScreenRestore.classify(after: after, current: ScreenRect(x: 300, y: 100, width: 390, height: 900)), .moved)
+    }
+
+    func testOnlyAWindowStillAtItsFitIsRestored() {
+        XCTAssertTrue(ScreenRestore.shouldRestore(after: after, current: after))
+        XCTAssertFalse(ScreenRestore.shouldRestore(after: after, current: ScreenRect(x: 300, y: 100, width: 390, height: 844)))
+        XCTAssertFalse(ScreenRestore.shouldRestore(after: after, current: ScreenRect(x: 100, y: 100, width: 600, height: 844)))
+    }
+
+    func testEveryFittedWindowIsPlannedMostRecentFirst() {
+        let before = ScreenRect(x: 100, y: 100, width: 1280, height: 800)
+        let first = FitRecord(pid: 42, window: 1, before: before, after: after)
+        let second = FitRecord(pid: 42, window: 2, before: ScreenRect(x: 160, y: 160, width: 900, height: 700), after: ScreenRect(x: 160, y: 160, width: 390, height: 844))
+        let third = FitRecord(pid: 42, window: 3, before: before, after: after)
+        let now: [UInt32: ScreenRect] = [1: after, 2: ScreenRect(x: 400, y: 160, width: 390, height: 844)]
+        let plan = ScreenRestore.plan([first, second, third]) { now[$0.window] }
+        XCTAssertEqual(plan, [.missing(third), .leave(second), .restore(first)])
+        XCTAssertEqual(ScreenRestore.plan([]) { _ in nil }, [])
+    }
+
+    func testRestoredMeansSomethingWentBackAndNothingWasLeft() {
+        let fit = FitRecord(pid: 1, window: 1, before: after, after: after)
+        XCTAssertFalse(ScreenRestore.restored([]))
+        XCTAssertTrue(ScreenRestore.restored([(.restore(fit), true), (.missing(fit), false)]))
+        XCTAssertFalse(ScreenRestore.restored([(.restore(fit), true), (.leave(fit), false)]))
+        XCTAssertFalse(ScreenRestore.restored([(.restore(fit), false)]))
+        XCTAssertFalse(ScreenRestore.restored([(.missing(fit), false)]))
+    }
+}
+
+final class WindowStackTests: XCTestCase {
+    func testShowPutsAWindowOnTop() {
+        var stack = WindowStack()
+        XCTAssertNil(stack.current)
+        XCTAssertTrue(stack.show(1)); XCTAssertFalse(stack.show(1))
+        XCTAssertTrue(stack.show(2)); XCTAssertEqual(stack.shown, [1, 2])
+        XCTAssertTrue(stack.show(1)); XCTAssertEqual(stack.shown, [2, 1])
+    }
+
+    func testAClosedWindowReturnsToTheMostRecentStillOpenOne() {
+        var stack = WindowStack()
+        stack.show(1); stack.show(2); stack.show(3)
+        XCTAssertEqual(stack.reconcile(open: [1, 2, 3], appWindows: [3, 2, 1]), .same)
+        XCTAssertEqual(stack.reconcile(open: [1, 2], appWindows: [1, 2]), .returnTo(2))
+        XCTAssertEqual(stack.reconcile(open: [1], appWindows: [1]), .returnTo(1))
+        XCTAssertEqual(stack.shown, [1])
+    }
+
+    func testWithNoShownWindowLeftTheAppsFrontWindowIsFollowedThenGone() {
+        var stack = WindowStack()
+        stack.show(1)
+        XCTAssertEqual(stack.reconcile(open: [], appWindows: [7, 8]), .follow(7))
+        XCTAssertEqual(stack.current, 7)
+        XCTAssertEqual(stack.reconcile(open: [], appWindows: []), .gone)
+        XCTAssertNil(stack.current)
+    }
+}
+
+final class ScreenFramingTests: XCTestCase {
+    func testRecordsCountTheTypeByteAndPayload() throws {
+        XCTAssertEqual(try ScreenRecord.encode(.json, [0x7B, 0x7D]), [0, 0, 0, 3, 1, 0x7B, 0x7D])
+        XCTAssertEqual(try ScreenRecord.encode(.video, []), [0, 0, 0, 1, 2])
+        XCTAssertEqual(try ScreenRecord.encode(.video, [UInt8](repeating: 0, count: ScreenRecord.maxLength - 1)).count, 4 + ScreenRecord.maxLength)
+        XCTAssertThrowsError(try ScreenRecord.encode(.video, [UInt8](repeating: 0, count: ScreenRecord.maxLength)))
+    }
+
+    func testTheDecoderReadsRecordsSplitAnywhere() throws {
+        let bytes = try ScreenRecord.encode(.json, Array(#"{"id":1,"ok":true}"#.utf8)) + ScreenRecord.encode(.video, [9, 8, 7])
+        let decoder = ScreenRecordDecoder()
+        var records: [(UInt8, [UInt8])] = []
+        for byte in bytes {
+            decoder.append([byte])
+            while let record = try decoder.next() { records.append((record.type, record.payload)) }
+        }
+        XCTAssertEqual(records.count, 2)
+        XCTAssertEqual(records[0].0, 1); XCTAssertEqual(String(decoding: records[0].1, as: UTF8.self), #"{"id":1,"ok":true}"#)
+        XCTAssertEqual(records[1].0, 2); XCTAssertEqual(records[1].1, [9, 8, 7])
+    }
+
+    func testTheDecoderRefusesImpossibleLengths() {
+        let zero = ScreenRecordDecoder(); zero.append([0, 0, 0, 0, 1])
+        XCTAssertThrowsError(try zero.next())
+        let huge = ScreenRecordDecoder(); huge.append([0, 0x20, 0, 1, 2])
+        XCTAssertThrowsError(try huge.next())
+    }
+
+    func testTheMediaBodyIsTheSpecsLayoutWithoutTheStreamField() throws {
+        let header = MediaHeader(keyframe: true, seq: 0x0102_0304, ptsMicros: 0x0A0B_0C0D_0E0F_1011, width: 780, height: 1688)
+        let bytes = header.encode()
+        XCTAssertEqual(bytes.count, MediaHeader.size)
+        XCTAssertEqual(bytes, [1, 1, 1, 0, 1, 2, 3, 4, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x03, 0x0C, 0x06, 0x98])
+        let decoded = try MediaHeader.decode(bytes + [0, 0, 0, 1, 0x65])
+        XCTAssertEqual(decoded.header, header)
+        XCTAssertEqual(decoded.accessUnit, [0, 0, 0, 1, 0x65])
+        XCTAssertFalse(MediaHeader(keyframe: false, seq: 2, ptsMicros: 0, width: 2, height: 2).encode()[2] == 1)
+        XCTAssertThrowsError(try MediaHeader.decode([UInt8]([2]) + Array(bytes.dropFirst())))
+        XCTAssertThrowsError(try MediaHeader.decode(Array(bytes.prefix(19))))
+    }
+}
+
+final class ScreenCommandTests: XCTestCase {
+    func parse(_ object: [String: Any]) throws -> ScreenRequest {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try parseScreenRequest(String(decoding: data, as: UTF8.self))
+    }
+    func refused(_ object: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try parse(object), file: file, line: line) {
+            XCTAssertEqual(($0 as? ControlFailure)?.code, ScreenCode.badInput, file: file, line: line)
+        }
+    }
+    let viewport: [String: Any] = ["width": 390, "height": 844, "pixelScale": 3, "textScale": 1]
+
+    func testEveryOpParses() throws {
+        XCTAssertEqual(try parse(["id": 1, "op": "windows"]).command, .windows(icons: false))
+        XCTAssertEqual(try parse(["id": 2, "op": "windows", "icons": true]).command, .windows(icons: true))
+        XCTAssertEqual(try parse(["id": 3, "op": "apps"]).command, .apps)
+        let start = try parse(["id": 4, "op": "start", "window": 7, "viewport": viewport])
+        XCTAssertEqual(start, ScreenRequest(id: 4, command: .start(.window(7), viewport: ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), fps: 30, bitrate: 2_000_000)))
+        XCTAssertEqual(try parse(["id": 5, "op": "start", "window": 7, "viewport": viewport, "fps": 15, "bitrate": 500_000]).command,
+                       .start(.window(7), viewport: ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), fps: 15, bitrate: 500_000))
+        XCTAssertEqual(try parse(["id": 6, "op": "viewport", "viewport": viewport]).command, .viewport(ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1)))
+        XCTAssertEqual(try parse(["id": 7, "op": "credit", "n": 2]).command, .credit(2))
+        XCTAssertEqual(try parse(["id": 8, "op": "keyframe"]).command, .keyframe)
+        XCTAssertEqual(try parse(["id": 9, "op": "rate", "fps": 15]).command, .rate(fps: 15, bitrate: nil))
+        XCTAssertEqual(try parse(["id": 10, "op": "rate", "bitrate": 1_000_000]).command, .rate(fps: nil, bitrate: 1_000_000))
+        XCTAssertEqual(try parse(["id": 11, "op": "stop"]).command, .stop(restore: true))
+        XCTAssertEqual(try parse(["id": 12, "op": "stop", "restore": false]).command, .stop(restore: false))
+        let frame: [String: Any] = ["x": 10, "y": 20, "width": 300, "height": 400]
+        XCTAssertEqual(try parse(["id": 13, "op": "restore", "fits": [["pid": 42, "window": 3, "before": frame, "after": frame]]]).command,
+                       .restore([FitRecord(pid: 42, window: 3, before: ScreenRect(x: 10, y: 20, width: 300, height: 400), after: ScreenRect(x: 10, y: 20, width: 300, height: 400))]))
+        XCTAssertEqual(try parse(["id": 14, "op": "input", "events": [] as [Any]]).command, .input([]))
+    }
+
+    func testOnlyCreditKeyframeAndRateGoUnanswered() {
+        XCTAssertFalse(ScreenCommand.credit(1).replies)
+        XCTAssertFalse(ScreenCommand.keyframe.replies)
+        XCTAssertFalse(ScreenCommand.rate(fps: 1, bitrate: nil).replies)
+        XCTAssertTrue(ScreenCommand.apps.replies)
+        XCTAssertTrue(ScreenCommand.stop(restore: true).replies)
+    }
+
+    func testIdsArePositiveIntegers() throws {
+        for id in [0, -1, 1.5, true, "1"] as [Any] { refused(["id": id, "op": "apps"]) }
+        refused(["op": "apps"])
+        XCTAssertEqual(try parse(["id": 9_007_199_254_740_991, "op": "apps"]).id, 9_007_199_254_740_991)
+        refused(["id": 1])
+        refused(["id": 1, "op": "nope"])
+        XCTAssertThrowsError(try parseScreenRequest("not json"))
+        XCTAssertThrowsError(try parseScreenRequest("[1]"))
+        XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"apps","pad":""#.padding(toLength: ScreenLimits.lineBytes + 1, withPad: " ", startingAt: 0)))
+    }
+
+    func testAFailedLineStillYieldsItsIdForTheReply() {
+        XCTAssertEqual(screenRequestId(#"{"id":12,"op":"nope"}"#), 12)
+        XCTAssertNil(screenRequestId(#"{"id":0,"op":"apps"}"#))
+        XCTAssertNil(screenRequestId("garbage"))
+    }
+
+    func testStartTakesExactlyOneTarget() {
+        refused(["id": 1, "op": "start", "viewport": viewport])
+        refused(["id": 1, "op": "start", "window": 1, "open": ["bundleId": "com.example.App"], "viewport": viewport])
+        refused(["id": 1, "op": "start", "window": 0, "viewport": viewport])
+        refused(["id": 1, "op": "start", "window": 1.5, "viewport": viewport])
+        refused(["id": 1, "op": "start", "window": 1])
+    }
+
+    func testStartAndRateBounds() {
+        for fps in [0, 61, 30.5] as [Any] { refused(["id": 1, "op": "start", "window": 1, "viewport": viewport, "fps": fps]) }
+        for bitrate in [99_999, 20_000_001] as [Any] { refused(["id": 1, "op": "start", "window": 1, "viewport": viewport, "bitrate": bitrate]) }
+        refused(["id": 1, "op": "rate"])
+        refused(["id": 1, "op": "rate", "fps": 0])
+        for n in [0, 65, 1.5] as [Any] { refused(["id": 1, "op": "credit", "n": n]) }
+        refused(["id": 1, "op": "credit"])
+        refused(["id": 1, "op": "stop", "restore": 1])
+        refused(["id": 1, "op": "windows", "icons": "yes"])
+    }
+
+    func testViewportBounds() {
+        for (key, values) in [("width", [99, 4097]), ("height", [99, 4097]), ("pixelScale", [0.5, 5]), ("textScale", [0.4, 2.1])] as [(String, [Double])] {
+            for value in values {
+                var bad = viewport; bad[key] = value
+                refused(["id": 1, "op": "viewport", "viewport": bad])
+            }
+            var missing = viewport; missing[key] = nil
+            refused(["id": 1, "op": "viewport", "viewport": missing])
+        }
+        refused(["id": 1, "op": "viewport"])
+    }
+
+    func testRestoreBounds() {
+        let frame: [String: Any] = ["x": 10, "y": 20, "width": 300, "height": 400]
+        let fit: [String: Any] = ["pid": 42, "window": 3, "before": frame, "after": frame]
+        refused(["id": 1, "op": "restore", "fits": Array(repeating: fit, count: 257)])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "after": frame]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 0, "window": 3, "before": frame, "after": frame]]])
+        refused(["id": 1, "op": "restore", "fits": [["pid": 42, "window": 3, "before": ["x": 0, "y": 0, "width": 0, "height": 10], "after": frame]]])
+        refused(["id": 1, "op": "restore"])
+    }
+}
+
+final class ScreenOpenTargetTests: XCTestCase {
+    func testBundleIds() {
+        XCTAssertTrue(validBundleId("com.example.App-2"))
+        XCTAssertTrue(validBundleId(String(repeating: "a", count: 255)))
+        for bad in ["", String(repeating: "a", count: 256), "com.example/app", "com example", "com.exämple", "com.example_app", "com.example\n"] {
+            XCTAssertFalse(validBundleId(bad), bad)
+        }
+    }
+
+    func testLinks() {
+        XCTAssertNotNil(validOpenURL("https://example.com/sign-in?next=%2Fhome"))
+        XCTAssertNotNil(validOpenURL("HTTP://example.com"))
+        let long = "https://example.com/" + String(repeating: "a", count: 2048 - 20)
+        XCTAssertEqual(long.utf8.count, 2048)
+        XCTAssertNotNil(validOpenURL(long))
+        for bad in ["", long + "a", "ftp://example.com", "file:///etc/hosts", "javascript:alert(1)", "https://", "https://exa mple.com",
+                    "https://example.com/\t", "https://example.com/\u{7}", "example.com", "mailto:dev@example.com"] {
+            XCTAssertNil(validOpenURL(bad), bad)
+        }
+    }
+
+    func testOpenTakesABundleALinkOrBoth() throws {
+        XCTAssertEqual(try parseOpenTarget(["bundleId": "com.example.App"]), .open(bundleId: "com.example.App", url: nil))
+        XCTAssertEqual(try parseOpenTarget(["url": "https://example.com"]), .open(bundleId: nil, url: "https://example.com"))
+        XCTAssertEqual(try parseOpenTarget(["bundleId": "com.example.App", "url": "https://example.com"]), .open(bundleId: "com.example.App", url: "https://example.com"))
+        for bad in [[:], ["bundleId": "com/example"], ["url": "ftp://example.com"], ["bundleId": 7]] as [[String: Any]] {
+            XCTAssertThrowsError(try parseOpenTarget(bad)) { XCTAssertEqual(($0 as? ControlFailure)?.code, ScreenCode.badInput) }
+        }
+        XCTAssertThrowsError(try parseOpenTarget("com.example.App"))
+    }
+}
+
+final class ScreenInputTests: XCTestCase {
+    func event(_ object: [String: Any]) throws -> ScreenInputEvent { try parseInputEvent(object) }
+    func refused(_ object: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try event(object), file: file, line: line) {
+            XCTAssertEqual(($0 as? ControlFailure)?.code, ScreenCode.badInput, file: file, line: line)
+        }
+    }
+
+    func testEveryKindParses() throws {
+        XCTAssertEqual(try event(["k": "pointer", "phase": "down", "x": 0.25, "y": 1, "button": "left"]), .pointer(phase: .down, x: 0.25, y: 1, button: .left))
+        XCTAssertEqual(try event(["k": "click", "x": 0, "y": 0, "button": "right"]), .click(x: 0, y: 0, button: .right, count: 1))
+        XCTAssertEqual(try event(["k": "click", "x": 0, "y": 0, "button": "left", "count": 3]), .click(x: 0, y: 0, button: .left, count: 3))
+        XCTAssertEqual(try event(["k": "scroll", "x": 0.5, "y": 0.5, "dy": -10_000]), .scroll(x: 0.5, y: 0.5, dx: 0, dy: -10_000))
+        XCTAssertEqual(try event(["k": "text", "text": "hello"]), .text("hello"))
+        XCTAssertEqual(try event(["k": "key", "key": "return"]), .key("return", modifiers: []))
+        XCTAssertEqual(try event(["k": "key", "key": "a", "modifiers": ["command", "shift", "option", "control"]]), .key("a", modifiers: [.command, .shift, .option, .control]))
+    }
+
+    func testBounds() {
+        refused(["k": "pointer", "phase": "drag", "x": 0, "y": 0, "button": "left"])
+        refused(["k": "pointer", "phase": "down", "x": 1.01, "y": 0, "button": "left"])
+        refused(["k": "pointer", "phase": "down", "x": 0, "y": 0, "button": "middle"])
+        refused(["k": "pointer", "phase": "down", "x": "0", "y": 0, "button": "left"])
+        refused(["k": "click", "x": 0, "y": 0, "button": "left", "count": 4])
+        refused(["k": "click", "x": 0, "y": 0, "button": "left", "count": 0])
+        refused(["k": "scroll", "x": 0, "y": 0, "dx": 10_001])
+        refused(["k": "key", "key": String(repeating: "a", count: 33)])
+        refused(["k": "key", "key": ""])
+        refused(["k": "key", "key": "hyper"])
+        refused(["k": "key", "key": "a", "modifiers": ["command", "command"]])
+        refused(["k": "key", "key": "a", "modifiers": ["fn"]])
+        refused(["k": "key", "key": "a", "modifiers": ["command", "shift", "option", "control", "command"]])
+        refused(["k": "wiggle"])
+        refused(["x": 0, "y": 0])
+    }
+
+    func testTextBoundsNeverEchoTheText() throws {
+        XCTAssertEqual(try event(["k": "text", "text": String(repeating: "a", count: 4096)]), .text(String(repeating: "a", count: 4096)))
+        for text in ["", String(repeating: "x", count: 4097), String(repeating: "é", count: 2049)] {
+            XCTAssertThrowsError(try event(["k": "text", "text": text])) { error in
+                let message = "\(error)"
+                XCTAssertFalse(message.contains("xxxx") || message.contains("éé"))
+                XCTAssertFalse(message.contains("4097") || message.contains("4098"))
+            }
+        }
+        refused(["k": "text", "text": 5])
+        XCTAssertEqual(ScreenInputEvent.text("secret-value").description, "text")
+    }
+
+    func testAnInputCallCarriesAtMost64Events() throws {
+        let one: [String: Any] = ["k": "text", "text": "a"]
+        let ok = try JSONSerialization.data(withJSONObject: ["id": 1, "op": "input", "events": Array(repeating: one, count: 64)])
+        guard case .input(let events) = try parseScreenRequest(String(decoding: ok, as: UTF8.self)).command else { return XCTFail("not input") }
+        XCTAssertEqual(events.count, 64)
+        let over = try JSONSerialization.data(withJSONObject: ["id": 1, "op": "input", "events": Array(repeating: one, count: 65)])
+        XCTAssertThrowsError(try parseScreenRequest(String(decoding: over, as: UTF8.self)))
+        // One bad event refuses the whole call.
+        let mixed = try JSONSerialization.data(withJSONObject: ["id": 1, "op": "input", "events": [one, ["k": "text", "text": ""]]])
+        XCTAssertThrowsError(try parseScreenRequest(String(decoding: mixed, as: UTF8.self)))
+    }
+
+    func testTheRateLimitRefusesACallThatWouldPassIt() {
+        var now = 100.0
+        let limiter = InputRateLimiter(limit: 240, clock: { now })
+        XCTAssertTrue(limiter.admit(200))
+        XCTAssertFalse(limiter.admit(41))
+        XCTAssertTrue(limiter.admit(40))
+        XCTAssertFalse(limiter.admit(1))
+        now += 0.5
+        XCTAssertFalse(limiter.admit(1))
+        now += 0.5
+        XCTAssertTrue(limiter.admit(240))
+        XCTAssertFalse(limiter.admit(1))
+        now -= 5 // A clock that goes back forgets what it admitted.
+        XCTAssertTrue(limiter.admit(240))
+    }
+
+    func testKeys() {
+        XCTAssertEqual(screenKey("a"), ScreenKey(code: 0, character: nil))
+        XCTAssertEqual(screenKey("A"), ScreenKey(code: 0, character: nil))
+        XCTAssertEqual(screenKey("w"), ScreenKey(code: 13, character: nil))
+        XCTAssertEqual(screenKey("return"), ScreenKey(code: 36, character: nil))
+        XCTAssertEqual(screenKey("ArrowLeft"), ScreenKey(code: 123, character: nil))
+        XCTAssertEqual(screenKey("F12"), ScreenKey(code: 111, character: nil))
+        XCTAssertEqual(screenKey("é"), ScreenKey(code: 0, character: "é"))
+        XCTAssertNil(screenKey("\u{7}"))
+        XCTAssertNil(screenKey(""))
+        XCTAssertNil(screenKey("hyper"))
+    }
+
+    func testTextChunksKeepWholeCharacters() {
+        XCTAssertEqual(textChunks("hello"), [Array("hello".utf16)])
+        let long = String(repeating: "a", count: 45)
+        XCTAssertEqual(textChunks(long).map(\.count), [20, 20, 5])
+        let family = "👨‍👩‍👧‍👦"
+        XCTAssertEqual(family.utf16.count, 11)
+        let chunks = textChunks(family + family + family)
+        XCTAssertEqual(chunks.map(\.count), [11, 11, 11])
+        XCTAssertEqual(chunks.flatMap { $0 }, Array((family + family + family).utf16))
+        XCTAssertEqual(textChunks(""), [])
+    }
+}
+
+final class ScreenMediaTests: XCTestCase {
+    func nal(_ type: UInt8, _ body: [UInt8] = [0xAA, 0xBB]) -> [UInt8] { [type] + body }
+    func avcc(_ units: [[UInt8]], lengthSize: Int = 4) -> [UInt8] {
+        units.flatMap { unit -> [UInt8] in
+            let length = unit.count
+            let prefix: [UInt8] = lengthSize == 4 ? [UInt8(length >> 24 & 0xFF), UInt8(length >> 16 & 0xFF), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)]
+                : lengthSize == 2 ? [UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)] : [UInt8(length)]
+            return prefix + unit
+        }
+    }
+    func types(_ accessUnit: [UInt8]) throws -> [UInt8] { try H264.splitAVCC(accessUnit).map { H264.type($0) } }
+
+    func testSplitAVCC() throws {
+        XCTAssertEqual(try H264.splitAVCC(avcc([nal(0x67), nal(0x68, [1])])).map(Array.init), [nal(0x67), nal(0x68, [1])])
+        XCTAssertEqual(try H264.splitAVCC(avcc([nal(0x65)], lengthSize: 2), lengthSize: 2).map(Array.init), [nal(0x65)])
+        XCTAssertThrowsError(try H264.splitAVCC([0, 0, 0, 9, 1, 2]))
+        XCTAssertThrowsError(try H264.splitAVCC([0, 0, 0]))
+        XCTAssertThrowsError(try H264.splitAVCC([0, 0, 0, 0]))
+        XCTAssertThrowsError(try H264.splitAVCC(avcc([nal(0x65)]), lengthSize: 3))
+    }
+
+    func testAKeyframeStartsWithItsParameterSetsOnce() throws {
+        let sps = nal(0x67, [0x42, 0xC0, 0x1E]), pps = nal(0x68, [0xCE, 0x3C, 0x80])
+        // VideoToolbox may also put the sets and a delimiter in band; the wire carries them once, first.
+        let encoded = avcc([nal(0x09, [0xF0]), sps, pps, nal(0x06), nal(0x65)], lengthSize: 2)
+        let unit = try H264.accessUnit(avcc: encoded, lengthSize: 2, parameterSets: [sps, pps], keyframe: true)
+        XCTAssertEqual(try types(unit), [7, 8, 6, 5])
+        XCTAssertEqual(Array(try H264.splitAVCC(unit)[0]), sps)
+        XCTAssertTrue(H264.isKeyframe(unit))
+        XCTAssertThrowsError(try H264.accessUnit(avcc: avcc([nal(0x65)]), lengthSize: 4, parameterSets: [sps], keyframe: true))
+    }
+
+    func testADeltaFrameCarriesNoParameterSets() throws {
+        let unit = try H264.accessUnit(avcc: avcc([nal(0x09, [0xF0]), nal(0x41)]), lengthSize: 4, parameterSets: [nal(0x67), nal(0x68)], keyframe: false)
+        XCTAssertEqual(try types(unit), [1])
+        XCTAssertFalse(H264.isKeyframe(unit))
+        XCTAssertThrowsError(try H264.accessUnit(avcc: avcc([nal(0x09, [0xF0])]), lengthSize: 4, parameterSets: [], keyframe: false))
+    }
+
+    func testAnnexBRoundTrip() throws {
+        let units = [nal(0x67), nal(0x68), nal(0x65, [1, 2, 3])]
+        let annexB = try H264.annexB(fromAVCC: avcc(units))
+        XCTAssertEqual(Array(annexB.prefix(4)), [0, 0, 0, 1])
+        XCTAssertEqual(H264.splitAnnexB(annexB).map(Array.init), units)
+        XCTAssertEqual(H264.avcc(fromAnnexB: annexB), avcc(units))
+        // Three-byte start codes, and trailing zeros before the next start code.
+        XCTAssertEqual(H264.splitAnnexB([0, 0, 1, 0x67, 1, 0, 0, 0, 0, 1, 0x68, 2]).map(Array.init), [[0x67, 1], [0x68, 2]])
+    }
+
+    func testTheGateStartsWithNoCreditAndKeepsOnlyTheNewestFrame() {
+        var gate = FrameGate<Int>()
+        XCTAssertEqual(gate.credit, 0)
+        XCTAssertNil(gate.offer(1))
+        XCTAssertNil(gate.offer(2))
+        XCTAssertEqual(gate.dropped, 1); XCTAssertEqual(gate.pending, 2)
+        XCTAssertEqual(gate.grant(2), 2)
+        XCTAssertEqual(gate.credit, 1); XCTAssertEqual(gate.encoded, 1); XCTAssertNil(gate.pending)
+        XCTAssertEqual(gate.offer(3), 3)
+        XCTAssertEqual(gate.credit, 0); XCTAssertEqual(gate.encoded, 2)
+        XCTAssertNil(gate.offer(4))
+        XCTAssertNil(gate.grant(0)); XCTAssertNil(gate.grant(-5))
+        gate.refund()
+        XCTAssertEqual(gate.credit, 1); XCTAssertEqual(gate.encoded, 1)
+        XCTAssertEqual(gate.grant(100), 4)
+        XCTAssertEqual(gate.credit, FrameGate<Int>.maxCredit - 1)
+        XCTAssertTrue(gate.takeCredit())
+        XCTAssertEqual(gate.credit, FrameGate<Int>.maxCredit - 2)
+
+        var other = FrameGate<Int>()
+        XCTAssertFalse(other.takeCredit())
+        XCTAssertNil(other.offer(1))
+        other.clearPending()
+        XCTAssertNil(other.pending); XCTAssertEqual(other.dropped, 1)
+        XCTAssertNil(other.grant(1))
+        XCTAssertEqual(other.credit, 1)
+    }
+
+    func testKeyframesOnDemandAndEveryTenSeconds() {
+        var schedule = KeyframeSchedule()
+        XCTAssertTrue(schedule.due(now: 0))
+        schedule.produced(keyframe: true, now: 1)
+        XCTAssertFalse(schedule.due(now: 10.9))
+        XCTAssertTrue(schedule.due(now: 11))
+        schedule.produced(keyframe: false, now: 11)
+        XCTAssertTrue(schedule.due(now: 11))
+        schedule.produced(keyframe: true, now: 12)
+        schedule.request()
+        XCTAssertTrue(schedule.due(now: 12))
+        schedule.produced(keyframe: true, now: 20)
+        XCTAssertTrue(schedule.due(now: 19), "a clock that goes back asks for one")
+    }
+
+    func testOversizeHalvesTheBitrateOnTheSecondInARow() {
+        var guardrail = OversizeGuard()
+        XCTAssertNil(guardrail.oversize(bitrate: 2_000_000))
+        XCTAssertEqual(guardrail.oversize(bitrate: 2_000_000), 1_000_000)
+        XCTAssertEqual(guardrail.oversize(bitrate: 400_000), OversizeGuard.floor)
+        guardrail.fit()
+        XCTAssertNil(guardrail.oversize(bitrate: 2_000_000))
+        XCTAssertEqual(guardrail.total, 4)
+    }
+}
+
+final class ScreenCatalogTests: XCTestCase {
+    func testRunningAppsComeFirstAndEachBundleOnce() {
+        let running = [CatalogApp(bundleId: "com.example.Zed", name: "Zed", running: true), CatalogApp(bundleId: "com.example.Notes", name: "notes", running: true)]
+        let installed = [CatalogApp(bundleId: "com.example.Atlas", name: "Atlas", running: false), CatalogApp(bundleId: "COM.example.zed", name: "Zed", running: false),
+                         CatalogApp(bundleId: "com.example.Blocked", name: "Blocked", running: false), CatalogApp(bundleId: "bad id", name: "Bad", running: false)]
+        let catalog = screenAppCatalog(running: running, installed: installed, neverAllowed: { $0 == "com.example.Blocked" })
+        XCTAssertEqual(catalog.map(\.bundleId), ["com.example.Notes", "com.example.Zed", "com.example.Atlas"])
+        XCTAssertEqual(catalog.map(\.running), [true, true, false])
+        XCTAssertEqual(screenAppCatalog(running: running, installed: installed, neverAllowed: { _ in false }, limit: 1).count, 1)
+    }
+
+    func testNeverAllowedIsTheDenyTierOnly() throws {
+        let policy = try AppPolicy.bundled()
+        XCTAssertTrue(policy.neverAllowed("app.harnessdesk.desktop"))
+        XCTAssertTrue(policy.neverAllowed("com.apple.keychainaccess"))
+        XCTAssertTrue(policy.neverAllowed("com.apple.systempreferences"))
+        // The agent's view-only and click-only tiers do not fence the person.
+        XCTAssertFalse(policy.neverAllowed("com.apple.Safari"))
+        XCTAssertFalse(policy.neverAllowed("com.example.TestPattern"))
+    }
+}
+
+final class ScreenVideoTests: XCTestCase {
+    func testTheSyntheticPatternRendersAtTheAskedSize() throws {
+        let pattern = SyntheticPattern()
+        var scene = SyntheticScene()
+        scene.mark(SyntheticMark(x: 0.5, y: 0.5, kind: .click(2)))
+        scene.type("hello")
+        let buffer = try XCTUnwrap(pattern.render(scene, pixels: PixelSize(width: 390, height: 844), frame: 1, seconds: 0))
+        XCTAssertEqual(CVPixelBufferGetWidth(buffer), 390)
+        XCTAssertEqual(CVPixelBufferGetHeight(buffer), 844)
+        let png = try XCTUnwrap(SyntheticPattern.iconPNG())
+        XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        for _ in 0..<50 { scene.mark(SyntheticMark(x: 0, y: 0, kind: .move)) }
+        XCTAssertEqual(scene.marks.count, 48)
+        scene.type(String(repeating: "z", count: 50))
+        XCTAssertEqual(scene.typed.count, 40)
+    }
+
+    func testHardwareEncodedUnitsDecodeAndHonourCreditAndKeyframes() throws { try runPipeline(allowHardware: true) }
+    func testSoftwareEncodedUnitsDecodeAndHonourCreditAndKeyframes() throws { try runPipeline(allowHardware: false) }
+
+    /// Frames → credit gate → VideoToolbox → wire access units → VideoToolbox
+    /// decode. Frames are drawn larger than the stream, so the scaler runs too.
+    /// Without a hardware encoder the first run takes the software path as well.
+    func runPipeline(allowHardware: Bool) throws {
+        let queue = DispatchQueue(label: "test.screen.video")
+        let lock = NSLock()
+        var records: [(header: MediaHeader, accessUnit: [UInt8])] = []
+        var failures: [String] = []
+        let pipeline = VideoPipeline(queue: queue, allowHardware: allowHardware, emit: { header, unit in lock.lock(); records.append((header, unit)); lock.unlock() },
+                                     failure: { message in lock.lock(); failures.append(message); lock.unlock() })
+        func count() -> Int { lock.lock(); defer { lock.unlock() }; return records.count }
+        func waitFor(_ expected: Int) {
+            let deadline = Date().addingTimeInterval(10)
+            while count() < expected && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            queue.sync {}
+        }
+        let pattern = SyntheticPattern()
+        var index = 0
+        func offer() throws {
+            index += 1
+            let buffer = try XCTUnwrap(pattern.render(SyntheticScene(), pixels: PixelSize(width: 640, height: 480), frame: index, seconds: Double(index) / 30))
+            queue.sync { pipeline.offer(VideoPipeline.Frame(buffer: buffer, time: 100 + Double(index) / 30)) }
+        }
+
+        try queue.sync { try pipeline.configure(pixels: PixelSize(width: 320, height: 240)); pipeline.release() }
+        for _ in 0..<3 { try offer() }
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual(count(), 0, "no video before the host grants credit")
+
+        queue.sync { pipeline.grant(2) }
+        waitFor(1)
+        try offer()
+        waitFor(2)
+        queue.sync { XCTAssertEqual(pipeline.credit, 0) }
+        try offer()
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual(count(), 2, "credit spent: the frame waits")
+
+        // A keyframe asked for while a frame is pending goes out with the next credit.
+        queue.sync { pipeline.requestKeyframe(); pipeline.grant(1) }
+        waitFor(3)
+        // With nothing pending and no new frame, the last picture is encoded again.
+        queue.sync { pipeline.requestKeyframe(); pipeline.grant(1) }
+        waitFor(4)
+        queue.sync { pipeline.stop() }
+
+        lock.lock(); let units = records; let failed = failures; lock.unlock()
+        XCTAssertEqual(failed, [])
+        XCTAssertEqual(units.count, 4)
+        XCTAssertEqual(units.map(\.header.seq), [1, 2, 3, 4])
+        XCTAssertEqual(units.map(\.header.keyframe), [true, false, true, true])
+        for unit in units {
+            XCTAssertEqual(unit.header.width, 320); XCTAssertEqual(unit.header.height, 240)
+            XCTAssertEqual(H264.isKeyframe(unit.accessUnit), unit.header.keyframe)
+            XCTAssertLessThan(MediaHeader.size + unit.accessUnit.count, MediaHeader.maxPayload)
+        }
+        XCTAssertEqual(units.map(\.header.ptsMicros), units.map(\.header.ptsMicros).sorted())
+        XCTAssertEqual(Set(units.map(\.header.ptsMicros)).count, 4, "pts strictly rises, even for a repeated picture")
+        XCTAssertEqual(units[0].header.ptsMicros, 0)
+
+        let decoded = try decode(units.map(\.accessUnit))
+        XCTAssertEqual(decoded.count, 4)
+        for size in decoded { XCTAssertEqual(size.width, 320); XCTAssertEqual(size.height, 240) }
+    }
+
+    /// Decodes wire access units in order; the first must be a keyframe.
+    func decode(_ units: [[UInt8]]) throws -> [PixelSize] {
+        let first = try H264.splitAVCC(units[0])
+        let sps = Array(first[0]), pps = Array(first[1])
+        var format: CMVideoFormatDescription?
+        let created = sps.withUnsafeBufferPointer { s in
+            pps.withUnsafeBufferPointer { p in
+                CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2, parameterSetPointers: [s.baseAddress!, p.baseAddress!],
+                                                                    parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+            }
+        }
+        XCTAssertEqual(created, noErr)
+        let description = try XCTUnwrap(format)
+        var session: VTDecompressionSession?
+        XCTAssertEqual(VTDecompressionSessionCreate(allocator: nil, formatDescription: description, decoderSpecification: nil, imageBufferAttributes: nil,
+                                                    outputCallback: nil, decompressionSessionOut: &session), noErr)
+        let decoder = try XCTUnwrap(session)
+        defer { VTDecompressionSessionInvalidate(decoder) }
+        let lock = NSLock()
+        var sizes: [PixelSize] = [], statuses: [OSStatus] = []
+        for unit in units {
+            let body = H264.avcc(try H264.splitAVCC(unit).filter { ![H264.sps, H264.pps].contains(H264.type($0)) })
+            var block: CMBlockBuffer?
+            XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: body.count, blockAllocator: kCFAllocatorDefault,
+                                                              customBlockSource: nil, offsetToData: 0, dataLength: body.count, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                              blockBufferOut: &block), kCMBlockBufferNoErr)
+            let buffer = try XCTUnwrap(block)
+            body.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: buffer, offsetIntoDestination: 0, dataLength: body.count) }
+            var sample: CMSampleBuffer?
+            var sampleSize = body.count
+            XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: buffer, formatDescription: description, sampleCount: 1,
+                                                     sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &sampleSize,
+                                                     sampleBufferOut: &sample), noErr)
+            let status = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: try XCTUnwrap(sample), flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
+                lock.lock(); defer { lock.unlock() }
+                statuses.append(status)
+                if let image { sizes.append(PixelSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))) }
+            }
+            XCTAssertEqual(status, noErr)
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        lock.lock(); defer { lock.unlock() }
+        XCTAssertEqual(statuses, Array(repeating: noErr, count: units.count))
+        return sizes
+    }
+}

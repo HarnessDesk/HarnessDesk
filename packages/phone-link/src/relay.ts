@@ -278,6 +278,9 @@ export class RelayLink {
         if (!live.send(conn, encodeDeskFrame(conn, bytes))) close(CloseCode.RATE_LIMITED, 'too much to send', true)
       },
       close: (code, reason) => close(code, reason, code === CloseCode.RATE_LIMITED),
+      // Every phone on this socket shares its pacing, so what waits for any of them is ahead of this phone's next frame.
+      pressure: () => live.pressure(),
+      maxFrameBytes: () => live.maxFrame - 4,
     }
     const attachment = this.#options.attach(conn, message.dev, transport)
     if (!closed) live.phones.set(conn, attachment)
@@ -336,6 +339,7 @@ class Live {
   readonly #queue: ({ conn: number; frame: Uint8Array } | { conn: number; close: { code: number; reason: string } })[] = []
   readonly #queueBudget = new SendBudget(MAX_QUEUED_BYTES, MAX_QUEUED_FRAMES)
   readonly #phoneBudget = new Map<number, SendBudget>()
+  #queuedBytes = 0
   #tokens: number
   #filled = Date.now()
   #drain: ReturnType<typeof setTimeout> | null = null
@@ -356,9 +360,13 @@ class Live {
       return false
     }
     this.#queue.push({ conn, frame })
+    this.#queuedBytes += frame.byteLength
     this.#schedule()
     return true
   }
+
+  /** Bytes waiting to go out on this socket: paced here, and buffered by the socket. */
+  pressure(): number { return this.#queuedBytes + this.socket.bufferedAmount }
 
   /** Closes a phone once the frames already queued for it have gone out, in their order. */
   closePhoneAfterSends(conn: number, code: number, reason: string): void {
@@ -371,7 +379,7 @@ class Live {
     for (let i = this.#queue.length - 1; i >= 0; i--) {
       const entry = this.#queue[i]!
       if (entry.conn !== conn) continue
-      if ('frame' in entry) this.#queueBudget.release(entry.frame.byteLength)
+      if ('frame' in entry) { this.#queueBudget.release(entry.frame.byteLength); this.#queuedBytes -= entry.frame.byteLength }
       this.#queue.splice(i, 1)
     }
     this.#phoneBudget.delete(conn)
@@ -403,6 +411,7 @@ class Live {
     if (this.#drain) clearTimeout(this.#drain)
     this.#drain = null
     this.#queue.length = 0
+    this.#queuedBytes = 0
     this.#phoneBudget.clear()
     const phones = [...this.phones.values()]
     this.phones.clear()
@@ -433,6 +442,7 @@ class Live {
         if (!this.#hasRoom(next.frame) || !this.#take()) break
         this.#queue.shift()
         this.#queueBudget.release(next.frame.byteLength)
+        this.#queuedBytes -= next.frame.byteLength
         this.#phoneBudget.get(next.conn)?.release(next.frame.byteLength)
         this.socket.send(next.frame)
       }

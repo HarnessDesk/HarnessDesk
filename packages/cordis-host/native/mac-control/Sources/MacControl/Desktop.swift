@@ -8,13 +8,19 @@ func checkCancelled() throws {
 }
 func checkDesktopAvailable() throws {
     try checkCancelled()
-    guard let state = CGSessionCopyCurrentDictionary() as? [String: Any] else { throw ControlFailure("locked", "Computer use is unavailable while the screen is locked or no desktop session is active.") }
+    if let reason = desktopLockReason() { throw ControlFailure("locked", reason) }
+}
+/// Why the desk cannot be used right now (no session, a lock, the
+/// screensaver), or nil when it can.
+func desktopLockReason() -> String? {
+    guard let state = CGSessionCopyCurrentDictionary() as? [String: Any] else { return "Computer use is unavailable while the screen is locked or no desktop session is active." }
     if state["CGSSessionScreenIsLocked"] as? Bool == true || state["kCGSSessionOnConsoleKey"] as? Bool == false {
-        throw ControlFailure("locked", "Computer use is unavailable while the screen is locked.")
+        return "Computer use is unavailable while the screen is locked."
     }
     if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier?.lowercased().contains("screensaver") == true || $0.executableURL?.lastPathComponent == "ScreenSaverEngine" }) {
-        throw ControlFailure("locked", "Computer use is unavailable while the screensaver is running.")
+        return "Computer use is unavailable while the screensaver is running."
     }
+    return nil
 }
 func requireAccessibility() throws {
     guard AXIsProcessTrusted() else { throw ControlFailure("permission", "Accessibility permission is missing. Open Settings › Computer use to grant it.") }

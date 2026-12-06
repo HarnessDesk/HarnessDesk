@@ -18,6 +18,12 @@ export interface ComputerHelperTransport {
 export const COMPUTER_USE_UNSUPPORTED = 'Computer use needs macOS 14 or later.'
 export const belowComputerUseFloor = (platform: string = process.platform, release: string = osRelease()): boolean =>
   platform === 'darwin' && !(Number.parseInt(release, 10) >= 23)
+/**
+ * Where the bundled `hd-mac-control` is: the path the shell gives (a packaged app's resources), or the one built
+ * beside this package. Computer use and the phone screen's stream mode run the same executable.
+ */
+export const macControlExecutable = (executable?: string): string =>
+  executable ?? fileURLToPath(new URL(`../native/darwin-${process.arch}/hd-mac-control`, import.meta.url))
 export const computerHelperTimeoutMs=(operation:string):number=>['open','read','screenshot'].includes(operation)?30_000:15_000
 interface Pending { operation:string; resolve(value: Record<string, unknown>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 /** Bounded NDJSON v1; only this child receives cancellation. Diagnostics and input are never logged. */
@@ -48,7 +54,7 @@ export class ComputerHelper implements ComputerHelperTransport {
   #ensure(): ChildProcessWithoutNullStreams {
     if (this.#child) return this.#child
     if (belowComputerUseFloor(this.options.platform, this.options.release)) throw new Error(COMPUTER_USE_UNSUPPORTED)
-    const executable = this.options.executable ?? fileURLToPath(new URL(`../native/darwin-${process.arch}/hd-mac-control`, import.meta.url))
+    const executable = macControlExecutable(this.options.executable)
     if (!existsSync(executable)) throw new Error('Computer use is unavailable. This Mac needs the bundled native control helper.')
     const child = (this.options.spawn ?? spawn)(executable, [...(this.options.args ?? [])], { stdio: ['pipe','pipe','pipe'], windowsHide: true })
     this.#child = child; child.stderr.resume()

@@ -6986,3 +6986,20 @@ A saved Cursor chat first gets a chance to load by its existing ID. If the
 agent cannot open that ID, the desk keeps its recorded transcript and uses
 that history as context when the person continues in a new chat. A successful
 native load keeps the original conversation.
+
+## A phone shows this computer's apps through the host, not a plugin — 2026-12-05
+
+A paired phone can show one app from the desk, reshaped to the phone's screen,
+and operate it by touch ([phone-screen.md](phone-screen.md)). It is a host
+feature: the only caller is the person's phone, which reaches nothing but the
+host's phone policy over the host's encrypted session; a plugin's interface is
+data and cannot carry video; and "capture any window, inject any input" is a
+primitive, which plugins never receive. It also shares the native helper, the
+macOS grants, the blocked-app list, the one-owner lease and the Esc indicator
+with computer use, and a second holder of those would be a weaker copy.
+
+The window itself is resized to the phone's pane (divided by a text scale)
+rather than streaming a scaled-down desktop, because only the app's own layout
+can make it usable at phone size. The first build resizes the real window and
+puts it back; a per-phone virtual display is the second step, because it relies
+on an unpublished system interface and must fall back to the first.
