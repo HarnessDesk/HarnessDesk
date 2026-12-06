@@ -55,8 +55,14 @@ for (const packaged of [true, false]) {
     await pathReady
     const state = await host.call('screen/settings/update', { enabled: true })
     const seen = join(bin, 'seen.ndjson')
-    for (let i = 0; i < 400 && !existsSync(seen); i++) await new Promise(resolve => setTimeout(resolve, 25))
-    const helperSaw = existsSync(seen) ? JSON.parse((await readFile(seen, 'utf8')).split('\\n')[0]).synthetic : 'not started'
+    // The helper creates the file and then writes its line, so the file can exist and still be empty: wait for a whole line.
+    let first = null
+    for (let i = 0; i < 400 && first === null; i++) {
+      const text = existsSync(seen) ? await readFile(seen, 'utf8') : '', end = text.indexOf('\\n')
+      if (end >= 0) first = JSON.parse(text.slice(0, end))
+      else await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    const helperSaw = first === null ? 'not started' : first.synthetic
     results.push({ packaged, permissions: state.permissions, helperSaw })
   } finally { await host.dispose(); await extensions.dispose() }
 }
