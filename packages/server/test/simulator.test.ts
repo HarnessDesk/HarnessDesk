@@ -20,6 +20,8 @@ test('Simulator Settings validates device targets and can clear a saved default 
       : { available: false, code: 'xcodeMissing', message: 'Choose Xcode.' },
     devices: async () => [device, { ...device, udid: 'BBBBBBBB-1111-1111-1111-111111111111', runtime: 'tvOS-27-0' }],
     boot: async target => { boots.push(target); device.state = 'Booted' },
+    showFrame: async () => { throw new Error('no frame in this test') },
+    tapFrame: async () => { throw new Error('no tap in this test') },
     defaultDevice: () => (state.state.preferences['iosDefaultDevice'] as string | null | undefined) ?? null,
   } }, root)
   const client = await Client.connect(rig.server)

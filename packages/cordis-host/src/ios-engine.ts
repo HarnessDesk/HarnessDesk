@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,12 +13,29 @@ import type { IosAction, IosAppearance, IosFrame, IosSetup, SimDevice } from './
 import { isPng, runDevice } from './device-exec.js'
 
 const SIMCTL_BIN = 'xcrun'
+/** PNG bytes per pixel above which a screen has drawn something; a dark one is about 0.02, a lit one 1 or more. */
+const LIT_BYTES_PER_PIXEL = 0.1
 const FRAME_NONCE_BYTES = 16
 const FRAME_ID_SHAPE = /^[A-Za-z0-9_-]{64}$/
 const screenRotations = new Map<string, NonNullable<IosFrame['rotation']>>([
   ['portrait', 0], ['portraitupsidedown', 2], ['landscapeleft', 3], ['landscaperight', 1],
 ])
 
+
+interface DisplayReading {
+  readonly id?: string
+  /** `Device Name: primary` is the screen the native input helper drives (the device type's main screen). */
+  readonly primary?: boolean
+  readonly rotation: NonNullable<IosFrame['rotation']> | undefined
+  readonly size: { width: number; height: number } | undefined
+}
+
+/** The frame an action names is not the screen as it is now (geometry, orientation or boot changed since). */
+export class IosStaleFrameError extends Error {
+  constructor() { super('The simulator screenshot is stale; capture a fresh frame before sending input.') }
+}
+
+const PIXEL_ACTIONS: ReadonlySet<IosAction['kind']> = new Set(['tap', 'tapSequence', 'longPress', 'swipe', 'drag', 'pinch', 'rotateGesture'])
 
 const assertBundleId = (bundleId: string): void => {
   if (bundleId.startsWith('-')) throw new Error('An app bundle id cannot begin with -.')
@@ -47,6 +64,7 @@ export class IosEngine {
   }
   dispose(): void { this.input.dispose?.() }
 
+  private readonly litScreens = new Map<string, { id: string; primary: boolean }>()
   private readonly generations = new Map<string, { state: string; generation: string; lastBootedAt?: string }>()
 
   async diagnose(): Promise<IosSetup> {
@@ -170,10 +188,11 @@ export class IosEngine {
     const dir = mkdtempSync(join(tmpdir(), 'hd-sim-'))
     const file = join(dir, 'shot.png')
     try {
-      const orientationBefore = (await this.readDisplay(device.udid)).rotation
+      const displays = await this.readDisplays(device.udid)
+      const orientationBefore = this.pickDisplay(device.udid, displays)?.rotation
       const observed = this.geometries.get(device.udid)
       if (observed && observed.rotation !== orientationBefore) this.geometries.delete(device.udid)
-      await this.run(SIMCTL_BIN, ['simctl', 'io', device.udid, 'screenshot', file], { what: 'Screenshotting the simulator' })
+      await this.screenshotLit(device.udid, file, displays)
       const { rotation } = await this.readDisplay(device.udid)
       if (rotation !== orientationBefore) {
         this.geometries.delete(device.udid)
@@ -198,14 +217,76 @@ export class IosEngine {
     }
   }
 
-  private async readDisplay(udid: string) {
+  /** The integrated screens `simctl io enumerate` lists: one on a phone, two on a foldable such as the iPhone Duo. */
+  private async readDisplays(udid: string): Promise<readonly DisplayReading[]> {
     const { stdout } = await this.run(SIMCTL_BIN, ['simctl', 'io', udid, 'enumerate'], { what: 'Reading simulator display orientation' }).catch(() => ({ stdout: '', stderr: '' }))
-    // The integrated screen has the geometry the screenshot and digitizer share.
-    const integrated = stdout.split(/Screen Type: Integrated/)[1]?.split(/Screen Type:/)[0]
-    const value = integrated?.match(/UI Orientation:\s*([^\r\n]+)/)?.[1]?.trim().toLowerCase().replace(/[ _-]/g, '')
-    const rotation = screenRotations.get(value ?? '')
-    const pixels = integrated?.match(/Pixel Size:[ \t]*\{[ \t]*(\d+),[ \t]*(\d+)[ \t]*\}/)
-    return { rotation, size: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : undefined }
+    const starts = [...stdout.matchAll(/Screen ID:\s*(\d+)/g)]
+    // An enumeration without screen ids is read as one screen with no id to name.
+    const blocks = starts.length === 0
+      ? [{ id: undefined as string | undefined, text: stdout }]
+      : starts.map((match, index) => ({ id: match[1]!, text: stdout.slice(match.index, starts[index + 1]?.index ?? stdout.length) }))
+    const out: DisplayReading[] = []
+    for (const { id, text } of blocks) {
+      // The integrated screens have the geometry the screenshot and digitizer share.
+      const integrated = text.split(/Screen Type: Integrated/)[1]?.split(/Screen Type:/)[0]
+      if (integrated === undefined) continue
+      const value = integrated.match(/UI Orientation:\s*([^\r\n]+)/)?.[1]?.trim().toLowerCase().replace(/[ _-]/g, '')
+      const pixels = integrated.match(/Pixel Size:[ \t]*\{[ \t]*(\d+),[ \t]*(\d+)[ \t]*\}/)
+      const deviceName = text.match(/Device Name:\s*([^\r\n]+)/)?.[1]?.trim().toLowerCase()
+      out.push({
+        ...(id === undefined ? {} : { id, primary: deviceName === 'primary' }),
+        rotation: screenRotations.get(value ?? ''),
+        size: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : undefined,
+      })
+    }
+    return out
+  }
+
+  /** The screen the frame and the input refer to: the one last seen lit, else the first. */
+  private async readDisplay(udid: string) {
+    const screen = this.pickDisplay(udid, await this.readDisplays(udid))
+    return { rotation: screen?.rotation, size: screen?.size, id: screen?.id }
+  }
+
+  private pickDisplay(udid: string, screens: readonly DisplayReading[]): DisplayReading | undefined {
+    const lit = this.litScreens.get(udid)?.id
+    return screens.find((candidate) => candidate.id !== undefined && candidate.id === lit) ?? screens[0]
+  }
+
+  /**
+   * A device with two integrated screens (the iPhone Duo) makes `simctl io screenshot` ask for `--display`, and only
+   * the screen the hinge posture lights has anything on it; `enumerate` has no flag saying which. Capture each and
+   * judge by how much the PNG holds per pixel: a dark screen compresses to almost nothing. Right after boot both are
+   * dark, and then nothing is guessed. A screen that fails to capture is skipped, not fatal.
+   */
+  private async screenshotLit(udid: string, file: string, screens: readonly DisplayReading[]): Promise<void> {
+    if (screens.length < 2 || screens.some((screen) => screen.id === undefined)) {
+      this.litScreens.delete(udid)
+      await this.run(SIMCTL_BIN, ['simctl', 'io', udid, 'screenshot', file], { what: 'Screenshotting the simulator' })
+      return
+    }
+    const taken: { screen: DisplayReading; density: number }[] = []
+    let failure: unknown
+    for (const screen of screens) {
+      const candidate = `${file}.${screen.id}`
+      try {
+        await this.run(SIMCTL_BIN, ['simctl', 'io', udid, 'screenshot', `--display=${screen.id}`, candidate], { what: 'Screenshotting the simulator' })
+        const header = readFileSync(candidate).subarray(0, 24)
+        const pixels = header.readUInt32BE(16) * header.readUInt32BE(20)
+        if (pixels === 0) throw new Error('Could not read the screenshot dimensions.')
+        taken.push({ screen, density: statSync(candidate).size / pixels })
+      } catch (error) {
+        if (currentIosInputSignal()?.aborted) throw error
+        failure = error
+      }
+    }
+    if (taken.length === 0) throw failure
+    const lit = taken.filter((entry) => entry.density >= LIT_BYTES_PER_PIXEL)
+    if (lit.length === 0) throw new Error('The simulator screen is not ready yet: both of its screens are dark. Try again in a moment.')
+    const prior = this.litScreens.get(udid)?.id
+    const chosen = lit.find((entry) => entry.screen.id === prior) ?? lit.reduce((best, entry) => (entry.density > best.density ? entry : best))
+    this.litScreens.set(udid, { id: chosen.screen.id!, primary: chosen.screen.primary === true })
+    renameSync(`${file}.${chosen.screen.id}`, file)
   }
 
   private async inputFrame(device: SimDevice): Promise<Pick<IosFrame, 'udid' | 'width' | 'height' | 'rotation'>> {
@@ -272,13 +353,18 @@ export class IosEngine {
       const device = await resolveTarget(target)
       const before = await this.inputFrame(device)
       assertCurrent()
-      validateIosAction(action, before)
       if ('frameId' in action && action.frameId !== undefined) {
         if (!FRAME_ID_SHAPE.test(action.frameId)) throw new Error('Copy the complete frame ID from the last field of the screenshot caption.')
         const nonce = Buffer.from(action.frameId, 'base64url').subarray(0, FRAME_NONCE_BYTES)
         const epoch = this.geometries.get(device.udid)!.epoch
-        if (this.frameId(epoch, nonce) !== action.frameId) throw new Error('The simulator screenshot is stale; capture a fresh frame before sending input.')
+        if (this.frameId(epoch, nonce) !== action.frameId) throw new IosStaleFrameError()
       }
+      // The native input helper drives the device's primary screen only; on a two-screen device showing the other one
+      // a tap would land on a screen nobody is looking at.
+      if (this.litScreens.get(device.udid)?.primary === false && PIXEL_ACTIONS.has(action.kind)) {
+        throw new Error('The simulator is showing its second screen, and taps reach only the main one. Open or fold the device so the main screen is lit.')
+      }
+      validateIosAction(action, before)
       let result: Record<string, unknown>
       try { result = await this.input.request(device.udid, action, before, signal) }
       catch (error) {
@@ -309,6 +395,17 @@ export class IosEngine {
     const screenY = Math.round(top + 28 + (y / frame.height) * (height - 28))
     signal?.throwIfAborted()
     await this.run(cliclick, [`c:${screenX},${screenY}`], { what: `Tapping (${x}, ${y})` })
+  }
+  /**
+   * The person's tap from the desk's Simulator pane. A frame the screen has moved on from is answered with the screen
+   * as it is now and no tap, so the person sees what changed instead of tapping on something they did not see.
+   */
+  async tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: IosFrame }> {
+    try { return { outcome: 'tapped', frame: await this.interact({ kind: 'tap', x, y, frameId }, udid) } }
+    catch (error) {
+      if (!(error instanceof IosStaleFrameError)) throw error
+      return { outcome: 'stale', frame: await this.frame(udid) }
+    }
   }
   async tap(x: number, y: number, udid?: string): Promise<void> { await this.interact({ kind: 'tap', x, y }, udid) }
 }

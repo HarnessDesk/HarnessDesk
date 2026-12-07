@@ -151,6 +151,108 @@ it.each([
   expect(opener!.getAttribute('aria-pressed')).toBe('false')
 })
 
+it('the Simulator pane taps where the person clicks, refreshes after it, and refuses a stale frame', async () => {
+  const store = mountWork(true)
+  const udid = '11111111-1111-1111-1111-111111111111'
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  const capture: ToolCallItem = {
+    type: 'toolCall', id: itemId('capture'), tool: 'ios_screenshot', source: { kind: 'dynamic', namespace: 'hd_simulator' }, args: { udid }, status: 'completed',
+    result: [{ type: 'text', text: `${udid} · 1320 × 2868 pixels · frame` }, { type: 'image', url: png }],
+  }
+  const original = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  act(() => store.patch({ sessions: new Map(store.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, {
+    ...original, turns: [{ id: turnId('simulator-turn'), status: 'inProgress', items: [capture] }],
+  }) }))
+  const frame = (frameId: string) => ({ udid, frameId, width: 1320, height: 2868, mimeType: 'image/png' as const, url: `data:image/png;base64,${frameId}` })
+  const reads = vi.fn(async () => frame('first'))
+  const taps = vi.fn(async (_udid: string, _x: number, _y: number, frameId: string) =>
+    frameId === 'first' ? { outcome: 'tapped' as const, frame: frame('second') } : { outcome: 'stale' as const, frame: frame('third') })
+  Object.assign(store, { readSimulatorFrame: reads, tapSimulator: taps })
+  await act(async () => button('Simulator')!.click())
+  const panel = () => container.querySelector('[aria-label="Simulator preview"]')!
+  const img = () => panel().querySelector('img')!
+  await act(async () => {})
+  expect(img().getAttribute('src')).toContain('first')
+  // The frame is drawn at half size, so a click at its centre is the device's centre.
+  vi.spyOn(img(), 'getBoundingClientRect').mockReturnValue({ left: 10, top: 20, width: 660, height: 1434, right: 670, bottom: 1454, x: 10, y: 20, toJSON() {} })
+  await act(async () => img().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 340, clientY: 737 })))
+  expect(taps).toHaveBeenCalledWith(udid, 660, 1434, 'first')
+  expect(img().getAttribute('src')).toContain('second')
+  // The frame the person now sees is `second`; a tap the host calls stale shows the new screen and says so.
+  taps.mockImplementationOnce(async () => ({ outcome: 'stale' as const, frame: frame('third') }))
+  vi.spyOn(img(), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 660, height: 1434, right: 660, bottom: 1434, x: 0, y: 0, toJSON() {} })
+  await act(async () => img().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 })))
+  expect(img().getAttribute('src')).toContain('third')
+  expect(panel().textContent).toContain('nothing was tapped')
+  // A click outside the picture is not a tap.
+  taps.mockClear()
+  vi.spyOn(img(), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 1434, right: 1000, bottom: 1434, x: 0, y: 0, toJSON() {} })
+  await act(async () => img().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 })))
+  expect(taps).not.toHaveBeenCalled()
+})
+
+it('the Simulator pane reads nothing while the agent is acting, reads once when it settles, and a slow read cannot overwrite a tap', async () => {
+  const store = mountWork(true)
+  const udid = '11111111-1111-1111-1111-111111111111'
+  const capture = (status: ToolCallItem['status']): ToolCallItem => ({
+    type: 'toolCall', id: itemId('capture'), tool: 'ios_screenshot', source: { kind: 'dynamic', namespace: 'hd_simulator' }, args: { udid }, status,
+    result: [{ type: 'text', text: `${udid} · 1320 × 2868 pixels · frame` }, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' }],
+  })
+  const original = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  const publish = (status: ToolCallItem['status'], earlier = false) => act(() => store.patch({ sessions: new Map(store.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, {
+    ...original, turns: [{ id: turnId('simulator-turn'), status: 'inProgress', items: earlier ? [capture('completed'), { ...capture(status), id: itemId('next') }] : [capture(status)] }],
+  }) }))
+  const frame = (frameId: string) => ({ udid, frameId, width: 1320, height: 2868, mimeType: 'image/png' as const, url: `data:image/png;base64,${frameId}` })
+  let release: (value: ReturnType<typeof frame>) => void = () => {}
+  const reads = vi.fn(async () => frame('first'))
+  const taps = vi.fn(async () => ({ outcome: 'tapped' as const, frame: frame('after-tap') }))
+  Object.assign(store, { readSimulatorFrame: reads, tapSimulator: taps })
+  publish('completed')
+  await act(async () => button('Simulator')!.click())
+  await act(async () => {})
+  expect(reads).toHaveBeenCalledTimes(1)
+  // The agent starts its next action: no read while it works, one when it finishes.
+  publish('inProgress', true)
+  await act(async () => {})
+  expect(reads).toHaveBeenCalledTimes(1)
+  publish('completed', true)
+  await act(async () => {})
+  expect(reads).toHaveBeenCalledTimes(2)
+  const panel = () => container.querySelector('[aria-label="Simulator preview"]')!
+  const img = () => panel().querySelector('img')!
+  vi.spyOn(img(), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 660, height: 1434, right: 660, bottom: 1434, x: 0, y: 0, toJSON() {} })
+  // A refresh is slow; the person taps before it answers; its late answer must not replace the tap's screen.
+  reads.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  await act(async () => panel().querySelector<HTMLButtonElement>('button[aria-label="Refresh simulator screen"]')!.click())
+  await act(async () => img().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 })))
+  expect(img().getAttribute('src')).toContain('after-tap')
+  await act(async () => release(frame('late-old')))
+  expect(img().getAttribute('src')).toContain('after-tap')
+})
+
+it('the Simulator pane keeps the agent capture, untappable, when the host gives no frame', async () => {
+  const store = mountWork(true)
+  const udid = '11111111-1111-1111-1111-111111111111'
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  const capture: ToolCallItem = {
+    type: 'toolCall', id: itemId('capture'), tool: 'ios_screenshot', source: { kind: 'dynamic', namespace: 'hd_simulator' }, args: { udid }, status: 'completed',
+    result: [{ type: 'text', text: `${udid} · 1320 × 2868 pixels · frame` }, { type: 'image', url: png }],
+  }
+  const original = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  act(() => store.patch({ sessions: new Map(store.getSnapshot().sessions).set(PREVIEW_SESSION_KEY, {
+    ...original, turns: [{ id: turnId('simulator-turn'), status: 'completed', items: [capture] }],
+  }) }))
+  const taps = vi.fn()
+  Object.assign(store, { readSimulatorFrame: async () => { throw new Error('Simulator is not booted.') }, tapSimulator: taps })
+  await act(async () => button('Simulator')!.click())
+  await act(async () => {})
+  const img = container.querySelector('[aria-label="Simulator preview"] img')!
+  expect(img.getAttribute('src')).toBe(png)
+  await act(async () => img.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 })))
+  expect(taps).not.toHaveBeenCalled()
+  expect(container.querySelector('button[aria-label="Refresh simulator screen"]')).toBeNull()
+})
+
 it('keeps the Simulator toolbar control available on a draft opened via the command', () => {
   const store = mountDraft()
   act(() => store.showView('simulator'))

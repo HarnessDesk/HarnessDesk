@@ -1319,6 +1319,18 @@ class PreviewStore {
     this.simulatorState = { ...this.simulatorState, devices: this.simulatorState.devices.map(device => device.udid === udid ? { ...device, state: 'Booted' } : device) }
   }
 
+  // A one-pixel frame that changes id on every capture, as the host's does; a tap on an older id is stale.
+  private simulatorFrameCount = 0
+  private simulatorFrame(udid: string): import('@harnessdesk/protocol').IosFrame {
+    const frameId = `preview-frame-${++this.simulatorFrameCount}`
+    return { udid, frameId, width: 1320, height: 2868, mimeType: 'image/png', url: 'data:image/png;base64,iVBORw0KGgo=' }
+  }
+  async readSimulatorFrame(udid: string) { return this.simulatorFrame(udid) }
+  async tapSimulator(udid: string, _x: number, _y: number, frameId: string) {
+    const current = `preview-frame-${this.simulatorFrameCount}`
+    return { outcome: frameId === current ? 'tapped' as const : 'stale' as const, frame: this.simulatorFrame(udid) }
+  }
+
   async loadFeatures(): Promise<void> {}
   async setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     const features = this.#snapshot.features ?? { lead: false, mobile: false }

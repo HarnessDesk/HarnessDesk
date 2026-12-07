@@ -775,6 +775,8 @@ export const createDefaultHost = (
       devices: () => iosEngine.devices(),
       boot: udid => iosEngine.boot(udid),
       defaultDevice,
+      showFrame: udid => iosEngine.frame(udid),
+      tapFrame: (udid, x, y, frameId) => iosEngine.tapFrame(udid, x, y, frameId),
     },
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,

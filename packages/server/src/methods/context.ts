@@ -122,6 +122,13 @@ export interface HostContext {
   readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
+    /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */
+    showFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame>
+    /**
+     * The person's own tap from the pane, through the engine's frame-id and geometry guards. A frame that no longer
+     * matches the screen is answered with a fresh frame and no tap, never an error.
+     */
+    tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: import('@harnessdesk/protocol').IosFrame }>
   }
 
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }

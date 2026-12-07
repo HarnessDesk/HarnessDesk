@@ -2433,6 +2433,14 @@ export class AppStore {
     return this.transport.request('simulator/boot', { udid })
   }
 
+  readSimulatorFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame> {
+    return this.transport.request('simulator/frame', { udid })
+  }
+
+  tapSimulator(udid: string, x: number, y: number, frameId: string) {
+    return this.transport.request('simulator/tap', { udid, x, y, frameId })
+  }
+
   async loadFeatures(): Promise<void> {
     const revision = ++this.#featureRevision
     const state = await this.transport.request('app/features/read', {})

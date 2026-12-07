@@ -101,7 +101,7 @@ export { IosService, type SimDevice } from './ios.js'
 export type { IosAction, IosAppearance, IosCapability, IosFrame, IosKey, IosOrientation, IosSetup, PixelPoint, TimedPoint } from './ios-types.js'
 export { AndroidService, type AndroidDevice } from './android.js'
 
-export { IosEngine } from './ios-engine.js'
+export { IosEngine, IosStaleFrameError } from './ios-engine.js'
 export { validateIosAction, iosActionWorkMs, iosInteractionTimeoutMs } from './ios-validation.js'
 export { iosCallTimeoutMs, iosReplyTimeoutMs } from './ios-deadlines.js'
 export { currentIosInvocation, withIosInvocation, withIosInputSignal } from './ios-invocation.js'

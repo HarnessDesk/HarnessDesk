@@ -2001,6 +2001,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'simulator/state': isObject,
   'simulator/setDefault': shape({ udid: nullableSimulatorUdid }),
   'simulator/boot': shape({ udid: simulatorUdid }),
+  'simulator/frame': shape({ udid: simulatorUdid }),
+  'simulator/tap': shape({ udid: simulatorUdid, x: nonNegativeSafeInteger, y: nonNegativeSafeInteger, frameId: isString }),
   'app/features/repair': isObject,
   'app/features/read': isObject,
   'app/features/set': shape({ feature: literalUnion('lead', 'mobile'), enabled: isBoolean }),

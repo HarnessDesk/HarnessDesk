@@ -1,5 +1,5 @@
 import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
-import type { SimulatorState } from './ios.js'
+import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
@@ -3286,6 +3286,8 @@ export interface HostMethods {
   'simulator/state': { params: Record<string, never>; result: SimulatorState }
   'simulator/setDefault': { params: { udid: string | null }; result: string | null }
   'simulator/boot': { params: { udid: string }; result: void }
+  'simulator/frame': { params: { udid: string }; result: IosFrame }
+  'simulator/tap': { params: { udid: string; x: number; y: number; frameId: string }; result: { readonly outcome: 'tapped' | 'stale'; readonly frame: IosFrame } }
   'app/features/repair': { params: Record<string, never>; result: DeskFeatureState }
   'app/features/read': { params: Record<string, never>; result: DeskFeatureState }
   'app/features/set': { params: { feature: 'lead' | 'mobile'; enabled: boolean }; result: DeskFeatureState }

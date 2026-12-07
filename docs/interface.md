@@ -2315,7 +2315,16 @@ was closed, else **Enter an address**, which puts the caret in the address bar.
 A toolbar shortcut appears when the conversation uses the Simulator tools.
 It follows the latest built-in iOS Simulator capture from that conversation,
 with a full-size inspection view and a PNG download. The last capture stays
-visible while the agent is sending the next action.
+visible while the agent is sending the next action. When the host can read the
+device, the pane shows its screen and a click on the picture taps that point
+(the pane maps its pixels to the screenshot's own, and a click on the margin
+around the picture does nothing). The screen is read again after every tap, and
+a refresh button beside the zoom reads it on demand. If the screen has moved on
+since the picture was read (it rotated, or the device restarted), nothing is
+tapped; the pane shows the screen as it is and says so in the footer. Where the
+host cannot read the device, the pane keeps showing the agent's last capture and
+cannot be tapped. While the agent's turn is working the pane does not read the device, and reads once when it settles. On a two-screen device, taps reach only the main screen; while the other one is lit the pane says so instead of tapping. A person's tap is the person's own action from the desk, so it
+does not ask the plugin permission an agent's `ios_tap` needs.
 The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
 runtimes, shows installed devices and their boot state, and can boot a shut
 down device. The default applies when an agent omits the device. With no

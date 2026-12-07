@@ -37,4 +37,8 @@ export const simulatorMethods = {
     if (device.state === 'Booted' || device.state === 'Booting') return
     await simulator(ctx).boot(device.udid)
   },
+  // The person's own actions from the desk window. They reach the host engine directly, like Settings above, so the
+  // permission an agent's tools need (the plugin gate) is not asked of the person; the loopback token is the person.
+  'simulator/frame': async (ctx, { udid }) => simulator(ctx).showFrame((await deviceById(ctx, udid)).udid),
+  'simulator/tap': async (ctx, { udid, x, y, frameId }) => simulator(ctx).tapFrame((await deviceById(ctx, udid)).udid, x, y, frameId),
 } satisfies MethodsUnder<'simulator/'>
