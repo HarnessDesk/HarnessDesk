@@ -124,6 +124,7 @@ it('previews the scoped chat handoff and starts only its checked read-only Flow'
   const policy = TEAM_START_POLICIES.review
   const request = requestSpy(store, {
     'git/status': () => ({ headSha: head, branch: 'feature', files: [{}] }),
+    'session/reviewBase': () => ({ sha: base, source: 'recorded' }),
     'flow/catalog': () => [ENTRY('review', 'Project review with a writer')],
     'authoring/read': () => ({ source }),
     'agent/list': () => [],
@@ -135,7 +136,7 @@ it('previews the scoped chat handoff and starts only its checked read-only Flow'
     'flow/start-goal': () => EXECUTION,
   })
   const folder = { path: '/checkout', identity: 'fixture-original' }
-  const session = { cwd: '/legacy/alias', folderBinding: folder, id: 'chat', runtime: 'alpha', title: 'Fix retry', git: { sha: base, branch: 'feature' },
+  const session = { cwd: '/legacy/alias', folderBinding: folder, id: 'chat', runtime: 'alpha', title: 'Fix retry', git: { branch: 'feature' },
     goal: { objective: 'Stop the retry loop. ' + 'detail '.repeat(800) },
     turns: [{ status: 'completed', items: [{ type: 'assistantMessage', text: 'Private discussion' },
       { type: 'command', status: 'completed', command: 'EXAMPLE_FIXTURE=private-value pnpm test --filter private-project', exitCode: 1 }] }] } as unknown as import('@harnessdesk/protocol').Session

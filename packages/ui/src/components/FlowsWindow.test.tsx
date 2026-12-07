@@ -573,3 +573,13 @@ it('keeps a real Flow Team draft and captured project through failure and recove
   await act(async () => startButton.click())
   expect(start).toHaveBeenCalledWith(expect.objectContaining({ root: '/work/demo' }))
 })
+
+it('says a change-review Flow starts from changes and offers no whole-project start', async () => {
+  await mount(store => {
+    vi.spyOn(store, 'flowCatalog').mockResolvedValue([{ ...entry('review', 'builtin'), frontDoor: { order: null, contexts: ['branch', 'pull-request', 'diff', 'working-diff'] } }])
+  })
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open Review a change"]')!.click())
+  const start = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Start Team')!
+  expect(start.disabled).toBe(true)
+  expect(container.querySelector('section[aria-label="Review a change"]')?.textContent).toContain('starts from changes, not a whole project')
+})

@@ -51,7 +51,7 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
     return { row, root, expected: row.folderBinding ?? projectActionFolder(snapshot, root) }
   })
   const { root, expected } = folder
-  const recorded = session.git?.sha
+  const { runtime, id: sessionId } = session
   useEffect(() => {
     let live = true
     const readTarget = async (): Promise<Read> => {
@@ -60,8 +60,10 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
       const status = await store.transport.request('git/status', { root, ...(expected ? { expectedFolder: expected } : {}) })
       const head = status?.headSha
       if (!head) return { error: 'A committed change is needed for this review. Commit the changes you want reviewed, then try again.' }
-      if (!recorded || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(recorded)) return { error: 'This conversation has no recorded starting commit for the review.' }
-      if (recorded.toLowerCase() === head.toLowerCase()) return { error: 'No new commits since this conversation’s recorded revision. Commit the changes you want reviewed, then try again.' }
+      // The host's answer: the commit this conversation started on, or for an older one where its worktree branched.
+      const { sha: recorded } = await store.transport.request('session/reviewBase', { runtime, sessionId })
+      if (!recorded || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(recorded)) return { error: 'No starting point for this review could be found. Pick the commits to review from the history instead.' }
+      if (recorded.toLowerCase() === head.toLowerCase()) return { error: 'No new commits since this conversation started. Commit the changes you want reviewed, then try again.' }
       const context: StartContext = { kind: 'diff', root, from: recorded, to: head }
       // A project may have a different Flow named “Review”. This shortcut uses the
       // read-only built-in the label describes, even when the project shadows it.
@@ -72,7 +74,7 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
       if (live) setRead({ error: error instanceof Error ? error.message : 'This checkout could not be read.' })
     })
     return () => { live = false }
-  }, [attempt, folder, root, expected, recorded, store])
+  }, [attempt, folder, root, expected, runtime, sessionId, store])
 
   if (!read || 'error' in read) return <Dialog title="Request independent review" onClose={onClose} footer={read ? <>
     <Button variant="default" onClick={() => { setRead(null); setAttempt(previous => previous + 1) }}>Try again</Button>

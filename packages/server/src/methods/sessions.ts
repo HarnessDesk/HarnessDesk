@@ -544,6 +544,12 @@ export const sessionMethods = {
     }, params.optionId, params.value)
   },
 
+  'session/reviewBase': async (ctx, params) => {
+    const record = ctx.registry.get(params.runtime, params.sessionId)
+    if (!record) return { sha: null, source: 'none' }
+    return ctx.reviewBase.read(record.runtime, record.session.id, record.session.cwd, record.session.git?.sha)
+  },
+
   'session/goal': async (ctx, params) => {
     const live = await ctx.sessions.live(params)
     if (!live.setGoal) throw new Error('This runtime does not support session goals.')

@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Request independent review works after the agent has committed.** It refused with "no recorded starting commit" whenever the agent committed during its turn, which Claude Code and OpenCode do on their own. The desk now records the commit a conversation starts on when its first message is sent, and reviews from there; an older conversation with none reviews from where its worktree branched.
+- **Add a note on a line of the diff and send them all to the agent.** Pick a line (Shift for a range) in Changes, choose **Add note…**, and write what should change. The notes collect above the diff, and **Send notes to agent** sends them as one message with each file, lines, quoted code and note.
+- **A Flow that reviews changes says so instead of refusing a project start.** In Flows, its **Start Team** is off with a line saying it starts from a branch, a pull request, or a conversation's review.
 - **Fork works with every agent.** Where an agent cannot branch a conversation itself, Fork (and Branch from here) opens a new conversation in the same agent that carries the full transcript, instead of failing; the original is left as it was. Agents that fork natively still do.
 - **Settings › Mobile can copy the pairing link, and takes a code away once it is spent.** Beside the QR code, **Or paste the link on the phone** copies the code's link for pasting on the phone, without printing it on the page. Once a phone has used the code, or its ten minutes are up, the QR code and the copy go and the row says the code was used or has expired; New code makes another.
 - **A new pairing code in Settings › Mobile ends the older one.** Pressing **New code** used to leave the earlier code working until its ten minutes ran out, though no window showed it. Now only the newest code pairs a phone, and a window still showing an older one says **A newer code replaced this one.**

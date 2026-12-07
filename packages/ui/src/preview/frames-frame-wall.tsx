@@ -811,6 +811,7 @@ export const FrameWall = () => {
       }) })
       const request = next.transport.request.bind(next.transport)
       next.transport.request = (async (method, params) => {
+        if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
         if (method === 'git/status') return { root: cwd, headSha: head, branch: 'fix/order-retry', files: [], ahead: 1, behind: 0 }
         if (method === 'authoring/read') return { source: TEAM_START_SOURCES.review }
         if (method === 'flow/catalog') return team.flowCatalog(cwd)

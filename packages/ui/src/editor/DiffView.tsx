@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { Button } from '../design'
+import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
 import { ChevronIcon } from '../components/Icons'
@@ -42,7 +42,15 @@ export interface DiffViewProps {
    * pick) and hand them, with the file and line numbers, to `send`. Left out
    * where a diff has nowhere to send them — a transcript's own diffs.
    */
-  readonly quote?: { readonly path: string; readonly send: (text: string) => void }
+  readonly quote?: {
+    readonly path: string
+    readonly send: (text: string) => void
+    /**
+     * Where the picked lines can also take a note for the agent. The lines come
+     * as `send` would quote them; the caller keeps the note until it is sent.
+     */
+    readonly addNote?: (quoted: string, note: string) => void
+  }
 }
 
 const startsAtFirstNewLine = (text: string): boolean => /^@@+ .*\+1(?:,\d+)? @@+/.test(text)
@@ -72,6 +80,12 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   const shouldWrap = wrap ?? prefs.wrap
   const [expanded, setExpanded] = useState(false)
   const [hunk, setHunk] = useState(0)
+  /**
+   * The note being written, with the lines it is on as they were when it was
+   * started, or null while none is. It outlives a refresh of the diff: the
+   * words are the person's, and the lines are what they were looking at.
+   */
+  const [noting, setNoting] = useState<{ readonly quoted: string; readonly text: string } | null>(null)
   /** Display rows from where a pick began to where it was last moved to. */
   const [picked, setPicked] = useState<{ readonly anchor: number; readonly head: number } | null>(null)
   const rows = useRef<Map<number, HTMLTableRowElement>>(new Map())
@@ -106,7 +120,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     setHunk((current) => (hunkRows.length === 0 ? 0 : Math.min(current, hunkRows.length - 1)))
   }, [hunkRows.length])
 
-  const quotable = (line: PresentedDiffLine): boolean => line.kind === 'add' || line.kind === 'remove' || line.kind === 'context'
+  const quotable = (line: PresentedDiffLine): line is PresentedDiffLine & { readonly kind: 'add' | 'remove' | 'context' } =>
+    line.kind === 'add' || line.kind === 'remove' || line.kind === 'context'
   const pickedLines = useMemo(() => picked
     ? displayLines.slice(Math.min(picked.anchor, picked.head), Math.max(picked.anchor, picked.head) + 1).filter(quotable)
     : [], [picked, displayLines])
@@ -120,10 +135,20 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     extend && current ? { anchor: current.anchor, head: withinHunk(current.anchor, index) }
       : current && current.anchor === index && current.head === index ? null : { anchor: index, head: index })
   const sendPicked = (): void => {
-    const text = quote ? quoteDiffLines(quote.path, pickedLines as never) : null
+    const text = quote ? quoteDiffLines(quote.path, pickedLines) : null
     if (!text) return
     quote!.send(text)
     setPicked(null)
+  }
+  const startNote = (): void => {
+    const quoted = quote ? quoteDiffLines(quote.path, pickedLines) : null
+    if (quoted) setNoting({ quoted, text: '' })
+  }
+  const saveNote = (): void => {
+    if (!quote?.addNote || !noting?.text.trim()) return
+    quote.addNote(noting.quoted, noting.text)
+    setPicked(null)
+    setNoting(null)
   }
 
   /** The line number, as the control that picks the line. */
@@ -192,7 +217,24 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
         <div className={styles.nav}>
           <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
           <Button variant="ghost" size="xs" onClick={sendPicked}>Quote in message</Button>
-          <Button variant="ghost" size="xs" onClick={() => setPicked(null)}>Clear</Button>
+          {quote.addNote && noting === null && <Button variant="ghost" size="xs" onClick={startNote}>Add note…</Button>}
+          <Button variant="ghost" size="xs" onClick={() => { setPicked(null); setNoting(null) }}>Clear</Button>
+        </div>
+      )}
+      {quote?.addNote && noting !== null && (
+        <div className={styles.nav}>
+          <span>
+            <Textarea
+              aria-label="Note for the agent"
+              rows={2}
+              autoFocus
+              placeholder="What should change here?"
+              value={noting.text}
+              onChange={(event) => setNoting({ quoted: noting.quoted, text: event.target.value })}
+            />
+          </span>
+          <Button variant="default" size="xs" disabled={!noting.text.trim()} onClick={saveNote}>Add note</Button>
+          <Button variant="ghost" size="xs" onClick={() => setNoting(null)}>Cancel</Button>
         </div>
       )}
       {!inline && options && <div className={styles.options}><DiffOptions prefs={{ ...prefs, wrap: shouldWrap }} set={set} /></div>}

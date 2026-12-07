@@ -1420,6 +1420,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   // `null` is how a goal is cleared. `optional` turns it into undefined, and
   // the adapter clears only on null, so a clear arrived as nothing (#25).
   'session/goal': shape({ runtime: isString, sessionId: isString, objective: nullableString }),
+  'session/reviewBase': shape({ runtime: isString, sessionId: isString }),
   'audit/query': shape({ root: optional(isString), sinceDays: optional(isNumber) }),
   'credentials/list': isObject,
   'credentials/store': shape({ name: isString, value: isString }),

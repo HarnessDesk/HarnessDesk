@@ -63,7 +63,7 @@ const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.o
  * accepts every start; absence is never read as a refusal. `project` (the
  * plain "Start with a team" chooser) is a context like any other here.
  */
-const acceptsContext = (entry: FlowEntry, kind: StartContext['kind']): boolean =>
+export const acceptsContext = (entry: FlowEntry, kind: StartContext['kind']): boolean =>
   !entry.frontDoor?.contexts || entry.frontDoor.contexts.includes(kind)
 
 /**

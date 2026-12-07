@@ -97,6 +97,14 @@ numbered by where it was and marked *(before the change)*. A long selection is
 cut with an ellipsis rather than flooding the box. A diff that is only read —
 a turn's card, a history view — has no line buttons.
 
+For a conversation's own changes the bar also offers **Add note…**: a field
+opens under it for what should change on the picked lines, and **Add note**
+keeps it. The notes of a conversation collect above its diff, in the panel and
+on the review page alike, with a button per note to remove it. **Send notes to
+agent** sends all of them as one message — each with its file, line numbers,
+quoted lines and note — through the message box's own queue, and empties the
+list only when the agent took the message.
+
 The review page keeps its file list — the filter, the totals and the files by
 folder — in a column beside the diffs, and the column stays in view while the
 diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is
@@ -958,8 +966,11 @@ stays beside the model in the composer, with its own usage card.
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
 - **Request independent review** opens the built-in review Flow for the conversation's
-  committed change, from its recorded starting commit to the checkout's current HEAD.
-  It explains when the starting commit is missing or HEAD has not advanced.
+  committed change, from the commit the conversation started on to the checkout's
+  current HEAD. The host records that commit when the conversation's first message
+  is sent, so it holds after the agent commits; an older conversation with none
+  starts from where its worktree branched. It explains when no start can be found
+  or HEAD has not advanced.
   The preview identifies the checkout and revisions, shows how
   many uncommitted files are excluded, and lets the person edit the shared brief
   and inspect the proposed seats and limits before starting a Team.

@@ -56,6 +56,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { archiveConversation, createConversation } from './methods/sessions.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -1021,6 +1022,7 @@ export class Host {
   readonly #storage: Storage
   readonly #sessionWorktrees: SessionWorktrees
   readonly #sessionIndex: SessionIndex
+  readonly #reviewBase: ReviewBase
   readonly #sessionIndexRepos: SessionIndexRepos
   #sessionIndexSeed: Promise<void> = Promise.resolve()
   readonly #sessionIndexAbort = new AbortController()
@@ -1434,6 +1436,7 @@ export class Host {
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
+    this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
       const entry = this.#state.state.workspaces.find(workspace => samePath(workspace.path, cwd))
       return entry && savedWorkspaceBinding(entry)
@@ -7287,6 +7290,7 @@ export class Host {
       terminals: this.#terminals,
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
+      reviewBase: this.#reviewBase,
       storage: this.#storage,
       team: this.#team,
       flows: this.#flows,
@@ -10906,6 +10910,9 @@ export class Host {
         if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
         if (admitLive) await admitLive(live)
         admitLive?.assertDispatch?.()
+        // Before the agent can commit: the review of this conversation's work diffs from here.
+        // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
+        await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
@@ -12036,6 +12043,7 @@ export class Host {
       for (const row of records) {
         if (this.#disposed) return
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
+        this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
         const warning = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
         if (warning) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message: warning } })
       }

@@ -67,6 +67,7 @@ interface RepoRow { physical_path: string | null; folder_identity: string | null
 export type CachedSessionRepo = { folder?: WorkspaceFolderBinding; repo: RepoInfo | null; exists: boolean; checkedAt: number; identity?: string; availableProjectFolder?: string }
 interface PendingFacts { title?: string | null; archived?: boolean | null; teamId?: string | null }
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
+const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
 const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (s.cwd=s.worktree_path OR
@@ -480,6 +481,7 @@ export class SessionIndex {
         dropSessionBody(this.#db, row.runtime, row.id)
         this.#db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(row.runtime, row.id)
         this.#clearFacts(row.runtime, row.id)
+        this.forgetStartCommit(row.runtime, row.id)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -569,7 +571,10 @@ export class SessionIndex {
   }
 
   /** The body writer deleted the row and body in one transaction. */
-  deleted(runtime: RuntimeId, id: SessionId): void { this.setPinned(runtime, id, false) }
+  deleted(runtime: RuntimeId, id: SessionId): void {
+    this.setPinned(runtime, id, false)
+    this.forgetStartCommit(runtime, id)
+  }
 
   /** IDs the desk knew before asking an adapter to allocate a new conversation, including hidden history. */
   knownIds(runtime: RuntimeId): Set<SessionId> {
@@ -677,6 +682,21 @@ export class SessionIndex {
       FROM sessions s LEFT JOIN session_pins p USING(runtime,id)
       WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)`)
       .all(key, key + '/', key + '0') as unknown as StorageWorktreeOwner[]
+  }
+
+  /** The commit HEAD pointed at when the conversation's first message went out; kept once, never moved. */
+  startCommit(runtime: RuntimeId, id: SessionId): string | null {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(startCommitKey(runtime, id))
+    return row ? String(row.value) : null
+  }
+
+  rememberStartCommit(runtime: RuntimeId, id: SessionId, sha: string): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING').run(startCommitKey(runtime, id), sha)
+  }
+
+  /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
+  forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
   }
 
   worktree(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord | null {

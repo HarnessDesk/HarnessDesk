@@ -1462,6 +1462,17 @@ export interface HostMethods {
     result: null
   }
   /**
+   * The commit a review of this conversation's work starts from: the one HEAD
+   * pointed at when its first message went out (`recorded`), what the agent
+   * reported (`agent`), or, for a conversation with neither, where its
+   * worktree branched from the checkout it was cut from (`merge-base`). `sha`
+   * is null, source `none`, only when the host can tell none of these.
+   */
+  'session/reviewBase': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: { readonly sha: string | null; readonly source: 'recorded' | 'agent' | 'merge-base' | 'none' }
+  }
+  /**
    * Starts one of the `signInMethods` the account status declared. The renderer
    * opens whatever comes back; completion arrives as an `account/loginCompleted`
    * event rather than a result, because the flow finishes in another application.

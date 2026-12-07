@@ -954,7 +954,8 @@ it('uses the source header’s title for a review when only the first typed requ
     { id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Avoid duplicate orders' }] },
   ] }] })
   const { store } = rig(one)
-  vi.mocked(store.transport.request).mockResolvedValue({ headSha: 'b'.repeat(40), branch: 'feature', files: [] } as never)
+  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'session/reviewBase'
+    ? { sha: 'a'.repeat(40), source: 'recorded' } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
   store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
   render(store)
   await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
@@ -963,16 +964,16 @@ it('uses the source header’s title for a review when only the first typed requ
 })
 
 it.each([
-  [undefined, 'starting commit'],
-  ['HEAD', 'starting commit'],
+  [null, 'No starting point'],
+  ['HEAD', 'No starting point'],
   ['b'.repeat(40), 'No new commits'],
-])('refuses a guessed review range when the starting revision is %s', async (base, reason) => {
-  const one = session({ git: typeof base === 'string' ? { sha: base } : null, turns: [{
+])('refuses a guessed review range when the host answers %s as the starting revision', async (base, reason) => {
+  const one = session({ turns: [{
     id: turnId('source'), status: 'completed', items: [{ id: itemId('asked'), type: 'userMessage', content: [{ type: 'text', text: 'Review the checkout' }] }],
   }] })
   const { store } = rig(one)
-  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'git/commit'
-    ? { parents: ['a'.repeat(40)] } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
+  vi.mocked(store.transport.request).mockImplementation(async method => (method === 'session/reviewBase'
+    ? { sha: base, source: base ? 'recorded' : 'none' } : { headSha: 'b'.repeat(40), branch: 'feature', files: [] }) as never)
   store.readAuthoring = vi.fn(async () => ({ source: 'review' })) as unknown as AppStore['readAuthoring']
   render(store)
   await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())

@@ -12,6 +12,7 @@ import { createSeatCarryOnState } from './seat-carry-on'
 import { readDiffPrefs } from '../editor'
 import { effectiveWindowMode, sameFileDocument, isDirtyDocument, type FileTransfer, type EditorLineTarget } from '../editor'
 import { filePathInRoot } from '../lib/file-link'
+import { lineNotes } from '../lib/line-notes'
 import { availableDestinationHistory, destinationAvailable, destinationOf, leaveSettingsDestination, sameDestination, visitDestination, stepDestination, type PageDestination, type WorkView, type DestinationHistory } from './destinations'
 import { emptyLibraryView, type LibraryViewSection, type LibraryViewState } from './library-views'
 import { FRAME } from '../design/frame'
@@ -3323,6 +3324,7 @@ export class AppStore {
         if (outcome?.warning) kept++
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
+        lineNotes.clear(key)
         const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
         if (pane) this.closePane(pane.id)
       } catch {
@@ -4442,6 +4444,7 @@ export class AppStore {
 
   #archiveHistory(runtime: RuntimeId, id: SessionId): void {
     const key = sessionKey(runtime, id)
+    lineNotes.clear(key)
     const live = this.#snapshot.sessions.get(key)
     const row = this.#snapshot.historyIdentity.find(one => sessionKey(one.runtime, one.id) === key)
       ?? (live ? summaryOfSession(live) : null)
@@ -5659,6 +5662,8 @@ export class AppStore {
    * again for a conversation it never showed.
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
+    // Notes written on its diff were for its agent, which is gone.
+    lineNotes.clear(key)
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0

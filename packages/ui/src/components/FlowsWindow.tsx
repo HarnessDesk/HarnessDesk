@@ -5,7 +5,7 @@ import { DestinationBar, useDestinationActive } from '../panels/destination-page
 import { useSnapshot, useStore } from '../state/context'
 import { runsForPolicy, useFlowCatalogue, useFlowRunCoverage } from '../lib/flow-catalogue'
 import { flowModel } from '../lib/flow-model'
-import { FrontDoor } from './FrontDoor'
+import { acceptsContext, FrontDoor } from './FrontDoor'
 import { ProjectTriggers } from './ProjectTriggers'
 import { TriggerSettings } from './TriggerSettings'
 import { ClockIcon } from './Icons'
@@ -27,6 +27,9 @@ export const FlowsWindow = ({ onOpen, onNew }: {
     else if (selection && !selected) setSelected(null)
   }, [loading, origin, roots, selection, selected])
   const detailRef = useRef<HTMLElement>(null)
+  /** A Flow that reviews changes names its starts, and a whole project is not one of them. */
+  const wholeProject = selected ? acceptsContext(selected.entry, 'project') : false
+  const changeStart = 'This Flow starts from changes, not a whole project. Start it from a branch in Git, from a pull request, or with “Request independent review…” in a conversation.'
   const exampleModel = useMemo(() => selected?.entry.policy ? flowModel(selected.entry.policy) : null, [selected?.entry.policy])
   useEffect(() => {
     if (!selected) return
@@ -66,10 +69,11 @@ export const FlowsWindow = ({ onOpen, onNew }: {
       {!loading && !roots.length && !problems.length && <Note>Open a project folder to build or start a Flow.</Note>}
       {selected && <section ref={detailRef} tabIndex={-1} aria-label={selected.entry.name}>
         <SectionHead name={selected.entry.name} action={<>
-            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
+            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || !wholeProject} title={wholeProject ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
             <Button variant="outline" size="sm" onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin)}>Edit Flow</Button>
             <Button variant="outline" size="sm" onClick={() => setSelected(null)}>Close</Button>
         </>} />
+        {!selected.entry.problem && !wholeProject && <Note>{changeStart}</Note>}
         {selected.entry.problem ? <ActionError>{selected.entry.problem}</ActionError> : exampleModel ? <FlowExample key={JSON.stringify([selected.root, selected.entry.origin, selected.entry.id])} model={exampleModel} rounds={selected.entry.policy?.budget?.rounds ?? 3} /> : <Note>This earlier Flow format has no drawable policy. Edit Flow to inspect its source.</Note>}
       </section>}
       <FlowCardGrid size="large">

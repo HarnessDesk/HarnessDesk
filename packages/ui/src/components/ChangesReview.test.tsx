@@ -2,6 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ChangesReview } from './ChangesReview'
@@ -67,10 +69,12 @@ const answer = async (method: string): Promise<unknown> => {
 }
 const request = vi.fn(answer)
 
-const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w"): void => {
+const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sessionCwd?: string): void => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'],
+    ...(sessionCwd ? { activeSessionKey: key, sessions: new Map([[key, { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: sessionCwd, turns: [] } as unknown as Session]]) } : {}),
   }
   const store = {
     subscribe: () => () => {},
@@ -104,6 +108,20 @@ const flush = async (): Promise<void> => {
 }
 
 describe('the review workspace', () => {
+  it('offers line notes only for a diff of the conversation\u2019s own checkout', async () => {
+    const offered = async (cwd: string, reviewRoot: string): Promise<boolean> => {
+      mount(() => true, true, reviewRoot, cwd)
+      await flush()
+      act(() => { container.querySelector<HTMLButtonElement>('button[aria-label^="Quote"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const found = [...container.querySelectorAll('button')].some(button => button.textContent === 'Add note…')
+      act(() => root.render(null))
+      return found
+    }
+    expect(await offered('/w', '/w')).toBe(true)
+    expect(await offered('/w/sub', '/w')).toBe(true)
+    expect(await offered('/elsewhere', '/w')).toBe(false)
+  })
+
   it('replaces the filter, view tabs and file index when the tree has no changes', async () => {
     request.mockImplementation(async (method: string) => method === 'git/status'
       ? { ...STATUS, files: [] }

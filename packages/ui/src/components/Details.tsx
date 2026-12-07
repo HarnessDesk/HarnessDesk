@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { allItems, currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { lineNotes } from '../lib/line-notes'
+import { LineNotes } from './LineNotes'
 import { useWorkingTree } from '../lib/tree-refresh'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -271,6 +273,7 @@ const Changes = ({
   const pane = usePane()
   const snapshot = useSnapshot()
   const session = useActiveSession()
+  const sessionKey = useSessionKey()
   /*
    * Three states, not two: `undefined` is "nobody has answered yet", `null` is
    * "asked, and it is not a repository".
@@ -445,6 +448,9 @@ const Changes = ({
       if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
     })
   }
+  /** Notes go to this conversation's agent, and only for its own folder's diff. */
+  const noteKey = session && ownTurn ? sessionKey : null
+  const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
   const revise = (path: string): void => toComposer(`Please revise your change to ${path}: `)
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   /** A status path is relative to the repository's top, which the session's folder may be below. */
@@ -474,6 +480,7 @@ const Changes = ({
 
   return empty ? <PanelEmpty>No changes yet</PanelEmpty> : (
     <>
+      <LineNotes sessionKey={noteKey} />
       {turnFiles.length > 0 && (
         <>
           <GroupLine left={<span ref={turnHeading} tabIndex={-1}>{`This turn · ${turnFiles.length} file${turnFiles.length === 1 ? '' : 's'}`}</span>} right={outsideCount > 0 ? <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip> : undefined} />
@@ -567,7 +574,7 @@ const Changes = ({
                       onWritten={() => setMoved((count) => count + 1)}
                     />
                   ) : fileDiff ? (
-                    <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} />
+                    <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} />
                   ) : (
                     <PanelEmpty>
                       {file.status === 'untracked'
@@ -600,7 +607,7 @@ const Changes = ({
                   <div className={styles.fileActions}>
                     <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>
                   </div>
-                  {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
+                  {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
                 </ListRowDetail>
               )}
             </div>

@@ -5,12 +5,14 @@ import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
 import { COLLAPSE_AFTER, countChanges, DiffOptions, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
 import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
-import { useStore } from '../state/context'
+import { useActiveSession, useSessionKey, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
 import { useWorkingTree } from '../lib/tree-refresh'
+import { lineNotes } from '../lib/line-notes'
+import { LineNotes } from './LineNotes'
 
 
 /**
@@ -80,6 +82,10 @@ export const ChangesReview = (props: ReviewProps) => <ReviewBody key={JSON.strin
 const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const store = useStore()
   const { active } = useDestinationPage()
+  /** The conversation that opened this review: its notes ride to its agent, but only for a diff of its own checkout. */
+  const sessionKey = useSessionKey()
+  const cwd = useActiveSession()?.cwd
+  const noteKey = sessionKey && root && cwd && (cwd === root || cwd.startsWith(`${root.replace(/\/$/, '')}/`)) ? sessionKey : null
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
@@ -202,6 +208,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             }))} />
           </>}>
             <PageStack>
+              <LineNotes sessionKey={noteKey} />
               {groups.length === 0 && (
                 <EmptyState
                   variant="inline"
@@ -272,7 +279,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                                     Revise this hunk…
                                   </Button>
                                 </PatchHeader>
-                                <DiffView diff={hunk.text} options={false} quote={{ path: file.path, send: toComposer }} />
+                                <DiffView diff={hunk.text} options={false} quote={{ path: file.path, send: toComposer, ...(noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}) }} />
                               </section>
                             ))
                           )}
