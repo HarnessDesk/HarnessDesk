@@ -79,7 +79,7 @@ export const attachAppUpdates = ({
 }) => {
   if (!updatesAllowed({ packaged, env })) {
     onMenu(null)
-    return { check: () => {}, menu: () => null, dispose: () => {} }
+    return { check: () => {}, menu: () => null, installing: () => false, dispose: () => {} }
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
@@ -283,6 +283,8 @@ export const attachAppUpdates = ({
   return {
     check,
     menu,
+    /** An install was asked for: the quit that follows is not the person's to cancel. */
+    installing: () => installing,
     dispose: () => {
       clearTimeout(first)
       clearInterval(every)

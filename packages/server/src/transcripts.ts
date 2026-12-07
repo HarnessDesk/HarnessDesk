@@ -20,6 +20,7 @@ import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTran
 import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
+import { cutTurn, isCutOff } from './cut-turn.js'
 import { reconcileProseReplay } from './reconcile-prose.js'
 
 /** The runtime has no retained transcript store yet (or it became unavailable). */
@@ -87,6 +88,30 @@ export interface Stored {
 }
 
 const FORMAT = 1
+
+/**
+ * How the host remembers a turn ended, where a read says it completed. A cut
+ * (recorded at the quit) keeps its words and time; a turn the host saw begin
+ * and never end belonged to a process that died with the app, so it is cut at
+ * the last moment the host could have known it was alive; a stopped one
+ * stays stopped. Null when the host has nothing to correct.
+ */
+const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
+  if (isCutOff(kept)) {
+    return { status: 'failed', ...(kept.error ? { error: kept.error } : {}), interruptedItems: kept.interruptedItems ?? [],
+      ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
+  }
+  if (kept.status === 'inProgress') {
+    if (running) return null
+    const cut = cutTurn(kept, savedAt ?? Number.NaN)
+    return { status: cut.status, error: cut.error, interruptedItems: cut.interruptedItems,
+      ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}) }
+  }
+  if (kept.status === 'interrupted') {
+    return { status: 'interrupted', ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
+  }
+  return null
+}
 const SETTLE_MS = 800
 
 /** A backup is incomplete if the conversation database could not be read. */
@@ -216,6 +241,18 @@ export const transcriptSessionFacts = (value: Session) => ({ runtime: value.runt
   cwd: value.cwd, createdAt: value.createdAt, updatedAt: value.updatedAt })
 
 export class TranscriptStore {
+  /**
+   * Whether the host has a turn running for a conversation right now. A turn
+   * the store holds as in progress is read as cut only when this says no: a
+   * live one is simply still going, however a backend read describes it.
+   *
+   * This covers this process's registry only. A conversation whose record is
+   * not loaded here (nothing was opened since the app started) has no running
+   * turn in this process, which is exactly the crash case: the agent that
+   * ran it died with the last process, so the turn reads as cut. A host that
+   * ever shares a runtime across processes must answer this for those too.
+   */
+  hasRunningTurn: (runtime: RuntimeId, id: SessionId) => boolean = () => false
   readonly #pending = new Map<string, PendingWrite>()
   readonly #generationConflicts = new Map<string, { owner: object; capture: PendingTranscript }>()
   readonly #writes = new Map<string, Promise<boolean>>()
@@ -1047,7 +1084,8 @@ export class TranscriptStore {
    * none; nothing else about the session changes.
    */
   async enrich(session: Session): Promise<Session> {
-    return this.#enrichFromStored(session, await this.#read(session.runtime, session.id))
+    const stored = await this.#read(session.runtime, session.id)
+    return this.#enrichFromStored(session, stored, stored?.savedAt ?? null)
   }
 
   /** The base belongs to this individual read, never to a shared session-key slot. */
@@ -1060,15 +1098,15 @@ export class TranscriptStore {
       if (observed.identity) base = { kind: 'body', identity: observed.identity }
       else if (!observed.removed && !session.partialHistory && !observed.bodyPresent) base = { kind: 'missing' }
     } catch { /* An unavailable or undecodable base is not known missing. */ }
-    return { session: this.#enrichFromStored(session, stored), base }
+    return { session: this.#enrichFromStored(session, stored, stored?.savedAt ?? null), base }
   }
 
   /** Enrich a non-conflicting synchronous replay before it can queue a write. */
   enrichReplay(session: Session, held: Session): Session {
-    return held.itemsLoaded ? this.#enrichFromStored(session, held) : session
+    return held.itemsLoaded ? this.#enrichFromStored(session, held, held.updatedAt) : session
   }
 
-  #enrichFromStored(session: Session, stored: Pick<Stored, 'turns' | 'usage' | 'title' | 'preview'> | null): Session {
+  #enrichFromStored(session: Session, stored: Pick<Stored, 'turns' | 'usage' | 'title' | 'preview'> | null, savedAt: number | null = null): Session {
     if (!stored) return session
     // A reopen that replayed nothing is as silent about the name and the
     // opening ask the agent gave before as about the turns: an agent that
@@ -1198,9 +1236,15 @@ export class TranscriptStore {
         completedAt: kept.completedAt ?? turn.completedAt ?? null,
         ...recorded,
       }
-      if (isDeepStrictEqual(enriched, turn)) return turn
+      // A backend that replays a turn the quit cut sees only that nothing
+      // follows it, and says it completed. The host watched it end — or
+      // watched it start and never end, which a crash leaves — and that
+      // account of how it ended stands, with the time the host measured.
+      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id)) : null
+      const final = ended ? { ...enriched, ...ended } : enriched
+      if (isDeepStrictEqual(final, turn)) return turn
       changed = true
-      return enriched
+      return final
     })
     // These rows are host-owned and have no vendor turn to pair with.
     // Keep only their missing items; omitted work turns still belong to rollback.

@@ -200,7 +200,23 @@ describe('the remedy beside a failed turn', () => {
     expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Fix the build' }], sessionKey(agent, sessionId('s1')))
   })
 
-  it.each(['interrupted', 'sandboxDenied', undefined])('%s offers nothing', async (code) => {
+  it('a turn stopped by a quit says so and offers Continue, which sends the conversation on', async () => {
+    const turn = failedTurn('interrupted', { error: { message: 'Stopped when HarnessDesk quit. Send a message to continue.', code: 'interrupted' } })
+    const { store, alert, button } = await renderFailed(turn)
+    expect(alert?.getAttribute('data-tone')).toBe('neutral')
+    expect(alert?.textContent).toContain('Stopped when HarnessDesk quit.')
+    expect(button?.textContent).toBe('Continue')
+    act(() => button!.click())
+    expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Continue' }], sessionKey(agent, sessionId('s1')))
+  })
+
+  it('offers Continue only on the last turn', async () => {
+    const stopped = failedTurn('interrupted')
+    const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
+    expect((await renderFailed(stopped, info(), [stopped, later])).button).toBeNull()
+  })
+
+  it.each(['sandboxDenied', undefined])('%s offers nothing', async (code) => {
     const { alert, button } = await renderFailed(failedTurn(code))
     expect(alert?.textContent).toContain('The turn failed.')
     expect(button).toBeNull()
@@ -238,6 +254,7 @@ describe('the remedy beside a failed turn', () => {
 })
 
 it('draws a stopped turn as a neutral notice, not a failure, with no retry', async () => {
+  // Continue needs a conversation to send on; this one stands alone, so only the notice shows.
   const stopped = await render({
     id: turnId('t-stopped'),
     items: [],

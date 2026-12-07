@@ -13,6 +13,7 @@ import { createInlineBrowserEngine } from './browser-engine.mjs'
 import { downloadOutcome, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
+import { attachQuitConfirmation } from './quit-confirm.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
@@ -1011,10 +1012,23 @@ app.on('activate', () => {
 
 // macOS convention: the app stays running with no windows. Quitting is explicit.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  // The windows are gone, so there is nothing to ask in front of.
+  if (process.platform !== 'darwin') { quitConfirmation.skip(); app.quit() }
+})
+
+// Quitting stops every agent turn in flight, so a quit over running work asks
+// first. Registered ahead of the disposal below, which stands down while the
+// question is open (its `asking()` is also what the signal listener reads)
+// and runs when the answer is Quit.
+const quitConfirmation = attachQuitConfirmation(app, {
+  working: () => host?.workingConversations() ?? 0,
+  env: process.env,
+  ask: showMessage,
+  installing: () => appUpdates?.installing() === true,
 })
 
 app.on('before-quit', async (event) => {
+  if (event.defaultPrevented) return
   repairStopping = true
   if (!running && !host) return
   event.preventDefault()
@@ -1045,4 +1059,4 @@ app.on('before-quit', async (event) => {
 })
 
 // SIGTERM must run the same disposal as the menu: ACP agents own separate groups.
-attachQuitSignals(app)
+attachQuitSignals(app, process, { onSignal: () => quitConfirmation.signalled(), held: () => quitConfirmation.asking() })

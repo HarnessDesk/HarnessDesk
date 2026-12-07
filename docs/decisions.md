@@ -7037,3 +7037,25 @@ and secret-bearing, and its use is a paste on the phone.
 
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
+
+## A turn the quit cut is recorded as cut, and Quit asks first
+
+Quitting kills the agents (they are the host's children), so a turn in flight
+when the host disposes is written down first as cut: `failed` with
+`error.code: 'interrupted'` ("Stopped when HarnessDesk quit."), its pending
+steps no longer pending, its time counted up to the quit. Before this the
+stored copy stayed "in progress", a backend that replays the turn with no end
+called it complete, and the transcript read "Worked for 1m 35s" over a turn
+that ran 33 s, with the closed hours counted. On a read the host's account of
+how a turn ended wins over a replay that says "completed": a recorded cut stands, a
+turn the host saw start and never end (a crash) reads as cut at the last save,
+and a stopped turn stays stopped. The cut notice offers Continue on the last
+turn, which sends the conversation on as the next message would. The desktop
+asks before a quit that would stop running work (how many conversations, Quit
+or Cancel). It does not ask when a signal (SIGTERM, SIGINT) asks to quit, when
+`HARNESSDESK_QUIT_WITHOUT_ASKING=1` is set for automation, when an update install is under
+way (the person already chose Install and restart), or when the last window closing
+quits the app (Windows and Linux). A Cancel leaves no quit under way, so a signal after
+it still quits; a quit that disposal has taken over is not interrupted by a second one.
+Keeping runs alive across a quit needs a host that outlives the window and is
+a separate piece of work.

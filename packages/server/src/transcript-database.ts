@@ -130,6 +130,8 @@ export class TranscriptDatabase {
 
   /** Whether the latest turn kept for a conversation was interrupted, read without decoding the body. */
   lastTurnInterrupted(runtime: string, id: string): boolean {
+    // A turn cut by quitting (failed, code interrupted) is not a stop: nobody stopped the work, and the Lead's work
+    // ledger would otherwise count the quit as a stop and drop an answer the person gave before it.
     const row = this.db.prepare("SELECT json_extract(payload,'$.turn.status') AS status FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1").get(runtime, id)
     return row?.status === 'interrupted'
   }

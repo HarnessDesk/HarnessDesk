@@ -1,3 +1,4 @@
+import { cutTurn } from './cut-turn.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
@@ -1419,6 +1420,7 @@ export class Host {
         if (record) this.#clearSettledHistoryPending(record)
       },
     )
+    this.#transcripts.hasRunningTurn = (runtime, id) => (this.registry.get(runtime, id)?.running.size ?? 0) > 0
     this.#transcripts.onForgotten((runtime, id) => {
       this.#forgottenTranscripts.add(`${runtime}\u0000${String(id)}`)
       this.#forgetRecoveredBody(runtime, id)
@@ -4221,6 +4223,11 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
+  /** How many conversations have a turn running, which a quit would cut off. */
+  workingConversations(): number {
+    return this.registry.all().filter((record) => record.running.size > 0).length
+  }
+
   dispose(): Promise<void> {
     if (this.#shutdown) return this.#shutdown
     this.#disposed = true
@@ -4228,7 +4235,39 @@ export class Host {
     return this.#shutdown
   }
 
+  /**
+   * A quit ends every turn still running, because the agents are this
+   * process's children. Written down first, before any runtime is told, as
+   * turns the quit cut: otherwise the stored copy still says "in progress" and
+   * a later read, meeting a backend that replays the same turn with no end,
+   * calls it finished — with the time the app stayed closed counted as work.
+   */
+  #cutRunningTurns(): void {
+    const now = Date.now()
+    // Events from the dying agents cannot undo this: `dispose()` has already
+    // set `#disposed`, which the event intake checks first, and the runtime
+    // subscriptions are removed before the transcripts flush.
+    for (const record of this.registry.all()) {
+      if (record.running.size === 0) continue
+      // One record that will not cut must not stop the quit for the others.
+      try {
+        for (const id of [...record.running]) {
+          const turn = record.session.turns.find((entry) => entry.id === id)
+          if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
+          record.running.delete(id)
+        }
+        if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
+          this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
+        }
+        this.#recordSessionIndex(record.session, true)
+      } catch (error) {
+        this.#logger.warn('a turn cut by the quit could not be recorded', { error: String(error) })
+      }
+    }
+  }
+
   async #finishShutdown(): Promise<void> {
+    this.#cutRunningTurns()
     this.#computerTurns.clear()
     // A phone's session starts ending first, so its windows go back while the helper can still be asked; it is
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
