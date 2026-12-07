@@ -18,7 +18,7 @@
  *                       the branch itself
  *  - anything else    → two message chunks and end_turn
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -1295,10 +1295,9 @@ const handlers = {
       if (process.env.FAKE_ACP_START_ENTERED) {
         appendFileSync(process.env.FAKE_ACP_START_ENTERED, `${JSON.stringify({ pid: process.pid, keyPresent: Boolean(keyName && process.env[keyName]), matchesExpected: Boolean(keyName && process.env[keyName] === process.env.FAKE_ACP_EXPECT_KEY) })}\n`)
       }
-      if (!existsSync(startGate)) await new Promise(resolve => {
-        const watcher = watch(dirname(startGate), () => { if (existsSync(startGate)) { watcher.close(); resolve() } })
-        if (existsSync(startGate)) { watcher.close(); resolve() }
-      })
+      // Poll rather than watch: a folder watch can go live a moment after it
+      // returns, and a gate written in that moment would hold this process forever.
+      while (!existsSync(startGate)) await new Promise(resolve => setTimeout(resolve, 10))
     }
     const startDelay = Number(process.env.FAKE_ACP_START_DELAY_MS ?? 0)
     if (startDelay > 0) await new Promise(resolve => setTimeout(resolve, startDelay))
