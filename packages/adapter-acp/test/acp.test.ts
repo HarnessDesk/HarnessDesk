@@ -1437,7 +1437,9 @@ test('the per-tool MCP adapter presents the session label and preserves each Gem
       ['Allow all server tools for this session', 'Allows every tool from this server for this session.'],
       ['Allow tool for this session', 'Allows this tool for the rest of this session.'],
       ['Allow tool for all future sessions', 'Saves approval for this tool in future sessions.'],
-      ['Allow once', undefined],
+      // A name that only repeats its kind reads as every runtime's card does;
+      // the board card puts the presentation's own "Allow once" back.
+      ['Allow', undefined],
       ['Deny', undefined],
     ])
     await session.respondToApproval(approval.id, { type: 'option', optionId: 'proceed_once' })

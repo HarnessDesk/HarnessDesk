@@ -215,3 +215,48 @@ export const recommendedOptionValues = (options: readonly ConfigOption[]): Recor
   Object.fromEntries(options.flatMap(option => option.recommendedValue !== undefined
     && refuseOptionValue(option, option.recommendedValue) === null
     ? [[option.id, option.recommendedValue]] : []))
+
+/**
+ * HarnessDesk's own answer to an agent that asks before it acts but declares
+ * no permission control of its own.
+ *
+ * Any ACP agent may ask over `session/request_permission`, and some — those
+ * that expose no mode, no approval policy, nothing under `_permissions` — ask
+ * for every command, every edit and every tool call, with no way to say
+ * otherwise up front. The host is the one answering those requests, so the
+ * host can hold the person's standing answer: the adapter declares this
+ * option in the Permissions slot, and with `allow` it answers each request
+ * itself with the agent's allow-once choice. Nothing is remembered agent-side,
+ * a question still goes to the person, and a conversation under a seat's
+ * ceiling, at any level, is never answered for: there `allow` is greyed with
+ * `allowRefused` as its reason. It is an ordinary option, so it persists,
+ * warns and switches exactly as an agent's own permission control does;
+ * `allow` is marked high risk for the same reason "Never ask" is.
+ */
+export const HOST_APPROVALS_OPTION_ID = 'harnessdesk.approvals'
+
+/** `ask` puts each request to the person; `allow` answers it with the agent's allow-once choice. */
+export type HostApprovals = 'ask' | 'allow'
+
+export const hostApprovalsOption = (currentValue: HostApprovals, allowRefused?: string): SelectOption => ({
+  type: 'select',
+  id: HOST_APPROVALS_OPTION_ID,
+  category: '_permissions',
+  label: 'Approvals',
+  description: 'What HarnessDesk does when the agent asks before acting.',
+  recommendedValue: 'ask',
+  currentValue,
+  choices: [
+    { value: 'ask', label: 'Ask me' },
+    {
+      value: 'allow',
+      label: 'Allow without asking',
+      description: 'Allows each request once. Questions still come to you.',
+      risk: 'high',
+      ...(allowRefused ? { disabled: allowRefused } : {}),
+    },
+  ],
+})
+
+/** Why a seat's conversation cannot be set to allow without asking. */
+export const HOST_APPROVALS_CEILING_REFUSAL = 'A seat under a ceiling asks you before each action.'

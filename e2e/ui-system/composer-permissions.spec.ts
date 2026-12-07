@@ -20,12 +20,14 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
       }
     }).toPass()
     await expect(composer.locator('[data-composer-track="permissions"]')).toHaveCount(1)
-    await expect(composer.locator('[title="This agent has no permission setting"]')).toHaveCount(0)
+    await expect(composer.locator('[title="This runtime has no permission setting"]')).toHaveCount(0)
     await expect(composer.locator('[data-composer-track="mode"]')).toHaveCount(name === 'Cursor' ? 0 : 1)
     const model = composer.locator('[data-composer-track="model"] [data-slot="text"]')
     await expect(model.first()).toBeVisible()
     expect(await model.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
   }
+  // An agent with no permission control of its own gets the host's approvals choice.
+  await expect(fixture.locator('[data-permissions-agent="Cursor"]').getByRole('button', { name: 'Permissions — Ask me' })).toBeVisible()
   const mixed = fixture.locator('[data-permissions-agent="Claude Code"]')
   await mixed.getByRole('button', { name: 'Permissions — Accept edits' }).click()
   await expect(page.getByRole('menuitemradio', { name: 'Plan', exact: true })).toHaveCount(0)

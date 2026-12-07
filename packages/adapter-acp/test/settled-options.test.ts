@@ -99,7 +99,8 @@ test('an answer that names some controls sets those, keeps the rest, and says no
     assert.deepEqual(running(session), { effort: 'medium', thinking: true })
     assert.deepEqual(
       session.options().map((option) => option.id),
-      ['model', 'effort', 'thinking'],
+      // The last is the host's own approvals control: this agent declares no permissions.
+      ['model', 'effort', 'thinking', 'harnessdesk.approvals'],
       'the controls the answer did not name are still there',
     )
   } finally {

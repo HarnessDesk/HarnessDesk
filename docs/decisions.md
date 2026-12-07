@@ -7077,3 +7077,79 @@ a separate piece of work.
   turn failed stops being the default for its agent.
 - **Switch agent needs a resting conversation, and an errored one rests.** `status.error`
   after a failed turn is nothing running, so it is admitted, in the interface and the host.
+
+## An agent with no permission control gets the host's Approvals choice — 2026-12-07
+
+Some agents over ACP declare no permission control and ask through
+`session/request_permission` before every shell command, every write and every
+desk tool call: one sitting took 78 approval clicks, the next 20. The composer
+said the runtime had no permission setting, and said it too for an agent that
+simply had not reported its options yet.
+
+The adapter now adds one `_permissions` option of the host's own,
+`harnessdesk.approvals` (`hostApprovalsOption` in the protocol), whenever the
+agent declares no permission control. A permission control is a `_permissions`
+option, or a mode whose wire id is a known permission posture (`yolo`,
+`bypassPermissions`, `acceptEdits` and the like; `PERMISSION_MODE_IDS` in the
+adapter), so two controls never share the slot. It offers **Ask me** and
+**Allow without asking**; the second is `risk: 'high'`, so the rules for
+elevated permission choices apply unchanged: switching agents refuses it, the
+slot shows its tone, and a conversation the Lead starts (the only caller of the
+cautious start) drops it as a saved pick. A conversation started from a phone
+is not cautious: it takes a saved Allow like any other saved high-risk pick.
+The option is never sent to the agent, neither when a conversation opens nor on
+a one-off options probe. When the agent declares a permission control of its
+own, the host option disappears and its Allow is dropped; if the agent
+withdraws that control later, the host option comes back asking.
+
+Under Allow without asking the adapter answers a request itself, and only when
+all of these hold:
+
+- the conversation stands under no seat ceiling, at any level. Only a read
+  ceiling is enforced in the adapter; an edit, publish or merge seat whose
+  runtime has nothing to hold the ceiling with is held as asked, and the person
+  answering each card is its whole enforcement. On such a conversation Allow is
+  greyed with its reason, a saved or rested Allow is dropped when it opens or
+  reopens, and the host refuses setting it from a window (`seatApprovalsRefusal`);
+- the request is not a question carried as a permission and not a mode switch;
+- the agent is not planning: its mode is not a planning mode (the declared
+  `collaboration.planValue`, or a known planning id such as `plan` or `ask`).
+  An agent may ask to leave a plan with a request of any kind, and an ask made
+  while planning cannot be told apart from that one by its shape, so every
+  request made while planning goes to the person. A planning mode under an
+  id we do not know is the gap left; it is closed by the agent declaring
+  `collaboration`;
+- the agent offers exactly one `allow_once` choice, which is the one taken.
+  A request offering only a grant that outlives the call (`allow_always`), or
+  several ways to say yes, goes to the person.
+
+The default is Ask me. It is what an agent with its own control recommends for
+a new conversation (ask when it matters, never never-ask), and an elevated
+choice should be made by the person, not inherited. The choice carries
+through the per-runtime saved defaults and a quiet release within the running
+desk; after a restart a conversation asks again, because only model and effort
+are remembered across one.
+
+Desk tools (`harnessdesk__browser_*` and the rest) are not exempted under Ask
+me. They are gated on the host — the ceiling gate, the caller token that ties a
+call to its conversation, and the plugin permission gate — but an agent that is
+not our own bridge reports only a title, and a server of the same name in a
+project's configuration can send that title. The earlier decision, "A seat
+whose agent asks before every MCP tool is explained to its person, never
+answered for", stands. What changes is the card: it names a desk tool by its
+own title ("Use the harnessdesk server to open a page") when the request is
+titled `mcp__harnessdesk__tool`, `harnessdesk__tool` or `tool (harnessdesk MCP
+Server)`, and the choices read Deny, Always allow, Allow in that order, as on
+every other runtime's card, so an agent that honours Always allow stops asking
+after one click. A single-underscore `harnessdesk_tool` is shown as sent: it
+cannot tell a server's name from its tool's, so a server named
+`harnessdesk_git` would otherwise read as the desk's own Git tools.
+Exempting desk tools outright needs a name a project cannot claim, such as a
+per-session server name, or a peer that proves which server asked.
+
+Rule: the host answers an agent's permission request only for an agent that
+declares no permission control, only under the person's Allow without asking,
+never on a conversation opened under a seat's ceiling, never while the agent
+is planning, and only with the agent's single allow-once choice. An existing
+conversation adopted as a seat keeps a live Allow it already had until it is
+reopened (it has no ceiling to protect); the host refuses any new Allow on it.

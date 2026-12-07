@@ -91,17 +91,31 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
 
   for (const reason of [
     'Only one runtime is available',
-    'This runtime has no permission setting',
-    'This runtime has no model setting',
+    'The runtime has not reported its settings yet',
   ]) {
     const control = container.querySelector<HTMLButtonElement>(`button[title="${reason}"]`)
     expect(control, reason).not.toBeNull()
     expect(control?.getAttribute('aria-disabled'), reason).toBe('true')
     expect(control?.disabled, reason).toBe(false)
   }
+  // Nothing reported yet is not the same as nothing there.
+  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
+  expect(container.querySelector('[title="This runtime has no permission setting"]')).toBeNull()
   expect(container.querySelector('[data-composer-track="extension"] button')).toBeNull()
   expect(container.querySelector('[data-composer-track="more"] button')).toBeNull()
   expect(container.querySelector('button[aria-label="Usage"][data-info-source="context"]')).not.toBeNull()
+})
+
+it.each([false, true])('says a runtime has no permission or model setting only once it has reported its controls (live: %s)', (isLive) => {
+  const key = sessionKey(agent.id, liveSession.id)
+  const state: AppSnapshot = { ...snapshot(), draftOptions: [], sessions: new Map([[key, { ...liveSession, options: [] }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const controls = <><PermissionControl /><ModelControl /></>
+  act(() => root.render(<StoreProvider store={store}>
+    {isLive ? <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}>{controls}</PaneProvider> : controls}
+  </StoreProvider>))
+  expect(container.querySelector('button[title="This runtime has no permission setting"]')).not.toBeNull()
+  expect(container.querySelector('button[title="This runtime has no model setting"]')).not.toBeNull()
 })
 
 const permissionMode: ConfigOption = {

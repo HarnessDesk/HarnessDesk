@@ -42,7 +42,7 @@ const mount = (approval: Approval, runtimeInfo: RuntimeInfo = info, placement: '
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
-    contributions: [boardToolContribution],
+    contributions: [boardToolContribution, browserToolContribution],
     activeRuntime: RUNTIME,
     runtimes: [runtimeInfo],
     approvals: [{ key: KEY, approval }],
@@ -78,6 +78,12 @@ const boardToolContribution = {
   kind: 'tool', namespace: 'harnessdesk', name: 'list_intents',
   description: 'The shared board for this workspace: every intent (piece of work), its state — open, claimed, blocked, done — who holds it, the files it owns, and what depends on what.',
   id: 'team/list_intents', owner: 'team', revision: 1, scope: 'session', inputSchema: {},
+} as unknown as AppSnapshot['contributions'][number]
+
+const browserToolContribution = {
+  kind: 'tool', namespace: 'browser', name: 'browser_open', title: 'Open a page',
+  description: 'Open a URL in the Browser pane and return a screenshot.',
+  id: 'browser/browser_open', owner: 'browser', revision: 1, scope: 'session', inputSchema: {},
 } as unknown as AppSnapshot['contributions'][number]
 
 const boardApproval = (summary: string, options: readonly ApprovalOption[]): Extract<Approval, { type: 'permission' }> => ({
@@ -206,6 +212,13 @@ it.each([
 
 it.each([
   ['mcp__harnessdesk__git_log', "Use the harnessdesk server's Git log tool"],
+  // A tool whose own title is known reads the way its transcript row does, in every spelling agents send.
+  ['harnessdesk__browser_open', 'Use the harnessdesk server to open a page'],
+  ['mcp__harnessdesk__browser_open', 'Use the harnessdesk server to open a page'],
+  // A single underscore cannot tell a server's name from its tool's: a server named `harnessdesk_git` is not the desk.
+  ['harnessdesk_browser_open', 'harnessdesk_browser_open'],
+  ['harnessdesk_git_log', 'harnessdesk_git_log'],
+  ['harnessdesk__not_a_desk_tool', 'harnessdesk__not_a_desk_tool'],
   ['find_files (harnessdesk MCP Server)', "Use the harnessdesk server's Find files tool"],
   ['mcp__other__git_log', 'mcp__other__git_log'],
   ['mcp__harnessdesk__edit_file', 'mcp__harnessdesk__edit_file'],

@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { runtimeId, type ConfigOption, type RuntimeInfo } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, hostApprovalsOption, runtimeId, type ConfigOption, type RuntimeInfo } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ModeControl, PermissionControl } from './ComposerControls'
@@ -40,7 +40,7 @@ it.each([true, false])('shows adapter option notes only with the capability (ena
 })
 it('splits adapter-declared permission modes into one Permissions slot and a collaboration control', () => {
   draw(permissionMode)
-  expect(container.querySelector('[title="This agent has no permission setting"]')).toBeNull()
+  expect(container.querySelector('[title="This runtime has no permission setting"]')).toBeNull()
   const permissions = container.querySelector('[data-composer-track="permissions"] button')!
   expect(permissions.getAttribute('aria-label')).toContain('Permissions')
   expect(container.querySelector('[data-composer-track="mode"]')?.textContent).toContain('Act')
@@ -112,4 +112,21 @@ it('does not hang a permission level\'s sentence on Act or Plan', () => {
   draw(claudeModes)
   act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="mode"] button')!.click())
   expect([...document.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent)).toEqual(['Act', 'Plan'])
+})
+it('offers the host approvals control in place of the missing-setting placeholder for an agent with none of its own', async () => {
+  const setOption = draw(hostApprovalsOption('ask'))
+  expect(container.querySelector('[title="This runtime has no permission setting"]')).toBeNull()
+  const trigger = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
+  expect(trigger.textContent).toContain('Ask me')
+  act(() => trigger.click())
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(rows).toHaveLength(2)
+  expect(rows.map(row => row.textContent?.trim())).toEqual(['Ask me', 'Allow without asking'])
+  expect(rows[1]?.closest('[title]')?.getAttribute('title')).toBe('Allows each request once. Questions still come to you.')
+  const allow = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.includes('Allow without asking'))!
+  await act(async () => allow.click())
+  expect(setOption).toHaveBeenLastCalledWith(HOST_APPROVALS_OPTION_ID, 'allow')
+  expect(container.querySelector('[data-composer-track="permissions"] button')?.textContent).toContain('Allow without asking')
+  // No collaboration control is invented for it.
+  expect(container.querySelector('[data-composer-track="mode"]')).toBeNull()
 })

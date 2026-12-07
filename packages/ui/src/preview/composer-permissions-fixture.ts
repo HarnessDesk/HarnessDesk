@@ -1,4 +1,4 @@
-import type { ConfigOption } from '@harnessdesk/protocol'
+import { hostApprovalsOption, type ConfigOption } from '@harnessdesk/protocol'
 
 const permissionMode: ConfigOption = {
   id: 'mode', type: 'select', category: '_permissions', label: 'Mode', description: 'Session permission mode',
@@ -19,7 +19,7 @@ export const permissionVariants = [
       choices: [{ value: 'default', label: 'Default' }, { value: 'plan', label: 'Plan' }] },
   ] as ConfigOption[] },
   { name: 'Claude Code', model: 'Opus 5', options: [permissionMode] },
-  { name: 'Cursor', model: 'Composer 2', options: [
-    { id: 'auto_approve', type: 'boolean', category: '_permissions', label: 'Auto-approve', currentValue: false },
-  ] as ConfigOption[] },
+  // An agent that declares no permission control of its own: the host holds
+  // the approvals choice for it.
+  { name: 'Cursor', model: 'Composer 2', options: [hostApprovalsOption('ask')] as ConfigOption[] },
 ]

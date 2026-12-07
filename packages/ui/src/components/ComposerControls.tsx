@@ -249,6 +249,9 @@ const useStaleDefaults = (slot: ComposerOptionSlot): readonly StaleDefault[] => 
   return (runtime ? snapshot.staleDraftDefaults[runtime] ?? [] : []).filter((one) => slotForCategory(one.category) === slot)
 }
 
+/** Why a control is greyed before the runtime has said which controls it has. */
+const NOT_REPORTED = 'The runtime has not reported its settings yet'
+
 const DefaultWarning = () => <IssueMark message="Stale saved default" />
 
 const StaleDefaultRows = ({ stale }: { stale: readonly StaleDefault[] }) => {
@@ -473,10 +476,12 @@ export const PermissionControl = () => {
   const stale = useStaleDefaults('permissions')
 
   if (options.length === 0) {
+    // Absent is a fact only once the runtime has reported its controls; before
+    // that (a draft still probing, a conversation not opened) nothing is known.
     return (
       <OptionTrack name="permissions" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Permissions" reason="This runtime has no permission setting" narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label="Permissions" reason={all ? 'This runtime has no permission setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ShieldIcon size={13} />
           </MissingOptionControl>
         </InToolbar>
@@ -601,7 +606,7 @@ export const ModelControl = () => {
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Model" reason="This runtime has no model setting" narrow={folded} tight={tight}>
+          <MissingOptionControl stale={stale} label="Model" reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={folded} tight={tight}>
             <ModelIcon size={13} />
           </MissingOptionControl>
         </InToolbar>

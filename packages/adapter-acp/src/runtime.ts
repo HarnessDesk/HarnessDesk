@@ -70,6 +70,10 @@ import {
   type UserMessageItem,
   type PeelOptions,
   findOption,
+  hostApprovalsOption,
+  HOST_APPROVALS_CEILING_REFUSAL,
+  HOST_APPROVALS_OPTION_ID,
+  type HostApprovals,
   peelUserContent,
   refuseOptionValue,
   OptionRefusedError,
@@ -1116,6 +1120,11 @@ export class AcpRuntime implements AgentRuntime {
     const chosen = this.#discoveredLaunch === undefined ? this.#launch : this.#discoveredLaunch
     return chosen && 'command' in chosen ? chosen : null
   }
+  /** Whether this conversation stands under a seat's ceiling, at any level. */
+  standsUnderCeiling(id: SessionId): boolean {
+    return this.#standingCeilings.has(id) || this.#sessionCeilings.has(id)
+  }
+
   get isUnifiedGrok(): boolean {
     return this.#selectedLaunch?.unified !== undefined || (
       this.#discoveredLaunch === undefined && !this.#launch && this.#restored?.launchedVersion?.endsWith(' [unified]') === true
@@ -1174,6 +1183,13 @@ export class AcpRuntime implements AgentRuntime {
   /** Read ceiling enforcement is claimed only after an ACP peer advertises the bridge contract. */
   #readCeiling = false
   readonly #sessionCeilings = new Map<SessionId, CeilingLevel>()
+  /**
+   * Every conversation opened under a seat's ceiling, at any level. Only a
+   * read ceiling is enforced in here (`#sessionCeilings`); an edit, publish
+   * or merge seat is held as asked, so the person answering each card is the
+   * whole of its enforcement, and nothing here may answer for them.
+   */
+  readonly #standingCeilings = new Set<SessionId>()
   /** Handles opened with the peer's native guard, distinct from a requested ceiling. */
   readonly #readGuardedSessions = new WeakSet<AcpSession>()
   /**
@@ -3361,7 +3377,7 @@ export class AcpRuntime implements AgentRuntime {
       // can only apply a dimension while spawning the agent.
       const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', {
         cwd: where,
-        ...(Object.keys(values ?? {}).length > 0 ? { _meta: { harnessdesk: { options: values } } } : {}),
+        ...(Object.keys(forTheAgent(values)).length > 0 ? { _meta: { harnessdesk: { options: forTheAgent(values) } } } : {}),
       }, undefined, true)
       probe = AcpSession.probe(this, opened, where)
       if (values?.['model'] === undefined) this.#rememberDefaultModel(where, probe)
@@ -4285,8 +4301,10 @@ export class AcpRuntime implements AgentRuntime {
       ...(options.options ?? {}),
     }
     const heldCeiling = options.requestedCeiling && this.#readCeiling && options.requestedCeiling === 'read' ? 'read' : undefined
-    const sessionMeta = Object.keys(initial).length > 0 || heldCeiling
-      ? { harnessdesk: { ...(Object.keys(initial).length > 0 ? { options: initial } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}) } }
+    // The host's own approvals control is answered here, never by the agent.
+    const forAgent = forTheAgent(initial)
+    const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling
+      ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}) } }
       : {}
     const result = await this.#openWithTools<AcpNewSessionResult>('session/new', {
       cwd: options.cwd,
@@ -4302,7 +4320,7 @@ export class AcpRuntime implements AgentRuntime {
               this.info.capabilities.sessionEnvironment,
             ),
           }
-        : Object.keys(initial).length > 0 || heldCeiling
+        : Object.keys(forAgent).length > 0 || heldCeiling
           ? { _meta: sessionMeta }
           : {}),
     }, options.attachments)
@@ -4313,6 +4331,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.set(session.id, session)
     this.#invalidateSearchListing()
     if (options.requestedCeiling === 'read') this.#sessionCeilings.set(session.id, 'read')
+    if (options.requestedCeiling) this.#standingCeilings.add(session.id)
     if (heldCeiling) this.#readGuardedSessions.add(session)
     if (options.attachments) this.#attachmentInputs.set(session.id, options.attachments)
     this.#learnCatalog(result)
@@ -4357,6 +4376,16 @@ export class AcpRuntime implements AgentRuntime {
           })
           continue
         }
+        // A saved Allow has no place on a seat's conversation, nor on an
+        // agent that holds its own permission control: dropped, never sent.
+        if (id === HOST_APPROVALS_OPTION_ID) {
+          const held = findOption(session.options(), id)
+          const refusal = held ? refuseOptionValue(held, value) : 'the agent holds its own permission control'
+          if (refusal) {
+            this.#config.logger?.debug?.('initial pick has no place in this session', { option: id, reason: refusal })
+            continue
+          }
+        }
         await session.setOption(id, value)
       }
     } catch (error) {
@@ -4388,6 +4417,7 @@ export class AcpRuntime implements AgentRuntime {
     const environment = options.environment ? laneEnvironmentOf(options.environment) : saved
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
     if (requestedCeiling === 'read') this.#sessionCeilings.set(id, 'read')
+    if (requestedCeiling) this.#standingCeilings.add(id)
     const heldCeiling: CeilingLevel | undefined = this.#readCeiling && requestedCeiling === 'read' ? 'read' : undefined
     if (saved && environment && JSON.stringify(saved) !== JSON.stringify(environment)) {
       throw new Error('A live session cannot change its lane environment.')
@@ -4695,6 +4725,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
+    // A branch of a seat's conversation is still the seat's.
+    if (requestedCeiling || this.standsUnderCeiling(id)) this.#standingCeilings.add(session.id)
     if (heldRead) this.#readGuardedSessions.add(session)
     if (attachments) this.#attachmentInputs.set(session.id, attachments)
     const warnings: string[] = []
@@ -4946,6 +4978,15 @@ export class AcpRuntime implements AgentRuntime {
       if (this.#sessionCeilings.get(session.id) === 'read' && this.#admittedByReadCeiling(request)) {
         const allow = request.options.find(option => option.kind === 'allow_once')
         if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+      }
+      // The person's standing answer, for an agent with no permission control
+      // of its own (`hostApprovalsOption`). Never under a ceiling of any
+      // level: a read seat's requests keep the path above, and an edit,
+      // publish or merge seat is held as asked, so its card is the only thing
+      // between the agent and a push or a merge.
+      if (!this.standsUnderCeiling(session.id)) {
+        const allow = session.allowedWithoutAsking(request)
+        if (allow) return { outcome: { outcome: 'selected', optionId: allow } }
       }
       return session.requestPermission(request)
     }
@@ -5543,6 +5584,65 @@ const questionOf = (
   }
 }
 
+/** Picks as the agent may hear them: the host's own approvals control never leaves the host. */
+const forTheAgent = (values: Readonly<Record<string, OptionValue>> | undefined): Record<string, OptionValue> => {
+  const { [HOST_APPROVALS_OPTION_ID]: _hostHeld, ...rest } = values ?? {}
+  return rest
+}
+
+/**
+ * Mode ids an agent uses for a permission posture of its own — one that lets
+ * it act without asking. A mode list says nothing about what a mode allows,
+ * so these are the wire ids agents are known to send; a mode choice the
+ * adapter marks high risk counts too. Either means the agent holds its own
+ * control, and two never sit in one slot.
+ */
+const PERMISSION_MODE_IDS = new Set(['bypassPermissions', 'acceptEdits', 'dontAsk', 'yolo', 'autoEdit', 'auto_edit', 'auto-edit', 'autoApprove', 'auto_approve', 'full-access', 'full_access'])
+
+/**
+ * Mode ids in which the agent only reads and plans. A request made in one of
+ * them can be the agent asking to leave it, whatever kind it carries, so it is
+ * always the person's.
+ */
+const PLANNING_MODE_IDS = new Set(['plan', 'ask', 'architect', 'read-only', 'readonly', 'read_only'])
+
+/** Whether the agent declares a permission control of its own: a `_permissions` option, or a permission mode. */
+const agentHoldsPermissions = (options: readonly AcpConfigOption[], modes: AcpSessionModeState | null): boolean =>
+  options.some((option) => acpCategory(option.id, option.category) === '_permissions' ||
+    (acpCategory(option.id, option.category) === 'mode' && (option.options ?? []).some((choice) => PERMISSION_MODE_IDS.has(String(choice.value))))) ||
+  (modes?.availableModes ?? []).some((mode) => PERMISSION_MODE_IDS.has(mode.id))
+
+/** Whether the agent is planning: a request then may be its ask to stop, whatever kind it carries. */
+const planning = (options: readonly ConfigOption[]): boolean =>
+  options.some((option) => option.type === 'select' && (
+    option.collaboration ? option.currentValue === option.collaboration.planValue
+      : option.category === 'mode' && PLANNING_MODE_IDS.has(String(option.currentValue))))
+
+/**
+ * How a permission card names one of the agent's choices.
+ *
+ * ACP types every choice by its kind, and that kind is what the card acts on.
+ * An agent that names a choice after its kind — "allow once", "reject once",
+ * lower case — has said nothing the kind does not, and the card reads it in
+ * the words every other runtime's card uses. A name that says more (a scope,
+ * a server, a library to choose) is the agent's own and is kept, set in
+ * sentence case.
+ */
+const PLAIN_CHOICES: Readonly<Record<string, string>> = {
+  allow_once: 'Allow',
+  allow_always: 'Always allow',
+  reject_once: 'Deny',
+  reject_always: 'Always deny',
+}
+const GENERIC_CHOICE = /^(?:(?:allow|approve|accept|reject|deny|decline)(?: once| always)?|always (?:allow|approve|accept|reject|deny|decline))$/i
+
+export const permissionChoiceLabel = (option: { readonly name: string; readonly kind: string; readonly optionId: string }): string => {
+  const name = option.name.trim()
+  const plain = PLAIN_CHOICES[option.kind]
+  if (plain && (GENERIC_CHOICE.test(name) || !name)) return plain
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : option.optionId
+}
+
 /**
  * A skill's shell command, as the bridge's PreSkillShellCommand hook claims
  * it. Trusted only from a bridge HarnessDesk ships, which strips the same
@@ -5612,9 +5712,32 @@ class AcpSession implements AgentSession {
   readonly runtime
   readonly #host: AcpRuntime
   readonly #cwd: string
-  #modes: AcpSessionModeState | null
+  #declaredModes: AcpSessionModeState | null = null
   #models: AcpModelState | null
-  #configOptions: readonly AcpConfigOption[]
+  #declaredOptions: readonly AcpConfigOption[] = []
+  /*
+   * Every change to what the agent declares passes here, so the moment it
+   * declares a permission control of its own the host's standing answer is
+   * dropped. Withdrawn again later, the control comes back asking: an Allow
+   * the person set before is never revived by the agent's own churn.
+   */
+  get #modes(): AcpSessionModeState | null { return this.#declaredModes }
+  set #modes(next: AcpSessionModeState | null) {
+    this.#declaredModes = next
+    if (agentHoldsPermissions(this.#declaredOptions, next)) this.#approvals = 'ask'
+  }
+  get #configOptions(): readonly AcpConfigOption[] { return this.#declaredOptions }
+  set #configOptions(next: readonly AcpConfigOption[]) {
+    this.#declaredOptions = next
+    if (agentHoldsPermissions(next, this.#declaredModes)) this.#approvals = 'ask'
+  }
+  /**
+   * The person's standing answer to this agent's permission requests, held
+   * here because the agent declares no control for it (`hostApprovalsOption`).
+   * It starts at asking on every open, reopen after a restart and fork: only
+   * the person, or a pick they saved, moves it.
+   */
+  #approvals: HostApprovals = 'ask'
   /**
    * How many times the agent has re-declared its controls on its own
    * (`config_option_update`) and its model (`current_model_update`). A setter
@@ -5884,7 +6007,50 @@ class AcpSession implements AgentSession {
         })
       }
     }
+    // An agent that declares nothing about permissions still asks over
+    // `session/request_permission`; the host answers those, so the host's
+    // own control stands in the Permissions slot. One the agent declares,
+    // here or after any later change, takes the slot back.
+    // A seat's conversation shows the control asking, with Allow greyed.
+    if (this.#hostHoldsApprovals(options)) {
+      options.push(this.#host.standsUnderCeiling(this.id)
+        ? hostApprovalsOption('ask', HOST_APPROVALS_CEILING_REFUSAL)
+        : hostApprovalsOption(this.#approvals))
+    }
     return options
+  }
+
+  /** Whether the agent left permissions to the host: it declares no control of its own for them. */
+  #hostHoldsApprovals(declared: readonly ConfigOption[]): boolean {
+    return !agentHoldsPermissions(this.#configOptions, this.#modes) &&
+      !declared.some((option) => option.category === '_permissions' || option.id === HOST_APPROVALS_OPTION_ID)
+  }
+
+  /** Whether the host's approvals control is on this conversation right now. */
+  #approvalsHeld(): boolean {
+    return !this.#configOptions.some((entry) => entry.id === HOST_APPROVALS_OPTION_ID) &&
+      this.options().some((option) => option.id === HOST_APPROVALS_OPTION_ID)
+  }
+
+  /**
+   * The allow-once choice to answer a request with, when the person chose
+   * not to be asked; null when the request goes to the person.
+   *
+   * Only an allow-once choice is ever taken, so the agent remembers nothing
+   * past this one call — an always-allow can outlive the session, and on some
+   * agents the conversation. A request is the person's when it is a question
+   * (our bridge's shape, or any request offering more than one way to say
+   * yes, which is a choice and not a permission), when it asks to switch
+   * mode or arrives while the agent is planning (leaving a plan is a review,
+   * not an access, and an agent may not type it `switch_mode`), when the
+   * conversation stands under a seat's ceiling, or when the control is not
+   * the host's to hold any more.
+   */
+  allowedWithoutAsking(request: AcpPermissionRequest): string | null {
+    if (this.#approvals !== 'allow' || this.#reopenPhase || this.#host.standsUnderCeiling(this.id) || !this.#approvalsHeld()) return null
+    if (questionOf(request) || request.toolCall.kind === 'switch_mode' || planning(this.options())) return null
+    const once = request.options.filter((option) => option.kind === 'allow_once')
+    return once.length === 1 ? once[0]!.optionId : null
   }
 
   /**
@@ -5915,6 +6081,12 @@ class AcpSession implements AgentSession {
     }
     const refusal = refuseOptionValue(option, value)
     if (refusal) throw new OptionRefusedError(refusal, id, value, false)
+    // The host's own control never reaches the agent: it is answered here.
+    if (id === HOST_APPROVALS_OPTION_ID && this.#approvalsHeld()) {
+      this.#approvals = value === 'allow' ? 'allow' : 'ask'
+      this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
+      return
+    }
     // A config option takes precedence over ACP's v1 modes when both expose
     // the same id. `options()` already follows that rule; route the write
     // through the same source the composer displayed.
@@ -7051,7 +7223,7 @@ class AcpSession implements AgentSession {
         return {
           id: option.optionId,
           once: option.kind === 'reject_once' || option.kind === 'allow_once',
-          label: option.name,
+          label: permissionChoiceLabel(option),
           ...(geminiGrant ? { description: geminiGrant.description, grant: geminiGrant.grant } : {}),
           intent:
             option.kind === 'allow_once'

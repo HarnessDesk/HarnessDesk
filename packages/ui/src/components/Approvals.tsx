@@ -5,7 +5,7 @@ import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessde
 
 import { useIsFocusedPane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
-import { boardToolPhrase } from '../lib/tool-names'
+import { boardToolPhrase, toolSentences } from '../lib/tool-names'
 import { approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
@@ -114,12 +114,14 @@ const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fil
   </>
 )
 
-const PermissionBody = ({ approval, hideSummary = false }: {
+const PermissionBody = ({ approval, hideSummary = false, sentences }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
+  /** The desk tools' own titles, so a desk tool is named the way its transcript row names it. */
+  sentences: ReadonlyMap<string, string>
 }) => (
   <>
-    {!hideSummary && !approval.facts?.length && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary)}</ApprovalReason>}
+    {!hideSummary && !approval.facts?.length && <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -264,7 +266,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   takeFocus?: boolean
 } = {}) => {
   const store = useStore()
-  const { approvals, home, sessions, workspace } = useSnapshot()
+  const { approvals, contributions, home, sessions, workspace } = useSnapshot()
+  const sentences = useMemo(() => toolSentences(contributions), [contributions])
   const runtime = useRuntime()
   const key = useSessionKey()
   const focused = useIsFocusedPane()
@@ -407,7 +410,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
           {approval.type === 'permission' && <>
-            <PermissionBody approval={approval} hideSummary={explainBoardTool} />
+            <PermissionBody approval={approval} hideSummary={explainBoardTool} sentences={sentences} />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}
           {approval.type === 'userInput' && (

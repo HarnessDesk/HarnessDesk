@@ -81,7 +81,8 @@ const recordOpen = (method, sessionId, cwd, meta, mcpServers) => {
     const filtered = process.env.FAKE_ACP_ATTACHMENTS === '1' ? { filtered: Boolean(meta?.harnessdesk?.attachments) } : {}
     const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null } : {}
     const servers = process.env.FAKE_ACP_OPENS_CAPTURE_MCP === '1' ? { mcpServers: mcpServers ?? [] } : {}
-    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, ...filtered, ...ceiling, ...servers, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
+    const options = process.env.FAKE_ACP_OPENS_CAPTURE_OPTIONS === '1' ? { options: meta?.harnessdesk?.options ?? null } : {}
+    appendFileSync(process.env.FAKE_ACP_OPENS, `${JSON.stringify({ method, sessionId, cwd, ...filtered, ...ceiling, ...servers, ...options, ...(method === 'session/fork' ? { _meta: meta ?? null } : {}) })}\n`)
   }
 }
 const CONFIG_MODEL_ONLY = process.env.FAKE_ACP_CONFIG_MODEL_ONLY === '1'
@@ -167,6 +168,15 @@ const newSession = (id0, cwd) => {
   return state
 }
 
+// FAKE_ACP_EXTRA_MODES=<id,id> adds modes to the two every session has: a
+// permission posture (`yolo`) or a planning mode (`plan`) of the agent's own.
+const EXTRA_MODES = (process.env.FAKE_ACP_EXTRA_MODES ?? '').split(',').filter(Boolean)
+const availableModes = () => [
+  { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
+  { id: 'terse', name: 'Terse' },
+  ...EXTRA_MODES.map((mode) => ({ id: mode, name: mode })),
+]
+
 const declaredOptionsOf = (state) => [
   ...(process.env.FAKE_ACP_CONFIG_MODE === '1' ? [{
     id: 'mode',
@@ -245,7 +255,11 @@ const declaredOptionsOf = (state) => [
       modelStatus: !state.options.verbose ? JSON.parse(process.env.FAKE_MODEL_STATUS) : '',
     } } } : {}),
   },
-  {
+  // FAKE_ACP_NO_AUTO_APPROVE=1 plays an agent that asks for every call and
+  // declares no permission control at all, so the host's own stands in.
+  // The prompts `declare permissions` and `withdraw permissions` play one that
+  // declares a control of its own later, and takes it away again.
+  ...(process.env.FAKE_ACP_NO_AUTO_APPROVE === '1' && !state.declaresPermissions ? [] : [{
     id: 'auto_approve',
     name: 'Auto-approve tools',
     description: 'Automatically approve all tool calls without asking for permission.',
@@ -253,7 +267,7 @@ const declaredOptionsOf = (state) => [
     // toggle spelling; keep the fixture on the wire shape we need to support.
     type: 'boolean',
     currentValue: state.options.auto_approve,
-  },
+  }]),
   // A thought-level control the un-Codex way: the levels belong to whatever
   // model is current, which is all a conforming agent can declare.
   // A control the agent declares, shows the state of, and will not let you
@@ -1069,6 +1083,11 @@ const runPrompt = async (id, params) => {
       _meta: { harnessdesk: { inputTokensAreUncached: true } },
     })
   }
+  if (text === 'declare permissions' || text === 'withdraw permissions') {
+    state.declaresPermissions = text === 'declare permissions'
+    update(state.id, { sessionUpdate: 'config_option_update', configOptions: configOptionsOf(state) })
+    return reply(id, { stopReason: 'end_turn' })
+  }
   if (text === 'nowrites') {
     return reply(id, {
       stopReason: 'end_turn',
@@ -1580,10 +1599,7 @@ const handlers = {
       } }),
       modes: {
         currentModeId: state.modeId,
-        availableModes: [
-          { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
-          { id: 'terse', name: 'Terse' },
-        ],
+        availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
     })
@@ -1600,7 +1616,7 @@ const handlers = {
   'session/set_mode': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
-    if (!['chatty', 'terse'].includes(params.modeId)) return fail(id, `no mode ${params.modeId}`)
+    if (!availableModes().some((mode) => mode.id === params.modeId)) return fail(id, `no mode ${params.modeId}`)
     state.modeId = params.modeId
     reply(id, null)
     update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: state.modeId })
@@ -1879,10 +1895,7 @@ const handlers = {
       } }),
       modes: {
         currentModeId: state.modeId,
-        availableModes: [
-          { id: 'chatty', name: 'Chatty', description: 'Talks a lot.' },
-          { id: 'terse', name: 'Terse' },
-        ],
+        availableModes: availableModes(),
       },
       configOptions: configOptionsOf(state),
     })

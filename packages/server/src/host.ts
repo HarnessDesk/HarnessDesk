@@ -274,6 +274,7 @@ import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey } from './carry-on/incidents.js'
 import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
+import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -7211,6 +7212,9 @@ export class Host {
           if (this.#sessionIndex.conversations.scope(params) && option &&
               (option.category === '_profile' || isSwitchPermission(option)))
             throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
+          const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
+            this.#evidence.seats.latestOf(this.#runtime(params).info.id, String(params.sessionId))?.standing)
+          if (seatRefusal) throw new Error(seatRefusal)
         },
       },
       sessionIndex: {
@@ -10165,11 +10169,13 @@ export class Host {
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
+      const standing = this.#evidence.seats.latestOf(runtime.info.id, String(id))?.standing
       for (const [optionId, value] of ordered) {
         check()
         const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
-        const refusal = option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.'
+        const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
+          (option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.')
         if (refusal) {
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: refusal,
