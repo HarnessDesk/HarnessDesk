@@ -1243,7 +1243,7 @@ export const chooseProjectForDraft = (store: ReturnType<typeof useStore>, choose
   const choice = carried ? chooseProject({ preserveDraft: true }) : chooseProject()
   void Promise.resolve(choice).then((chosen) => {
     const now = store.getSnapshot()
-    if (chosen === true && carried?.cwd && now.draftHandoff === carried && now.draftPlace === null) store.startDraftIn(null)
+    if (chosen === true && carried?.cwd && now.draftHandoff === carried && now.draftPlace === null) store.startDraftIn(null, { remember: false })
   })
 }
 

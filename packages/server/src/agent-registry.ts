@@ -233,6 +233,9 @@ const grokTemplate = {
   requires: { command: 'grok', cliRequired: true },
 } satisfies AgentTemplate
 
+/** Why the row says Cursor: the one program answers to both names, and the person's own command is cursor-agent. */
+const UNIFIED_TAGLINE = 'Runs cursor-agent: Cursor and Grok Build are one program on this machine.'
+
 const unifiedCatalogAliases = ['cursor', grokTemplate.key] as const
 
 const sameUnifiedInstall = (cursor: JudgedInstall | null | undefined, grok: JudgedInstall | null | undefined): boolean =>
@@ -644,16 +647,21 @@ export class AgentDirectory {
         const copy = await this.#installedCopy(agent.id)
         if (copy) copies.set(agent.id, copy)
         const unified = unifiedCatalogAliases.some(id => id === agent.id) && isUnifiedGrokVersion(copy?.version)
-        return copy
-          ? {
-              ...agent,
-              ...(unified ? { name: grokTemplate.name, brand: 'cursor', catalogAliases: unifiedCatalogAliases } : {}),
-              // An entry the machine already has is addable even where the
-              // registry's own channel is blocked: the copy is the channel.
-              available: true,
-              installed: { path: copy.path, version: copy.version, channelLabel: channelLabel(copy.channel) },
-            }
-          : agent
+        const sibling = copy ? undefined : knownAgent(agent.id)?.cli.sibling
+        const siblingPath = sibling ? await (this.options.which ?? whichOnPath)(sibling.command) : null
+        if (!copy) {
+          return sibling && siblingPath
+            ? { ...agent, runNote: `${sibling.command} is installed here. ${sibling.why} Adding downloads the registry's version ${agent.version}.` }
+            : agent
+        }
+        return {
+          ...agent,
+          ...(unified ? { name: grokTemplate.name, brand: 'cursor', alias: 'Cursor', catalogAliases: unifiedCatalogAliases } : {}),
+          // An entry the machine already has is addable even where the
+          // registry's own channel is blocked: the copy is the channel.
+          available: true,
+          installed: { path: copy.path, version: copy.version, channelLabel: channelLabel(copy.channel) },
+        }
       }),
     )
     const shared = sameUnifiedInstall(copies.get('cursor'), copies.get(grokTemplate.key))
@@ -703,8 +711,9 @@ export class AgentDirectory {
           key: template.key,
           name: unified ? grokTemplate.name : template.name,
           ...(template.brand ? { brand: unified ? 'cursor' : template.brand } : {}),
-          ...(template.tagline ? { tagline: unified ? grokTemplate.tagline : template.tagline } : {}),
+          ...(template.tagline ? { tagline: unified ? UNIFIED_TAGLINE : template.tagline } : {}),
           ...(shared ? { catalogAliases: unifiedCatalogAliases } : {}),
+          ...(shared ? { alias: 'Cursor' } : {}),
           available: !bridgeMissing && !cliMissing,
           ...(reason ? { reason } : {}),
           registered,

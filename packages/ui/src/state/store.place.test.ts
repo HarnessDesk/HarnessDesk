@@ -149,6 +149,46 @@ describe.each(['panel toggle', 'lit tool'] as const)('right panel closure throug
 })
 
 describe('where a draft starts', () => {
+  it('remembers, per project, that the person chose the folder itself over a new worktree', async () => {
+    let saved: Record<string, unknown> = {}
+    answers['app/state/set'] = (params: { patch: Record<string, unknown> }) => { saved = { ...saved, ...params.patch }; return {} }
+    answers['app/state/get'] = () => saved
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toBeNull()
+    store.startDraftIn(null)
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([REPO.path]))
+    // The next session, and the same project reached again, open the same way.
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+    await store.openWorkspace(OTHER.path)
+    expect(store.getSnapshot().draftPlace).toBeNull()
+    await store.openWorkspace(REPO.path)
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+    // Choosing a new worktree again forgets it.
+    await store.armWorktree(REPO.path, 'session-x')
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([]))
+    store.newDraft()
+    expect(store.getSnapshot().draftPlace).toBeNull()
+  })
+
+  it('writes one project at a time over what the host holds, and never from a caller that did not choose', async () => {
+    let saved: Record<string, unknown> = { localDraftFolders: [OTHER.path] }
+    answers['app/state/set'] = (params: { patch: Record<string, unknown> }) => { saved = { ...saved, ...params.patch }; return {} }
+    answers['app/state/get'] = () => saved
+    store.newDraft()
+    store.startDraftIn(null, { remember: false })
+    await new Promise(done => setTimeout(done, 20))
+    expect(saved['localDraftFolders']).toEqual([OTHER.path])
+    store.startDraftIn(null)
+    await vi.waitFor(() => expect(saved['localDraftFolders']).toEqual([OTHER.path, REPO.path]))
+  })
+
+  it('reads the remembered choice back after a restart', async () => {
+    answers['app/state/get'] = { localDraftFolders: [REPO.path] }
+    await store.loadPreferences()
+    expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: REPO.path })
+  })
+
   it('retries a suggested task in the checkout already allocated before a runtime refusal', async () => {
     Object.assign(store.getSnapshot(), { history: [conversation('sender', REPO.path)],
       inbox: [{ id: 'suggested', task: 'Fix another bug', from: { runtime: AGENT, sessionId: 'sender', name: 'Source' } }] })

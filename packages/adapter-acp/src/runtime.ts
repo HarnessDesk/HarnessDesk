@@ -1438,6 +1438,7 @@ export class AcpRuntime implements AgentRuntime {
       provider: this.#provider,
       presentation: {
         name: this.#name,
+        ...(this.#name !== this.#config.name ? { alias: this.#config.name === 'Cursor Agent' ? 'Cursor' : this.#config.name } : {}),
         coAuthor: this.#config.coAuthor ?? null,
         ...(this.#config.perToolMcpApproval
           ? { boardToolApproval: { ...this.#config.perToolMcpApproval, sessionOptionLabel: 'Allow for this session', onceOptionLabel: 'Allow once' } }

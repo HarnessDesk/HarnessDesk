@@ -58,6 +58,12 @@ export interface KnownAgent {
     /** The oldest release that speaks ACP the way `acp` below starts it. */
     readonly minVersion?: string
     readonly minVersionReason?: string
+    /**
+     * A different program from the same vendor that people have installed and
+     * may expect this row to use. The desk does not run it; it says so, so a
+     * person who finds it on PATH is told which copy answers and why.
+     */
+    readonly sibling?: { readonly command: string; readonly why: string }
   }
   /**
    * How the CLI becomes an ACP agent. `args` are appended to the CLI's own
@@ -594,6 +600,10 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     cli: {
       commands: ['agy_acp_server'],
       paths: ['~/.antigravity/antigravity/bin/agy_acp_server', '~/.antigravity-ide/antigravity-ide/bin/agy_acp_server'],
+      // `agy` is the IDE's command line, a separate download with its own
+      // sign-in; only `agy_acp_server` is measured to speak ACP and to
+      // answer sign-out (#749), so HarnessDesk runs that and never `agy`.
+      sibling: { command: 'agy', why: 'agy is Antigravity\u2019s own command line, a separate program with its own sign-in; HarnessDesk runs the ACP server, which is a download of its own.' },
     },
     acp: { args: [] },
     publish: {

@@ -231,7 +231,7 @@ export const agentMatches = (
   if (!needle) return true
   const words: (string | null | undefined)[] = []
   for (const entry of siblings) {
-    words.push(entry.presentation.name, entry.presentation.tagline, entry.name)
+    words.push(entry.presentation.name, entry.presentation.alias, entry.presentation.tagline, entry.name)
     words.push(entry.slot?.gateway?.name, entry.slot?.gateway?.endpoint)
     for (const account of view.accountsByRuntime[entry.id]?.accounts ?? []) {
       words.push(account.label, account.email, account.planType)
@@ -631,6 +631,7 @@ const AgentRow = ({
       title={
         <InlineParts title={info.presentation.tagline}>
           <span data-slot="runtime-name">{info.presentation.name}</span>
+          {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
           {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
           {siblings.some((entry) => entry.id === snapshot.activeRuntime) && <Chip tone="neutral" size="sm">Default</Chip>}
         </InlineParts>
@@ -1419,7 +1420,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
 
   const aliases = new Set(templates?.flatMap(template => template.catalogAliases ?? []))
   const matchingTemplates = (templates ?? []).filter(template =>
-    registryMatches({ id: template.key, name: template.name, description: template.tagline ?? '', catalogAliases: template.catalogAliases ?? [] }, registryQuery),
+    registryMatches({ id: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), description: template.tagline ?? '', catalogAliases: template.catalogAliases ?? [] }, registryQuery),
   )
   const registryListed = registryOrder(registry?.agents ?? []).filter(agent =>
     !aliases.has(agent.id) && registryMatches(agent, registryQuery),
@@ -1456,6 +1457,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
               </IconTile>
             }
             title={template.name}
+            titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
             desc={
               template.registered ? (
                 template.tagline
@@ -1527,7 +1529,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
           {registryListed.map(agent => <Row key={agent.id} kind="record"
             mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
             title={agent.name} desc={registrySentence(agent)}
-            titleChip={agent.run==='binary' && agent.integrity==='none' && !agent.installed
+            titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
               ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
             control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
               onClick={()=>void addFromRegistry(agent.id)}><PlusIcon size={13}/>{registryAddLabel(agent,busy===agent.id)}</Button>:undefined}/>) }

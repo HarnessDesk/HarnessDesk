@@ -767,6 +767,8 @@ export interface WorkspaceEntry {
 export interface AgentTemplateInfo {
   /** Names for the same installed program. The add page searches these and folds matching registry rows. */
   readonly catalogAliases?: readonly string[]
+  /** The name a person knows this program by when it differs from `name` (see `RuntimePresentation.alias`). */
+  readonly alias?: string
   /** Stable template key; also the runtime id a registration will get. */
   readonly key: string
   readonly name: string
@@ -807,6 +809,14 @@ export interface AcpRegistryAgentInfo {
   /** Presentation of the locally installed program, when it differs from the registry's. */
   readonly brand?: string
   readonly catalogAliases?: readonly string[]
+  /** The name a person knows the installed program by when it differs from `name`. */
+  readonly alias?: string
+  /**
+   * Which copy will run and why, when a program of the same vendor is also on
+   * this machine and a person would expect it to be the one (`agy` beside
+   * `agy_acp_server`). Said by the host; absent when there is nothing to say.
+   */
+  readonly runNote?: string
   /** The registry's own id; also the runtime id a registration will get. */
   readonly id: string
   readonly name: string

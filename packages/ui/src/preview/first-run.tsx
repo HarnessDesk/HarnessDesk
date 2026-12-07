@@ -8,10 +8,13 @@ import { previewStore, runtime } from './harness'
 import '../styles/app.css'
 
 const names = ['Alpha', 'Beta', 'Gamma']
-const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name } }))
+// Gamma is known by a second name too, so the gallery and frames show the alias chip.
+const ALIAS: Record<string, string> = { Gamma: 'Gamma Classic' }
+const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name, ...(ALIAS[name] ? { alias: ALIAS[name] } : {}) } }))
 const templates: readonly AgentTemplateInfo[] = infos.slice(1).map(info => ({
   key: info.id, name: info.presentation.name, available: true, registered: false,
   requires: { command: `${info.id}-cli`, found: true },
+  ...(info.presentation.alias ? { alias: info.presentation.alias } : {}),
 }))
 const query = new URLSearchParams(location.search)
 // `worked`: the same desk after a first finished turn, which opens drafts on the plain pane again.

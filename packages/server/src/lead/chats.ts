@@ -257,7 +257,7 @@ export class LeadChats {
         if (this.ports.project.path !== root || superseded()) return
         if (turn && incidents) {
           const raw = turn.error
-          const code = ['auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'protocol', 'unknown'].includes(raw?.code ?? '') ? raw!.code as AgentError['code'] : 'unknown'
+          const code = ['auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'modelUnavailable', 'protocol', 'unknown'].includes(raw?.code ?? '') ? raw!.code as AgentError['code'] : 'unknown'
           const error = raw ? { ...raw, code } : (turn.status === 'failed' ? { code: 'unknown' as const, message: 'The turn failed.' } : null)
           if (turn.status === 'interrupted') await incidents.stop(id, () => !superseded())
           else if (error || turn.status !== 'inProgress') await incidents.ended(id, String(turn.id), error,

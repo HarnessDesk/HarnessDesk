@@ -370,3 +370,33 @@ test('a switch refuses custom source access, elevated target defaults and a targ
   await assert.rejects(h.host.call('session/switchAgent', request), /extra workspace folders/)
   assert.equal(await h.host.call('session/conversation', { runtime, sessionId: original.id }), null)
 })
+
+test('a conversation whose first turn failed can be switched to another agent', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('second') })
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  const source = { runtime, sessionId: original.id }
+  await h.host.call('turn/send', { ...source, input: typed('Describe the project layout') })
+  h.runtime.sessions.get(original.id)!.fail('Invalid API key', 'unknown')
+  h.runtime.emit({ type: 'error', sessionId: original.id, error: { message: 'Invalid API key', code: 'unknown' } })
+  assert.equal(h.host.registry.get(runtime, original.id)?.session.status.type, 'error')
+  await new Promise(done => setTimeout(done, 100))
+  const conversation = await h.host.call('session/switchAgent', { ...source, targetRuntime: target.info.id, attemptId: 'after-failure' })
+  assert.equal(conversation.segments.length, 2)
+})
+
+test('an error that arrives while a turn is still running does not open the switch', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  const target = new FakeRuntime({ id: runtimeId('second') })
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  await h.host.call('turn/send', { runtime, sessionId: original.id, input: typed('Keep going') })
+  h.runtime.emit({ type: 'error', sessionId: original.id, error: { message: 'Stream hiccup', code: 'network' } })
+  assert.equal(h.host.registry.get(runtime, original.id)?.session.status.type, 'error')
+  await assert.rejects(h.host.call('session/switchAgent', { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'mid-turn' }), /idle|finish/i)
+})

@@ -368,6 +368,12 @@ export interface RuntimePresentation {
   readonly coAuthor?: { readonly name: string; readonly email: string } | null
   /** What to call it in the interface. */
   readonly name: string
+  /**
+   * The name its user knows the same program by, when that is not `name` — a
+   * vendor's rebrand leaves people looking for the old name. Shown beside the
+   * name and searched, never a second runtime.
+   */
+  readonly alias?: string
   /** The runtime's own explanation when it will withhold the desk's tool server in a folder. */
   readonly pluginToolsUnavailable?: string
   /** Adapter-authored wording for MCP tool approvals that the host cannot attribute. */

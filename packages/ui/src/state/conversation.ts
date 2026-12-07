@@ -14,7 +14,10 @@ export const activeSegmentKey = (lineages: AppSnapshot['conversationLineages'], 
 
 export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): boolean => {
   const key = sessionKey(session.runtime, session.id)
-  return session.status.type === 'idle' && !session.status.subagentsRunning && !isBusy(session) &&
+  // A failed turn leaves the status at `error`, and that is exactly when a
+  // person wants another agent: nothing is running and the history is whole.
+  const resting = session.status.type === 'error' || session.status.type === 'idle' && !session.status.subagentsRunning
+  return resting && !isBusy(session) &&
     !session.archived && !session.deskCopy && !session.historyPending && session.itemsLoaded &&
     !session.settings?.agent && !session.settings?.ceiling && !session.settings?.workspaceRoots?.some(path => path !== session.cwd) &&
     (!session.goal || session.goal.status === 'complete') &&

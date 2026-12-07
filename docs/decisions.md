@@ -7059,3 +7059,21 @@ quits the app (Windows and Linux). A Cancel leaves no quit under way, so a signa
 it still quits; a quit that disposal has taken over is not interrupted by a second one.
 Keeping runs alive across a quit needs a host that outlives the window and is
 a separate piece of work.
+
+## Runtime setup and switch traps (2026-12-07)
+
+- **An alias is the adapter's word.** `RuntimePresentation.alias` (and `alias` on
+  add-list entries) carries the other name a person knows a program by, so Cursor's
+  command line running as Grok Build is findable and visibly the same program. The UI
+  shows it as a chip and searches it; it never decides it.
+- **Installed `agy` is not preferred.** Its own command line cannot serve ACP sign-in
+  and sign-out (`docs/runtimes.md`), so the registry row only says which program is
+  installed and which one HarnessDesk runs.
+- **First-run rows are ordered once.** New rows append; none move or leave while the
+  card is open, so a click never lands on a different row than the one aimed at.
+- **A draft's folder-or-worktree choice is per project, and remembered.** Only the
+  choice to stay in the folder is stored; New worktree remains the default.
+- **A new session opens on the last model that completed a turn,** and a model whose
+  turn failed stops being the default for its agent.
+- **Switch agent needs a resting conversation, and an errored one rests.** `status.error`
+  after a failed turn is nothing running, so it is admitted, in the interface and the host.

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -107,6 +107,16 @@ export const FirstRunWelcome = ({
   const folderPath = snapshot.workspace?.path ?? null
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? folderPath : null
 
+  // Rows keep the place they first had while the card is open: an Add turns
+  // an offer into a runtime and reshuffles both lists, and the next click must
+  // land on the row the person was looking at. Sorted once, as rows appear.
+  const slots = useRef<string[]>([])
+  const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer }> = new Map()
+  for (const info of snapshot.runtimes) rows.set(info.id, { key: info.id, kind: 'runtime', info })
+  for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
+  for (const key of rows.keys()) if (!slots.current.includes(key)) slots.current.push(key)
+  const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
+
   // With nothing ready yet, the one line under the list names the moves that would make it so.
   const moves = [
     ...snapshot.runtimes.filter(info => states.get(info.id) === 'signin').map(info => `sign in to ${info.presentation.name}`),
@@ -122,22 +132,29 @@ export const FirstRunWelcome = ({
         </ConversationEmptySection>
         <ConversationEmptySection align="start">
           <Rows aria-label="Runtimes">
-            {snapshot.runtimes.map(info => {
+            {orderedRows.map(row => row.kind === 'runtime' ? (() => {
+              const info = row.info
               const state = states.get(info.id) ?? 'unknown'
               return (
-                <Row key={info.id} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
-                  titleChip={<Chip state={state} size="sm" />} desc={descOf(info, state)} control={controlOf(info, state)} />
+                <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
+                  titleChip={<>
+                    {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
+                    <Chip state={state} size="sm" />
+                  </>} desc={descOf(info, state)} control={controlOf(info, state)} />
               )
-            })}
-            {installed.offers.map(offer => (
-              <Row key={`offer:${offer.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
-                control={(
-                  <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
-                    disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
-                    {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
-                  </Button>
-                )} />
-            ))}
+            })() : (() => {
+              const offer = row.offer
+              return (
+                <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
+                  titleChip={offer.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip> : undefined}
+                  control={(
+                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`}
+                      disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
+                      {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
+                    </Button>
+                  )} />
+              )
+            })())}
           </Rows>
         </ConversationEmptySection>
         {ready ? (

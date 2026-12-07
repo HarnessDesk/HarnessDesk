@@ -51,6 +51,8 @@ export interface AgentError {
     | 'network'
     | 'interrupted'
     | 'runtimeUnavailable'
+    /** The model this turn named does not exist or is not open to this account; nothing else is wrong. */
+    | 'modelUnavailable'
     | 'protocol'
     | 'unknown'
   readonly retrying?: boolean

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runtimeId, sessionId, sessionKey, type CarryOnIncidentView, type Session } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, turnId, type CarryOnIncidentView, type Session } from '@harnessdesk/protocol'
 import { canSwitchConversation } from './conversation'
 import { emptySnapshot } from './snapshot'
 
@@ -27,5 +27,12 @@ describe('switch admission from host snapshot facts', () => {
     const snapshot = { ...emptySnapshot(), worktrees: [{ path: '/repo/worker', managed: true, isMain: false, branch: 'work', head: null }],
       carryOnIncidents: new Map([['other', { runtime: runtimeId('second'), sessionId: session.id, state: 'asked' } as CarryOnIncidentView]]) }
     expect(canSwitchConversation(snapshot, session)).toBe(true)
+  })
+
+  it('offers switching after a failed turn, when the status reads error, and not while it runs', () => {
+    const failed: Session = { ...session, status: { type: 'error', message: 'Invalid API key' },
+      turns: [{ id: turnId('t'), status: 'failed', items: [] }] }
+    expect(canSwitchConversation(emptySnapshot(), failed)).toBe(true)
+    expect(canSwitchConversation(emptySnapshot(), { ...session, status: { type: 'active' } })).toBe(false)
   })
 })

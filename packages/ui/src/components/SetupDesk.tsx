@@ -84,6 +84,7 @@ export const SetupDesk = ({
               lead={<RuntimeFace runtime={info} />}
               title={<span className={styles.rowName}>
                 <span className="truncate">{info.presentation.name}</span>
+                {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
                 {which && <Chip tone="neutral" size="sm">{which}</Chip>}
               </span>}
               subtitle={sentence ? <Text role="meta" ink="muted">{sentence}</Text> : undefined}

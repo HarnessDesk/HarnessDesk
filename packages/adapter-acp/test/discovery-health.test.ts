@@ -438,6 +438,7 @@ for (const check of ['checkInstallation', 'refreshCatalog', 'discoverProgram'] a
     selected = legacy
     await runtime.checkInstallation()
     assert.doesNotMatch(runtime.info.presentation.tagline ?? '', /restart/i)
+    assert.equal(runtime.info.presentation.alias, undefined)
     assert.ok((await runtime.getAccount()).signInMethods.some(method => method.id === 'cli-browser'))
 
     selected = unified
@@ -447,6 +448,8 @@ for (const check of ['checkInstallation', 'refreshCatalog', 'discoverProgram'] a
     assert.equal(runtime.health().state, 'idle')
     await runtime.start()
     assert.equal(runtime.info.presentation.name, 'Grok Build')
+    // The person's own name for it stays findable.
+    assert.equal(runtime.info.presentation.alias, 'Cursor')
     assert.ok((await runtime.getAccount()).signInMethods.some(method => method.id === 'acp:grok.com'))
     assert.equal((await runtime.createSession({ cwd })).settings().model, 'auto')
   })

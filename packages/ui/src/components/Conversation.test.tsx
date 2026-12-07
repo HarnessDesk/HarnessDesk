@@ -1821,6 +1821,33 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.querySelector('.brand-cursor')).not.toBeNull()
   })
 
+  it('keeps each row where it was while the card is open, so a second click lands where aimed', async () => {
+    const runtimes = [{ id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: {} }]
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta'), installedTemplate('gamma', 'Gamma')])
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => {
+      runtimes.push({ id: template!, name: template!, presentation: { name: template === 'gamma' ? 'Gamma' : 'Beta' }, capabilities: {} })
+      return runtimeId(template!)
+    })
+    render(store, null)
+    await act(async () => {})
+    const names = () => [...container.querySelectorAll('[aria-label="Runtimes"] [data-slot="row"]')].map(row => /Codex|Beta|Gamma/.exec(row.textContent!)![0])
+    const before = names()
+    expect(before).toEqual(['Codex', 'Beta', 'Gamma'])
+    // Adding the later one would, in natural order, hoist it above Beta.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Gamma"]')!.click())
+    expect(names()).toEqual(['Codex', 'Beta', 'Gamma'])
+  })
+
+  it('shows the name a person knows the program by beside its own', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('grok-build', 'Grok Build'), brand: 'cursor', alias: 'Cursor' }])
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Grok Build')
+    expect(welcome()?.querySelector('[title="Also known as Cursor"]')?.textContent).toBe('Cursor')
+  })
+
   it('an example fills the composer and sends nothing', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     render(store, null)

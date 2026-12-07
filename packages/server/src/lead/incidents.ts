@@ -28,7 +28,7 @@ interface Ports {
 }
 const kinds = ['quota', 'credits', 'transient', 'failed']
 const states = ['waiting-reset', 'retrying', 'asked', 'moved', 'stopped', 'cleared']
-const codes = ['auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'protocol', 'unknown']
+const codes = ['auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'modelUnavailable', 'protocol', 'unknown']
 const valid = (v: any): v is StoredIncident => !! v && typeof v === 'object' && typeof v.chatId === 'string' && v.chatId.length <= 300 &&
   v.chatId.indexOf(':') > 0 && kinds.includes(v.kind) && states.includes(v.state) && Number.isInteger(v.attempts) && v.attempts >= 0 && v.attempts <= LEAD_CHAT_RETRY_ATTEMPTS &&
   timestamp(v.firstAt) && timestamp(v.lastAt) && (v.resetsAt === null || timestamp(v.resetsAt)) && (v.nextAt === null || timestamp(v.nextAt)) &&

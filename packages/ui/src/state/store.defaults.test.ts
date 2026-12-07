@@ -1,5 +1,5 @@
-import { expect, it, vi } from 'vitest'
-import { runtimeId, sessionId, type ConfigOption, type HostMethodName } from '@harnessdesk/protocol'
+import { describe, expect, it, vi } from 'vitest'
+import { runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type ConfigOption, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
 import type { TransportEvents } from '../lib/transport'
 
@@ -618,4 +618,73 @@ it('reads the Team start model from a fresh probe and takes its note from the se
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
   expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null })
+})
+
+describe('a model default that cannot be used', () => {
+  const setup = () => {
+    const store = new AppStore('ws://localhost:0/')
+    let preferences: Record<string, unknown> = {}
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: Record<string, unknown>) => {
+      if (method === 'runtime/sessionDefaults') {
+        const model = (params.values as Record<string, unknown> | undefined)?.['model'] ?? 'old'
+        return [{ ...declared[0]!, currentValue: model }]
+      }
+      if (method === 'app/state/set') { preferences = { ...preferences, ...(params.patch as Record<string, unknown>) }; return {} }
+      return null
+    }) as never)
+    const id = sessionId('one')
+    const key = sessionKey(runtime, id)
+    const modelOn = (model: string): Session => ({
+      id, runtime, cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0, itemsLoaded: true,
+      options: [{ ...declared[0]!, currentValue: model }],
+    } as never)
+    const finish = (model: string, status: 'completed' | 'failed', code?: string) => {
+      Object.assign(store.getSnapshot(), { sessions: new Map([[key, modelOn(model)]]) })
+      ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'turn/completed', sessionId: id,
+        turn: { id: turnId('t'), status, items: [], ...(code ? { error: { message: 'x', code } } : {}) } } as AgentEvent)
+    }
+    return { store, finish, preferences: () => preferences }
+  }
+
+  it('moves to the last model that finished a turn when the new pick does not exist', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'old')
+    finish('old', 'completed')
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'old' } }))
+    expect(preferences()['completedModels']).toEqual({ [runtime]: ['old'] })
+  })
+
+  it('drops a never-worked pick when nothing is known to have worked', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: {} }))
+  })
+
+  it.each(['auth', 'network', 'credits', 'rateLimit', 'unknown'])('keeps the default when the failure is %s, not the model', async code => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', code)
+    await new Promise(done => setTimeout(done, 20))
+    expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'current' } })
+  })
+
+  it('never demotes a pick that has finished a turn before', async () => {
+    const { store, finish, preferences } = setup()
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'completed')
+    finish('current', 'failed', 'modelUnavailable')
+    await new Promise(done => setTimeout(done, 20))
+    expect(preferences()['draftValues']).toEqual({ [runtime]: { model: 'current' } })
+  })
+
+  it('does not restore a last-good model the catalogue no longer lists', async () => {
+    const { store, finish, preferences } = setup()
+    finish('retired', 'completed')
+    await store.setNewSessionDefault(runtime, 'model', 'current')
+    finish('current', 'failed', 'modelUnavailable')
+    await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: {} }))
+  })
 })

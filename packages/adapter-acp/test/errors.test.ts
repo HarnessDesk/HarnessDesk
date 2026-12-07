@@ -39,6 +39,8 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['a DNS failure', new AcpError('Internal error', -32603, 'getaddrinfo ENOTFOUND api.example.com'), 'network'],
   ['a fetch failure', new Error('fetch failed'), 'network'],
   ['a version gate', new Error('This model requires a newer version of the agent.'), 'versionGate'],
+  ['an unknown model', new AcpError('Internal error', -32603, 'Unknown model: gpt-9'), 'modelUnavailable'],
+  ['a model that is not found', new Error('The model `x-1` was not found'), 'modelUnavailable'],
   // Nothing certain is unknown.
   ['a bare -32000', new AcpError('Internal server error', -32000), 'unknown'],
   ['a bare internal error', new AcpError('Internal error', -32603), 'unknown'],

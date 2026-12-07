@@ -89,12 +89,16 @@ export const refusedUnifiedLoad = (error: unknown): boolean => {
  * then an explicit 429 or rate limit wins over the bare word "quota", because
  * a per-minute request quota is a throttle that clears by waiting.
  */
+/** Words that say the named model is the problem, not the account or the connection. */
+const MODEL_FAILURE = /(?:unknown|invalid|unsupported|unavailable|retired) model|model\b[^\n.]{0,60}(?:not found|not available|unavailable|not supported|unsupported|does not exist|not exist)|model_not_found/i
+
 const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/requires a newer version/i, 'versionGate'],
   [AUTH_FAILURE, 'auth'],
   [/insufficient[_ ]quota|exceeded your current quota|out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing/i, 'credits'],
   [/\b429\b|rate[- ]?limit|too many requests/i, 'rateLimit'],
   [/quota|usage limit|spend cap/i, 'credits'],
+  [MODEL_FAILURE, 'modelUnavailable'],
   [NETWORK_FAILURE, 'network'],
 ]
 

@@ -313,18 +313,22 @@ test('one unified install offers native Grok Build while preserving a saved Curs
   const offer = catalog.find(row => row.key === 'grok-build')
   assert.equal(offer?.brand, 'cursor')
   assert.equal(offer?.name, 'Grok Build')
+  assert.equal(offer?.alias, 'Cursor')
+  assert.match(offer?.tagline ?? '', /cursor-agent/)
   assert.deepEqual(offer?.catalogAliases, ['cursor', 'grok-build'])
   assert.equal(offer?.registered, false)
   const registry = await directory.registryCatalog(new Set(['cursor']))
   assert.deepEqual(registry.agents.map(agent => [agent.id, agent.name, agent.brand, agent.catalogAliases]), [
     ['grok-build', 'Grok Build', 'cursor', ['cursor', 'grok-build']],
   ])
+  assert.equal(registry.agents[0]?.alias, 'Cursor')
   await directory.register({ template: 'grok-build' }, new Set(['cursor']))
   assert.equal(store.configs().find(row => row.id === 'grok-build')?.command, 'grok')
   assert.deepEqual(store.entry('cursor'), { id: 'cursor', template: 'cursor' })
   sameFile = false
   const separate = await directory.templates(new Set())
   assert.equal(separate.find(row => row.key === 'cursor')?.catalogAliases, undefined)
+  assert.equal(separate.find(row => row.key === 'cursor')?.alias, undefined)
   assert.ok(separate.some(row => row.key === 'cursor'))
   assert.deepEqual((await directory.registryCatalog(new Set())).agents.map(agent => agent.id), ['cursor', 'grok-build'])
   grokVersion = 'grok 1.0.46'
@@ -332,6 +336,30 @@ test('one unified install offers native Grok Build while preserving a saved Curs
   assert.deepEqual(mixed.filter(row => row.key === 'cursor' || row.key === 'grok-build').map(row => row.key), ['grok-build'])
   const mixedRegistry = await directory.registryCatalog(new Set())
   assert.deepEqual(mixedRegistry.agents.map(agent => [agent.id, agent.installed?.path]), [['grok-build', cursor]])
+})
+
+test('an Antigravity row says which program answers when agy is on PATH, and says nothing when it is not', async t => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const installs = new InstallService({ stateDir: dir, store, locate: {
+    home: dir, env: { PATH: dir }, exists: () => false, realpath: path => path, probe: async () => null,
+  } })
+  const build = (which: (command: string) => Promise<string | null>) => new AgentDirectory({
+    store, installs, which, usageFor: () => null,
+    registry: {
+      ...stubRegistry(),
+      catalog: async registered => ({
+        fetchedAt: 1,
+        agents: [{ id: 'antigravity-acp', name: 'Antigravity', available: true, version: '1.5.2', run: 'binary', registered: registered('antigravity-acp') }],
+      }),
+    },
+    build: config => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+  })
+  const withAgy = await build(async command => command === 'agy' ? '/opt/agy/bin/agy' : null).registryCatalog(new Set())
+  assert.match(withAgy.agents[0]?.runNote ?? '', /agy is installed here\..*separate program.*version 1\.5\.2/)
+  const without = await build(async () => null).registryCatalog(new Set())
+  assert.equal(without.agents[0]?.runNote, undefined)
 })
 
 test('the template set is a decision', async (t) => {

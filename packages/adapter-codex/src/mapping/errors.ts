@@ -72,6 +72,7 @@ const fromMessage = (message: string): AgentError['code'] => {
   if (text.includes('unauthorized') || text.includes('not logged in') || text.includes('sign in')) {
     return 'auth'
   }
+  if (/(?:unknown|invalid|unsupported|unavailable) model|model_not_found|model\b[^\n.]{0,60}(?:not found|not available|does not exist|is not supported)/.test(text)) return 'modelUnavailable'
   if (text.includes('sandbox') && text.includes('denied')) return 'sandboxDenied'
   if (text.includes('interrupted') || text.includes('cancelled')) return 'interrupted'
   if (text.includes('econnrefused') || text.includes('network') || text.includes('timed out')) {

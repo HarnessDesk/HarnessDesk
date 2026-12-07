@@ -2049,7 +2049,7 @@ const incidentObservation: Validator<import('./lead.js').LeadChatIncidentObserva
   chatId: atMost(300, isFilled), kind: literalUnion('quota', 'credits', 'transient', 'failed'), attempts: nonNegativeSafeInteger,
   firstAt: nonNegativeSafeInteger, lastAt: nonNegativeSafeInteger, turnId: optional(atMost(300, isFilled)),
   resetsAt: (v, p) => v === null ? null : nonNegativeSafeInteger(v, p),
-  lastError: shape({ code: literalUnion('auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'protocol', 'unknown'), message: atMost(300, isString) }),
+  lastError: shape({ code: literalUnion('auth', 'credits', 'rateLimit', 'versionGate', 'sandboxDenied', 'network', 'interrupted', 'runtimeUnavailable', 'modelUnavailable', 'protocol', 'unknown'), message: atMost(300, isString) }),
   state: literalUnion('waiting-reset', 'retrying', 'asked', 'moved', 'stopped', 'cleared'), movedTo: optional(atMost(300, isFilled)),
   candidates: (v, p) => { const list = arrayOf(shape({ key: atMost(300, isFilled), name: atMost(80, isFilled) }))(v, p)
     if (list.length > 8) throw new ValidationError(p ?? '', 'too many recovery candidates')

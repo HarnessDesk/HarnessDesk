@@ -5,7 +5,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
-import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
@@ -103,6 +103,7 @@ import {
   type InstallationCheck,
   type RuntimeId,
   type Session,
+  type TurnStatus,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -5280,7 +5281,7 @@ export class AppStore {
     this.#parkedHandoff = null
     // And it starts in the open folder: a worktree chosen for the last draft
     // is a decision about that one, and "New session" is asked to be empty.
-    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : null, promptLinkDraft: null, sidebarFloating: false })
+    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
@@ -7215,7 +7216,7 @@ export class AppStore {
    * replacing the pane would put the choice on an empty one. `null` points
    * it back at the open folder.
    */
-  startDraftIn(place: DraftPlace | null): void {
+  startDraftIn(place: DraftPlace | null, options: { readonly remember?: boolean } = {}): void {
     // The choice is about the draft — the main area's conversation pane —
     // however the focus sits: a tool pane holding it must not turn the choice
     // into a fresh draft, which would drop the hand-off the draft carries.
@@ -7224,7 +7225,46 @@ export class AppStore {
     )
     if (!onDraft) this.newDraft()
     const workspace = this.#snapshot.workspace
+    if (options.remember !== false) this.#rememberPlaceChoice(workspace, place)
     this.#patch({ draftPlace: place ?? (workspace ? { kind: 'existing', path: workspace.path, branch: workspace.git?.branch ?? null } : null) })
+  }
+
+  /**
+   * The projects whose next sessions the person chose to start in the folder
+   * itself rather than in a worktree of its own. A new draft opens the way
+   * the last one was chosen for that project; a worktree armed by name is the
+   * one draft's business and clears it, as does choosing New worktree.
+   */
+  #localDraftFolders = new Set<string>()
+  #folderWrite: Promise<unknown> = Promise.resolve()
+  #rememberPlaceChoice(workspace: WorkspaceEntry | null, place: DraftPlace | null): void {
+    if (!workspace) return
+    const local = place === null || (place.kind === 'existing' && place.path === workspace.path)
+    if (!local && place?.kind !== 'worktree') return
+    if (this.#localDraftFolders.has(workspace.path) === local) return
+    if (local) this.#localDraftFolders.add(workspace.path)
+    else this.#localDraftFolders.delete(workspace.path)
+    // One project's entry, applied to what the host holds now, so a second
+    // window's choice for another project is not written over, and a project
+    // that is no longer saved is let go.
+    const path = workspace.path
+    this.#folderWrite = this.#folderWrite.then(async () => {
+      try {
+        const held = (await this.transport.request('app/state/get', {}))?.['localDraftFolders']
+        // Until the project list has loaded nothing can be said to be gone.
+        const listed = this.#snapshot.workspaces.map((one) => one.path)
+        const saved = { has: (one: string) => listed.length === 0 || one === path || listed.includes(one) }
+        const next = new Set((Array.isArray(held) ? held : []).filter((one): one is string => typeof one === 'string' && saved.has(one) && one !== path))
+        if (local) next.add(path)
+        this.#localDraftFolders = new Set([...next, ...[...this.#localDraftFolders].filter((one) => saved.has(one))])
+        await this.#writePreference({ localDraftFolders: [...next] }, 'Where new sessions start')
+      } catch { /* the choice still holds for this window */ }
+    })
+  }
+  #rememberedPlace(workspace: WorkspaceEntry | null): DraftPlace | null {
+    return workspace && this.#localDraftFolders.has(workspace.path)
+      ? { kind: 'existing', path: workspace.path, branch: workspace.git?.branch ?? null }
+      : null
   }
 
   /**
@@ -9903,6 +9943,17 @@ export class AppStore {
           void this.loadDraftOptions()
         }
       }
+      const localFolders = preferences['localDraftFolders']
+      if (Array.isArray(localFolders)) {
+        this.#localDraftFolders = new Set(localFolders.filter((path): path is string => typeof path === 'string'))
+        const open = this.#snapshot.workspace
+        if (open && this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd) this.#patch({ draftPlace: this.#rememberedPlace(open) })
+      }
+      const workedModels = preferences['completedModels']
+      if (typeof workedModels === 'object' && workedModels !== null && !Array.isArray(workedModels)) {
+        this.#completedModels = Object.fromEntries(Object.entries(workedModels).flatMap(([runtime, ids]) =>
+          Array.isArray(ids) ? [[runtime, ids.filter((id): id is string => typeof id === 'string')]] : []))
+      }
       const rawHidden = preferences['hiddenModels']
       if (typeof rawHidden === 'object' && rawHidden !== null && !Array.isArray(rawHidden)) {
         const hiddenModels: Record<string, readonly string[]> = {}
@@ -11546,9 +11597,42 @@ export class AppStore {
     }
     const next = reduceSession(existing, event)
     if (next !== existing) this.#setSession(next)
+    if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${describe(error)}`))
     }
+  }
+
+  /**
+   * The models each agent has finished a turn on, newest last, kept so a new
+   * session never opens on a model that cannot be used. A model is saved as
+   * the next session's default the moment it is picked, before anyone knows
+   * it works. Only a failure that names the model itself (`modelUnavailable`,
+   * never a bad key, a dropped connection or a spent quota) demotes it, and
+   * only when it has never finished a turn: a pick that has worked is the
+   * person's, and stays. The default then moves to the newest model that did
+   * finish one and is still in the agent's catalogue, or goes back to the
+   * agent's own.
+   */
+  #completedModels: Record<string, readonly string[]> = {}
+  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: { readonly status: TurnStatus; readonly error?: { readonly code?: string } | null }): void {
+    const model = sessionModel(session)
+    if (!model) return
+    const done = this.#completedModels[runtime] ?? []
+    if (turn.status === 'completed') {
+      if (done.at(-1) === model) return
+      this.#completedModels = { ...this.#completedModels, [runtime]: [...done.filter((one) => one !== model), model].slice(-12) }
+      const patch = { completedModels: this.#completedModels }
+      this.#draftWrite = this.#draftWrite.then(() => this.#writePreference(patch, 'The models that worked', false))
+      return
+    }
+    if (turn.status !== 'failed' || turn.error?.code !== 'modelUnavailable') return
+    if (this.#draftsByRuntime[runtime]?.['model'] !== model || done.includes(model)) return
+    const catalogue = this.#draftOptionsByRuntime[runtime]?.find((one) => one.id === 'model')
+    const known = catalogue?.type === 'select' ? new Set(catalogue.choices.map((choice) => String(choice.value))) : null
+    const worked = [...done].reverse().find((one) => one !== model && known?.has(one))
+    if (worked) void this.setNewSessionDefault(runtime, 'model', worked)
+    else void this.clearNewSessionDefault(runtime, 'model')
   }
 
   /** Newer history reads supersede older replies, including a clear after search. */
@@ -11695,7 +11779,7 @@ export class AppStore {
     const agentsFolderChanged = 'workspace' in patch && !sameAgentsWorkspace(this.#snapshot.workspace, next.workspace)
     if (agentsFolderChanged && next.agents) next.agentsStale = true
     if (folderChanged && !('draftPlace' in patch)) {
-      next.draftPlace = null
+      next.draftPlace = this.#rememberedPlace(next.workspace)
     }
     next.activeSessionId =
       activeSessionKey && splitSessionKey(activeSessionKey).runtime === next.activeRuntime

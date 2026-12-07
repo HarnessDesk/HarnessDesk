@@ -25,10 +25,10 @@ export const registryOrder = (
   )
 
 /** Whether typed text finds this entry — its name, its id, or its sentence. */
-export const registryMatches = (agent: Pick<AcpRegistryAgentInfo, 'id' | 'name' | 'description' | 'catalogAliases'>, query: string): boolean => {
+export const registryMatches = (agent: Pick<AcpRegistryAgentInfo, 'id' | 'name' | 'description' | 'catalogAliases' | 'alias'>, query: string): boolean => {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  return [agent.name, agent.id, agent.description ?? '', ...(agent.catalogAliases ?? [])]
+  return [agent.name, agent.alias ?? '', agent.id, agent.description ?? '', ...(agent.catalogAliases ?? [])]
     .some((word) => word.toLowerCase().includes(needle))
 }
 
@@ -41,6 +41,8 @@ export const registryMatches = (agent: Pick<AcpRegistryAgentInfo, 'id' | 'name' 
 export const registrySentence = (agent: AcpRegistryAgentInfo): string | null => {
   if (agent.installed && !agent.registered) return installedSentence(agent)
   if (!agent.available && agent.reason) return agent.reason
+  // Which copy runs is a fact that varies, and the one a person with the other copy is looking for.
+  if (agent.runNote) return agent.runNote
   return agent.description ?? null
 }
 
