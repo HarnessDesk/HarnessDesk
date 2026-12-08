@@ -3134,6 +3134,12 @@ Settings › Lead › Memory says the Lead reads Core at the start of each conve
 
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 
+A write that waits on its approval is a proposal on both screens: the desk's
+row reads **Wants to edit hi.txt** (or *create*) with no line counts, and the
+phone's step says the same, its fold summary says *wants to change 1 file*,
+and neither shows the turn's changed-files card until the change has landed.
+After Allow it reads **Edited hi.txt** with its counts.
+
 Queued phone replies are acknowledged as waiting. If Stop or a failed turn pauses the queue, further phone replies refuse before enqueueing and keep their drafts, with an instruction to continue on the desk. Stop reports any replies still waiting. Model and profile selectors resolve before dependent saved choices and recommendations.
 
 
