@@ -105,6 +105,44 @@ test('the wire reads and saves repositories for an open anchor and refuses an un
   assert.equal(refreshed, 1)
 })
 
+test('a read that asks for no discovery answers from what is saved and walks no folder', async t => {
+  const { anchor, state } = await fixture(t)
+  await saveProjectRepositories(state, anchor, [join(anchor, 'web'), join(anchor, 'api')])
+  const listed: string[] = []
+  const read = fsPromises.readdir
+  const hook = t.mock.method(fsPromises, 'readdir', async (...args: Parameters<typeof read>) => {
+    listed.push(String(args[0]))
+    return (read as (...more: unknown[]) => unknown)(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const light = await readProjectRepositories(state, anchor, false)
+  assert.equal(listed.length, 0, 'a discovery-free read listed a folder')
+  assert.deepEqual(light, { anchor, kind: 'folder', decided: true, found: [], members: [{ path: join(anchor, 'web'), folder: 'web' }, { path: join(anchor, 'api'), folder: 'api' }] })
+  // It still knows an anchor that is itself a repository, and a project nobody has answered for.
+  assert.equal((await readProjectRepositories(new StateStore(join(anchor, '..', 'other.json')), anchor, false)).decided, false)
+  await repo(anchor)
+  assert.deepEqual(await readProjectRepositories(state, anchor, false), { anchor, kind: 'repository', members: [], found: [], decided: true })
+  assert.equal(listed.length, 0)
+  // Asking for discovery, as before, does walk.
+  await rm(join(anchor, '.git'), { recursive: true })
+  assert.equal((await readProjectRepositories(state, anchor)).found.length, 3)
+  assert.ok(listed.includes(anchor))
+})
+
+test('the wire reads without discovery only when asked to', async t => {
+  const { anchor, state } = await fixture(t)
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [anchor]); return anchor }, openRoots: () => [anchor], realPath: async (path: string) => path, refreshRoots: () => {} } } as unknown as HostContext
+  const found = async (params: Record<string, unknown>) => ((await methods['workspace/repositories/read']!(ctx, params)) as { found: unknown[] }).found.length
+  assert.equal(await found({ root: anchor }), 3)
+  assert.equal(await found({ root: anchor, discover: true }), 3)
+  assert.equal(await found({ root: anchor, discover: false }), 0)
+  const request = (params: unknown) => parseClientMessage({ id: 1, method: 'workspace/repositories/read', params })
+  assert.doesNotThrow(() => request({ root: '/project', discover: false }))
+  assert.doesNotThrow(() => request({ root: '/project', discover: true }))
+  for (const discover of ['no', 0, 1, {}]) assert.throws(() => request({ root: '/project', discover }), ValidationError)
+})
+
 test('the wire checks the root and the list of paths before a handler sees them, and keeps both methods off the client door', () => {
   const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
   assert.doesNotThrow(() => request('workspace/repositories/read', { root: '/project' }))

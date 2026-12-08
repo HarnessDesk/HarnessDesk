@@ -78,11 +78,13 @@ const savedMembers = (state: StateStore, anchor: string): { decided: boolean; me
 /**
  * The repositories of the project at `anchor`, the folder as the host resolved it: those linked, which are kept where
  * they really are, and those found inside it, which are under the anchor's own spelling and so are the same folders.
+ * A reader that only counts the linked ones asks not to discover, and is answered from what is saved, with no folder
+ * listed: `found` is then empty because it was not looked for, which is not the same as nothing being there.
  */
-export const readProjectRepositories = async (state: StateStore, anchor: string): Promise<ProjectRepositories> => {
+export const readProjectRepositories = async (state: StateStore, anchor: string, discover = true): Promise<ProjectRepositories> => {
   if (await isRepository(anchor)) return { anchor, kind: 'repository', members: [], found: [], decided: true }
   const { decided, members } = savedMembers(state, anchor)
-  return { anchor, kind: 'folder', members, found: await discoverRepositories(anchor), decided }
+  return { anchor, kind: 'folder', members, found: discover ? await discoverRepositories(anchor) : [], decided }
 }
 
 /**

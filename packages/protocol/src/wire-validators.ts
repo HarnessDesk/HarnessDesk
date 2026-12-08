@@ -1584,7 +1584,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/recent': isObject,
   'workspace/commands/read': shape({ root: isString }),
   'workspace/commands/set': shape({ root: isString, run: projectCommand, setup: optional(projectCommand) }),
-  'workspace/repositories/read': shape({ root: isString }),
+  'workspace/repositories/read': shape({ root: isString, discover: optional(isBoolean) }),
   'workspace/repositories/set': shape({ root: isString, paths: arrayOf(isString) }),
   'workspace/verifyFolder': shape({ folder: workspaceFolderBinding }),
   'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),

@@ -129,7 +129,7 @@ export const workspaceMethods = {
 
   'workspace/repositories/read': async (ctx, params) => {
     const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    return readProjectRepositories(ctx.state, anchor)
+    return readProjectRepositories(ctx.state, anchor, params.discover !== false)
   },
 
   'workspace/repositories/set': async (ctx, params) => {
