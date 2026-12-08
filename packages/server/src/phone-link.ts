@@ -246,7 +246,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     if (PHONE_DEVICE_METHODS.has(method)) {
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
-      params = { ...(params ?? {}), device: phoneDeviceRef(device) }
+      // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
+      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(method === 'phone/unpair' ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
