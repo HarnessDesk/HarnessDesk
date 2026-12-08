@@ -417,7 +417,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
     : policyPending || !preview ? 'Checking the seats and inputs…'
-    : errors.length ? 'Resolve the dry-run errors above.'
+    // The refusal itself, not a pointer to it: the list can sit out of view
+    // under a tall plan, and a footer that says "above" sent people looking.
+    : errors.length ? errors[0]!.text.split('\n')[0]!
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
@@ -635,7 +637,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         {conversationReview && preview && <Note>{conversationReview.localFiles > 0 && `${conversationReview.localFiles} uncommitted file${conversationReview.localFiles === 1 ? '' : 's'} excluded. `}
           {preview.target.independence === 'unknown' && `The conversation used ${conversationReview.author}. Reviewer independence from the author is unverified.`}
         </Note>}
-        <Field label={taskLabel} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
+        <Field label={taskLabel} hint={reason === 'Add a task first.' ? reason : undefined} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
           {control => <Textarea {...control} aria-label={taskLabel} maxLength={conversationReview ? 4096 : undefined} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
             const next = event.target.value
             taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
@@ -700,6 +702,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             {(chosen.id === 'comparison' ? ['Attempt A', 'Attempt B'] : ['Agents', 'Options']).map(label => <Row key={label} title={label} control={<Input aria-label={`${label} loading`} disabled placeholder="…" />} />)}
           </Rows></section>}
           {problem && failure(problem)}
+          {/* Refusals sit over the plan they are about, never under its graph. */}
+          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>
@@ -708,7 +712,6 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
               {!conversationReview && initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
             </>,
           }} />}
-          {errors.length > 0 && <Banner measure="container" tone="danger" title="This will not run yet" actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <>{asks.map(role => <Button key={role} variant="secondary" disabled={starting} onClick={() => confirmIndependent(role)}>Treat {role} as independent</Button>)}</> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
         </>}
         {plainTeam && <>
           <Fieldset legend="Who does what"><Rows>

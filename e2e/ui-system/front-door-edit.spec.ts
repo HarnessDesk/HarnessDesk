@@ -53,7 +53,7 @@ test('New Team starts an edit-only writer automatically and asks the person to p
     await writer.click()
     await page.getByRole('menuitemradio', { name: 'Scripted reviewer', exact: true }).click()
     await expect(dialog).toContainText('Scripted reviewer cannot enforce editing and local commits without publishing. Choose another runtime that supports this access.')
-    await expect(dialog).toContainText('Resolve the dry-run errors above.')
+    await expect(dialog.locator('#team-start-reason')).toContainText('Scripted reviewer cannot enforce editing')
     await expect(dialog.getByRole('button', { name: 'Start Team', exact: true })).toBeDisabled()
     if (await configureWriter.getAttribute('aria-expanded') === 'true') await configureWriter.click()
     await photograph('refused-edit')
