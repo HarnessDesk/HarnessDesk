@@ -1,7 +1,7 @@
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice } from '@harnessdesk/protocol'
-import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
@@ -145,6 +145,11 @@ export async function phoneSessionValues(
     return option?.type === 'select' && option.choices.some(choice => choice.value === value && choice.risk === 'high')
   }
   if (cautious) for (const [id, value] of Object.entries(saved)) if (highRisk(base, id, value)) delete saved[id]
+  // The host's own Approvals Allow is a choice the person makes on the desk,
+  // per project, where they can see it: a phone start never takes it from a
+  // saved default either, and starts on Ask me.
+  const approvals = saved[HOST_APPROVALS_OPTION_ID]
+  if (approvals !== undefined && highRisk(base, HOST_APPROVALS_OPTION_ID, approvals)) delete saved[HOST_APPROVALS_OPTION_ID]
   if (choices.model !== undefined) {
     for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')

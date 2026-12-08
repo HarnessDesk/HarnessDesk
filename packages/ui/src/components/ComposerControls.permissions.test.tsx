@@ -130,3 +130,15 @@ it('offers the host approvals control in place of the missing-setting placeholde
   // No collaboration control is invented for it.
   expect(container.querySelector('[data-composer-track="mode"]')).toBeNull()
 })
+it('shows the project’s remembered Approvals choice on the draft, and only on the host’s own control', () => {
+  const render = (option: ConfigOption) => {
+    const state = { ...emptySnapshot(), activeRuntime: runtimeId('test'), draftApprovals: 'allow' as const,
+      runtimes: [{ id: runtimeId('test'), presentation: { name: 'Agent' }, capabilities: {} } as unknown as RuntimeInfo], draftOptions: [option] }
+    const store = { getSnapshot: () => state, subscribe: () => () => {}, setOption: vi.fn() } as unknown as AppStore
+    act(() => root.render(<StoreProvider store={store}><PermissionControl /><ModeControl /></StoreProvider>))
+    return container.querySelector('[data-composer-track="permissions"] button')?.textContent
+  }
+  expect(render(hostApprovalsOption('ask'))).toContain('Allow without asking')
+  // An agent's own permission control is never moved by it.
+  expect(render(permissionMode)).toContain('Manual')
+})

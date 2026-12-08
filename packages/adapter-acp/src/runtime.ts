@@ -4379,7 +4379,7 @@ export class AcpRuntime implements AgentRuntime {
         // A saved Allow has no place on a seat's conversation, nor on an
         // agent that holds its own permission control: dropped, never sent.
         if (id === HOST_APPROVALS_OPTION_ID) {
-          const held = findOption(session.options(), id)
+          const held = session.holdsHostApprovals() ? findOption(session.options(), id) : undefined
           const refusal = held ? refuseOptionValue(held, value) : 'the agent holds its own permission control'
           if (refusal) {
             this.#config.logger?.debug?.('initial pick has no place in this session', { option: id, reason: refusal })
@@ -6026,6 +6026,11 @@ class AcpSession implements AgentSession {
       !declared.some((option) => option.category === '_permissions' || option.id === HOST_APPROVALS_OPTION_ID)
   }
 
+  /** Whether the Approvals control on this conversation is the host's own, not one the agent declared. */
+  holdsHostApprovals(): boolean {
+    return this.#approvalsHeld()
+  }
+
   /** Whether the host's approvals control is on this conversation right now. */
   #approvalsHeld(): boolean {
     return !this.#configOptions.some((entry) => entry.id === HOST_APPROVALS_OPTION_ID) &&
@@ -6082,7 +6087,10 @@ class AcpSession implements AgentSession {
     const refusal = refuseOptionValue(option, value)
     if (refusal) throw new OptionRefusedError(refusal, id, value, false)
     // The host's own control never reaches the agent: it is answered here.
-    if (id === HOST_APPROVALS_OPTION_ID && this.#approvalsHeld()) {
+    // An agent that declares a control under the host's id is refused, never
+    // written to, so a remembered Allow cannot land on a control of its own.
+    if (id === HOST_APPROVALS_OPTION_ID) {
+      if (!this.#approvalsHeld()) throw new OptionRefusedError('The agent holds its own permission control.', id, value, false)
       this.#approvals = value === 'allow' ? 'allow' : 'ask'
       this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
       return

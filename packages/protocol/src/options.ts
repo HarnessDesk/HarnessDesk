@@ -260,3 +260,19 @@ export const hostApprovalsOption = (currentValue: HostApprovals, allowRefused?: 
 
 /** Why a seat's conversation cannot be set to allow without asking. */
 export const HOST_APPROVALS_CEILING_REFUSAL = 'A seat under a ceiling asks you before each action.'
+
+/**
+ * The app preference that remembers Approvals per project folder: the saved
+ * projects (each a `WorkspaceEntry.path`) whose new conversations start on
+ * Allow without asking. A project not listed starts on Ask me. Removing a
+ * project from the list of projects removes it here too.
+ */
+export const HOST_APPROVALS_FOLDERS_PREFERENCE = 'approvalsAllowFolders'
+
+/**
+ * The same list as an `ApprovalsFoldersSnapshot` (epoch and revision), in the
+ * preferences a window reads when it connects, so a window that reconnects to
+ * a restarted host takes the host's list rather than one it saw before.
+ * Maintained by the host; a window never writes it.
+ */
+export const HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE = 'approvalsAllowFoldersSnapshot'

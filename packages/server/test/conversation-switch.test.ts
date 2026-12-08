@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { runtimeId, sessionId, turnId, itemId, deskContextContent, splitContextContent, type UserContent, type Turn, type ConfigOption } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionId, turnId, itemId, deskContextContent, splitContextContent, type UserContent, type Turn, type ConfigOption } from '@harnessdesk/protocol'
 import { ConversationSegments } from '../src/conversation-segments.js'
 import { openSessionDatabase } from '../src/session-database.js'
 import { carryOnPacket } from '../src/carry-on/handoff.js'
@@ -369,6 +369,21 @@ test('a switch refuses custom source access, elevated target defaults and a targ
   }
   await assert.rejects(h.host.call('session/switchAgent', request), /extra workspace folders/)
   assert.equal(await h.host.call('session/conversation', { runtime, sessionId: original.id }), null)
+})
+
+test('a conversation on Allow without asking is not carried to another agent', async t => {
+  const h = await start()
+  t.after(() => stop(h))
+  h.runtime.hostApprovalsOffered = true
+  const target = new FakeRuntime({ id: runtimeId('next') })
+  target.hostApprovalsOffered = true
+  h.host.register(target)
+  const runtime = h.runtime.info.id
+  const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
+  await h.host.call('session/options/set', { runtime, sessionId: original.id, optionId: HOST_APPROVALS_OPTION_ID, value: 'allow' })
+  const request = { runtime, sessionId: original.id, targetRuntime: target.info.id, attemptId: 'approvals-check' }
+  await assert.rejects(h.host.call('session/switchAgent', request), /custom permissions/)
+  assert.equal(target.sessions.size, 0)
 })
 
 test('a conversation whose first turn failed can be switched to another agent', async t => {

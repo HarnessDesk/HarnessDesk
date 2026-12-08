@@ -3299,6 +3299,12 @@ export interface HostMethods {
     params: { readonly patch: Readonly<Record<string, unknown>>; readonly noticeBase?: Readonly<Record<string, unknown>> }
     result: Readonly<Record<string, unknown>>
   }
+  /**
+   * Window only. Remembers Allow without asking (`allow`) or Ask me for one
+   * saved project's next conversations, read and changed on the host in one
+   * step; every window is told through `app/approvals/changed`.
+   */
+  'app/approvals/remember': { params: { readonly path: string; readonly allow: boolean }; result: ApprovalsFoldersSnapshot }
 
   /**
    * The Chrome-like browsers installed on this machine, for the setting that
@@ -3413,6 +3419,17 @@ export interface SeatActivity {
   readonly since?: number
 }
 
+/**
+ * The saved projects whose next conversation from the composer starts on
+ * Allow without asking (`HOST_APPROVALS_FOLDERS_PREFERENCE`), ordered within
+ * one StateStore lifetime so a window applies only a newer answer.
+ */
+export interface ApprovalsFoldersSnapshot {
+  readonly epoch: string
+  readonly revision: number
+  readonly folders: readonly string[]
+}
+
 /** In-memory managed chat ownership, ordered within one StateStore lifetime. */
 export interface ChatRootsSnapshot {
   readonly epoch: string
@@ -3423,6 +3440,7 @@ export interface ChatRootsSnapshot {
 export type WireNotification =
   | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
   | { readonly method: 'chats/rootsChanged'; readonly params: ChatRootsSnapshot }
+  | { readonly method: 'app/approvals/changed'; readonly params: ApprovalsFoldersSnapshot }
   | {
       /** The window's current Lead chat holders, verification keys and control-read problem. */
       readonly method: 'lead/chats/controlChanged'

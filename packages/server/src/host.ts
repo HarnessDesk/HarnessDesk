@@ -106,6 +106,7 @@ import {
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
+  OptionRefusedError,
   refuseOptionValue,
   reopenRefusedByAgent,
   SessionGoneError,
@@ -282,6 +283,7 @@ import {
   carryOnFor,
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
+  HOST_APPROVALS_OPTION_ID,
   isBlocked as usageBlocked,
   overageCovering as usageOverageCovering,
   paceRankOf,
@@ -290,7 +292,7 @@ import {
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
-import { SessionPicks } from './session-picks.js'
+import { SessionPicks, withApprovalsPick } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { waitFor } from './flow.js'
 import { Flows, runCheck } from './flows.js'
@@ -1202,6 +1204,7 @@ export class Host {
   #disposed = false
   #shutdown: Promise<void> | undefined
   readonly #unsubscribeChatRoots: () => void
+  readonly #unsubscribeApprovals: () => void
   #startCalled = false
   /** Which board a folder belongs to, cached; cleared when workspaces change. */
   readonly #boardRoots = new Map<string, string | null>()
@@ -1321,6 +1324,9 @@ export class Host {
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
+    })
+    this.#unsubscribeApprovals = this.#state.onApprovalsChanged(snapshot => {
+      this.#push({ method: 'app/approvals/changed', params: snapshot })
     })
     this.#runtimeCache = new RuntimeCache(join(this.#state.directory, 'runtime-cache.json'), error => {
       this.#logger.warn('runtime observations could not be saved or read', { error: String(error) })
@@ -4171,6 +4177,9 @@ export class Host {
     // The live handle is what the agent just ran on; the snapshot is only what
     // the renderer was last told, and can trail it.
     for (const option of record.live?.options() ?? record.session.options ?? []) {
+      // The host's own Approvals choice comes back after a restart too; a
+      // seat's reopen drops an Allow (`seatApprovalsRefusal`).
+      if (option.id === HOST_APPROVALS_OPTION_ID && option.type === 'select') { picks[option.id] = String(option.currentValue); continue }
       if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
       picks[option.id] = option.currentValue
       categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : 'thought_level'
@@ -4179,6 +4188,18 @@ export class Host {
     }
     void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
       this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
+  }
+
+  /**
+   * Writes down a conversation's Approvals choice the moment the person
+   * changes it, so a restart reopens it on that choice even when no turn ran
+   * after the change. Ask me is written too: turning Allow off is a choice.
+   */
+  #rememberApprovals(runtime: RuntimeId, id: SessionId): void {
+    const option = this.registry.get(runtime, id)?.live?.options().find(one => one.id === HOST_APPROVALS_OPTION_ID)
+    const value = option?.type === 'select' ? String(option.currentValue) : null
+    void this.#lastPicks.set(runtime, id, withApprovalsPick(this.#lastPicks.of(runtime, id), value)).catch(error =>
+      this.#logger.warn('the conversation’s Approvals choice could not be saved', { runtime, error: String(error) }))
   }
 
   async #reapIdleRuntime(runtime: AgentRuntime, delay: number): Promise<void> {
@@ -4280,6 +4301,7 @@ export class Host {
     this.#retiredPersonTurns.clear()
     this.#seenTurnIds = new WeakMap()
     this.#unsubscribeChatRoots()
+    this.#unsubscribeApprovals()
     this.#leadBudgets.stopMetering()
     // close() latches Lead dispatch synchronously, before ordinary teardown yields.
     const leadClosed = this.#leadService?.close().catch(() => { this.#logger.warn('Lead shutdown cleanup remains pending') })
@@ -4392,6 +4414,9 @@ export class Host {
     // A pick written as a turn began may still be queued; a headless exit right
     // after would end it half-written.
     await this.#lastPicks.settled()
+    // One that failed (an Approvals change, say) is tried once more, so the
+    // file does not keep an older choice the person had turned off.
+    await this.#lastPicks.flush().catch(error => this.#logger.warn('the remembered picks could not be saved', { error: String(error) }))
     transcriptFailure ??= recoveredFailure
     await this.#removalSweepWork
     for (const session of this.#indexPending.values()) this.#recordSessionIndex(session, true)
@@ -7215,6 +7240,9 @@ export class Host {
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
             this.#evidence.seats.latestOf(this.#runtime(params).info.id, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
+        },
+        rememberOptionChange: params => {
+          if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(this.#runtime(params).info.id, params.sessionId)
         },
       },
       sessionIndex: {
@@ -10151,8 +10179,9 @@ export class Host {
     // an effort word, or a choice of a thought-level control it still has, is an
     // effort; anything else was the model. A control still present is read from
     // its own category, as before.
+    // Approvals is never a model, whether or not the agent still has it.
     const legacyModel = (optionId: string): boolean => {
-      if (!remembered || remembered.categories || live.options().some(option => option.id === optionId)) return false
+      if (!remembered || remembered.categories || optionId === HOST_APPROVALS_OPTION_ID || live.options().some(option => option.id === optionId)) return false
       const value = String(remembered.picks[optionId])
       return !LEGACY_EFFORT_WORDS.has(value.toLowerCase()) &&
         !live.options().some(option => option.type === 'select' && option.category === 'thought_level' && option.choices.some(choice => choice.value === value))
@@ -10194,7 +10223,7 @@ export class Host {
                 message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
               // A legacy entry is migrated as it is rewritten: what is kept is classified once.
               const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
-              if (!remembered.categories) for (const key of Object.keys(remembered.picks)) categories[key] = isModel(key) ? 'model' : 'thought_level'
+              if (!remembered.categories) for (const key of Object.keys(remembered.picks)) if (key !== HOST_APPROVALS_OPTION_ID) categories[key] = isModel(key) ? 'model' : 'thought_level'
               rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
             }
             // Forget the stale control and remember its replacement, or clear
@@ -10208,7 +10237,17 @@ export class Host {
           }
           continue
         }
-        await live.setOption(optionId, value as OptionValue)
+        try {
+          await live.setOption(optionId, value as OptionValue)
+        } catch (error) {
+          // An agent that now declares a control under the host's Approvals id
+          // refuses the remembered choice (the adapter never writes it there):
+          // the pick is dropped, not a reason the conversation cannot reopen.
+          if (optionId !== HOST_APPROVALS_OPTION_ID || !(error instanceof OptionRefusedError)) throw error
+          this.#logger.info('a held pick has no place in the reopened conversation', {
+            runtime: runtime.info.id, session: String(id), option: optionId, reason: error.message,
+          })
+        }
         check()
       }
     } finally {

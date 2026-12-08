@@ -537,11 +537,13 @@ export const sessionMethods = {
   },
 
   'session/options/set': async (ctx, params) => {
-    return setOptionForCaller(async () => {
+    const answer = await setOptionForCaller(async () => {
       const live = await ctx.sessions.live(params)
       ctx.conversations.assertOptionChange(params, live.options())
       return live
     }, params.optionId, params.value)
+    ctx.conversations.rememberOptionChange(params)
+    return answer
   },
 
   'session/reviewBase': async (ctx, params) => {

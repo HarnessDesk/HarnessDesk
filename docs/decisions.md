@@ -7096,7 +7096,7 @@ adapter), so two controls never share the slot. It offers **Ask me** and
 elevated permission choices apply unchanged: switching agents refuses it, the
 slot shows its tone, and a conversation the Lead starts (the only caller of the
 cautious start) drops it as a saved pick. A conversation started from a phone
-is not cautious: it takes a saved Allow like any other saved high-risk pick.
+drops a saved Allow too, and starts on Ask me (revised 2026-12-07, below).
 The option is never sent to the agent, neither when a conversation opens nor on
 a one-off options probe. When the agent declares a permission control of its
 own, the host option disappears and its Allow is dropped; if the agent
@@ -7125,10 +7125,8 @@ all of these hold:
 
 The default is Ask me. It is what an agent with its own control recommends for
 a new conversation (ask when it matters, never never-ask), and an elevated
-choice should be made by the person, not inherited. The choice carries
-through the per-runtime saved defaults and a quiet release within the running
-desk; after a restart a conversation asks again, because only model and effort
-are remembered across one.
+choice should be made by the person, not inherited. Where the choice is
+remembered, and who may start on a remembered Allow, is the next section.
 
 Desk tools (`harnessdesk__browser_*` and the rest) are not exempted under Ask
 me. They are gated on the host — the ceiling gate, the caller token that ties a
@@ -7153,5 +7151,90 @@ never on a conversation opened under a seat's ceiling, never while the agent
 is planning, and only with the agent's single allow-once choice. An existing
 conversation adopted as a seat keeps a live Allow it already had until it is
 reopened (it has no ceiling to protect); the host refuses any new Allow on it.
+
+### Approvals is remembered per project — 2026-12-07
+
+A choice made in a window is kept for the conversation's project, and the next
+conversation the person starts there from the composer starts on it. Turning
+Allow back to Ask me is kept the same way.
+
+- **Where it lives.** The app preference `approvalsAllowFolders`
+  (`HOST_APPROVALS_FOLDERS_PREFERENCE`) lists the saved projects whose next
+  conversation starts on Allow; a project not listed starts on Ask me. It is
+  kept per project like `localDraftFolders` (where a draft starts), but
+  changed on the host one project at a time: `app/approvals/remember` adds or
+  removes one project in a single step of the state store, so two windows
+  choosing at once never write over each other, and every window is told
+  through `app/approvals/changed`, numbered so an older word never undoes a
+  newer one. The preferences a window reads on connect carry the numbered
+  list too (`approvalsAllowFoldersSnapshot`), and a window forgets the
+  numbering when it loses the host, as it does for chat roots: a window that
+  reconnects to a restarted host takes that host's list, never an Allow it saw
+  before, and nothing late from the old host follows it. The host keeps it to saved projects: removing a project, or its
+  falling off the end of the list, forgets the choice, and a write naming a
+  folder that is not a saved project keeps nothing for it
+  (`keptApprovalsFolders` in `state.ts`). Backups carry it with the other
+  preferences.
+- **The choice belongs to the folder, not the path.** It is keyed by path,
+  but when a different folder turns up at that path (another repository
+  cloned there, or the path now leading elsewhere) the host gives the project
+  a new id, and the Approvals choice goes with the old one: the new folder
+  starts on Ask me.
+- **A worktree is its project.** A new draft defaults to a fresh worktree, so
+  a choice kept per worktree would never be met again, and a worktree is the
+  same repository the person chose to trust. A pick in a worktree's
+  conversation is kept for the saved project it was cut from; a subfolder, a
+  chat folder, and a worktree of a project that is not saved keep nothing
+  (`approvalsProjectOf` in `lib/folder-approvals.ts`). A draft with no
+  project keeps its pick in the window only.
+- **Settings wins.** A default saved for the agent in Settings › New
+  conversations names the value for every project; the project's memory
+  applies only where nothing saved names it. A pick in the composer is no
+  longer saved as the agent's default unless one already exists.
+- **Only the composer starts on it.** The value the draft's Approvals control
+  shows is the one sent, and only a start from the composer carries one. The
+  value and the start read the same folder (`draftStartFolder`): the place
+  chosen for the draft, else the folder a hand-off carries, else the window's
+  project. A task suggested by another conversation, the Git trouble prompt
+  and an agent's own fork start where the agent's own defaults do, because
+  the person never saw the value before they started. A copy of a
+  conversation (the fork of an agent that cannot branch one itself) becomes a
+  draft, and the composer starts it on the remembered value of the project it
+  starts in, which the person sees before sending.
+- **Only on the host's control.** It is put in only when the agent offers the
+  host's own `_permissions` control, never on an agent's own permission
+  control; and an agent that declares a control under the host's id is never
+  written to: the adapter refuses the pick and drops it from a start.
+- **Across a restart.** A conversation's own choice comes back with the picks
+  its last turn ran on (`session-picks.json`), and a change made after the
+  last turn is written when it is made. No second store. An entry written
+  before categories were kept stays without them, so its other picks are
+  classified as before, and Approvals is never read as a model. A write that
+  fails is not lost: the file is behind what the host holds, the next write
+  rewrites the whole of it, and shutting down tries once more, so a failed
+  Ask me cannot let an older Allow come back.
+
+Who never starts on a remembered Allow:
+
+- **A seat**, under any ceiling or standing. Seats are opened by the host,
+  which never reads the project's memory; the adapter greys Allow under a
+  ceiling; and a rested or remembered Allow is dropped when a seat's
+  conversation reopens (`seatApprovalsRefusal`).
+- **The Lead.** Its cautious start never reads the project's memory, and drops
+  any high-risk pick it would inherit. Switching agents still refuses a
+  conversation on Allow.
+- **A phone.** A phone start does not read the project's memory. Starting a
+  conversation is the run tier and answering approvals is the answer tier; a
+  phone paired for run alone would otherwise start conversations whose
+  requests are approved with nobody able to answer them, and a phone cannot
+  see or change permissions before it starts, so it would start on Allow
+  unseen. For the same reasons a phone start drops a default saved for the
+  agent in Settings when that default is Allow, and starts on Ask me; this
+  replaces the earlier rule that a saved Allow reaches a phone start. A saved
+  Ask me still applies.
+
+Rule: a remembered Allow reaches only a conversation the person starts from
+the composer in that project, on the host's own control, and a conversation's
+own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
 - **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  deskContextContent, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
+  deskContextContent, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
 import { PhoneWork, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
@@ -541,6 +541,24 @@ test('a chat the Lead starts never inherits a high-risk permission the person sa
   // A runtime that would start on the high-risk choice is held to the first safe one.
   const risky = async (params: { values?: Record<string, unknown> }) => (await resolve(params)).map(option => ({ ...option, recommendedValue: 'bypassPermissions' }))
   assert.deepEqual(await phoneSessionValues(RT, undefined, {}, risky, {}, true), { mode: 'default' })
+})
+
+test('neither a folder remembered as Allow without asking nor a saved Allow default reaches a phone start or a chat the Lead starts', async () => {
+  const resolve = async (params: { values?: Record<string, unknown> }) => [
+    hostApprovalsOption(params.values?.[HOST_APPROVALS_OPTION_ID] === 'allow' ? 'allow' : 'ask'),
+  ]
+  // The window remembered Allow for this project; neither start reads it.
+  const remembered = { [HOST_APPROVALS_FOLDERS_PREFERENCE]: ['/work/app'] }
+  assert.notEqual((await phoneSessionValues(RT, '/work/app', remembered, resolve))[HOST_APPROVALS_OPTION_ID], 'allow', 'a phone start asks')
+  assert.notEqual((await phoneSessionValues(RT, '/work/app', remembered, resolve, {}, true))[HOST_APPROVALS_OPTION_ID], 'allow', 'the Lead’s start asks')
+  // A default saved in Settings for the agent does not reach either: a phone
+  // start ignores the project's memory, so it ignores a saved Allow too.
+  const saved = { ...remembered, draftValues: { [RT]: { [HOST_APPROVALS_OPTION_ID]: 'allow' } } }
+  assert.equal((await phoneSessionValues(RT, '/work/app', saved, resolve))[HOST_APPROVALS_OPTION_ID], 'ask', 'a phone start asks')
+  assert.equal((await phoneSessionValues(RT, '/work/app', saved, resolve, {}, true))[HOST_APPROVALS_OPTION_ID], 'ask', 'the Lead’s start asks')
+  // A saved Ask me is still the person's own choice.
+  const asks = { draftValues: { [RT]: { [HOST_APPROVALS_OPTION_ID]: 'ask' } } }
+  assert.equal((await phoneSessionValues(RT, '/work/app', asks, resolve))[HOST_APPROVALS_OPTION_ID], 'ask')
 })
 
 test('a chat the Lead starts never turns on an auto-approve switch, saved or recommended', async () => {

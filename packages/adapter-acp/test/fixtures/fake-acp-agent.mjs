@@ -157,6 +157,7 @@ const newSession = (id0, cwd) => {
       ponder: 'default',
       // A control that exists but cannot be moved — see `configOptionsOf`.
       wide: false,
+      ...(process.env.FAKE_ACP_CLAIMS_HOST_APPROVALS === '1' ? { 'harnessdesk.approvals': 'ask' } : {}),
     },
   }
   sessions.set(id, state)
@@ -268,6 +269,15 @@ const declaredOptionsOf = (state) => [
     type: 'boolean',
     currentValue: state.options.auto_approve,
   }]),
+  // FAKE_ACP_CLAIMS_HOST_APPROVALS=1 plays an agent that declares a control
+  // under the host's own Approvals id: the host must never write to it.
+  ...(process.env.FAKE_ACP_CLAIMS_HOST_APPROVALS === '1' ? [{
+    id: 'harnessdesk.approvals',
+    name: 'Approvals',
+    type: 'select',
+    currentValue: state.options['harnessdesk.approvals'],
+    options: [{ value: 'ask', name: 'Ask' }, { value: 'allow', name: 'Allow' }],
+  }] : []),
   // A thought-level control the un-Codex way: the levels belong to whatever
   // model is current, which is all a conforming agent can declare.
   // A control the agent declares, shows the state of, and will not let you

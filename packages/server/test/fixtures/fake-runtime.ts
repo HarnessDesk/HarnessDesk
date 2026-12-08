@@ -1,5 +1,7 @@
 import {
   findOption,
+  HOST_APPROVALS_OPTION_ID,
+  hostApprovalsOption,
   localSessionClose,
   itemId,
   refuseOptionValue,
@@ -76,7 +78,10 @@ const defaultValues = (): Record<string, OptionValue> => ({
   uppercase: false,
 })
 
-const optionsFor = (values: Readonly<Record<string, OptionValue>>): ConfigOption[] => [
+const optionsFor = (values: Readonly<Record<string, OptionValue>>, hostApprovals = false): ConfigOption[] => [
+  // The host's own Approvals control, as an adapter whose agent has no
+  // permission control of its own offers it (`hostApprovalsOffered`).
+  ...(hostApprovals ? [hostApprovalsOption(values[HOST_APPROVALS_OPTION_ID] === 'allow' ? 'allow' : 'ask')] : []),
   {
     type: 'select',
     id: 'model',
@@ -449,13 +454,13 @@ export class FakeRuntime implements AgentRuntime {
   ): Promise<readonly ConfigOption[]> {
     const merged = defaultValues()
     for (const [key, value] of Object.entries(values ?? {})) {
-      const option = findOption(optionsFor(merged), key)
+      const option = findOption(optionsFor(merged, this.hostApprovalsOffered), key)
       if (!option) throw new Error(`fake runtime has no session option ${key}`)
       const refusal = refuseOptionValue(option, value)
       if (refusal) throw new Error(refusal)
       merged[key] = value
     }
-    return optionsFor(merged)
+    return optionsFor(merged, this.hostApprovalsOffered)
   }
 
   async setOption(id: string, value: OptionValue): Promise<void> {
@@ -685,6 +690,9 @@ export class FakeRuntime implements AgentRuntime {
    */
   echoesAtCreate = false
 
+  /** Whether its conversations offer the host's Approvals control (Ask me / Allow without asking). */
+  hostApprovalsOffered = false
+
   async createSession(options: SessionOptions): Promise<AgentSession> {
     this.lastCreateOptions = options
     this.#counter += 1
@@ -692,7 +700,7 @@ export class FakeRuntime implements AgentRuntime {
     const values = defaultValues()
     if (options.model) values['model'] = options.model
     for (const [key, value] of Object.entries(options.options ?? {})) {
-      const option = findOption(optionsFor(values), key)
+      const option = findOption(optionsFor(values, this.hostApprovalsOffered), key)
       if (!option) throw new Error(`fake runtime has no option ${key}`)
       const refusal = refuseOptionValue(option, value)
       if (refusal) throw new Error(refusal)
@@ -845,7 +853,7 @@ export class FakeSession implements AgentSession {
   }
 
   options(): readonly ConfigOption[] {
-    return optionsFor(this.#values)
+    return optionsFor(this.#values, this.host.hostApprovalsOffered)
   }
 
   async setOption(id: string, value: OptionValue): Promise<void> {

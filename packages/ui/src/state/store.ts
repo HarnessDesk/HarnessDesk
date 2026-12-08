@@ -4,6 +4,7 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
+import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
@@ -28,6 +29,9 @@ import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
   CARRY_ON_PREFERENCE,
+  HOST_APPROVALS_FOLDERS_PREFERENCE,
+  HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE,
+  HOST_APPROVALS_OPTION_ID,
   carryOnPolicyOf,
   whenOutForChoice,
   type CarryOnDecision,
@@ -1874,6 +1878,7 @@ export class AppStore {
           this.#transcriptReceipts.delete(key)
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
+        if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
         if (notification.method === 'account/changed') {
           this.#harnessDeskAccountRequested = true
           this.#harnessDeskAccountRevision += 1
@@ -2290,6 +2295,9 @@ export class AppStore {
           this.#chatConnectionGeneration += 1
           if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: { ...this.#snapshot.adjacentSession, loading: false, error: 'Connection lost. Reconnecting…' } })
           this.#chatRootsVersion = null
+          // A restarted host numbers the Approvals list afresh; the next read takes it whole.
+          this.#approvalsSeen = null
+          this.#approvalsRead = null
           this.#featureRevision += 1
           this.#captureEpoch += 1
           this.#flowGeneration += 1
@@ -3348,6 +3356,10 @@ export class AppStore {
   async forgetWorkspace(path: string): Promise<void> {
     try {
       await this.transport.request('workspace/forget', { path })
+      // Removing the project forgets its Approvals choice; the host did the same.
+      if (this.#snapshot.approvalsAllowFolders.has(path)) {
+        this.#patch({ approvalsAllowFolders: new Set([...this.#snapshot.approvalsAllowFolders].filter((one) => one !== path)) })
+      }
       await this.loadWorkspaces()
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -4962,6 +4974,12 @@ export class AppStore {
        * empty draft, with no sign the member had joined.
        */
       readonly reveal?: boolean
+      /**
+       * The Approvals value the composer showed when the person sent, for
+       * the agent it showed it for. Only a start from the composer carries
+       * one; every other start begins where the agent's own defaults do.
+       */
+      readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
@@ -5026,7 +5044,7 @@ export class AppStore {
       // never opens.
       // Validate saved picks at the creation boundary: declarations may have
       // changed since the draft last read them.
-      const values = await this.#newSessionValues(runtime, cwd ?? null)
+      const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null)
       const session = await this.transport.request('session/create', {
         runtime,
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
@@ -5300,6 +5318,12 @@ export class AppStore {
     return place
   }
 
+  /** The Approvals value the draft composer shows now, for the agent it shows it for. */
+  #composerApprovals(): { readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals } } {
+    const runtime = this.#snapshot.activeRuntime, value = this.#snapshot.draftApprovals
+    return runtime && value ? { approvals: { runtime, value } } : {}
+  }
+
   /**
    * Where a draft's session starts. The place chosen for it comes first —
    * an existing worktree, or a new one the host cuts now, on the first
@@ -5312,14 +5336,14 @@ export class AppStore {
   async #draftStart(): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
+    // The folder is read where the composer's Approvals value reads it
+    // (`draftStartFolder`), so the conversation starts in the project it shows.
     const place = this.#snapshot.draftPlace
-    if (place?.kind === 'chats') return {}
-    if (place?.kind === 'existing') return { cwd: place.path }
+    const folder = draftStartFolder(this.#snapshot)
     if (place?.kind === 'worktree') {
       return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
     }
-    const carried = this.#snapshot.draftHandoff?.cwd
-    if (carried) return { cwd: carried }
+    if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
     let workspace = this.#snapshot.workspace
     if (workspace && keepsWorkspacePlace(workspace)) return {}
     if (workspace && workspace.git == null) {
@@ -5359,9 +5383,10 @@ export class AppStore {
     // Typing into an empty workspace is how a session starts: create it, then
     // send, so the first message is one gesture rather than two.
     if (!key) {
+      const approvals = this.#composerApprovals()
       const place = await this.#draftStart()
       if (!place) return
-      key = await this.newSession(place)
+      key = await this.newSession({ ...place, ...approvals })
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return
     try {
@@ -9085,7 +9110,79 @@ export class AppStore {
       await this.transport.request('session/options/set', { ...address(key), optionId: id, value })
     } catch (error) {
       this.resultNotice('warning', `Couldn't change ${this.#agentPossessive(this.#snapshot.sessions.get(key)?.runtime ?? null)} option: ${describe(error)}`)
+      return
     }
+    // The host took it: an Approvals choice is the project's from now on.
+    const session = this.#snapshot.sessions.get(key)
+    if (id === HOST_APPROVALS_OPTION_ID && (value === 'ask' || value === 'allow') && session && hostApprovalsIn(session.options)) {
+      const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
+      const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
+      const project = approvalsProjectOf(session.cwd, repo, this.#snapshot.workspaces, this.#snapshot.chatsFolderRoots)
+      if (project) this.#rememberApprovals(project, value)
+    }
+  }
+
+  /**
+   * Keeps one project's Approvals choice. The host adds or removes that one
+   * project in a single step and tells every window, so two windows choosing
+   * at once never write over each other. Only saved projects are kept; the
+   * host lets go of one when it is removed.
+   */
+  #rememberApprovals(project: string, value: HostApprovals): void {
+    const allow = value === 'allow'
+    if (this.#snapshot.approvalsAllowFolders.has(project) === allow && !this.#approvalsPending.has(project)) return
+    const turn = ++this.#approvalsTurn, generation = this.#chatConnectionGeneration
+    this.#approvalsPending.set(project, { allow, turn })
+    this.#showApprovals()
+    void (async () => {
+      try {
+        const answer = await this.transport.request('app/approvals/remember', { path: project, allow })
+        // An answer from before a reconnect is the old host's; the new one's read stands.
+        if (generation === this.#chatConnectionGeneration) this.#applyApprovals(answer)
+      } catch (error) {
+        this.resultNotice('warning', `Couldn't remember Approvals for this project: ${describe(error)}`)
+      } finally {
+        if (this.#approvalsPending.get(project)?.turn === turn) this.#approvalsPending.delete(project)
+        this.#showApprovals()
+      }
+    })()
+  }
+  /** Choices this window made that the host has not answered yet, shown over what it holds. */
+  readonly #approvalsPending = new Map<string, { readonly allow: boolean; readonly turn: number }>()
+  #approvalsTurn = 0
+  /** The newest host list this window has applied (`app/approvals/changed`). */
+  #approvalsSeen: { readonly epoch: string; readonly revision: number; readonly folders: ReadonlySet<string> } | null = null
+  /** The list as the preferences read found it, until the host says more. */
+  #approvalsRead: ReadonlySet<string> | null = null
+
+  /**
+   * Takes a host list when it is newer than the one already applied, the way
+   * chat roots are: within one connection only the host's own epoch counts,
+   * and a disconnect forgets it, so the first answer from a restarted host
+   * wins and nothing from the old one can follow it. False when malformed.
+   */
+  #applyApprovals(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) return false
+    const { epoch, revision, folders } = value as { epoch?: unknown; revision?: unknown; folders?: unknown }
+    if (typeof epoch !== 'string' || !epoch || !Number.isSafeInteger(revision) || (revision as number) < 0 ||
+      !Array.isArray(folders) || !folders.every((one) => typeof one === 'string')) return false
+    const seen = this.#approvalsSeen
+    if (seen && (seen.epoch !== epoch || seen.revision >= (revision as number))) return true
+    this.#approvalsSeen = { epoch, revision: revision as number, folders: new Set(folders as string[]) }
+    this.#showApprovals()
+    return true
+  }
+
+  /** What the host holds, with this window's unanswered choices on top. */
+  #showApprovals(): void {
+    const shown = new Set(this.#approvalsSeen?.folders ?? this.#approvalsRead ?? this.#snapshot.approvalsAllowFolders)
+    for (const [path, { allow }] of this.#approvalsPending) {
+      if (allow) shown.add(path)
+      else shown.delete(path)
+    }
+    const current = this.#snapshot.approvalsAllowFolders
+    if (shown.size === current.size && [...shown].every((one) => current.has(one))) return
+    this.#patch({ approvalsAllowFolders: shown })
   }
 
   /**
@@ -9097,13 +9194,24 @@ export class AppStore {
   async #setDraftOption(id: string, value: OptionValue): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    // Approvals, where nothing saved for the agent names it, is the
+    // project's choice rather than the agent's (`lib/folder-approvals`).
+    if (id === HOST_APPROVALS_OPTION_ID && this.#snapshot.draftApprovals !== null && (value === 'ask' || value === 'allow')) {
+      const control = hostApprovalsIn(this.#snapshot.draftOptions)
+      const refusal = control ? refuseOptionValue({ ...control, currentValue: this.#snapshot.draftApprovals } as ConfigOption, value) : null
+      if (refusal) { this.resultNotice('warning', refusal); return }
+      const project = draftApprovalsProject(this.#snapshot)
+      if (project) this.#rememberApprovals(project, value)
+      else this.#patch({ draftApprovalsPick: value })
+      return
+    }
     await this.setNewSessionDefault(runtime, id, value)
   }
 
   #creationDefaults: Partial<Record<RuntimeId, Promise<Readonly<Record<string, OptionValue>>>>> = {}
 
   /** Capture validated start values without competing starts invalidating each other. */
-  async #newSessionValues(runtime: RuntimeId, cwd: string | null): Promise<Readonly<Record<string, OptionValue>>> {
+  async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null): Promise<Readonly<Record<string, OptionValue>>> {
     const previous = this.#creationDefaults[runtime] ?? Promise.resolve({})
     const validation = previous.catch(() => ({})).then(async () => {
       while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
@@ -9117,8 +9225,10 @@ export class AppStore {
       } while (this.#draftRevisions[runtime] !== revision)
       const options = this.#draftOptionsByRuntime[runtime] ?? []
       const recommendations = draftRecommendations(options, this.#draftsByRuntime[runtime] ?? {})
-      return { ...Object.fromEntries(options.filter(option => option.id in recommendations)
-        .map(option => [option.id, option.currentValue])), ...this.#draftsByRuntime[runtime] }
+      // What the composer showed for Approvals, where the agent offers the
+      // host's control and nothing saved for the agent names it.
+      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
+        .map(option => [option.id, option.currentValue])), ...this.#draftsByRuntime[runtime] }, options, this.#draftsByRuntime[runtime] ?? {}, approvals)
     })
     this.#creationDefaults[runtime] = validation
     try { return await validation }
@@ -9673,9 +9783,10 @@ export class AppStore {
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
     if (!key) {
+      const approvals = this.#composerApprovals()
       const place = await this.#draftStart()
       if (!place) return false
-      key = await this.newSession(place)
+      key = await this.newSession({ ...place, ...approvals })
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return false
     try {
@@ -9950,6 +10061,16 @@ export class AppStore {
           this.#patch({ draftValues: mine })
           void this.loadDraftOptions()
         }
+      }
+      // The host's numbered list, read on every connect; a bare list only
+      // from a host that sends none, and only until the host says more. A read
+      // begun before a reconnect answers for the old host and is not taken.
+      const allowFolders = preferences[HOST_APPROVALS_FOLDERS_PREFERENCE]
+      const current = generation === this.#chatConnectionGeneration
+      if (current && !this.#applyApprovals(preferences[HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE]) &&
+        !Object.hasOwn(preferences, HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE) && Array.isArray(allowFolders) && this.#approvalsSeen === null) {
+        this.#approvalsRead = new Set(allowFolders.filter((path): path is string => typeof path === 'string'))
+        this.#showApprovals()
       }
       const localFolders = preferences['localDraftFolders']
       if (Array.isArray(localFolders)) {
@@ -11790,6 +11911,17 @@ export class AppStore {
     if (folderChanged && !('draftPlace' in patch)) {
       next.draftPlace = this.#rememberedPlace(next.workspace)
     }
+    // Only a saved project keeps a choice: one removed (here or in another
+    // window) and added again starts asking.
+    if (patch.workspaces && !('approvalsAllowFolders' in patch)) {
+      const listed = new Set(next.workspaces.map((one) => one.path))
+      if ([...next.approvalsAllowFolders].some((one) => !listed.has(one))) {
+        next.approvalsAllowFolders = new Set([...next.approvalsAllowFolders].filter((one) => listed.has(one)))
+      }
+    }
+    // A pick made for a draft with no project stays with the folder it was made in.
+    if (folderChanged && !('draftApprovalsPick' in patch)) next.draftApprovalsPick = null
+    next.draftApprovals = draftApprovalsOf(next)
     next.activeSessionId =
       activeSessionKey && splitSessionKey(activeSessionKey).runtime === next.activeRuntime
         ? splitSessionKey(activeSessionKey).id

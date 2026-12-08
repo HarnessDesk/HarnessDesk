@@ -159,6 +159,8 @@ export interface HostContext {
     switchAgent(params: HostParams<'session/switchAgent'>): Promise<HostResult<'session/switchAgent'>>
     recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
     assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
+    /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
+    rememberOptionChange(params: HostParams<'session/options/set'>): void
   }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>

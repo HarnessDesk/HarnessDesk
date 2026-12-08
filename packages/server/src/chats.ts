@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE } from '@harnessdesk/protocol'
 import type { StateStore } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
@@ -16,6 +17,7 @@ export const chatsPreferences = (state: StateStore): Readonly<Record<string, unk
   chatsFolder: chatsFolderOf(state),
   chatsFolderRoots: managedChatFolders(state),
   chatsFolderRootsSnapshot: state.chatRootsSnapshot(),
+  [HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE]: state.approvalsSnapshot(),
 })
 
 /** Only successful host allocations confer chat identity, never a chosen parent. */
@@ -39,6 +41,7 @@ export const rememberChatFolder = async (state: StateStore, cwd: string): Promis
 
 export const chatsPreferencePatch = async (state: StateStore, patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
   if (Object.hasOwn(patch, 'chatsFolderRoots') || Object.hasOwn(patch, 'chatsFolderRootsSnapshot') || Object.hasOwn(patch, 'managedChatFolders')) throw new Error('Chats folder roots are maintained by the host.')
+  if (Object.hasOwn(patch, HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE)) throw new Error('The Approvals list’s version is maintained by the host.')
   if (!Object.hasOwn(patch, 'chatsFolder')) return patch
   const folder = patch['chatsFolder']
   if (folder !== null && typeof folder !== 'string') throw new Error('Chats folder must be an absolute path or null.')

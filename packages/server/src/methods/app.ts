@@ -42,6 +42,8 @@ export const appMethods = {
 
   'app/state/get': (ctx) => chatsPreferences(ctx.state),
 
+  'app/approvals/remember': (ctx, params) => ctx.state.rememberApprovalsFolder(params.path, params.allow),
+
   'app/browsers': () => installedBrowsers(),
 
   'app/mcpStarts/get': (ctx) => ctx.mcpStarts.view(),

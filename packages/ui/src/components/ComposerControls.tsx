@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
@@ -11,6 +11,7 @@ import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sessionBranches } from '../lib/session-branches'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
+import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
 import { levelWorthNaming, riskTone, selectedChoice, withoutSharedProvider } from '../lib/options'
@@ -237,9 +238,10 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
  */
 const useComposerOptions = (): readonly ConfigOption[] | undefined => {
   const session = useActiveSession()
-  const snapshot = useSnapshot()
-  if (session) return session.options
-  return snapshot.draftOptions ?? undefined
+  const { draftOptions, draftApprovals } = useSnapshot()
+  // Approvals before a session exists is the project's remembered choice.
+  const draft = useMemo(() => draftOptions ? withDraftApprovals(draftOptions, draftApprovals) : undefined, [draftOptions, draftApprovals])
+  return session ? session.options : draft
 }
 
 /** One saved-default warning, shared by every option slot. */

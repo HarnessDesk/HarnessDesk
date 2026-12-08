@@ -395,6 +395,20 @@ export interface AppSnapshot {
   /** Rejected saved picks, retained until the person clears or replaces them. */
   readonly staleDraftDefaults: Readonly<Record<string, readonly import('../lib/composer-slots').StaleDefault[]>>
   /**
+   * The saved projects whose next conversation from the composer starts on
+   * Allow without asking, where the agent offers the host's Approvals
+   * control (`lib/folder-approvals`). Every other project starts on Ask me.
+   */
+  readonly approvalsAllowFolders: ReadonlySet<string>
+  /** The Approvals pick of a draft with no project; this window's only, never written down. */
+  readonly draftApprovalsPick: import('../lib/folder-approvals').HostApprovals | null
+  /**
+   * What the draft's Approvals control shows and the next conversation from
+   * the composer starts on, or null when the draft's own options already say
+   * it. Derived from the fields above on every change (`draftApprovalsOf`).
+   */
+  readonly draftApprovals: import('../lib/folder-approvals').HostApprovals | null
+  /**
    * Models kept out of the composer's picker, by agent. An account can offer
    * two hundred of them — Cursor's does — and a list that long is a scroll
    * hunt rather than a choice. Hiding is HarnessDesk's own preference and
@@ -988,6 +1002,9 @@ const EMPTY: AppSnapshot = {
   draftOptions: null,
   draftValues: {},
   staleDraftDefaults: {},
+  approvalsAllowFolders: new Set(),
+  draftApprovalsPick: null,
+  draftApprovals: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},
   routes: [],
