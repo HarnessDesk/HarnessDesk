@@ -346,16 +346,15 @@ const SessionRow = memo(({
           icon={<ArchiveIcon size={13} />}
           label="Archive"
           disabled={Boolean(summary.conversation)}
-          hint="Can be restored from Archive"
-          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; find it in Archive'}
+          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; restore it from Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
         <MenuItem
           icon={<TrashIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
-          hint={onlyCopy ? 'This is the only copy.' : runtime ? `${agentName} keeps its own copy` : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
+          hint={!summary.conversation && onlyCopy ? 'This is the only copy.' : undefined}
+          title={summary.conversation ? 'Linked sessions are kept together.' : runtime && !onlyCopy ? `${agentName} keeps its own copy` : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -364,7 +363,7 @@ const SessionRow = memo(({
           label="Delete everywhere…"
           danger
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
-          hint="Moves it to the Trash"
+          hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
           title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}
@@ -1834,7 +1833,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
-  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : undefined
+  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : 'Hide them from the sidebar; restore them from Archive'
   const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
   const deleteTitle = cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))
