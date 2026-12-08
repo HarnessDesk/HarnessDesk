@@ -1300,3 +1300,52 @@ test('a folder the person added to a thread is kept when it is opened again or b
   const fork = await host.call('session/fork', { runtime: threads.info.id, sessionId: original.id })
   assert.deepEqual(settingsOf(host, threads.info.id, fork.id)?.workspaceRoots, [anchor, notes])
 })
+
+const CURSOR_BRIDGE = fileURLToPath(new URL('../../../cursor-acp/dist/src/main.js', import.meta.url))
+const CURSOR_CLI = fileURLToPath(new URL('../../../cursor-acp/test/fixtures/fake-cursor-agent.mjs', import.meta.url))
+
+/** The folders the bridge's CLI was given for each turn it ran, off the CLI's own record of how it was started. */
+const foldersPerTurn = async (log: string): Promise<string[][]> =>
+  (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean)
+    .map(line => JSON.parse(line) as string[])
+    .filter(args => args.includes('--print'))
+    .map(args => {
+      const flags = args.slice(0, args.indexOf('--'))
+      return flags.flatMap((arg, index) => arg === '--add-dir' ? [flags[index + 1]!] : [])
+    })
+
+test('a conversation on the Cursor bridge is given its project\'s linked repositories as --add-dir, keeps them when reopened, and has them taken back when they are unlinked', async t => {
+  const { host, anchor, web, api, outside } = await desk(t)
+  const folder = await mkdtemp(join(tmpdir(), 'hd-linked-cursor-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const log = join(folder, 'cli-args.jsonl')
+  const cursor = new AcpRuntime({
+    id: 'fake-cursor', name: 'Fake Cursor', command: process.execPath, args: [CURSOR_BRIDGE],
+    env: { HOME: folder, CURSOR_CONFIG_DIR: join(folder, 'config'), CURSOR_ACP_STATE_DIR: join(folder, 'state'), CURSOR_ACP_COMMAND: CURSOR_CLI, FAKE_CURSOR_ARGS_LOG: log },
+  })
+  host.register(cursor)
+  const original = await host.call('session/create', { runtime: cursor.info.id, options: { cwd: anchor } })
+  const say = async (text: string) => {
+    const { turnId: sent } = await host.call('turn/send', { runtime: cursor.info.id, sessionId: original.id, input: typed(text) })
+    await until(() => host.registry.get(cursor.info.id, original.id)?.session.turns.some(turn => turn.id === sent && turn.status === 'completed') === true, 10_000, 'the message to be answered')
+  }
+  // The repository outside the folder is told to the CLI, and the folder it is in is not repeated; the two inside it are reached already.
+  assert.deepEqual(settingsOf(host, cursor.info.id, original.id)?.workspaceRoots, [anchor, outside])
+  await say('first')
+  assert.deepEqual(await foldersPerTurn(log), [[outside]])
+  // What the host gave the conversation is what it can later take back, so it is told which that was before it is unlinked.
+  await until(() => settingsOf(host, cursor.info.id, original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge what the conversation was given')
+  // Opened again, it is told its project's repositories again: the bridge keeps what it was told, and the host does not rely on it.
+  await host.call('session/close', { runtime: cursor.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: cursor.info.id, sessionId: original.id })
+  await say('second')
+  assert.deepEqual(await foldersPerTurn(log), [[outside], [outside]])
+  // Unlinked, the repository is taken back by naming the conversation's own folder alone, and the bridge lets it go: the next
+  // turn, and any after a reopen that names nothing, does not reach it.
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api] })
+  await host.call('session/close', { runtime: cursor.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: cursor.info.id, sessionId: original.id })
+  assert.equal(settingsOf(host, cursor.info.id, original.id)?.workspaceRoots, undefined, 'it holds none beyond its own folder, and says nothing of any')
+  await say('third')
+  assert.deepEqual(await foldersPerTurn(log), [[outside], [outside], []])
+})

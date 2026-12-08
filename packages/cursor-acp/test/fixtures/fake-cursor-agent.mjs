@@ -20,6 +20,10 @@ import { spawn } from 'node:child_process'
 
 const argv = process.argv.slice(2)
 const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
+// FAKE_CURSOR_ARGS_LOG=<file> records the argument list of every process this
+// is started as, one JSON array per line, so a test reads what a turn was
+// really given instead of inferring it from what the reply echoes back.
+if (process.env.FAKE_CURSOR_ARGS_LOG) appendFileSync(process.env.FAKE_CURSOR_ARGS_LOG, `${JSON.stringify(argv)}\n`)
 
 if (argv[0] === 'create-chat') {
   if (process.env.FAKE_CURSOR_AUTH_STATUS) {

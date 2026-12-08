@@ -4293,11 +4293,16 @@ export class AcpRuntime implements AgentRuntime {
    * sent once. An agent that did not declare the capability is sent nothing,
    * whatever the caller held, so what the session reports is only ever what
    * the agent was actually told.
+   *
+   * A caller that named its roots is sent a list even when none is left
+   * beyond cwd. An agent that keeps what it was told needs the empty list to
+   * let go of what it held, and that is how a repository that was unlinked is
+   * taken back from a conversation that has it. A caller that named none is
+   * sent no field, and the agent goes on with what it holds.
    */
   #additionalDirectories(cwd: string, roots: readonly string[] | undefined): { additionalDirectories?: string[] } {
     if (!roots || !this.info.capabilities.workspaceRoots) return {}
-    const extra = [...new Set(roots.filter((root) => root !== cwd))]
-    return extra.length ? { additionalDirectories: extra } : {}
+    return { additionalDirectories: [...new Set(roots.filter((root) => root !== cwd))] }
   }
 
   async createSession(options: SessionOptions): Promise<AgentSession> {
@@ -4351,7 +4356,7 @@ export class AcpRuntime implements AgentRuntime {
           : {}),
     }, options.attachments)
     // The session reports the roots the agent was told, and only those.
-    const session = new AcpSession(this, result, options.cwd, undefined, extra.additionalDirectories && [options.cwd, ...extra.additionalDirectories])
+    const session = new AcpSession(this, result, options.cwd, undefined, heldFolders(options.cwd, extra))
     // A new real open owns its identity, even if an earlier helper used it
     // for an option probe. Retire the durable mark before exposing the handle.
     this.#retireProbe(session.id)
@@ -4543,10 +4548,11 @@ export class AcpRuntime implements AgentRuntime {
       check()
       const cwd = folder?.path ?? source
       // The roots are the caller's to name on every open: nothing is read back
-      // from the agent, so a load or resume that names none opens the
-      // conversation in its own folder alone.
+      // from the agent, so a load or resume that names none reports the
+      // conversation as holding its own folder alone, and sends no list: an
+      // agent that keeps what it was told goes on with that.
       const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
-      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd, extra.additionalDirectories && [cwd, ...extra.additionalDirectories])
+      const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd, heldFolders(cwd, extra))
       this.#sessions.set(id, session)
       if (track) { track.replay = session; this.#trackOwnedReplay(track) }
       // An agent that keeps its conversations but cannot replay one offers
@@ -4756,7 +4762,7 @@ export class AcpRuntime implements AgentRuntime {
     // The peer has created a durable branch. From here on return it, even if
     // its display history or requested settings cannot be reproduced exactly.
     const changed = source.busy || source.snapshot().turns.length !== history.turns.length
-    const session = AcpSession.fromFork(this, opened, cwd, history, !changed, extra.additionalDirectories && [cwd, ...extra.additionalDirectories])
+    const session = AcpSession.fromFork(this, opened, cwd, history, !changed, heldFolders(cwd, extra))
     this.#sessions.set(session.id, session)
     this.#openedIn.set(session.id, cwd)
     if (readRequested) this.#sessionCeilings.set(session.id, 'read')
@@ -5735,6 +5741,13 @@ const overlaid = (
     ...answered.filter((option) => !held.some((one) => one.id === option.id)),
   ]
 }
+
+/**
+ * What a conversation reports holding: its working folder first, then the folders its agent was told of. An agent that
+ * was told of none, including one that was told to hold none, is not said to hold any.
+ */
+const heldFolders = (cwd: string, sent: { readonly additionalDirectories?: readonly string[] }): string[] | undefined =>
+  sent.additionalDirectories?.length ? [cwd, ...sent.additionalDirectories] : undefined
 
 /** The model a `model` control holds, when there is one holding a model id. */
 const modelIn = (options: readonly AcpConfigOption[]): string | null => {

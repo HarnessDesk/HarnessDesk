@@ -13,6 +13,10 @@ import { AcpRuntime, type AcpAgentConfig } from '../src/index.js'
  * only an agent that said it takes them is sent any. What the conversation then says it holds is what it was sent,
  * working folder first: the desk judges a conversation by what its session reports, so a report of folders the agent was
  * never given would be a conversation said to run where it does not.
+ *
+ * A caller that names its folders and leaves none beyond the working one has said something an agent that keeps what it
+ * was told needs to hear: it is how a repository that was unlinked is taken back. So the list is sent, empty, wherever
+ * the caller named folders; where it named none, the field is left out and the agent goes on with what it holds.
  */
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
@@ -89,7 +93,11 @@ test('an agent without the capability gets no additional directories and reports
   await session.close()
   const reopened = await runtime.resumeSession(session.id, { workspaceRoots: [dir, '/repos/api'] })
   assert.equal(reopened.settings().workspaceRoots, undefined)
-  assert.deepEqual(await sent(log), [['session/new', null], ['session/load', null]])
+  // An agent that did not say it takes folders is not sent an empty list either: it has no list to take back from.
+  await runtime.createSession({ cwd: dir, workspaceRoots: [dir] })
+  await reopened.close()
+  await runtime.resumeSession(session.id, { workspaceRoots: [dir] })
+  assert.deepEqual(await sent(log), [['session/new', null], ['session/load', null], ['session/new', null], ['session/load', null]])
 })
 
 // Only an object is a yes. `null` is a no that is spelled out, and a boolean is not an object; either on the wire
@@ -112,21 +120,39 @@ test('the working folder and repeats are not sent, and the conversation reports 
   assert.deepEqual(await sent(log), [['session/new', ['/repos/web', '/repos/api']]])
 })
 
-test('where nothing is left beyond the working folder nothing is sent or reported, though the agent takes folders', async t => {
+test('where nothing is left beyond the working folder an empty list is sent and nothing is reported, and where none was named the field is left out', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1' })
   const alone = await runtime.createSession({ cwd: dir, workspaceRoots: [dir] })
   const empty = await runtime.createSession({ cwd: dir, workspaceRoots: [] })
   const none = await runtime.createSession({ cwd: dir })
-  // A list that is empty and a list that is absent are not told apart on the wire: neither is sent.
-  assert.deepEqual(await sent(log), [['session/new', null], ['session/new', null], ['session/new', null]])
+  // A list that is empty is a list: the caller named its folders and none is left. A list that is absent is not.
+  assert.deepEqual(await sent(log), [['session/new', []], ['session/new', []], ['session/new', null]])
+  // The conversation reports the folders it holds beyond its own, and an empty list holds none.
   for (const session of [alone, empty, none]) assert.equal(session.settings().workspaceRoots, undefined)
-  // A conversation opened again with none is not said to hold the folders it was once given: it was sent none.
+  // A conversation opened again with none named is not said to hold the folders it was once given: it was sent none.
   const holding = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   await holding.close()
   const reopened = await runtime.resumeSession(holding.id)
   assert.equal(reopened.settings().workspaceRoots, undefined)
   assert.deepEqual((await sent(log)).slice(-2), [['session/new', ['/repos/api']], ['session/load', null]])
 })
+
+// How a repository that was unlinked is taken back from an agent that keeps what it was told: the open names the
+// folders it is to hold, which is the working folder alone, and says so with an empty list.
+for (const resumeOnly of [false, true]) {
+  const verb = resumeOnly ? 'session/resume' : 'session/load'
+  test(`a reopen with ${verb} that names only the working folder sends an empty list, and one that names none sends no field`, async t => {
+    const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) })
+    const session = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
+    await session.close()
+    const taken = await runtime.resumeSession(session.id, { workspaceRoots: [dir] })
+    assert.equal(taken.settings().workspaceRoots, undefined, 'it holds none now, and says so by saying nothing')
+    await taken.close()
+    const unnamed = await runtime.resumeSession(session.id)
+    assert.equal(unnamed.settings().workspaceRoots, undefined)
+    assert.deepEqual(await sent(log), [['session/new', ['/repos/api']], [verb, []], [verb, null]])
+  })
+}
 
 test('a fork is sent the extra directories it is asked for, and reports its folders working folder first', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_FORK: '1' })
@@ -151,13 +177,13 @@ test('a fork is sent no additional directories by an agent that did not say it t
   assert.deepEqual(await sent(log), [['session/new', null], ['session/fork', null]])
 })
 
-test('where a fork is asked for nothing beyond the working folder nothing is sent or reported, though the agent takes folders', async t => {
+test('where a fork is asked for nothing beyond the working folder an empty list is sent and nothing is reported, and where none was named the field is left out', async t => {
   const { dir, log, runtime } = await rig(t, { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_FORK: '1' })
   const source = await runtime.createSession({ cwd: dir, workspaceRoots: [dir, '/repos/api'] })
   const alone = await runtime.forkSession(source.id, { workspaceRoots: [dir] })
   const empty = await runtime.forkSession(source.id, { workspaceRoots: [] })
   const none = await runtime.forkSession(source.id)
-  assert.deepEqual((await sent(log)).slice(1), [['session/fork', null], ['session/fork', null], ['session/fork', null]])
+  assert.deepEqual((await sent(log)).slice(1), [['session/fork', []], ['session/fork', []], ['session/fork', null]])
   // A branch of a conversation that holds folders holds none of them unless it is told: the agent was sent none.
   for (const fork of [alone, empty, none]) assert.equal(fork.settings().workspaceRoots, undefined)
 })
