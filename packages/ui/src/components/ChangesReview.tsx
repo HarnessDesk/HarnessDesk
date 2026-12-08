@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { GitFileStatus, GitStatus } from '@harnessdesk/protocol'
+import { currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { COLLAPSE_AFTER, countChanges, DiffOptions, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
@@ -88,7 +88,8 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const { active } = useDestinationPage()
   /** The conversation that opened this review: its notes ride to its agent, but only for a diff of its own checkout. */
   const sessionKey = useSessionKey()
-  const cwd = useActiveSession()?.cwd
+  const session = useActiveSession()
+  const cwd = session?.cwd
   const noteKey = sessionKey && root && cwd && (cwd === root || cwd.startsWith(`${root.replace(/\/$/, '')}/`)) ? sessionKey : null
 
   const [staged, setStaged] = useState(false)
@@ -103,7 +104,14 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   // The page is read when it opens and again whenever the tree may have
   // changed outside a turn: the window coming back, or a quiet interval while
   // it is in front. Only the page being looked at reads (#2338).
-  const read = useWorkingTree(root, staged, active, null)
+  //
+  // And when a turn of the conversation that opened it ends, as the side
+  // panel's Changes does: an agent that amends its commit moves HEAD and
+  // nothing else, and a window that is not in front never polls, so the page
+  // went on showing the first commit's lines (blind test round 9, G4).
+  const turn = noteKey && session ? currentTurn(session) : undefined
+  const busy = noteKey !== null && session?.status?.type === 'active'
+  const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, turn?.diff ?? null], !busy)
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 

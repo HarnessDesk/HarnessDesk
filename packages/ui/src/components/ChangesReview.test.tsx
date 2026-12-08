@@ -530,3 +530,54 @@ describe('which view a file is in (#180)', () => {
     })
   })
 })
+
+// Blind test round 9, G4: the agent amended its commit, and the review went on
+// showing the first commit's line. An amend moves HEAD and nothing else, and a
+// window that is not in front never polls, so the end of the conversation's
+// turn is what has to read the tree again.
+it('follows an amended commit when the conversation’s turn ends', async () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
+  const base = 'a'.repeat(40), first = 'b'.repeat(40), amended = 'c'.repeat(40)
+  const diffTo = (title: string) => `diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# ${title}`
+  let head = first
+  const turn = (id: string, status: string) => ({ id, status, items: [] })
+  let session = { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: '/w', status: { type: 'idle' }, turns: [turn('t1', 'completed')] } as unknown as Session
+  let snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key, sessions: new Map([[key, session]]) }
+  const listeners = new Set<() => void>()
+  const publish = (next: Partial<Session>): void => {
+    session = { ...session, ...next } as Session
+    snapshot = { ...snapshot, sessions: new Map([[key, session]]) }
+    listeners.forEach(one => one())
+  }
+  const ask = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
+    if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: diffTo(params.to === amended ? 'New - beta' : 'New — beta') }
+    return { diff: '' }
+  })
+  const store = {
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
+    getSnapshot: () => snapshot, transport: { request: ask }, openFile: vi.fn(), notice: vi.fn(), selectWork: () => true, focusView: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <TopBarProvider>
+          <DestinationPageScope owner="destination:changes-review" active>
+            <ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} />
+          </DestinationPageScope>
+        </TopBarProvider>
+      </StoreProvider>,
+    )
+  })
+  await flush(); await flush()
+  expect(container.textContent).toContain('New — beta')
+  await act(async () => publish({ status: { type: 'active' }, turns: [turn('t1', 'completed'), turn('t2', 'inProgress')] } as unknown as Partial<Session>))
+  await flush()
+  head = amended
+  await act(async () => publish({ status: { type: 'idle' }, turns: [turn('t1', 'completed'), turn('t2', 'completed')] } as unknown as Partial<Session>))
+  await flush(); await flush()
+  expect(container.textContent).toContain('New - beta')
+  expect(container.textContent).not.toContain('New — beta')
+})
