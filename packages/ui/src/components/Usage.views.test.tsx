@@ -361,7 +361,8 @@ describe('the header’s account scope', () => {
       fetchedAt: report.runtime === low.id ? startedAt - 3_600_000 : startedAt + 60_000,
     })) })
     await render('overview', store)
-    expect(document.body.textContent).toContain('Read 1h ago')
+    // All runtimes: the newest reading, and the older one named with its own age, as its card has it.
+    expect(document.body.textContent).toContain('Read 2m ago · Low Agent 1h ago')
     await chooseAccount('Good Agent')
     expect(document.body.textContent).toContain('Read 2m ago')
     expect(document.body.textContent).not.toContain('Read 1h ago')

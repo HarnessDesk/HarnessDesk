@@ -232,10 +232,27 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     } finally { setRefreshing(false) }
   }
 
-  const oldest = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope)).reduce<number | null>(
-    (at, report) => (at === null ? report.fetchedAt : Math.min(at, report.fetchedAt)),
-    null,
-  )
+  /*
+   * When the page was read, from the same reading each card dates itself by.
+   * The header used to give only the oldest reading, unnamed, so a desk whose
+   * Codex card said "Read just now" was headed "Read 5d ago" because another
+   * agent's figures came from its own five-day-old cache (blind test round 9,
+   * G12). It now gives the newest reading, and names an older one with the
+   * same age its card shows.
+   */
+  const inScope = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope))
+  const ageOf = (at: number): string | null =>
+    hostTime && formatAge(at, hostTime.lowerMs) === formatAge(at, hostTime.upperMs) ? formatAge(at, hostTime.lowerMs) : null
+  const newest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt > best.fetchedAt ? report : best), null)
+  const oldest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt < best.fetchedAt ? report : best), null)
+  const readNote = (() => {
+    if (!newest || !oldest) return null
+    const latest = ageOf(newest.fetchedAt)
+    if (latest === null) return 'Read time unverified'
+    const earliest = ageOf(oldest.fetchedAt)
+    if (earliest === latest) return `Read ${latest}`
+    return `Read ${latest} · ${nameOf(oldest.runtime)} ${earliest ?? 'read time unverified'}`
+  })()
 
   const scoped = scope === null ? null : (byId.get(scope) ?? null)
 
@@ -257,7 +274,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   return <HostTimeProvider interval={hostTime}><Page width="wide">
     <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
-      read={oldest === null ? null : hostTime && formatAge(oldest, hostTime.lowerMs) === formatAge(oldest, hostTime.upperMs) ? `Read ${formatAge(oldest, hostTime.lowerMs)}` : 'Read time unverified'}
+      read={readNote}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
     <DashboardBar view={view} attention={lowCount} changeView={onView}
       pending={refreshing || !hostTime || reports.some(report => describeHostReport(report, hostTime).stale)} />
