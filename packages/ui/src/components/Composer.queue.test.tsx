@@ -571,7 +571,7 @@ describe('the composer while a turn is running', () => {
     expect(calls.queue).toHaveBeenCalledTimes(1)
 
     // "New session": another draft, while the first is still making its conversation.
-    mountedSnapshot = { ...mountedSnapshot, draftEpoch: mountedSnapshot.draftEpoch + 1 }
+    mountedSnapshot = { ...mountedSnapshot, draftIds: new Map([[mountedSnapshot.layout.focused, 1]]) }
     mountedListeners.forEach((listener) => listener())
     type('Say goodbye')
     await act(async () => {

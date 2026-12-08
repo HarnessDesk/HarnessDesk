@@ -24,6 +24,7 @@ import {
   useStore,
 } from '../state/context'
 import { findPane } from '../state/layout'
+import { draftIdOf } from '../state/snapshot'
 import { shownView, sidebarPlacement } from '../state/workbench'
 import { summonable } from '../panels/views'
 import { toolOf } from '../state/frame-tools'
@@ -158,6 +159,7 @@ const ConversationEmpty = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const pane = usePane()
   const runtime = useRuntime()
   // This pane's agent's own health and account. The singular slots are the
   // default agent's, and a member column on another agent read them under
@@ -220,7 +222,7 @@ const ConversationEmpty = ({
   // The draft's first message has gone and its conversation is being made —
   // a worktree cut, an agent started, the window moved to its folder. The
   // pitch below would read as if nothing had been sent; this says it was.
-  if (!session && snapshot.draftStarting) {
+  if (!session && snapshot.draftsStarting.has(draftIdOf(snapshot, pane?.paneId.split(':')[0]))) {
     return (
       <ConversationEmptyState row height={height} role="status">
         <Spinner size="sm" tone="brand" />

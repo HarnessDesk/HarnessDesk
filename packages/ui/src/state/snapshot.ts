@@ -576,19 +576,21 @@ export interface AppSnapshot {
    */
   readonly raceStart: { readonly task: string } | null
   /**
-   * A draft's first message while its conversation is being made — the
-   * worktree cut, the agent started, the window moved to its folder. Shown in
-   * the draft's place so the send reads as taken, and a second send waits.
-   * It belongs to one draft: "New session" opens another, which is not
-   * starting and takes its own first message.
+   * Each draft's first message while its conversation is being made — the
+   * worktree cut, the agent started, the window moved to its folder — keyed
+   * by the draft's id (`draftIds`). Shown in that draft's place so the send
+   * reads as taken, and a second send from the same draft waits. Another
+   * draft, in another pane or opened by "New session", takes its own.
    */
-  readonly draftStarting: { readonly text: string } | null
+  readonly draftsStarting: ReadonlyMap<number, { readonly text: string }>
   /**
-   * Which draft the composer is on. "New session" counts it up, so a send
-   * still making the last draft's conversation can tell it has been left and
-   * does not take over the draft the person is now typing in.
+   * Which draft each pane holds, by pane id. A pane gets a new id whenever a
+   * fresh draft is shown in it — "New session", closing its conversation, a
+   * folder switch — so a send still making an earlier draft's conversation
+   * can tell it has been left, and does not take over the draft the person
+   * is now typing in. A pane missing here holds draft 0.
    */
-  readonly draftEpoch: number
+  readonly draftIds: ReadonlyMap<string, number>
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
@@ -1090,8 +1092,8 @@ const EMPTY: AppSnapshot = {
   flowExecutions: new Map(),
   flowStopProblems: new Map(),
   raceStart: null,
-  draftStarting: null,
-  draftEpoch: 0,
+  draftsStarting: new Map(),
+  draftIds: new Map(),
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),
@@ -1205,3 +1207,8 @@ export const emptySnapshot = (): AppSnapshot => ({
   seatCarryOn: new Map(),
   seatMoves: new Map(),
 })
+
+/** The draft a pane holds — the focused one when none is named. */
+export function draftIdOf(snapshot: Pick<AppSnapshot, 'draftIds' | 'layout'>, paneId?: string): number {
+  return snapshot.draftIds.get(paneId ?? snapshot.layout.focused) ?? 0
+}

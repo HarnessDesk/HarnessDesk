@@ -11,6 +11,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { panes, sessionOf, browserView, type PaneView } from './layout'
+import { draftIdOf } from './snapshot'
 import { toolOf } from './frame-tools'
 import { mountedViews, dockViews, emptyWorkbench, navigationFor } from './workbench'
 import { AppStore } from './store'
@@ -423,14 +424,14 @@ describe('where a draft starts', () => {
 
     const first = store.queue([{ type: 'text', text: 'Fix the parser' }])
     await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
-    expect(store.getSnapshot().draftStarting).toEqual({ text: 'Fix the parser' })
+    expect([...store.getSnapshot().draftsStarting.values()]).toEqual([{ text: 'Fix the parser' }])
     // Pressed again while the first is still making its conversation: nothing new is made.
     expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
     expect(calls('worktree/create')).toHaveLength(1)
 
     started()
     expect(await first).toBe(true)
-    expect(store.getSnapshot().draftStarting).toBeNull()
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
     expect(calls('session/create')).toHaveLength(1)
   })
 
@@ -452,21 +453,40 @@ describe('where a draft starts', () => {
     // second draft, which is not the one starting.
     store.newDraft()
     store.startDraftIn(null)
-    expect(store.getSnapshot().draftStarting).toBeNull()
+    expect(store.getSnapshot().draftsStarting.has(draftIdOf(store.getSnapshot()))).toBe(false)
 
     // Its first message is taken, not refused and not lost.
     expect(await store.queue([{ type: 'text', text: 'Say goodbye' }])).toBe(true)
     const goodbye = sessionKey(AGENT, sessionId('goodbye'))
     expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
 
-    // The first one finishes in the background and does not take the pane.
+    // The first one finishes in the background and does not take the pane,
+    // but says where it went.
     started()
     expect(await first).toBe(true)
     expect(store.getSnapshot().activeSessionKey).toBe(goodbye)
+    const notice = store.getSnapshot().notices.at(-1)
+    expect(notice).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
     expect(calls('turn/queue')).toEqual([
       expect.objectContaining({ sessionId: 'goodbye', input: [{ type: 'text', text: 'Say goodbye' }] }),
       expect.objectContaining({ sessionId: 'hello', input: [{ type: 'text', text: 'Say hello' }] }),
     ])
+  })
+
+  it('treats the draft left after closing a conversation as a fresh draft', async () => {
+    answers['session/create'] = conversation('hello', REPO.path)
+    store.newDraft()
+    store.startDraftIn(null)
+    const pane = store.getSnapshot().layout.focused
+    const sent = store.getSnapshot().draftIds.get(pane)
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(true)
+    expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('hello')))
+
+    // Closing it leaves a draft in the pane: a new one, not the one that was sent.
+    store.closePane(pane)
+    const fresh = store.getSnapshot().draftIds.get(store.getSnapshot().layout.focused)
+    expect(fresh).toBeDefined()
+    expect(fresh).not.toBe(sent)
   })
 
   it('reports a first send whose conversation could not be made, and lets the next one try again', async () => {
@@ -475,7 +495,7 @@ describe('where a draft starts', () => {
 
     // A refused send returns false, which is what puts the typed text back in the composer's hands.
     expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
-    expect(store.getSnapshot().draftStarting).toBeNull()
+    expect(store.getSnapshot().draftsStarting.size).toBe(0)
     expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: expect.stringContaining('could not start a conversation') })
 
     answers['session/create'] = conversation('s-4', TREE)

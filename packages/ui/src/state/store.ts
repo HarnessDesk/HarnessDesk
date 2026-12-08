@@ -383,6 +383,7 @@ const summaryOfSession = (session: Session): SessionSummary => ({
 
 import {
   emptySnapshot,
+  draftIdOf,
   withClosedTurnFiles,
   type AppSnapshot,
   type AuditRow,
@@ -5026,15 +5027,17 @@ export class AppStore {
        */
       readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
       /**
-       * The draft this start was sent from. When the person has opened another
-       * one since, the conversation opens in the sidebar rather than in the
-       * pane, which now holds the new draft and whatever is typed in it.
+       * The draft this start was sent from: its pane, its id there, and its
+       * first message. The conversation opens in that pane while the pane
+       * still holds that draft. When a fresh draft has been shown there since,
+       * it lands in the sidebar instead, with a notice that offers to open it,
+       * and the pane keeps the new draft and whatever is typed in it.
        */
-      readonly draft?: number
+      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string }
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
-    const candidate = focusedPane(this.#snapshot.layout)
+    const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
     const draftSubject = draftPane ? `draft:${draftPane.id}` : null
@@ -5108,7 +5111,16 @@ export class AppStore {
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
-      let reveal = options.reveal !== false && (options.draft === undefined || options.draft === this.#snapshot.draftEpoch)
+      const left = options.draft !== undefined && draftIdOf(this.#snapshot, options.draft.pane) !== options.draft.id
+      let reveal = options.reveal !== false && !left
+      if (left) {
+        // The person moved on before it was ready. Say where it went, quietly,
+        // rather than letting the first message seem to vanish.
+        const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
+        const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
+        this.resultNotice('info', label ? `“${label}” started` : 'Your conversation started',
+          { label: 'Open', run: () => void this.openSession(session.id, { runtime }) })
+      }
       // A conversation's view state is saved under its own folder, the one a
       // later open of it restores. One started in a worktree, or in a folder
       // the host chose, moves the window there now with the draft's tools, so
@@ -5376,7 +5388,9 @@ export class AppStore {
     // lands in the sidebar, and this new draft is free to send its own first
     // message rather than holding it behind the last one.
     this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
-      draftStarting: null, draftEpoch: this.#snapshot.draftEpoch + 1 })
+      // A split's new pane is a fresh draft already; one shown over a draft
+      // that was there is fresh too, though its pane did not change.
+      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(this.#snapshot.layout.focused, ++this.#draftCounter) }) })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
@@ -5448,17 +5462,22 @@ export class AppStore {
    * one is held rather than cutting a second conversation.
    */
   async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
-    if (this.#snapshot.draftStarting) return null
+    const pane = this.#snapshot.layout.focused
+    const id = draftIdOf(this.#snapshot, pane)
+    if (this.#snapshot.draftsStarting.has(id)) return null
     const mine = { text: messageText(input) }
-    const draft = this.#snapshot.draftEpoch
-    this.#patch({ draftStarting: mine })
+    this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     try {
       const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      return await this.newSession({ ...place, ...approvals, draft })
+      return await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
     } finally {
-      if (this.#snapshot.draftStarting === mine) this.#patch({ draftStarting: null })
+      if (this.#snapshot.draftsStarting.get(id) === mine) {
+        const starting = new Map(this.#snapshot.draftsStarting)
+        starting.delete(id)
+        this.#patch({ draftsStarting: starting })
+      }
     }
   }
 
@@ -6933,6 +6952,25 @@ export class AppStore {
    * project brings back the same panes — whose conversations the host still
    * holds if it stayed up, and which resume from history if it did not.
    */
+  /** Increments for every fresh draft shown; see `draftIds`. */
+  #draftCounter = 0
+
+  /**
+   * The draft ids for the panes of `main`: a pane showing a draft keeps its
+   * id when `keeps` says it is the same draft, and gets a new one otherwise.
+   */
+  #draftIdsFor(main: Layout, keeps: (pane: string) => boolean): ReadonlyMap<string, number> {
+    const before = this.#snapshot.draftIds
+    const next = new Map<string, number>()
+    for (const pane of panes(main.root)) {
+      if (pane.view.kind !== 'conversation' || pane.view.session !== null) continue
+      const id = before.get(pane.id)
+      if (!keeps(pane.id)) next.set(pane.id, ++this.#draftCounter)
+      else if (id !== undefined) next.set(pane.id, id)
+    }
+    return next.size === before.size && [...next].every(([pane, id]) => before.get(pane) === id) ? before : next
+  }
+
   #setLayout(next: Layout): void {
     // The one place every layout passes through: whatever asked for it, the
     // screen never shows two conversations, and an expansion never outlives
@@ -6969,7 +7007,12 @@ export class AppStore {
       if (view.kind === 'conversation' || view.kind === 'room') workbench = { ...workbench,
         navigation: visitDestination(workbench.navigation, destinationOf(view), true) }
     }
-    this.#patch({ workbench, layout: workbench.main, detailsTab: visibleInspector(workbench) })
+    const before = this.#snapshot.layout
+    const draftIds = this.#draftIdsFor(workbench.main, (pane) => {
+      const was = findPane(before, pane)
+      return Boolean(was && was.view.kind === 'conversation' && was.view.session === null)
+    })
+    this.#patch({ workbench, layout: workbench.main, detailsTab: visibleInspector(workbench), draftIds })
     for (const key of this.#releasedTranscripts.keys()) {
       if (mounted.has(key) || !this.#transcriptMounted(key)) continue
       queueMicrotask(() => {
@@ -7054,6 +7097,8 @@ export class AppStore {
       workbench,
       layout: workbench.main,
       detailsTab: visibleInspector(workbench),
+      // Another folder's drafts are fresh ones; only the draft carried here keeps its id.
+      draftIds: this.#draftIdsFor(workbench.main, (pane) => pane === draft?.id),
     })
     if (selected || draft) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {

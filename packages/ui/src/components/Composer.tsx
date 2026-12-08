@@ -49,6 +49,7 @@ import { SubagentStrip } from './SubagentFlow'
 import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
+import { draftIdOf } from '../state/snapshot'
 import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
@@ -328,6 +329,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const sessionPresent = Boolean(session)
   const key = useSessionKey()
   const pane = usePane()
+  // The draft this composer's pane holds; a fresh one gets a new id.
+  const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
+  const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
   const mount = useMount()
@@ -587,7 +591,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     !awaitingConversation &&
     // A draft whose first message is still making its conversation holds the
     // next one: sent now, it would make a second conversation beside it.
-    !(key === null && snapshot.draftStarting) &&
+    !draftStarting &&
     (text.trim().length > 0 || attachments.length > 0 || handoff !== null || pendingPlanNote !== null)
   const root = workspace?.path ?? session?.cwd
 
@@ -976,7 +980,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
     async (mode: 'auto' | 'now' = 'auto') => {
-      const epoch = store.getSnapshot().draftEpoch
+      const epoch = draftIdOf(store.getSnapshot(), pane?.paneId.split(':')[0])
       const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
       if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
       const mine: SendHold = { draft: key === null ? epoch : null }
@@ -995,7 +999,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         release()
       }
     },
-    [deliver, key, stopping, store],
+    [deliver, key, pane?.paneId, stopping, store],
   )
 
   /**
@@ -1236,7 +1240,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (record) return RECORD_REASON
     if (switchingAgent) return 'Switching agent. You can keep typing.'
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
-    if (!sessionPresent && snapshot.draftStarting) return 'Starting the session — you can keep typing'
+    if (!sessionPresent && draftStarting) return 'Starting the session — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
     if (busy) {
@@ -1248,7 +1252,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, snapshot.draftStarting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, draftStarting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping

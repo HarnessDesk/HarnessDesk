@@ -334,7 +334,7 @@ it('keeps one short draft pitch with a chosen project', () => {
 it('a draft whose first message is making its conversation says so, and holds the next send', () => {
   const { store } = rig(null, new Map(), {
     workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
-    draftStarting: { text: 'Write a haiku about rain.' },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.' }]]),
   })
   render(store, null)
 
