@@ -54,3 +54,23 @@ for (const theme of ['light', 'dark'] as const) {
     expect(removed).toContain('(before the change)')
   })
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`a hovered diff line shows a "+" that opens a note on it, in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.setViewportSize({ width: 412, height: 1000 })
+    await page.goto('/preview.html?compact-panels')
+    await page.evaluate(() => document.fonts.ready)
+    const pane = page.locator('[data-frame-id="panel-changes-quote"]')
+    await pane.getByRole('button', { name: /review\.ts/ }).first().click()
+    const table = pane.locator('table').first()
+    const plus = table.getByRole('button', { name: 'Add a note on line 11', exact: true })
+    await expect(plus).toHaveCSS('opacity', '0')
+    await plus.hover()
+    await expect(plus).toHaveCSS('opacity', '1')
+    await plus.click()
+    await expect(table.getByRole('button', { name: 'Quote line 11', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(pane.getByRole('textbox', { name: 'Note for the agent' })).toBeFocused()
+    await pane.screenshot({ path: `output/diff-line-note/open-${theme}.png` })
+  })
+}
