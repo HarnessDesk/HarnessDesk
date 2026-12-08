@@ -2120,7 +2120,7 @@ test('a client that names folders badly gets only the absolute, distinct ones th
   const cwd = tempDir('cursor-dirs-hostile-cwd-')
   const { turn, open } = await bridgePeer(t, state, join(state, 'cli-args.jsonl'))
   const hostile = [
-    '/repos/api', 'relative/dir', './here', '../up', '-rf', '', 7, null, true, { path: '/repos/object' }, ['/repos/nested'],
+    '/repos/api', 'relative/dir', './here', '../up', '-rf', '', '/repos/nul\0byte', 7, null, true, { path: '/repos/object' }, ['/repos/nested'],
     '/repos/api', cwd, '/repos/web',
   ]
   const named = await open('session/new', { cwd, additionalDirectories: hostile })

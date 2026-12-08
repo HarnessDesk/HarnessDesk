@@ -610,7 +610,7 @@ const briefingOf = (params: Record<string, unknown>): string | null => {
  */
 const extraDirectories = (cwd: string, value: unknown): string[] =>
   Array.isArray(value)
-    ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry) && entry !== cwd))]
+    ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry) && !entry.includes('\0') && entry !== cwd))]
     : []
 
 const readIndex = (): StoredSession[] => {
