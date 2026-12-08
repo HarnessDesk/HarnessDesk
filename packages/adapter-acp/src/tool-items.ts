@@ -125,6 +125,17 @@ export const permissionEditPaths = (update: AcpToolCallUpdate, previous: ToolIte
   return [...new Set([...diffs.map(block => resolve(cwd, block.path)), ...paths, ...earlier.map(change => change.path)])]
 }
 
+/**
+ * Whether a permission request is to run a shell command: the agent called
+ * it one (`kind: "execute"`), on the request or on the pending call it
+ * repeats by ID. It names the card, never a grant.
+ */
+export const permissionRunsCommand = (update: AcpToolCallUpdate, previous: ToolItemState | undefined): boolean => {
+  const pending = previous?.call.id === update.toolCallId ? previous : undefined
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
+  return kind === 'execute'
+}
+
 const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[] | undefined => {
   const changes = new Map<string, FileChange>()
   const regions = new Map<string, { count: number; delta: number }>()
