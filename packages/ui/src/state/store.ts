@@ -5,6 +5,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
+import { firstLocalUrl } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
@@ -2280,6 +2281,15 @@ export class AppStore {
           // the worst possible use of a frame.
           for (const listener of this.#terminalListeners.get(notification.params.terminalId) ?? []) {
             listener(notification)
+          }
+          // A press of the browser's Run is waiting for its terminal's id;
+          // whatever is printed meanwhile is kept for it, bounded.
+          if (this.#earlyOutputHolds > 0 && notification.method === 'terminal/output') {
+            const id = notification.params.terminalId
+            const held = this.#earlyOutput.get(id)
+            if (held !== undefined || this.#earlyOutput.size < 8) {
+              this.#earlyOutput.set(id, ((held ?? '') + atob(notification.params.data)).slice(-16_384))
+            }
           }
         }
       },
@@ -5285,6 +5295,20 @@ export class AppStore {
     )
   }
 
+  /**
+   * A fresh conversation with `runtime`, in the open project, carrying
+   * nothing from the one in front — the plain "talk to another agent" that a
+   * hand-off is not. It is a draft, as ⌘N is: the agent's thread begins with
+   * the first message.
+   */
+  async newChatWith(runtime: RuntimeId): Promise<void> {
+    this.newProjectDraft()
+    if (this.#snapshot.activeRuntime === runtime) return
+    await this.selectRuntime(runtime)
+    // A cheap idle agent stays idle; no ready event will load its draft controls.
+    if (this.#snapshot.activeRuntime === runtime && this.#snapshot.health?.state === 'idle') await this.loadDraftOptions()
+  }
+
   /** The conversation menu's entry; same hand-off, summary carried. */
   async continueElsewhere(target: RuntimeId, key = this.#snapshot.activeSessionKey): Promise<void> {
     await this.handOff(target, 'summary', key)
@@ -6487,11 +6511,48 @@ export class AppStore {
    * one, else in the workspace. Work subjects show the selected terminal in
    * their pane. The process is the runtime's; closing its pane only hides it.
    */
-  openTerminal(options: TerminalOpenOptions = {}): Promise<void> {
+  openTerminal(options: TerminalOpenOptions = {}): Promise<string | undefined> {
     return this.#openTerminal(options)
   }
 
-  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<void> {
+  /**
+   * The empty browser's one button: runs the project's command in a docked
+   * terminal and, when the server prints its first loopback address, loads
+   * it into the tab the button was in. Only ever from that press; nothing
+   * runs on its own. A server that never prints an address keeps running in
+   * the dock, and the tab stays where it was.
+   *
+   * The watch starts before the terminal does: a server can print its
+   * address before `terminal/open` answers with the terminal's id, so output
+   * is held from the moment of the press and handed to the watcher. And the
+   * address only ever fills a tab that is still blank: a person who went
+   * somewhere in the meantime keeps the page they chose.
+   */
+  async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
+    this.#earlyOutputHolds += 1
+    let terminalId: string | undefined
+    try {
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, ...(options.session ? { session: options.session } : {}) })
+    } finally {
+      this.#earlyOutputHolds -= 1
+    }
+    const early = terminalId ? this.#earlyOutput.get(terminalId) ?? '' : ''
+    if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
+    else if (terminalId) this.#earlyOutput.delete(terminalId)
+    if (!terminalId) return
+    this.#watchLocalUrl(terminalId, (url) => {
+      this.#patchBrowser(options.paneId, (view) =>
+        view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
+          ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
+          : view)
+    }, early)
+  }
+
+  /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
+  #earlyOutputHolds = 0
+  readonly #earlyOutput = new Map<string, string>()
+
+  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -6564,11 +6625,13 @@ export class AppStore {
             ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
       this.#setWorkbench(opened)
+      return terminalId
     } catch (error) {
       this.resultNotice('error', describe(error))
     } finally {
       this.#terminalOpeningOrigins.delete(origin)
     }
+    return undefined
   }
 
   /** Replaces a tab's exited process with a fresh one of the same shape. */
@@ -6653,16 +6716,28 @@ export class AppStore {
   watchDevServerPort(): void {
     const view = activeTerminal(this.#snapshot.workbench)
     if (!view) return
-    let buffer = ''
-    const off = this.onTerminal(view.terminalId, (notification) => {
-      if (notification.method !== 'terminal/output') return
-      buffer += atob(notification.params.data)
-      const match = /(?:localhost|127\.0\.0\.1):(\d{2,5})/.exec(buffer)
-      if (!match) return
-      cleanup()
-      const url = `http://localhost:${match[1]}`
+    this.#watchLocalUrl(view.terminalId, (url) => {
       this.resultNotice('info', `Dev server is up — opening ${url}`)
       openExternal(url)
+    })
+  }
+
+  /** One shot, with a deadline: the first loopback address a terminal prints, colour codes and all. */
+  #watchLocalUrl(terminalId: string, found: (url: string) => void, early = ''): void {
+    const already = firstLocalUrl(early)
+    if (already) {
+      found(already)
+      return
+    }
+    let buffer = early
+    const off = this.onTerminal(terminalId, (notification) => {
+      if (notification.method !== 'terminal/output') return
+      // Bounded: a chatty server that never names an address is not kept whole.
+      buffer = (buffer + atob(notification.params.data)).slice(-16_384)
+      const url = firstLocalUrl(buffer)
+      if (!url) return
+      cleanup()
+      found(url)
     })
     const timer = setTimeout(() => cleanup(), 60_000)
     const cleanup = (): void => {

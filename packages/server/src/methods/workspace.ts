@@ -4,7 +4,7 @@ import {
   WORKSPACE_TEXT_LIMIT_BYTES,
 } from '@harnessdesk/protocol'
 
-import { detectSetupCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
+import { detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { within, type Within } from '../seat-reads.js'
 import { isShellProjectIdentity } from '../shell-project.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, type WorkspaceRecord } from '../state.js'
@@ -119,7 +119,11 @@ export const workspaceMethods = {
   'workspace/commands/read': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     const saved = readProjectCommands(ctx.state, project)
-    return saved.setup ? saved : { ...saved, suggestedSetup: await detectSetupCommand(project) }
+    return {
+      ...saved,
+      ...(saved.setup ? {} : { suggestedSetup: await detectSetupCommand(project) }),
+      ...(saved.run ? {} : { suggestedRun: await detectRunCommand(project) }),
+    }
   },
 
   'workspace/commands/set': async (ctx, params) => {

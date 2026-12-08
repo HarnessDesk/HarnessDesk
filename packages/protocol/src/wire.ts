@@ -923,6 +923,13 @@ export interface ProjectCommandsRead extends ProjectCommands {
    * never run. Absent once a setup is saved; null when nothing is clear.
    */
   readonly suggestedSetup?: string | null
+  /**
+   * What the project's manifest says runs it for looking at (`pnpm dev`,
+   * `npm start`, …), offered while no run command is saved — the empty
+   * Browser pane's one button. Read, never run until pressed. Absent once a
+   * run command is saved; null when nothing is clear.
+   */
+  readonly suggestedRun?: string | null
 }
 
 export interface HostMethods {

@@ -125,6 +125,31 @@ export const permissionEditPaths = (update: AcpToolCallUpdate, previous: ToolIte
   return [...new Set([...diffs.map(block => resolve(cwd, block.path)), ...paths, ...earlier.map(change => change.path)])]
 }
 
+/** Words that say a request reaches past the sandbox, wherever the agent puts them. */
+const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
+
+/**
+ * Whether a permission request is only to run a shell command: the agent
+ * called it one (`kind: "execute"`), on the request or on the pending call it
+ * repeats by ID, its input carries the command itself, and nothing in its
+ * title or input hints that the run escalates (a sandbox setting, an
+ * escalation flag, a reason that asks for wider access). Anything that might
+ * be an escalation keeps the grant title, which never understates one. It
+ * names the card, never a grant.
+ */
+export const permissionRunsCommand = (update: AcpToolCallUpdate, previous: ToolItemState | undefined): boolean => {
+  const pending = previous?.call.id === update.toolCallId ? previous : undefined
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
+  if (kind !== 'execute') return false
+  const input = { ...objectOf(pending?.call.args), ...objectOf(update.rawInput) }
+  const command = input.command ?? input.cmd
+  const carriesCommand = typeof command === 'string' ? command.trim() !== ''
+    : Array.isArray(command) && command.some(part => typeof part === 'string' && part.trim() !== '')
+  if (!carriesCommand) return false
+  const said = [update.title, pending?.title, JSON.stringify(input)]
+  return !said.some(text => typeof text === 'string' && ESCALATION.test(text))
+}
+
 const changesOf = (update: AcpToolCallUpdate, cwd: string): readonly FileChange[] | undefined => {
   const changes = new Map<string, FileChange>()
   const regions = new Map<string, { count: number; delta: number }>()

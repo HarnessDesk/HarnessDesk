@@ -1,4 +1,6 @@
 import { ConversationServers } from './ConversationServers'
+import { BrowserRunCommand } from './ProjectCommands'
+import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { browserProfileKey } from '../lib/browser-tiles'
 import {
   useCallback,
@@ -302,8 +304,11 @@ const BrowserTabPage = ({
   agentPages = false,
   emptyAction,
   serverSession,
+  runProject,
 }: {
   serverSession?: SessionKey | null
+  /** Where the project this browser serves lives, for the blank page's run button. */
+  runProject?: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: string }
   agentPages?: boolean
   /** What a blank page offers instead of empty space: the one next thing to do. */
   emptyAction?: { readonly label: string; readonly run: () => void }
@@ -606,6 +611,7 @@ const BrowserTabPage = ({
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
           <ConversationServers sessionKey={serverSession ?? null} compact />
+          {inline && !agentPages && runProject && <BrowserRunCommand cwd={runProject.cwd} session={runProject.session} paneId={runProject.paneId} tabId={tab.id} />}
           {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
         </ToolPaneEmptyState>
       )}
@@ -1437,6 +1443,14 @@ const BrowserPaneContent = () => {
     : store.hasClosedBrowserTabsFor(profile)
       ? { label: 'Reopen closed page', run: () => store.reopenClosedBrowserTab(paneId) }
       : { label: 'Enter an address', run: () => addressBox.current?.focus() }
+  // The project a blank page can start: the owning conversation's folder, or
+  // the one the person is looking at, else the workspace.
+  const runKey = profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId)
+    : mount?.embedded || mount?.fixed ? sessionKey : snapshot.activeSessionKey
+  const runSession = runKey ? snapshot.sessions.get(runKey) : undefined
+  const runCwd = runSession ? (conversationFolder(snapshot, runSession)?.path ?? runSession.cwd) : terminalCwdForSnapshot(snapshot)
+  const runProject = mount?.embedded || !paneId || !runCwd ? undefined
+    : { cwd: runCwd, ...(runSession && runKey ? { session: runKey } : {}), paneId }
   /* The strip is a sortable order: a tab is its own grip, ⌥← / ⌥→ moves the
      focused one, and every move is said out loud once the layout has it. */
   const sortable = useSortable({
@@ -1970,6 +1984,7 @@ const BrowserPaneContent = () => {
             tab={entry}
             agentPages={mount.embedded}
             emptyAction={blankAction}
+            runProject={runProject}
             serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}
             partition={partition}

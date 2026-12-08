@@ -15,7 +15,7 @@ import {
   tokenSplitCaption,
 } from '../../lib/overview-strip'
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
-import { comparableReports, previousPeriod, stackDailyMetric, type ChartMetric } from '../../lib/ledger'
+import { comparableReports, ledgerCountedSoFar, previousPeriod, stackDailyMetric, stillCountingLabel, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
@@ -66,6 +66,7 @@ export const OverviewStrip = ({
   onMetricChange,
   onOpenPlan,
   reading = false,
+  progress = null,
 }: {
   /** Every account in scope — already filtered by the header's account scope. */
   reports: readonly UsageReport[]
@@ -79,6 +80,8 @@ export const OverviewStrip = ({
   onOpenPlan: (runtime: RuntimeId) => void
   /** Transcripts are still being read for the first time (`ledgerStillReading`): no figure from them is a reading yet. */
   reading?: boolean
+  /** How far that first read has got, for the partial figures it has already counted. */
+  progress?: { readonly filesDone: number; readonly filesTotal: number } | null
 }) => {
   const { start, end } = useMemo(() => periodBounds(range, now), [range, now])
 
@@ -171,7 +174,11 @@ export const OverviewStrip = ({
     )
   }
 
-  if (reading) {
+  // Some transcripts are read already: their totals are real, only not all
+  // of it yet. Shown as they grow, each saying so; a trend against a period
+  // that is itself still being read would compare two partial sums.
+  const counting = reading && ledgerCountedSoFar(ledger, { running: true })
+  if (reading && !counting) {
     const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
       caption: <Text role="meta">Reading transcripts…</Text>, title: `${label} — still reading the transcripts`,
       selected: metric === id, run: () => onMetricChange(id) })
@@ -181,10 +188,7 @@ export const OverviewStrip = ({
     }} measures={[pending('value', 'Usage cost'), pending('tokens', 'Tokens')]} />
   }
 
-  return <DashboardOverviewStats paid={{
-    value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
-    caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-  }} measures={[
+  const measures = [
     {id:'value',label:'Usage cost',value:ledger === null ? '—' : ledger.totalCost === null ? '—' : formatMoney(ledger.totalCost,ledger.currency),
       caption:<Text role="meta" tone={ratio === null ? undefined : ratio >= 1 ? 'neutral' : 'warning'}>{ratio !== null ? paidRatioCaption(ratio) : currentCost !== null ? `${formatMoney(perDay(currentCost,range) ?? 0,ledger?.currency ?? 'USD')} a day` : ''}</Text>,
       trend:valueChange !== null ? <Delta value={Math.round(valueChange)} better="down" tone="neutral" /> : undefined,
@@ -198,7 +202,13 @@ export const OverviewStrip = ({
       caption:tokensCoverage.partial ? `known for ${tokensCoverage.known} of ${tokensCoverage.total} runtimes` : tokenSplitCaption(ledger?.totals) ?? '',
       trend:<>{cacheHit !== null && <Chip size="sm" tone="neutral">{Math.round(cacheHit)}% cached</Chip>}{tokensChange !== null && <Delta value={Math.round(tokensChange)} better="down" tone="neutral" />}</>,
       title:'Tokens — switch the chart below to tokens per day',selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
-  ]} />
+  ]
+  return <DashboardOverviewStats paid={{
+    value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
+    caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
+  }} measures={counting ? measures.map(measure => ({ ...measure, trend: undefined,
+    caption: <Text role="meta">{stillCountingLabel(progress)}</Text>,
+    title: `${measure.label} so far — still reading the transcripts` })) : measures} />
 }
 
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */

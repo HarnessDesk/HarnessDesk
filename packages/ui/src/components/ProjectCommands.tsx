@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session } from '@harnessdesk/protocol'
+import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session, type SessionKey } from '@harnessdesk/protocol'
 import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
+import type { PaneId } from '../state/layout'
 
 export const useProjectCommands = (root: string) => {
   const store = useStore(), active = useDestinationActive(), destination = useSnapshot().workbench.navigation.current
@@ -61,4 +62,28 @@ export const ConversationRunCommand = ({ session }: { session: Pick<Session, 'ru
       setBusy(true)
       void store.openTerminal({ cwd, command, session: sessionKey(session.runtime, session.id) }).finally(() => setBusy(false))
     }}>{busy ? 'Starting…' : 'Run'}</Button>} /></Rows></SectionBody></ToolSection>
+}
+
+/** Long enough to name `pnpm --filter web dev`; a longer line says so in its title. */
+const RUN_LABEL_CHARS = 40
+
+/**
+ * The empty browser's one button: the project's saved run command, else the
+ * one its manifest names (`pnpm dev`). Pressing it runs the line in a docked
+ * terminal and loads the first local address it prints into this tab. It
+ * never runs without the press, and it is absent when there is nothing to run.
+ */
+export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }) => {
+  const { store, commands } = useProjectCommands(cwd), [busy, setBusy] = useState(false)
+  const command = commands?.run ?? commands?.suggestedRun
+  if (!command) return null
+  const shown = sanitizeText(command)
+  return <Button type="button" variant="default" disabled={busy}
+    title={`Runs ${shown} in a terminal below, which runs this project’s own scripts, and opens the address it prints here.`}
+    onClick={() => {
+      setBusy(true)
+      void store.runProjectInBrowser({ cwd, command, ...(session ? { session } : {}), paneId, tabId }).finally(() => setBusy(false))
+    }}>
+    {busy ? 'Starting…' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
+  </Button>
 }

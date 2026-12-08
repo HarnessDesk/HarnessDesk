@@ -94,10 +94,22 @@ const OptionPopover = (props: ComponentProps<typeof Popover>) => {
 
 const Chevron = ({ size = 11 }: { size?: number }) => <ChevronIcon size={size} style={{ transform: 'rotate(90deg)' }} />
 
-const FOLD_ORDER = ['agent', 'more', 'context', 'mode', 'permissions', 'model'] as const
-type FoldableTrack = (typeof FOLD_ORDER)[number]
+/**
+ * The order the toolbar gives up words, one stage at a time. The chips whose
+ * words matter least fold first and then lose their chevrons too, before the
+ * two facts a person checks before sending — what the agent may do, and which
+ * model reads the message — give up theirs. Model is always last.
+ */
+const FOLD_STAGES = [
+  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
+  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+  ['permissions', 'folded'], ['model', 'folded'],
+  ['permissions', 'tight'], ['model', 'tight'],
+] as const
+type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
-type ToolbarStep = { folded: number; tight: boolean }
+/** How many of `FOLD_STAGES` apply. */
+type ToolbarStep = number
 
 const WIDE_TRACKS_WITH_OWN_MEASURE = new Set(['permissions', 'mode', 'context'])
 const trackToken = (track: string, size: 'wide' | 'folded' | 'tight'): string =>
@@ -158,17 +170,19 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
   const gaps = tracks.length * gap
   const total = (widths: ReadonlyMap<string, number>): number =>
     [...widths.values()].reduce((sum, trackWidth) => sum + trackWidth, gaps)
-  const order = FOLD_ORDER
-  const foldedWidths = new Map(order.map((track) => [track, px(style.getPropertyValue(trackToken(track, 'folded')), style)]))
+  const sized = (track: string, size: 'folded' | 'tight'): number | undefined => {
+    const value = style.getPropertyValue(trackToken(track, size))
+    return value.trim() ? px(value, style) : undefined
+  }
   return (width) => {
     const widths = new Map(wideWidths)
-    let folded = 0
-    for (const track of order) {
+    let step = 0
+    for (const [track, size] of FOLD_STAGES) {
       if (width >= total(widths)) break
-      if (widths.has(track)) widths.set(track, foldedWidths.get(track) ?? 0)
-      folded += 1
+      if (widths.has(track)) widths.set(track, sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
+      step += 1
     }
-    return { folded, tight: folded === order.length && width < total(widths) }
+    return step
   }
 }
 
@@ -192,12 +206,12 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   }, [menu])
   // A step, not a width: set on every frame of a resize, a width would draw
   // the control again on every frame; a step only when one is crossed.
-  const [step, setStep] = useState<ToolbarStep>({ folded: 0, tight: false })
+  const [step, setStep] = useState<ToolbarStep>(0)
   useEffect(() => {
     if (!toolbar) return
     const update = () => {
       const next = toolbarStepper(toolbar)(contentBoxWidth(toolbar))
-      setStep((current) => current.folded === next.folded && current.tight === next.tight ? current : next)
+      setStep(next)
     }
     update()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
@@ -221,9 +235,8 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       window.removeEventListener('resize', onViewportResize)
     }
   }, [toolbar, layout])
-  const foldIndex = FOLD_ORDER.indexOf(name as FoldableTrack)
-  const foldable = foldIndex >= 0
-  return { ref, folded: !menu && foldable && step.folded >= foldIndex + 1, tight: !menu && foldable && step.tight }
+  const applied = menu ? [] : FOLD_STAGES.slice(0, step).filter(([track]) => track === name)
+  return { ref, folded: applied.length > 0, tight: applied.some(([, size]) => size === 'tight') }
 }
 
 /** A control's wrapper: no box of its own, just a way to reach the toolbar. */
@@ -497,8 +510,13 @@ export const PermissionControl = () => {
   const presets = presetsFor(runtime, snapshot.customPresets)
   const preset = matchPreset(runtime ?? '', all, presets)
   const tone = riskTone(options)
-  const first = options[0]
-  const current = first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label
+  // The chip names the setting the person moved: a runtime with several
+  // permission options (sandbox, approvals, reviewer) shows the first one
+  // that is off its recommendation, so "Ask for everything" is what reads
+  // after choosing it rather than the sandbox that did not change.
+  const moved = options.find((option) => option.type === 'select' && option.recommendedValue !== undefined && option.currentValue !== option.recommendedValue)
+  const first = moved ?? options[0]
+  const current = preset?.name ?? (first?.type === 'select' ? (selectedChoice(first)?.label ?? (first.currentValue === first.collaboration?.planValue ? 'Permissions' : currentLabel(first))) : first?.label)
 
   return (
     <OptionTrack name="permissions" folded={folded} tight={tight} contentSized={!folded && !tight}>
@@ -1138,6 +1156,26 @@ export const AgentControl = () => {
                     ].filter(Boolean).join('\n')}
                     onSelect={() => undefined}
                   />
+                  {/* The plain switch comes first: a new conversation with
+                      another agent, carrying nothing. Handing this one off
+                      is the narrower thing, and sits below it. */}
+                  {others.length > 0 && <Submenu
+                    label="New chat with"
+                    icon={<PlusIcon size={16} />}
+                    title="Starts an empty conversation in this project. Nothing from here is carried."
+                    wide
+                    icons="all"
+                  >
+                    {others.map((entry) => (
+                      <MenuItem
+                        key={entry.id}
+                        icon={<RuntimeMark runtime={entry} />}
+                        label={label(entry)}
+                        onHighlight={() => warm(entry.id)}
+                        onSelect={() => { warm(entry.id); void store.newChatWith(entry.id) }}
+                      />
+                    ))}
+                  </Submenu>}
                   {others.length > 0 && canSwitchConversation(snapshot, session) && <Submenu
                     label="Switch agent"
                     icon={<SwapIcon size={16} />}

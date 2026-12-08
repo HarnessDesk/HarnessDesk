@@ -741,3 +741,25 @@ describe('switching the agent in an open conversation', () => {
     expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
   })
 })
+
+describe('a new chat with another agent', () => {
+  it('opens an empty draft on that agent and leaves the conversation it came from alone', async () => {
+    await seat()
+    answers['session/read'] = conversation()
+    answers['session/resume'] = conversation()
+    await store.openSession(ID, { runtime: CODEX })
+    expect(store.getSnapshot().activeSessionKey).toBe(KEY)
+    calls.length = 0
+
+    await store.newChatWith(CLAUDE)
+
+    const after = store.getSnapshot()
+    expect(after.activeRuntime).toBe(CLAUDE)
+    expect(after.activeSessionKey).toBeNull()
+    expect(after.draftHandoff ?? null).toBeNull()
+    // Nothing is carried and nothing is started: no hand-off, no new thread.
+    expect(calls.map((call) => call.method)).not.toContain('session/handoff')
+    expect(calls.map((call) => call.method)).not.toContain('session/new')
+    expect(after.sessions.has(KEY)).toBe(true)
+  })
+})

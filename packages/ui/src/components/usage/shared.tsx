@@ -22,7 +22,9 @@ import {
   previousPeriod,
   shareOf,
   stackDailyMetric,
+  ledgerCountedSoFar,
   ledgerStillReading,
+  stillCountingLabel,
   type ChartMetric,
 } from '../../lib/ledger'
 import { paletteTone, usageReadingTone, type Tone } from '../../lib/limits'
@@ -822,7 +824,10 @@ export const Spend = ({
   // part of the truth.
   const turnsPartial = metric === 'turns' && ledger !== null && ledger.totals?.turns === undefined
   // A first read in progress: the empty store is not "no usage", it is not read yet.
-  const reading = ledgerStillReading(ledger, scan)
+  // Once it has counted something, its figures show as they grow, labelled
+  // as still counting: `reading` is then only the read that has nothing yet.
+  const counting = ledgerCountedSoFar(ledger, scan)
+  const reading = ledgerStillReading(ledger, scan) && !counting
   const noRecordedUsage = ledger !== null && ledger.daily.length === 0 && (ledger.totalTokens ?? 0) === 0
   const hasTotal = ledger !== null && !turnsPartial && !reading
     && (metric !== 'cost' || ledger.totalCost !== null)
@@ -936,14 +941,15 @@ export const Spend = ({
           <ChartHead>
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
-              {ledger && !reading && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {counting && <ChartHint>{stillCountingLabel(scan)}</ChartHint>}
+              {ledger && !reading && !counting && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
               {(!detailFacts || (metric === 'cost' && ledger && ledger.provenance !== 'unknown')) && <ChartHint>
                 {metric === 'cost' && ledger && ledger.provenance !== 'unknown'
                   ? `Last ${ledger?.days ?? range} days — ${spendHint(ledger?.provenance)}`
                   : `Last ${ledger?.days ?? range} days`}
               </ChartHint>}
             </div>
-            {compare && completeCurrent && !turnsPartial && previous.change !== null && (
+            {compare && completeCurrent && !turnsPartial && !counting && previous.change !== null && (
               <Delta
                 value={Math.round(previous.change)}
                 better="down"
@@ -1060,9 +1066,12 @@ export const Ranked = ({
   tintOf,
   compact,
   metric,
+  reading = false,
 }: {
   ledger: LedgerReport | null
   wideLedger: LedgerReport | null
+  /** A first read in progress: an empty window is not read yet, not quiet. */
+  reading?: boolean
   pivot: Pivot
   range: number
   now: number
@@ -1082,7 +1091,7 @@ export const Ranked = ({
   }, [ledger, wideLedger, measure, pivot, range, now])
 
   if (!ledger || ledger.rows.length === 0) {
-    return <EmptyState tight title={ledger ? 'Nothing recorded in this window' : 'Reading usage history'} />
+    return <EmptyState tight title={reading ? 'Reading transcripts' : ledger ? 'Nothing recorded in this window' : 'Reading usage history'} />
   }
   const measured = (row: LedgerRow): number | null => {
     if (measure === 'cost' && row.hasUnpriced && row.cost === 0) return null

@@ -117,8 +117,10 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  // Switch agent, Hand off to, and the way to Settings › Runtimes.
-  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3)
+  // New chat with, Switch agent, Hand off to, and the way to Settings › Runtimes —
+  // the plain new conversation first, the hand-off after it.
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(one => one.querySelector('[data-menu-label]')?.textContent?.trim()))
+    .toEqual(['New chat with', 'Switch agent', 'Hand off to', 'Add a runtime…'])
   expect(document.body.textContent).toContain('Switch agent')
   const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch agent')!
@@ -375,4 +377,28 @@ it('leaves the draft on its agent and offers Add again when adding fails', async
   expect(store.selectRuntime).not.toHaveBeenCalled()
   expect(offer()?.textContent).toContain('Add')
   expect(offer()?.textContent).not.toContain('Adding')
+})
+
+it('starts a new chat with another agent, carrying nothing, from a conversation that already has turns', () => {
+  const current = runtime('current', 'Current', 'The current agent.')
+  const target = runtime('target', 'Target', 'The target agent.')
+  const key = sessionKey('current', 'chat-session')
+  const live = { id: 'chat-session', runtime: 'current', cwd: '/preview/project', status: { type: 'idle' },
+    createdAt: 1, updatedAt: 1, turns: [{ id: 't1', items: [] }], itemsLoaded: true } as unknown as Session
+  const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [current, target], activeRuntime: current.id,
+    activeSessionKey: key, sessions: new Map([[key, live]]) }
+  const newChatWith = vi.fn(async () => {})
+  const handOff = vi.fn(async () => {})
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn(async () => null) }, newChatWith, handOff } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="This conversation is with Current"]')!)
+  const newChat = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'New chat with')!
+  expect(newChat.title).toBe('Starts an empty conversation in this project. Nothing from here is carried.')
+  click(newChat)
+  const targetRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Target')!
+  click(targetRow)
+  expect(newChatWith).toHaveBeenCalledWith('target')
+  expect(handOff).not.toHaveBeenCalled()
 })

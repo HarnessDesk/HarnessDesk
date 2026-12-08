@@ -34,21 +34,29 @@ const tokenValue = (name: string): number => {
   return reference ? tokenValue(reference[1]!) : Number.parseFloat(value)
 }
 const wideTracks = ['add', 'work-in', 'agent', 'permissions', 'mode', 'extension', 'more', 'context', 'model', 'send']
-const foldOrder = ['agent', 'more', 'context', 'mode', 'permissions', 'model']
+/** The stages the toolbar folds in: words first, then chevrons, Model last. */
+const foldStages = [
+  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
+  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+  ['permissions', 'folded'], ['model', 'folded'],
+  ['permissions', 'tight'], ['model', 'tight'],
+] as const
 const toolbarGap = tokenValue('--hd-space-1-5')
 const wideToken = (track: string): string =>
   `--hd-composer-track-${track}${['permissions', 'mode', 'context'].includes(track) ? '-wide' : ''}`
-const foldThreshold = (target: string): number => {
-  const widths = new Map(wideTracks.map((track) => [
+/** The narrowest width at which `target` still keeps its `size` stage unapplied. */
+const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', without: readonly string[] = []): number => {
+  const tracks = wideTracks.filter((track) => !without.includes(track))
+  const widths = new Map(tracks.map((track) => [
     track,
     tokenValue(wideToken(track)),
   ]))
   widths.set('extension', tokenValue('--hd-composer-track-extension-empty'))
-  const gaps = wideTracks.length * toolbarGap
-  for (const track of foldOrder) {
+  const gaps = tracks.length * toolbarGap
+  for (const [track, stage] of foldStages) {
     const threshold = [...widths.values()].reduce((sum, one) => sum + one, gaps)
-    if (track === target) return threshold
-    widths.set(track, tokenValue(`--hd-composer-track-${track}-folded`))
+    if (track === target && stage === size) return threshold
+    if (widths.has(track)) widths.set(track, tokenValue(`--hd-composer-track-${track}-${stage}`))
   }
   throw new Error(`No fold step for ${target}`)
 }
@@ -265,14 +273,28 @@ it('folds Permissions and then Model at the sums of their preceding tracks', () 
 })
 
 it('recomputes fold steps when one toolbar switches between draft and live at a fixed width', () => {
-  draw(560, 'draft')
+  // The draft carries the work-in track; live does not, so the same width
+  // folds the model in one and keeps its name in the other.
+  const at = foldThreshold('model') - 1
+  draw(at, 'draft')
   expect(model().textContent?.trim()).toBe('')
 
-  draw(560, 'live')
+  draw(at, 'live')
   expect(model().textContent).toContain('Small')
 
-  draw(560, 'draft')
+  draw(at, 'draft')
   expect(model().textContent?.trim()).toBe('')
+})
+
+it('drops the other chips’ chevrons before the model gives up its name', () => {
+  const at = foldThreshold('model') + 1
+  draw(at)
+  const mode = container.querySelector<HTMLElement>('[data-composer-track="mode"]')!
+  expect(mode.hasAttribute('data-tight')).toBe(true)
+  expect(model().textContent).toContain('Small')
+  resize(foldThreshold('mode', 'tight') + 1)
+  expect(mode.hasAttribute('data-folded')).toBe(true)
+  expect(mode.hasAttribute('data-tight')).toBe(false)
 })
 
 it('keeps a chosen permission label in the draft at a width with no collaboration track', async () => {
@@ -289,12 +311,12 @@ it('keeps a chosen permission label in the draft at a width with no collaboratio
   expect(track().querySelector('button')?.textContent).toContain('Accept edits')
   expect(track().hasAttribute('data-folded')).toBe(false)
   expect(container.querySelector('[data-composer-track="mode"]')).toBeNull()
-  const modelAt = foldThreshold('model') - tokenValue('--hd-composer-track-mode-folded') - toolbarGap
+  const modelAt = foldThreshold('model', 'folded', ['mode'])
   resize(modelAt)
   expect(model().textContent).toContain('Small')
   resize(modelAt - 1)
   expect(model().textContent?.trim()).toBe('')
-  const allFoldedAt = modelAt - tokenValue('--hd-composer-track-model') + tokenValue('--hd-composer-track-model-folded')
+  const allFoldedAt = foldThreshold('model', 'tight', ['mode'])
   resize(allFoldedAt)
   expect(container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-tight')).toBe(false)
   resize(allFoldedAt - 1)
@@ -320,9 +342,9 @@ it('uses the Mode mark instead of a clipped initial after the fact folds', () =>
 })
 
 it('reserves the populated Extension track width even when the track is empty', () => {
-  // Draft Model folds at 588px with the reserved Extension track, but at
-  // 556px if the empty track is incorrectly counted as zero.
-  const at = 570
+  // A text-only extension has no element child, so both read as the empty
+  // track and fold the model at the same width.
+  const at = foldThreshold('model') - 1
   draw(at, 'draft', false)
   const emptyFolded = container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-folded')
   draw(at, 'draft', true)

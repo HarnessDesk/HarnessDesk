@@ -7,6 +7,12 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The permission chip names its mode.** Once a mode is chosen, the composer's Permissions chip shows its short name instead of an icon alone; on Codex it names the approvals choice you changed rather than the sandbox. In a narrow composer the other chips drop their names and chevrons first, so the model and the permission mode stay named longest.
+- **Start a new chat with another agent from the agent menu.** In a conversation with turns, the agent chip's menu offers **New chat with** first, which opens an empty conversation with that agent in the same project, beside **Switch agent** and **Hand off to**.
+- **A command an agent asks to run says so.** Its approval card is titled **Run this command?**, not **Grant additional access?**, which is kept for requests that widen what the agent may do.
+- **An empty Browser pane offers to run the project.** It shows the project's saved run command, or the one its package.json names (such as **Run `pnpm dev`**). Pressing it runs the command in a terminal below and opens the address the server prints in that tab. Nothing runs until you press it.
+- **The Dashboard fills in while it reads your history.** On a first scan its figures used to show a dash for minutes; they now show what has been counted so far, labelled **Still counting · 760 of 7,115 files**, and the scan itself does less work per file. The selected Dashboard tab follows a click at once.
+
 - **A phone can start a session in a project again after a session has run in a worktree of it.** The desk records a session's worktree as an opened folder that takes its project's name, so the project's name had two folders and the phone was offered no folder at all; New session on the phone showed "No folder" and could not be changed. The phone's project list now leaves out a worktree whose project is also open, so the project is offered and picked.
 - **Settings › Mobile is easier to find.** It sits in Preferences after Notifications, settings search finds it by "iPhone", "connect a phone" and "use apps", and ⌘K offers **Connect a phone**.
 - **Pairing reads plainly.** The pairing link's copy is a labelled **Copy link** button, and **Allow this phone?** says what the phone may do without the tier names in brackets.
