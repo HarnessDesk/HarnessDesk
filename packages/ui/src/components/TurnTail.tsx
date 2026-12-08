@@ -101,7 +101,8 @@ export const TurnTail = ({
   // quit or a dead process ended it. It says so in a neutral tone and offers
   // no retry — the Continue beside it, or the next message, is the way on.
   // The words come from the host's record of the turn, as the phone's do.
-  const stoppedLine = stoppedTurnLine(turn)
+  const latest = session.turns[session.turns.length - 1]?.id === turn.id
+  const stoppedLine = stoppedTurnLine(turn, latest)
   const stopped = stoppedLine !== null
   // Another try is the turn's own prompt queued again — only for the last
   // turn, which is the one a second try would follow, and only where the

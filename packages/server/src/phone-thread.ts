@@ -380,7 +380,7 @@ const resetTime = (at: number): string => {
 
 interface Timed { readonly id: string; readonly startedAt?: number; readonly completedAt?: number; readonly durationMs?: number }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -428,8 +428,8 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
   const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined' ? item.changes : []), cwd, noteTruncated)
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
-  // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread.
-  const stopped = stoppedTurnLine(turn)
+  // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
+  const stopped = stoppedTurnLine(turn, latest)
   if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
 }
@@ -504,7 +504,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position])))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1))
   }
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input

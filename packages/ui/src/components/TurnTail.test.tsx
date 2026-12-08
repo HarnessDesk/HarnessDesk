@@ -227,6 +227,13 @@ describe('the remedy beside a failed turn', () => {
     expect((await renderFailed(stopped, info(), [stopped, later])).button).toBeNull()
   })
 
+  it('an earlier stopped turn says only Stopped, with no instruction to send a message', async () => {
+    const stopped = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
+    const later = { id: turnId('t-later'), items: [], status: 'completed' } as unknown as Turn
+    const { alert } = await renderFailed(stopped, info(), [stopped, later])
+    expect(alert?.textContent).toBe('Stopped.')
+  })
+
   it.each(['sandboxDenied', undefined])('%s offers nothing', async (code) => {
     const { alert, button } = await renderFailed(failedTurn(code))
     expect(alert?.textContent).toContain('The turn failed.')

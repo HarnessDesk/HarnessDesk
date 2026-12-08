@@ -338,3 +338,13 @@ test('a stopped turn reaches the phone with the desk\'s Stopped line after its c
   assert.deepEqual(lines(stoppedThread({ status: 'completed' })), ['Rivers carve valleys and ri'])
   assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri'])
 })
+
+test('only the phone thread\'s latest stopped turn says how to carry on', () => {
+  const stoppedTurn = (name: string) => ({ id: turnId(name), status: 'interrupted' as const, items: [{ id: itemId(`${name}-answer`), type: 'assistantMessage' as const, text: `${name} was cut` }] })
+  const result = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [stoppedTurn('first'), stoppedTurn('second')] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  assert.deepEqual(result.turns.flatMap(t => t.type === 'agent' ? [t.markdown] : []), ['first was cut', 'Stopped.', 'second was cut', 'Stopped. Send a message to continue.'])
+})

@@ -13,3 +13,9 @@ test('a finished, failed or running turn carries no stop marker', () => {
   assert.equal(stoppedTurnLine({ status: 'inProgress' }), null)
   assert.equal(stoppedTurnLine({ status: 'failed', error: { code: 'network', message: 'Offline.' } }), null)
 })
+
+test('an earlier stopped turn says only that it stopped; the latest says how to carry on', () => {
+  assert.equal(stoppedTurnLine({ status: 'interrupted' }, false), 'Stopped.')
+  assert.equal(stoppedTurnLine({ status: 'failed', error: { code: 'interrupted', message: 'Stopped when HarnessDesk quit. Send a message to continue.' } }, false), 'Stopped when HarnessDesk quit.')
+  assert.equal(stoppedTurnLine({ status: 'completed' }, false), null)
+})
