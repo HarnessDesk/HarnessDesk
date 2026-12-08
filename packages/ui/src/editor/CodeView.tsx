@@ -92,6 +92,23 @@ const linkedLine = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 })
 
+/**
+ * A line number picks its line, and Shift extends the pick, as the Changes
+ * panel's diff does: the selection is an ordinary one, so whatever a selection
+ * offers (asking in chat, a note on a change) follows it.
+ */
+export const pickLine = (view: EditorView, line: { readonly from: number; readonly to: number }, event: Event): boolean => {
+  if (!(event instanceof MouseEvent) || event.button !== 0) return false
+  const end = Math.min(line.to + 1, view.state.doc.length)
+  const current = view.state.selection.main
+  const from = event.shiftKey && !current.empty ? Math.min(current.from, line.from) : line.from
+  const to = event.shiftKey && !current.empty ? Math.max(current.to, end) : end
+  event.preventDefault()
+  view.focus()
+  view.dispatch({ selection: { anchor: from, head: to }, userEvent: 'select.pointer' })
+  return true
+}
+
 export interface CodeViewProps {
   readonly value: string
   readonly lineTarget?: EditorLineTarget
@@ -208,7 +225,7 @@ export const EditorSurface = ({
   )
 
   const gutterExtension = useMemo(
-    (): Extension => (showLineNumbers ? [lineNumbers(), highlightActiveLineGutter(), foldGutter()] : []),
+    (): Extension => (showLineNumbers ? [lineNumbers({ domEventHandlers: { mousedown: pickLine } }), highlightActiveLineGutter(), foldGutter()] : []),
     [showLineNumbers],
   )
 

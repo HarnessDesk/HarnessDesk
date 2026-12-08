@@ -1,5 +1,5 @@
 import { Suspense, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
-import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
+import { WORKSPACE_BINARY_LIMIT_BYTES, type RuntimeId, type SessionKey, type WorkspaceReadFileResult } from '@harnessdesk/protocol'
 import { Banner, BannerAction, Button, SelectionAction, Segmented, ToolPane, ToolPaneBody, ToolPaneGuest, ToolPaneMessage, ToolPaneStage } from '../design'
 import { ExternalIcon } from '../components/Icons'
 import { KeyboardHereContext, usePane, useSnapshot, useStore } from '../state/context'
@@ -13,6 +13,8 @@ import { askInChat, canAskInChat } from './ask'
 import type { EditorSelection } from './CodeView'
 import type { EditorLineTarget } from './state'
 import { sameFileDocument } from './document'
+import { LineNotes } from '../components/LineNotes'
+import { lineNotes } from '../lib/line-notes'
 
 export type FileViewMode = 'preview' | 'source' | 'changes'
 export interface FileBase {
@@ -390,6 +392,14 @@ export const FileView = (props: FileViewProps) => {
     const text = one ? quoteSelection(quotePath, one.source, one.from, one.to) : null
     setSelection(text && one?.rect ? { text, rect: one.rect } : null)
   }
+  /** Notes on a conversation's own change go to its list, the one the Changes panel sends. */
+  const noteKey = actualMode === 'changes' && !state.comparing && subject?.startsWith('session:') ? subject.slice('session:'.length) as SessionKey : null
+  const addNote = (note: string): void => {
+    const one = selected.current
+    if (!one || !noteKey) return
+    lineNotes.add(noteKey, one.text, note)
+    setSelection(null)
+  }
   ask.current = () => {
     const one = selected.current
     if (!one || !pane?.paneId || !subject || !canAskInChat(store, pane.paneId, subject)) return false
@@ -469,6 +479,7 @@ export const FileView = (props: FileViewProps) => {
       <BannerAction variant="secondary" disabled={state.saving} onClick={reload}>Reload</BannerAction>
       <BannerAction disabled={state.saving} onClick={() => void save(conflict.hash)}>Keep mine</BannerAction>
     </> : undefined} />}
+    {noteKey && <LineNotes sessionKey={noteKey} />}
     {state.problem?.kind === 'unreadable' && <ToolPaneMessage as="div"><p>{sanitizeText(state.problem.message)}</p><Button variant="outline" size="sm" onClick={() => retryRead.current()}>Retry</Button></ToolPaneMessage>}
     <ToolPaneBody ref={surface} bleed className={styles.body} data-preview={actualMode === 'preview' ? '' : undefined}>
       {native ? frameError ? <ToolPaneMessage>{frameError}</ToolPaneMessage> : frameSrc === null ? <ToolPaneMessage>Loading…</ToolPaneMessage> : <ToolPaneStage><ToolPaneGuest title={path} src={frameSrc} {...(html ? { sandbox: 'allow-scripts allow-forms allow-popups' } : {})} /></ToolPaneStage>
@@ -484,6 +495,6 @@ export const FileView = (props: FileViewProps) => {
         </Suspense>}
       {state.base?.truncated && <ToolPaneMessage>Showing the first part of a large file.</ToolPaneMessage>}
     </ToolPaneBody>
-    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} onDismiss={() => setSelection(null)} />}
+    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(noteKey ? { onNote: addNote } : {})} onDismiss={() => setSelection(null)} />}
   </ToolPane>
 }

@@ -213,7 +213,11 @@ and Browser continue to follow that conversation. The conversation title in
 the main breadcrumb returns to Conversation mode. Selecting text in Source,
 Changes or Markdown Preview offers **Ask in chat ⌘L**, which inserts a plain
 text quote with its file and known line range into that composer's draft,
-opens Conversation and focuses the draft without sending it.
+opens Conversation and focuses the draft without sending it. In the editor a
+line number picks its line, and Shift-click extends the pick, as in the
+Changes panel's diff. On a conversation's own Changes view the same floating
+action also offers **Add note…**: the note joins the list the Changes panel
+keeps, which shows above the editor with its **Send note to agent** button.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
 selected and the first file in Changes. A transcript file link opens Source:
