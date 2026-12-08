@@ -102,6 +102,49 @@ const nodeProject = async (root: string, realRoot: string): Promise<{ readonly m
   return { manifest, manager: locked.length > 1 ? null : locked[0], locked: locked.length > 0 }
 }
 
+/**
+ * The install this checkout has not had: its package.json declares
+ * dependencies, no finished install is in it (`INSTALL_MARKS`), and the
+ * manifests agree on what restores them — the same command
+ * `detectSetupCommand` offers, by the same rules. Read, never run; the empty
+ * Browser pane runs it before the project only on the person's press. Null
+ * when the checkout is installed, needs nothing, or the manifests disagree.
+ */
+export const detectMissingInstall = async (checkout: string): Promise<string | null> => {
+  let realRoot: string
+  try { realRoot = await realpath(checkout) } catch { return null }
+  const node = await nodeProject(checkout, realRoot)
+  if (!node || node.manager === null || !hasDependencies(node.manifest)) return null
+  if (await installedHere(checkout)) return null
+  return detectSetupCommand(checkout)
+}
+
+/**
+ * What a finished install leaves behind, by manager: npm's hidden lockfile,
+ * pnpm's and Yarn's state files, the shared `.bin` folder, Yarn Plug'n'Play's
+ * map. A `node_modules` folder alone is not one: a failed `npm ci` leaves it
+ * half-filled, and a dev server's cache (`node_modules/.vite`) makes one in a
+ * checkout that never installed.
+ */
+const INSTALL_MARKS: readonly (readonly [string, 'file' | 'directory'])[] = [
+  ['node_modules/.package-lock.json', 'file'],
+  ['node_modules/.modules.yaml', 'file'],
+  ['node_modules/.yarn-state.yml', 'file'],
+  ['node_modules/.bin', 'directory'],
+  ['.pnp.cjs', 'file'],
+]
+
+/** Whether a Node install has finished in this checkout. */
+const installedHere = async (root: string): Promise<boolean> => {
+  for (const [mark, kind] of INSTALL_MARKS) {
+    try {
+      const found = await stat(join(root, mark))
+      if (kind === 'file' ? found.isFile() : found.isDirectory()) return true
+    } catch { /* not this manager's mark */ }
+  }
+  return false
+}
+
 /** The scripts that start a project for a person to look at, in the order they are preferred. */
 const RUN_SCRIPTS = ['dev', 'start'] as const
 

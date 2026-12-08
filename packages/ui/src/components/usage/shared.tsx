@@ -49,6 +49,9 @@ import {
   standingSentence,
   formatWhen,
   STANDING_LABEL,
+  STANDING_TITLE,
+  NOT_CURRENT_LABEL,
+  NOT_CURRENT_TITLE,
   NOT_REPORTING_LABEL,
   STANDING_TONE,
   usageStandingOf,
@@ -343,7 +346,7 @@ export const Card = ({
   const note = silent
     ? { text: 'Nothing came back when it was last asked.' }
     : uncertainStanding && !drawn.error
-      ? { text: 'Usage not current — last known values', tone: 'warn' as const }
+      ? { text: 'Last known figures — it may have used more since', title: NOT_CURRENT_TITLE, tone: 'warn' as const }
     : borrowed && !drawn.error && view.blocked
       ? {
           text: `Everything is spent on the ${account ?? 'other sign-in'} — ${agent} may be signed in as another account`,
@@ -365,7 +368,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? 'Unavailable' : silent ? NOT_REPORTING_LABEL : uncertainStanding ? 'Not current' : STANDING_LABEL[ownStanding.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? 'Unavailable' : silent ? NOT_REPORTING_LABEL : uncertainStanding ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? undefined : silent ? undefined : uncertainStanding ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 
@@ -411,7 +415,7 @@ export const Card = ({
         {!onDetails && report.historical && <HistoricalReading history={report.historical} now={now} />}
 
         {note && (
-          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'}>{note.text}</Text>} />
+          <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'} title={'title' in note ? note.title : undefined}>{note.text}</Text>} />
         )}
       </DashboardAccountBody>
 

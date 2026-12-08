@@ -6,7 +6,7 @@ import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 import type { PaneId } from '../state/layout'
 
-export const useProjectCommands = (root: string) => {
+export const useProjectCommands = (root: string, again?: unknown) => {
   const store = useStore(), active = useDestinationActive(), destination = useSnapshot().workbench.navigation.current
   const [read, setRead] = useState<{ root: string; commands: ProjectCommandsRead } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -18,7 +18,7 @@ export const useProjectCommands = (root: string) => {
       if (live) setRead({ root, commands })
     }, (error: unknown) => { if (live) setProblem(error instanceof Error ? error.message : String(error)) })
     return () => { live = false }
-  }, [store, root, active, destination])
+  }, [store, root, active, destination, again])
   /** Takes what a save returned as the read: the host answered with every saved field, so the card shows the store, not a guess. */
   const settle = (commands: ProjectCommandsRead) => setRead({ root, commands })
   return { store, commands: read?.root === root ? read.commands : null, problem, settle }
@@ -69,21 +69,43 @@ const RUN_LABEL_CHARS = 40
 
 /**
  * The empty browser's one button: the project's saved run command, else the
- * one its manifest names (`pnpm dev`). Pressing it runs the line in a docked
- * terminal and loads the first local address it prints into this tab. It
- * never runs without the press, and it is absent when there is nothing to run.
+ * one its manifest names (`pnpm dev`). Pressing it runs the line in a
+ * terminal beside this tab and loads the first local address it prints here.
+ * A checkout whose packages were never installed gets one action that
+ * installs and then runs (`npm ci && npm run dev`): both are fixed lines the
+ * host read from the manifests, never a script's contents. It never runs
+ * without the press, and it is absent when there is nothing to run.
  */
 export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }) => {
-  const { store, commands } = useProjectCommands(cwd), [busy, setBusy] = useState(false)
+  // A press that ended before an address says so here, and the commands are
+  // read again: an install that went through no longer needs offering.
+  const failure = useSnapshot().browserRunFailures.get(tabId)
+  const { store, commands } = useProjectCommands(cwd, failure?.terminalId), [busy, setBusy] = useState(false)
   const command = commands?.run ?? commands?.suggestedRun
   if (!command) return null
+  const install = commands?.installFirst
   const shown = sanitizeText(command)
-  return <Button type="button" variant="default" disabled={busy}
-    title={`Runs ${shown} in a terminal below, which runs this project’s own scripts, and opens the address it prints here.`}
+  const button = <Button type="button" variant="default" disabled={busy}
+    title={install
+      ? `Its packages are not installed here: runs ${sanitizeText(install)}, then ${shown}, in a terminal beside this page. Both run this project’s own scripts; the address it prints opens here.`
+      : `Runs ${shown} in a terminal beside this page, which runs this project’s own scripts, and opens the address it prints here.`}
     onClick={() => {
       setBusy(true)
-      void store.runProjectInBrowser({ cwd, command, ...(session ? { session } : {}), paneId, tabId }).finally(() => setBusy(false))
+      // Read again at the press: packages installed since the card was read
+      // (in a terminal, by another run) are not installed a second time.
+      void store.transport.request('workspace/commands/read', { root: cwd }).then(fresh => fresh, () => commands).then(now => {
+        const run = now?.run ?? now?.suggestedRun ?? command
+        const first = now?.installFirst
+        return store.runProjectInBrowser({ cwd, command: first ? `${first} && ${run}` : run, ...(session ? { session } : {}), paneId, tabId })
+      }).finally(() => setBusy(false))
     }}>
-    {busy ? 'Starting…' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
+    {busy ? 'Starting…' : install ? 'Install and run' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
   </Button>
+  if (!failure) return button
+  return <>
+    <ActionError action={{ label: 'Open terminal', onSelect: () => store.showTerminal(failure.terminalId) }}>
+      It stopped before opening a page (exit code {failure.exitCode}){failure.line ? <>: <CodeText>{failure.line}</CodeText></> : '.'}
+    </ActionError>
+    {button}
+  </>
 }

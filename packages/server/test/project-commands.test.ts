@@ -165,3 +165,44 @@ test('command settings use project admission for both reads and writes from a li
   assert.equal((await methods['workspace/commands/read']!(ctx, { root: linked }) as { run: unknown }).run, 'pnpm dev')
   assert.deepEqual(admitted, [root, root, linked])
 })
+
+test('a checkout whose packages are not installed is offered the install first, by the setup rules, and never once installed', async t => {
+  const { detectMissingInstall } = await import('../src/project-commands.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-install-detect-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const at = async (files: Record<string, string>, folders: readonly string[] = []) => {
+    const dir = await mkdtemp(join(root, 'p-'))
+    for (const folder of folders) await mkdir(join(dir, folder))
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text)
+    return detectMissingInstall(dir)
+  }
+  const game = '{"scripts":{"dev":"vite"},"devDependencies":{"vite":"7"}}'
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}' }), 'npm ci')
+  assert.equal(await at({ 'package.json': game, 'pnpm-lock.yaml': '' }), 'pnpm install')
+  assert.equal(await at({ 'package.json': game }), 'npm install')
+  // Installed — any manager's mark of a finished install — needs nothing.
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}' }, ['node_modules', 'node_modules/.bin']), null)
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}', 'node_modules/.package-lock.json': '{}' }, ['node_modules']), null)
+  assert.equal(await at({ 'package.json': game, 'pnpm-lock.yaml': '', 'node_modules/.modules.yaml': '' }, ['node_modules']), null)
+  assert.equal(await at({ 'package.json': game, 'yarn.lock': '', 'node_modules/.yarn-state.yml': '' }, ['node_modules']), null)
+  assert.equal(await at({ 'package.json': game, 'yarn.lock': '', '.pnp.cjs': '' }), null)
+  // An empty or partial node_modules is not an install: a failed npm ci, or a dev server's own cache.
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}' }, ['node_modules']), 'npm ci')
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}' }, ['node_modules', 'node_modules/.vite']), 'npm ci')
+  assert.equal(await at({ 'package.json': game, 'package-lock.json': '{}', 'node_modules/.bin': '' }, ['node_modules']), 'npm ci')
+  // Nothing to install, manifests that disagree, or no Node project: no guess.
+  assert.equal(await at({ 'package.json': '{"scripts":{"dev":"node x.js"}}', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': game, 'yarn.lock': '', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'uv.lock': '' }), null)
+
+  // The read answers for the checkout the command runs in, not the project's main checkout.
+  const project = await mkdtemp(join(root, 'project-'))
+  await writeFile(join(project, 'package.json'), game); await writeFile(join(project, 'package-lock.json'), '{}')
+  await mkdir(join(project, 'node_modules', '.bin'), { recursive: true })
+  const worktree = await mkdtemp(join(root, 'worktree-'))
+  await writeFile(join(worktree, 'package.json'), game); await writeFile(join(worktree, 'package-lock.json'), '{}')
+  const state = new StateStore(join(root, 'state.json')); await state.load()
+  const ctx = { state, workspaces: { confineProjectRoot: async () => project, openRoots: () => [project], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'npm ci', suggestedRun: 'npm run dev' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: 'npm ci', suggestedRun: 'npm run dev', installFirst: 'npm ci' })
+})

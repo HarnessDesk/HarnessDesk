@@ -4,7 +4,7 @@ import {
   WORKSPACE_TEXT_LIMIT_BYTES,
 } from '@harnessdesk/protocol'
 
-import { detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
+import { detectMissingInstall, detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { within, type Within } from '../seat-reads.js'
 import { isShellProjectIdentity } from '../shell-project.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, type WorkspaceRecord } from '../state.js'
@@ -119,10 +119,14 @@ export const workspaceMethods = {
   'workspace/commands/read': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     const saved = readProjectCommands(ctx.state, project)
+    // Confinement above admitted this checkout itself, not only its project:
+    // whether it is installed is a fact of the checkout the command runs in.
+    const installFirst = await detectMissingInstall(await ctx.workspaces.realPath(params.root))
     return {
       ...saved,
       ...(saved.setup ? {} : { suggestedSetup: await detectSetupCommand(project) }),
       ...(saved.run ? {} : { suggestedRun: await detectRunCommand(project) }),
+      ...(installFirst ? { installFirst } : {}),
     }
   },
 

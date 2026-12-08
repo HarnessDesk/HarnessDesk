@@ -7,6 +7,7 @@ import {
   bindingLane,
   isBlocked,
   isLaneKnown,
+  LOW_PERCENT,
   pacingAdvice,
   reachedLaneOf,
   type RuntimeId,
@@ -599,6 +600,23 @@ export const STANDING_LABEL: Readonly<Record<UsageStandingStatus, string>> = {
   // A read that answered without figures it could use, or failed: it reported, so it is not "Not reporting".
   unknown: 'Unknown',
 }
+
+/**
+ * What each standing word means, for its chip's hover: the word is the same
+ * on every card, so its explanation is a title, never a second line.
+ */
+export const STANDING_TITLE: Readonly<Record<UsageStandingStatus, string>> = {
+  ready: 'Every limit has room, and lasts until it resets at the rate it is going.',
+  low: `A limit is under ${LOW_PERCENT}% left, or the agent flagged one, but at this rate it lasts until it resets.`,
+  short: 'At the rate it is going, a limit runs out before it resets.',
+  out: 'A limit is used up. The agent works again when it resets.',
+  overdrawn: 'The balance is below zero.',
+  unknown: 'The agent answered, but not with figures that say how much is left.',
+}
+
+/** A reading too old, or read at a time the clock cannot confirm, to say where an account stands now. */
+export const NOT_CURRENT_LABEL = 'Not current'
+export const NOT_CURRENT_TITLE = 'These are the last figures the agent reported, read too long ago to say where it stands now; it may have used more since. Refresh asks again.'
 
 /** The word for a tracked agent nothing answered for (`isSilentUsage`): the same on every surface, the phone's included. */
 export const NOT_REPORTING_LABEL = 'Not reporting'

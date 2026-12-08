@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -8,7 +8,7 @@ import { tempDir } from './scratch.js'
 
 import { Ledger } from '../src/ledger/index.js'
 import { Pricing } from '../src/ledger/pricing.js'
-import { scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
+import { readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
 
 /**
@@ -1334,4 +1334,77 @@ test('a ledger keeps daily tokens whose records carry no time of day beside its 
     assert.equal(store.since(day).reduce((sum, row) => sum + row.input + row.output + row.cacheRead + row.cacheWrite, 0), 300)
     assert.equal(store.hourly(day, day + 86_400_000).reduce((sum, row) => sum + row.tokens, 0), 100)
   } finally { store.close() }
+})
+
+/** Every record a file holds, read a few bytes at a time, and where the read stopped. */
+const readSplit = async (text: string | Buffer, chunkBytes: number) => {
+  const path = join(scratch(), 'split.jsonl')
+  writeFileSync(path, text)
+  const records: unknown[] = []
+  const { offset } = await readLines(path, 0, (record) => { records.push(record) }, undefined, undefined, chunkBytes)
+  return { records, offset, size: statSync(path).size }
+}
+
+test('a character of several bytes split between two reads is read whole', async () => {
+  // "é" is two bytes and the emoji four; three-byte reads cut through both.
+  const { records, offset, size } = await readSplit('{"t":"héllo 🙂"}\n{"t":"ok"}\n', 3)
+  assert.deepEqual(records, [{ t: 'héllo 🙂' }, { t: 'ok' }])
+  assert.equal(offset, size)
+})
+
+test('CRLF lines are read as lines, their bytes all counted', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\r\n{"a":2}\r\n', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2 }])
+  assert.equal(offset, size)
+})
+
+test('a final record with no newline, spread over several reads, is taken', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\n{"a":2,"b":"xxxxxxxxxxxxxxxx"}', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2, b: 'xxxxxxxxxxxxxxxx' }])
+  assert.equal(offset, size)
+})
+
+test('a long line that starts in the leftover of an earlier read is joined whole', async () => {
+  // The first read ends `{"a":1}\n{"`: what follows waits through many
+  // newline-free reads before its end arrives.
+  const long = 'x'.repeat(100)
+  const { records, offset, size } = await readSplit(`{"a":1}\n{"b":"${long}"}\n{"c":3}\n`, 10)
+  assert.deepEqual(records, [{ a: 1 }, { b: long }, { c: 3 }])
+  assert.equal(offset, size)
+})
+
+test('a pasted image of megabytes is read whole, beside the turns around it', async () => {
+  const dir = scratch()
+  const path = join(dir, 'pasted-image.jsonl')
+  const image = `${JSON.stringify({ type: 'user', timestamp: new Date(NOON).toISOString(), message: { content: [{ type: 'image', source: { data: 'A'.repeat(4 * 1024 * 1024) } }] } })}\n`
+  writeFileSync(path, claudeLine('before', { input_tokens: 10, output_tokens: 2 }) + image + claudeLine('after', { input_tokens: 5, output_tokens: 1 }))
+  const size = statSync(path).size
+  const result = await scanClaudeTranscript({ runtime: 'c', kind: 'claude', path, size, mtime: 0 }, 0, [])
+  assert.equal(result.offset, size)
+  assert.equal(result.rows.reduce((sum, row) => sum + row.input + row.output, 0), 18)
+})
+
+test('a first scan reads the newest transcripts first, so recent days are counted before old ones', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  // Twenty old sessions that list first, and today's, which lists last.
+  for (let index = 0; index < 20; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  let todayAtFirstReport: number | null | undefined
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (running && filesDone > 0 && todayAtFirstReport === undefined) todayAtFirstReport = ledger.query({ days: 1, groupBy: 'runtime' }).totalTokens
+    } })
+  try {
+    await ledger.scan()
+    assert.equal(todayAtFirstReport, 12, 'today was counted before the history behind it')
+  } finally { ledger.close() }
 })

@@ -121,9 +121,8 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [active, store])
 
   const scanFinished = snapshot.scan?.finishedAt
-  // A first scan commits each transcript as it reads it, so the figures can
-  // be asked again as it goes: a tenth of the way at a time, not per file.
-  const scanStep = snapshot.scan?.running ? Math.floor(snapshot.scan.filesDone / Math.max(1, snapshot.scan.filesTotal) * 10) : -1
+  // One tick for the window, held by the store: see `AppSnapshot.scanRefresh`.
+  const scanStep = snapshot.scan?.running ? snapshot.scanRefresh : -1
   const today = localMidnight(now)
   // A new scan, day or activation starts a fresh set of reports. The same
   // project or runtime query can be used by more than one Dashboard view.
@@ -261,7 +260,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
       read={oldest === null ? null : hostTime && formatAge(oldest, hostTime.lowerMs) === formatAge(oldest, hostTime.upperMs) ? `Read ${formatAge(oldest, hostTime.lowerMs)}` : 'Read time unverified'}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
     <DashboardBar view={view} attention={lowCount} changeView={onView} />
-    {blurb && <PageExplanation>{blurb}</PageExplanation>}
+    <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
           {view === 'overview' && (
             <OverviewView
               historyProblem={periodRead?.value === null ? unreadHistory : undefined}
@@ -383,3 +382,10 @@ export {
   stateOf,
   type Tone,
 } from './usage/shared'
+
+/**
+ * Said once, at the top of every view: the figures are each agent's own
+ * records on this Mac, so they include work done outside HarnessDesk — the
+ * reading a newcomer least expects from a desk's dashboard.
+ */
+const HISTORY_SCOPE = 'Figures count each agent’s whole history on this Mac, not only work done in HarnessDesk.'

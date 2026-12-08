@@ -1,3 +1,4 @@
+import type { ScanProgress } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
 import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
@@ -5,7 +6,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
-import { firstLocalUrl } from '../lib/conversation-servers'
+import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
@@ -25,7 +26,7 @@ import { measureSessionFolders, missingSessionFolder, sessionFolderRecord } from
 import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { type TeamChatLayout, type TeamFramePage } from './layout'
 import { replaceTeamPayload } from './workbench'
-import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
+import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
 import { transcriptFingerprint, transcriptSessionFingerprint } from './transcript-fingerprint'
@@ -385,6 +386,7 @@ import {
   withClosedTurnFiles,
   type AppSnapshot,
   type AuditRow,
+  type BrowserRunFailure,
   type DraftHandoff,
   type DraftPlace,
   type Notice,
@@ -413,6 +415,12 @@ import { Drafts, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type NewRecoverab
 export type { RecoverableDraft } from './drafts'
 export { emptySnapshot } from './snapshot'
 
+/** Above this, a shell's exit code is 128 plus the signal that ended it. */
+const SIGNAL_EXIT = 128
+
+/** How often a running scan's figures are asked for again, at most. */
+export const SCAN_REFRESH_MS = 5_000
+
 /** How many folders the list remembers having been asked to forget. */
 const FORGOTTEN_FOLDERS_KEPT = 2000
 
@@ -423,6 +431,8 @@ interface TerminalOpenOptions {
   readonly cwd?: string
   readonly command?: string | readonly string[]
   readonly size?: TerminalSize
+  /** Adds the terminal's tab without selecting it: what the person was looking at stays in front. */
+  readonly background?: boolean
 }
 
 interface WorkspaceDraft {
@@ -2178,6 +2188,7 @@ export class AppStore {
         }
         if (notification.method === 'usage/scanProgress') {
           this.#patch({ scan: notification.params.progress })
+          this.#scanRefresh(notification.params.progress)
         }
         if (notification.method === 'carryOn/changed') this.#carryOnChanged(notification.params.incident, notification.params.key)
         if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
@@ -2288,7 +2299,8 @@ export class AppStore {
             const id = notification.params.terminalId
             const held = this.#earlyOutput.get(id)
             if (held !== undefined || this.#earlyOutput.size < 8) {
-              this.#earlyOutput.set(id, ((held ?? '') + atob(notification.params.data)).slice(-16_384))
+              const decoder = held?.decoder ?? new TextDecoder()
+              this.#earlyOutput.set(id, { decoder, text: ((held?.text ?? '') + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) })
             }
           }
         }
@@ -6529,18 +6541,43 @@ export class AppStore {
    * somewhere in the meantime keeps the page they chose.
    */
   async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
+    this.#setBrowserRunFailure(options.tabId, null)
     this.#earlyOutputHolds += 1
     let terminalId: string | undefined
     try {
-      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, ...(options.session ? { session: options.session } : {}) })
+      // In the background: the page appears where the person pressed, and the
+      // terminal waits in its own tab beside it.
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) })
     } finally {
       this.#earlyOutputHolds -= 1
     }
-    const early = terminalId ? this.#earlyOutput.get(terminalId) ?? '' : ''
+    const early = terminalId ? this.#earlyOutput.get(terminalId)?.text ?? '' : ''
     if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
     else if (terminalId) this.#earlyOutput.delete(terminalId)
     if (!terminalId) return
-    this.#watchLocalUrl(terminalId, (url) => {
+    const id = terminalId
+    let addressed = false
+    // A server that ends before it names an address failed to start (a fresh
+    // checkout without its packages, a port taken): the blank tab says so,
+    // with its last line, rather than waiting on an address never coming.
+    let printed = early
+    const decoder = new TextDecoder()
+    const offExit = this.onTerminal(id, (notification) => {
+      if (notification.method === 'terminal/output') {
+        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
+        return
+      }
+      offExit()
+      const { exitCode } = notification.params
+      // Not a failure to start: a clean end, a signal (Ctrl-C is 130, a stop
+      // 143), or a terminal the person closed themselves.
+      if (addressed || exitCode === 0 || exitCode > SIGNAL_EXIT || !mountOfTerminal(this.#snapshot.workbench, id)) return
+      const blank = this.#browserTab(options.paneId, options.tabId)?.url === BLANK
+      if (blank) this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode, line: lastPrintedLine(printed) })
+    })
+    this.#watchLocalUrl(id, (url) => {
+      addressed = true
+      offExit()
       this.#patchBrowser(options.paneId, (view) =>
         view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
           ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
@@ -6548,9 +6585,57 @@ export class AppStore {
     }, early)
   }
 
+  #setBrowserRunFailure(tabId: string, failure: BrowserRunFailure | null): void {
+    const current = this.#snapshot.browserRunFailures
+    if (!failure && !current.has(tabId)) return
+    const next = new Map(current)
+    if (failure) next.set(tabId, failure)
+    else next.delete(tabId)
+    this.#patch({ browserRunFailures: next })
+  }
+
+  #browserTab(paneId: PaneId, tabId: string): { readonly url: string } | undefined {
+    const view = viewAt(this.#snapshot.workbench, paneId)
+    return view?.kind === 'browser' ? view.tabs.find(tab => tab.id === tabId) : undefined
+  }
+
+  /** The terminal a press of the browser's Run started, brought to the front from the blank page that says it stopped. */
+  showTerminal(terminalId: string): void {
+    if (!mountOfTerminal(this.#snapshot.workbench, terminalId)) return
+    this.selectTerminal(terminalId)
+    if (this.workSubject()) this.selectWorkToolTab('terminal')
+  }
+
+  #scanRefreshedAt: number | null = null
+  #scanRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+  /**
+   * A first scan commits each transcript as it reads it, so its figures can be
+   * asked for again as it goes: the moment anything is counted, then at most
+   * every `SCAN_REFRESH_MS` while it keeps counting — never per file, and never
+   * only at a tenth of the way, which on a long history was minutes of dashes.
+   */
+  #scanRefresh(progress: ScanProgress): void {
+    if (!progress.running) {
+      clearTimeout(this.#scanRefreshTimer)
+      this.#scanRefreshTimer = undefined
+      this.#scanRefreshedAt = null
+      return
+    }
+    if (progress.filesDone === 0 || this.#scanRefreshTimer !== undefined) return
+    const bump = (): void => {
+      this.#scanRefreshTimer = undefined
+      this.#scanRefreshedAt = Date.now()
+      this.#patch({ scanRefresh: this.#snapshot.scanRefresh + 1 })
+    }
+    const wait = this.#scanRefreshedAt === null ? 0 : this.#scanRefreshedAt + SCAN_REFRESH_MS - Date.now()
+    if (wait <= 0) bump()
+    else this.#scanRefreshTimer = setTimeout(bump, wait)
+  }
+
   /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
   #earlyOutputHolds = 0
-  readonly #earlyOutput = new Map<string, string>()
+  readonly #earlyOutput = new Map<string, { readonly text: string; readonly decoder: TextDecoder }>()
 
   async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
@@ -6622,7 +6707,8 @@ export class AppStore {
         opened = { ...opened, toolOwners: { ...opened.toolOwners, [mount.id]: subject },
           frameSubjects: { ...opened.frameSubjects, [subject]: { paneId: origin.pane.id, view: origin.pane.view } },
           frameTools: { ...opened.frameTools, [subject]: { ...(openingDoor && (currentIntent?.tool !== 'terminal' || !currentIntent.open)
-            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
+            ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false }
+            : options.background ? addSubjectToolTab(this.#snapshot.workbench, subject, 'terminal') : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
       this.#setWorkbench(opened)
       return terminalId
@@ -6730,10 +6816,11 @@ export class AppStore {
       return
     }
     let buffer = early
+    const decoder = new TextDecoder()
     const off = this.onTerminal(terminalId, (notification) => {
       if (notification.method !== 'terminal/output') return
       // Bounded: a chatty server that never names an address is not kept whole.
-      buffer = (buffer + atob(notification.params.data)).slice(-16_384)
+      buffer = (buffer + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
       const url = firstLocalUrl(buffer)
       if (!url) return
       cleanup()

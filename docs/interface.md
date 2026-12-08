@@ -723,11 +723,21 @@ Issue…** (the project's new-issue form, with nothing attached) and, after a
 separator, **Open Diagnostics Folder**. The three links only open the
 project's own pages in your browser.
 
-On a first scan, the Dashboard asks again each tenth of the way through and
-shows what has been counted so far, each figure captioned **Still counting · N
-of M files**; trends wait for the finished scan. Before anything is counted the
-figures read **Reading transcripts…**. Dashboard tabs change selection with no
-fade.
+A first scan reads the newest transcripts first, so the recent days fill in
+within seconds and older history follows. The Dashboard asks again as soon as
+anything is counted, then at most every five seconds while the scan goes on
+(one shared tick, however many Dashboard panes are open),
+and shows what has been counted so far, each figure captioned **Still counting
+· N of M files**; trends wait for the finished scan. Before anything is counted
+the figures read **Reading transcripts…**. Dashboard tabs change selection with
+no fade.
+
+The Dashboard says once, under its tabs, that its figures count each agent's
+whole history on this Mac, not only work done in HarnessDesk. A card's standing
+chip (**Ready**, **Low**, **Short**, **Out**, **Not current**…) explains itself
+on hover; **Short** means a limit runs out before it resets at the current
+rate. A reading too old to judge says **Last known figures — it may have used
+more since**, with how to read it again on hover.
 
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
@@ -2420,10 +2430,20 @@ was closed, else **Enter an address**, which puts the caret in the address bar.
 In the desktop app a blank page also offers the project's run command as one
 button, **Run `pnpm dev`**: the saved run command, else the one its package.json
 names (`dev`, else `start`, through the manager its lockfile pins). Pressing it
-runs the line in a docked terminal and loads the first loopback address the
-server prints into that tab, if the tab is still blank by then. Nothing runs
-until it is pressed, and the button's hover says the press runs the project's
-own scripts.
+runs the line in a terminal and loads the first loopback address the server
+prints into that tab, if the tab is still blank by then. The Browser stays in
+front: the terminal opens as a tab beside it, not over it. When the checkout's
+packages were never installed (its package.json declares dependencies and it
+has no finished install in `node_modules` — no `.bin`, and none of the
+package managers' own records), the button is **Install and run** and runs the
+install the project's lockfile implies, then the run command (`npm ci && npm run
+dev`); its hover names both lines, and the press reads them again, so an install
+done meanwhile is not repeated. If the process ends with a non-zero exit before
+it prints an address, the blank page says **It stopped before opening a page
+(exit code N)** with the last line it printed, and **Open terminal** brings that
+terminal to the front. A run stopped by a signal (Ctrl-C) or a terminal the
+person closed is not called a failure. Nothing runs until the button is pressed, and its hover
+says the press runs the project's own scripts.
 
 **Simulator** opens beside the conversation from its View menu or `/simulator`.
 A toolbar shortcut appears when the conversation uses the Simulator tools.
@@ -3234,7 +3254,7 @@ Details › Servers and an empty Browser pane offer the conversation agent’s r
 
 ### Saved project run command
 
-Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. For a checkout with declared dependencies and no finished install (nothing in `node_modules` that a finished install leaves: its `.bin` folder, or `.package-lock.json`, `.modules.yaml` or `.yarn-state.yml`; nor a `.pnp.cjs`) it also returns `installFirst`, the same install `suggestedSetup` would offer, which the empty Browser pane runs before the run command on the one press. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 
 
 ### Worktree setup

@@ -494,7 +494,10 @@ and coverage in a single summary sentence:
   public price`. An unpriced model is counted as unpriced, never as `$0`.
 - **Freshness** — when the scan last ran, with progress while it runs. Three
   gigabytes of rollouts is a real scan, so it is incremental and cursored: each
-  file is read once, keyed by path, size and mtime. Until a first scan has
+  file is read once, keyed by path, size and mtime, newest first — a long
+  history is tens of gigabytes, and read oldest first the last thirty days
+  waited behind last year. A running scan reports every twentieth file and at
+  least once a second. Until a first scan has
   finished (`LedgerReport.scannedAt` is null while one runs), the store's empty
   answer is not a reading: Usage cost and Tokens say **Reading transcripts…**
   and the chart shows the files read so far, never `0` or `$0`. The scan
