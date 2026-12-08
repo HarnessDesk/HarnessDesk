@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Only Delete everywhere wears the bin in a conversation's menu.** **Remove from HarnessDesk** used the same bin icon as **Delete everywhere…**, so two of the three ways to clear a conversation looked like deletions. Remove now shows a cross: it hides the conversation here and leaves the agent's own copy, and only the deletion, alone below its separator in red, carries the bin.
 - **The Dashboard's read time agrees with its cards.** The header gave only the oldest reading, unnamed, so it said **Read 5d ago** while the Codex card said **Read just now**: the 5 days were another agent's figures from its own cache. The header now gives the newest reading and names an older one with the age its card shows, such as **Read just now · Claude 5d ago**.
 - **A permission request's path wraps at its slashes.** A long file path in a request such as **Write hello.txt** used to wrap inside a word, splitting even the **File** label into "Fi" and "le". The label now stays on one line and the path breaks after a `/`, inside a name only when one name is wider than the dialog.
 - **The review page follows an amended commit too.** The full-width review (**Open review** in Changes) read the tree only when it opened and on a quiet interval while the window was in front, so after an agent amended its commit it went on showing the first commit's lines. It now reads again when the conversation's turn ends, as the side panel does.

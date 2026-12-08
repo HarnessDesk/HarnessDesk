@@ -65,6 +65,7 @@ import {
   ClockIcon,
   CollapseAllIcon,
   CopyIcon,
+  CrossIcon,
   EveryoneIcon,
   ExpandAllIcon,
   FolderGoneIcon,
@@ -349,8 +350,11 @@ const SessionRow = memo(({
           title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; restore it from Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
+        {/* Only Delete everywhere wears the bin: Remove leaves the agent's own
+            copy, so it must not look like the deletion below it (blind test
+            round 9, G14). */}
         <MenuItem
-          icon={<TrashIcon size={13} />}
+          icon={<CrossIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
           hint={!summary.conversation && onlyCopy ? 'This is the only copy.' : undefined}
