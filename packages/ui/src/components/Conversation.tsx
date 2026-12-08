@@ -217,6 +217,18 @@ const ConversationEmpty = ({
     )
   }
 
+  // The draft's first message has gone and its conversation is being made —
+  // a worktree cut, an agent started, the window moved to its folder. The
+  // pitch below would read as if nothing had been sent; this says it was.
+  if (!session && snapshot.draftStarting) {
+    return (
+      <ConversationEmptyState row height={height} role="status">
+        <Spinner size="sm" tone="brand" />
+        <Text role="prose" ink="muted">Starting the session…</Text>
+      </ConversationEmptyState>
+    )
+  }
+
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it
   // stands in for the sign-in, plan-window and broken-runtime panes below.

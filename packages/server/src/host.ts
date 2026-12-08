@@ -8181,9 +8181,21 @@ export class Host {
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
       const real = await this.#projectPath(root)
+      const repositories = new Set<string>()
       for (const open of await this.#openRoots()) {
         const repository = await this.#repoOf(open)
-        if (repository !== null && (await this.#realPath(repository.root)) === real) return real
+        if (repository === null) continue
+        const main = await this.#realPath(repository.root)
+        if (main === real) return real
+        repositories.add(main)
+      }
+      // A linked checkout of an open repository — the one the desk cuts for a
+      // new conversation, read before any session reports it — belongs to that
+      // project. The main checkout's own worktree list says so; git is never
+      // run inside the candidate.
+      const signal = AbortSignal.timeout(WORKSPACE_FOLDER_TIMEOUT_MS)
+      for (const main of repositories) {
+        if (await hasRegisteredCheckout(main, real, signal)) return main
       }
       throw refusal
     }

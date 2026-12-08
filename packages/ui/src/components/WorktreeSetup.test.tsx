@@ -54,3 +54,14 @@ it('says what setup is for and saves the command the project implies in one clic
     expect(host.textContent).not.toContain('Prepares each new worktree')
   } finally { act(() => root.unmount()); host.remove() }
 })
+it('never shows the absolute path of a refusal about the desk’s own checkout', async () => {
+  const snapshot = emptySnapshot()
+  const request = vi.fn(async () => { throw new Error('/home/dev/worktrees/proj-a/write-a-haiku is outside every open workspace. Open its folder first to read from it.') })
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, transport: { request } } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><WorktreeSetup root="/home/dev/worktrees/proj-a/write-a-haiku" cwd="/home/dev/worktrees/proj-a/write-a-haiku" /></StoreProvider>))
+    expect(host.textContent).not.toContain('/home/dev')
+    expect(host.textContent).toContain('once this worktree’s project is open')
+  } finally { act(() => root.unmount()); host.remove() }
+})

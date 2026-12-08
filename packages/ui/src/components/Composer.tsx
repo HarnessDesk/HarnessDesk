@@ -583,6 +583,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     canType &&
     (Boolean(session) || ready) &&
     !awaitingConversation &&
+    // A draft whose first message is still making its conversation holds the
+    // next one: sent now, it would make a second conversation beside it.
+    !(key === null && snapshot.draftStarting) &&
     (text.trim().length > 0 || attachments.length > 0 || handoff !== null || pendingPlanNote !== null)
   const root = workspace?.path ?? session?.cwd
 
@@ -1227,6 +1230,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (record) return RECORD_REASON
     if (switchingAgent) return 'Switching agent. You can keep typing.'
     if (awaitingConversation) return 'Opening the conversation — you can keep typing'
+    if (!sessionPresent && snapshot.draftStarting) return 'Starting the session — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
     if (busy) {
@@ -1238,7 +1242,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, snapshot.draftStarting])
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping

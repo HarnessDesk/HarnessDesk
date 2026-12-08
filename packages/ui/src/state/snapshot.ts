@@ -575,6 +575,12 @@ export interface AppSnapshot {
    * request.
    */
   readonly raceStart: { readonly task: string } | null
+  /**
+   * A draft's first message while its conversation is being made — the
+   * worktree cut, the agent started, the window moved to its folder. Shown in
+   * the draft's place so the send reads as taken, and a second send waits.
+   */
+  readonly draftStarting: { readonly text: string } | null
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
@@ -1076,6 +1082,7 @@ const EMPTY: AppSnapshot = {
   flowExecutions: new Map(),
   flowStopProblems: new Map(),
   raceStart: null,
+  draftStarting: null,
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),

@@ -414,6 +414,26 @@ describe('where a draft starts', () => {
     expect(store.getSnapshot().draftPlace).toBeNull()
   })
 
+  it('shows the first message as starting until its conversation exists, and holds a second send', async () => {
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    let started!: () => void
+    const gate = new Promise<void>(resolve => { started = resolve })
+    answers['session/create'] = async () => { await gate; return conversation('s-3', TREE) }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+
+    const first = store.queue([{ type: 'text', text: 'Fix the parser' }])
+    await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
+    expect(store.getSnapshot().draftStarting).toEqual({ text: 'Fix the parser' })
+    // Pressed again while the first is still making its conversation: nothing new is made.
+    expect(await store.queue([{ type: 'text', text: 'Fix the parser' }])).toBe(false)
+    expect(calls('worktree/create')).toHaveLength(1)
+
+    started()
+    expect(await first).toBe(true)
+    expect(store.getSnapshot().draftStarting).toBeNull()
+    expect(calls('session/create')).toHaveLength(1)
+  })
+
   it('leaves nothing behind when the draft is abandoned', async () => {
     await store.armWorktree(REPO.path, 'parser fix')
     store.newDraft()

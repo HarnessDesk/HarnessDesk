@@ -334,3 +334,21 @@ test('a folder replaced while Git checks its repository is refused before the ac
     return path
   }), /project folder changed/)
 })
+
+test('a worktree the desk just made reads its project commands before any session reports it', async t => {
+  const project = await makeRepo(), main = await realpath(project.dir)
+  const home = await realpath(tempDir('hd-fresh-worktree-commands-'))
+  const state = new StateStore(join(home, 'state.json'))
+  await state.load()
+  const host = new Host({ state, logger: silent, catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  await host.start()
+  await host.call('workspace/open', { path: main })
+  const created = await host.call('worktree/create', { root: main, name: 'write a haiku' })
+  assert.ok(!created.path.startsWith(main + '/'), 'the managed checkout lives outside the opened folder')
+  const commands = await host.call('workspace/commands/read', { root: created.path })
+  assert.equal(commands.setup ?? null, null)
+  // A folder that is no checkout of an open repository stays refused.
+  const stranger = await makeRepo()
+  await assert.rejects(host.call('workspace/commands/read', { root: await realpath(stranger.dir) }), /outside every open workspace/)
+})

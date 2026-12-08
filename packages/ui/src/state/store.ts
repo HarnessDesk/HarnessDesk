@@ -5432,6 +5432,26 @@ export class AppStore {
   }
 
   /**
+   * Makes the draft's conversation for its first message. Until it exists the
+   * draft shows that message as starting, so the send reads as taken — a
+   * worktree, an agent and a folder switch can take seconds — and a second
+   * one is held rather than cutting a second conversation.
+   */
+  async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
+    if (this.#snapshot.draftStarting) return null
+    const mine = { text: messageText(input) }
+    this.#patch({ draftStarting: mine })
+    try {
+      const approvals = this.#composerApprovals()
+      const place = await this.#draftStart(mine.text)
+      if (!place) return null
+      return await this.newSession({ ...place, ...approvals })
+    } finally {
+      if (this.#snapshot.draftStarting === mine) this.#patch({ draftStarting: null })
+    }
+  }
+
+  /**
    * Starts a turn now — for a conversation that cannot already be running one.
    *
    * `turn/send` does not wait, and an agent asked two things at once cannot
@@ -5445,10 +5465,8 @@ export class AppStore {
     // Typing into an empty workspace is how a session starts: create it, then
     // send, so the first message is one gesture rather than two.
     if (!key) {
-      const approvals = this.#composerApprovals()
-      const place = await this.#draftStart(messageText(input))
-      if (!place) return
-      key = await this.newSession({ ...place, ...approvals })
+      key = await this.#startDraft(input)
+      if (!key) return
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return
     try {
@@ -10005,10 +10023,8 @@ export class AppStore {
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
     if (!key) {
-      const approvals = this.#composerApprovals()
-      const place = await this.#draftStart(messageText(input))
-      if (!place) return false
-      key = await this.newSession({ ...place, ...approvals })
+      key = await this.#startDraft(input)
+      if (!key) return false
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) return false
     try {

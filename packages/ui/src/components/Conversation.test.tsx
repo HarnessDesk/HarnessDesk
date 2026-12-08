@@ -331,6 +331,18 @@ it('keeps one short draft pitch with a chosen project', () => {
   expect(container.textContent).not.toContain('Pick a project folder')
 })
 
+it('a draft whose first message is making its conversation says so, and holds the next send', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftStarting: { text: 'Write a haiku about rain.' },
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Starting the session…')
+  expect(container.textContent).not.toContain('What should we build?')
+  expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
+})
+
 it('a ready, empty pane whose folder is known offers to start with a team there', async () => {
   const { store } = rig(session())
   render(store)

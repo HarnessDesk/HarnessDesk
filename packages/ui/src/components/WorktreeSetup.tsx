@@ -1,10 +1,18 @@
 import { useState } from 'react'
 import { ActionError, Button, CodeText, Row, Rows, SectionBody, Toolbar, ToolProse, ToolSection } from '../design'
 import { sanitizeText } from '../lib/sanitize'
+import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { useProjectCommands } from './ProjectCommands'
 
 /** What a setup command is for, said once where none is saved yet. */
 const SETUP_PURPOSE = 'Prepares each new worktree before work starts, such as installing its packages; it runs when you press Run setup.'
+
+/**
+ * A refusal about the desk's own checkout is not the person's to act on, and
+ * its absolute path says nothing they can use; it reads as a fact instead.
+ */
+const setupProblem = (problem: string): string =>
+  projectNeedsOpening(problem) ? 'The setup command can be read once this worktree’s project is open.' : problem
 
 /** Mounting, saving or creating a checkout never executes setup. Only this click does. */
 export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null }) => {
@@ -30,7 +38,7 @@ export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null 
   }
   const edit = () => store.openDestination({ kind: 'settings', route: { kind: 'project', root } })
   return <ToolSection label="Worktree setup"><SectionBody spacing="inline">
-    {!commands ? <ToolProse>{problem ?? 'Reading setup command…'}</ToolProse> : <Rows><Row
+    {!commands ? <ToolProse>{problem ? setupProblem(problem) : 'Reading setup command…'}</ToolProse> : <Rows><Row
       title={command ? <CodeText>{sanitizeText(command)}</CodeText> : 'No setup command saved'}
       desc={command ? undefined : SETUP_PURPOSE}
       control={command ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'Starting…' : 'Run setup'}</Button>
