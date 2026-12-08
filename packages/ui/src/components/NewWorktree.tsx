@@ -77,23 +77,30 @@ export const NewWorktree = ({
   const [branches, setBranches] = useState<
     readonly { name: string; current: boolean; committedAt: number }[] | null
   >(null)
-  const [base, setBase] = useState<string | null>(null)
+  const [picked, setBase] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
 
+  // The branch the project's own checkout is on. Asked from inside a worktree,
+  // "where you are" is the last conversation's branch, and a new worktree cut
+  // from someone else's unfinished work is not what "new" means.
+  const mainBranch = opened ? snapshot.worktrees.find((entry) => entry.isMain)?.branch ?? null : null
   useEffect(() => {
     let cancelled = false
     void store.listBranches(root, folder).then((list) => {
       if (cancelled) return
       setBranches(list)
-      // "Where you are" is the answer nine times out of ten, so it is the one
-      // already chosen — the list is here to disagree with, not to fill in.
-      setBase((chosen) => chosen ?? list.find((branch) => branch.current)?.name ?? null)
     })
     return () => {
       cancelled = true
     }
   }, [root, store, folder])
+  // The project's branch is the answer nine times out of ten, so it is the
+  // one already chosen — the list is here to disagree with, not to fill in.
+  const base = picked
+    ?? branches?.find((branch) => branch.name === mainBranch)?.name
+    ?? branches?.find((branch) => branch.current)?.name
+    ?? null
 
   const shown = useMemo(() => {
     if (!branches) return []
