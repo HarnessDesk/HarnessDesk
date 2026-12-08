@@ -412,6 +412,26 @@ test('allowing for the session picks the session-scoped option and nothing wider
   assert.equal(server.responded[0]?.decision.optionId, 'always-server')
 })
 
+test('allowing always picks the desk’s one lasting option, only where the phone offered it', async () => {
+  const r = rig()
+  r.setPending([command('pnpm test', { options: [allow, forTool, forever, deny] })])
+  assert.equal(((await r.work.threadRead({ id: key })).turns[0] as any).alwaysGrant, 'Yes, always')
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, scope: 'always' })
+  assert.equal(r.responded[0]?.decision.optionId, 'always-forever')
+  assert.equal(((await r.work.threadRead({ id: key })).turns[0] as any).state, 'allowedAlways')
+
+  for (const [name, approval, allowIt] of [
+    ['high risk', command('rm -rf build', { options: [allow, forever, deny] }), true],
+    ['no lasting option', command('pnpm test'), true],
+    ['deny', command('pnpm test', { options: [allow, forever, deny] }), false],
+  ] as const) {
+    const refused = rig()
+    refused.setPending([approval])
+    await assert.rejects(refused.work.approvalDecide({ id: 'ap-1', session: key, allow: allowIt, scope: 'always' }), /cannot be always allowed|Only an allow can last/, name)
+    assert.deepEqual(refused.responded, [], `${name}: nothing reached the agent`)
+  }
+})
+
 test('the session grant is refused for a high risk request, for a deny, and where the desk has no session option', async () => {
   const cases: [string, Approval, { allow: boolean; scope: 'session' | 'once' }, RegExp][] = [
     ['high risk', command('rm -rf build'), { allow: true, scope: 'session' }, /cannot be allowed for the whole session/],

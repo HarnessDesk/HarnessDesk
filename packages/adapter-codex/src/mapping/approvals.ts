@@ -42,21 +42,26 @@ const DEFAULT_COMMAND_DECISIONS: readonly CommandDecision[] = [
   'decline',
 ]
 
+/** A decision as a card reads it; `grant` types how far an `approveAlways` reaches, from Codex's own decision kind. */
+type Described = { label: string; description?: string; intent: ApprovalOption['intent']; grant?: ApprovalOption['grant'] }
+
 const describeCommandDecision = (
   decision: CommandDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   if (typeof decision === 'object') {
     if ('acceptWithExecpolicyAmendment' in decision) {
       return {
         label: 'Always allow commands like this',
         description: 'Adds a rule so similar commands run without asking again.',
         intent: 'approveAlways',
+        grant: 'permanent',
       }
     }
     return {
       label: 'Allow this host',
       description: 'Permits network access to this host for future requests.',
       intent: 'approveAlways',
+      grant: 'permanent',
     }
   }
   switch (decision) {
@@ -67,6 +72,7 @@ const describeCommandDecision = (
         label: 'Allow for this session',
         description: 'Runs without asking again until this session ends.',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Deny', intent: 'deny' }
@@ -77,7 +83,7 @@ const describeCommandDecision = (
 
 const describeFileDecision = (
   decision: FileDecision,
-): { label: string; description?: string; intent: ApprovalOption['intent'] } => {
+): Described => {
   switch (decision) {
     case 'accept':
       return { label: 'Apply', intent: 'approve' }
@@ -85,6 +91,7 @@ const describeFileDecision = (
       return {
         label: 'Apply and allow for this session',
         intent: 'approveAlways',
+        grant: 'session-tool',
       }
     case 'decline':
       return { label: 'Reject', intent: 'deny' }
@@ -95,7 +102,7 @@ const describeFileDecision = (
 
 const buildOptions = <T>(
   decisions: readonly T[],
-  describe: (decision: T) => { label: string; description?: string; intent: ApprovalOption['intent'] },
+  describe: (decision: T) => Described,
 ): { options: ApprovalOption[]; raw: Map<string, unknown> } => {
   const options: ApprovalOption[] = []
   const raw = new Map<string, unknown>()
@@ -107,6 +114,7 @@ const buildOptions = <T>(
       label: described.label,
       ...(described.description ? { description: described.description } : {}),
       intent: described.intent,
+      ...(described.grant ? { grant: described.grant } : {}),
     })
     raw.set(id, decision)
   })

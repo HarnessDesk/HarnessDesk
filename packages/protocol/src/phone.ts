@@ -638,7 +638,8 @@ export interface PhoneWorkFileChange {
   readonly hunks: readonly PhoneDiffHunk[]
 }
 
-export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied'
+/** `allowedAlways` is newer than the other states: only a phone that offers Always sends the scope that records it. */
+export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'allowedAlways' | 'denied'
 
 export type PhoneWorkTurn =
   | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
@@ -668,6 +669,13 @@ export type PhoneWorkTurn =
       readonly state: PhoneApprovalState
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string
+      /**
+       * The desk's own words for its choice that outlives the session ("Always allow commands like this"); present only
+       * where the approval offers one, under the same rule as `sessionGrant`: never on a high-risk or unreadable request.
+       */
+      readonly alwaysGrant?: string
+      /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */
+      readonly denyLabel?: string
     }
 
 export interface PhoneWorkThread {

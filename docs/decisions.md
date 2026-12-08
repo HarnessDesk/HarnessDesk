@@ -7277,3 +7277,28 @@ A blind tester opening the Browser pane for a game project found an address box 
 ## The composer folds every other chip before the permission mode or the model — 2026-12-08
 
 The permission chip folded to its icon in an ordinary draft composer (a folder chip and a New worktree chip were enough), because chips folded one whole chip at a time in a fixed order. Folding now goes in stages: the agent, More, context and mode chips lose their names, then their chevrons, and only then do Permissions and the model. The chip names the permission choice the person moved off the adapter's recommendation, so on Codex a changed approvals choice is what it shows, not the sandbox. A request to run a shell line is titled as a command on the approval card (`PermissionApproval.asks`), and the wider-access title is kept for requests that widen the sandbox. The adapter marks a request a command only when it is an execute call whose input carries the command and nothing in its title or input mentions the sandbox, an escalation, a permission or full access; anything that might be an escalation keeps the grant title, since “Run this command?” must never understate one.
+
+## A phone hears that Use apps changed, and answers an approval with the desk's own choices — 2026-12-08
+
+The round-four blind test found the phone's Use apps page still saying "Not allowed for this phone yet" after the
+person had allowed it at the desk, and the phone's approval card offering less than the desk's. The page only
+re-read on a 3/10/30-second watch, because a phone without the `screen` tier hears nothing on the `screen` topic, and
+the watch stopped early when the desk also reported a missing system grant. The desk now publishes a bare `{v: 1}` on
+a read-tier `screenState` topic whenever the switch, a phone's grant, the lock or the session changes. It carries no
+state, so it tells a phone nothing a `screen/state` read would not; the read itself stays tier-checked. The watch
+stays as the fallback and never treats "not allowed" as final.
+
+On approvals, the phone used to offer at most Allow once, Allow for this session and Deny. Codex's options carried no
+grant type, so even the session choice never reached the phone, and the desk's "Cancel turn" read as "Deny". The
+Codex adapter now types its options (`session-tool` for this session, `permanent` for an exec-policy amendment or a
+host allow), the phone thread sends the desk's words for the refusal (`denyLabel`) and for its one lasting choice
+(`alwaysGrant`), and `workspace/approval/decide` takes `scope: 'always'`. The lasting choice follows the session
+choice's rule exactly: never for a high-risk ask or one the phone cannot read, only when the desk offers exactly one
+permanent option, and only with an allow. This widens the earlier "nothing wider than the session" from a phone; the
+high-risk exclusion is what keeps a deleting or reaching-out command at Allow once there.
+
+A command still waiting on an approval is no longer drawn as a step that ran, and a declined one reads "Declined to
+run …" without a failure mark.
+
+**The rule:** a phone may do from its card what the desk's card offers, minus what the desk withholds from phones;
+and a phone that is not allowed something still hears that it changed, never what it is.

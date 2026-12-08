@@ -479,6 +479,25 @@ test('a presence change reaches an open phone on its own topic, with no text', a
   } finally { await s.done() }
 })
 
+test('a desk change to Use apps reaches a phone that may not use apps yet, as a bare nudge on a read-tier topic', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.topics.screenState, 'read')
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    assert.equal(device.tiers.includes('screen'), false)
+    // The desk's switch: the window's state names windows, the phone hears only that something moved.
+    s.broadcast({ method: 'screen/changed', params: { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: { device: 'other', deviceName: 'Other', app: 'Notes', title: 'Secret plan' } } } as never)
+    const switched = await phone.next(m => m.t === 'evt' && m.topic === 'screenState')
+    assert.deepEqual(switched.data, { v: 1 })
+    // This phone's own Use apps, turned on at the desk.
+    await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run', 'answer', 'screen'] })
+    const allowed = await phone.next(m => m.t === 'evt' && m.topic === 'screenState' && m.seq > switched.seq)
+    assert.deepEqual(allowed.data, { v: 1 })
+    phone.close()
+  } finally { await s.done() }
+})
+
 test('local metadata and newly issued pairing codes follow the current desk name', async () => {
   let name = 'Studio Computer'
   const s = await rig(() => name)

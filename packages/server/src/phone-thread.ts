@@ -52,7 +52,7 @@ export interface ThreadContext {
 export interface Assessment {
   readonly turn: PhoneApprovalTurn
   /** The approval's own buttons the phone may press, by what each one does. */
-  readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly deny?: ApprovalOption }
+  readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly always?: ApprovalOption; readonly deny?: ApprovalOption }
   /** False when a person could not read the whole request on a phone, so a phone cannot allow it. */
   readonly readable: boolean
 }
@@ -135,6 +135,10 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const once = options.find(option => option.intent === 'approve' && !option.grant)
   const sessions = options.filter(option => option.intent === 'approveAlways' && (option.grant === 'session-tool' || option.grant === 'session-server'))
   const session = sessions.find(option => option.grant === 'session-tool') ?? sessions[0]
+  // The desk's choice that outlives the session, when it offers exactly one: two would be two different rules, and the
+  // phone has one button for it.
+  const permanent = options.filter(option => option.intent === 'approveAlways' && option.grant === 'permanent')
+  const always = permanent.length === 1 ? permanent[0] : undefined
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
@@ -173,11 +177,16 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
   return {
     readable,
-    options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
+    options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(always ? { always } : {}), ...(deny ? { deny } : {}) },
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
+      // The desk's lasting rule, under exactly the same rule: the phone offers what the desk's card offers, less what a
+      // high-risk or unreadable request never carries on a phone.
+      ...(!highRisk && readable && always ? { alwaysGrant: scrub(always.label, 80) || 'Always allow' } : {}),
+      // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
+      ...(deny?.intent === 'cancel' ? { denyLabel: scrub(deny.label, 40) || 'Cancel turn' } : {}),
     },
   }
 }
@@ -236,6 +245,8 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
 }
 
 const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void): PhoneWorkStep => {
+  // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
+  if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
   const failed = item.status === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0)
   const common: Partial<PhoneWorkStep> = {
@@ -250,7 +261,9 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
 const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set()): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
-    case 'command': return commandStep(item, cwd, noteTruncated)
+    // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
+    // a step here would read "Ran" beside them.
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')

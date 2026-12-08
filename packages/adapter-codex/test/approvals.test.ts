@@ -28,6 +28,23 @@ test('an ordinary command approval reads as the command to run', () => {
   assert.equal(approval.cwd, '/w')
 })
 
+test('a command approval types how far each lasting choice reaches, so a phone can tell the session from a rule', () => {
+  const { approval } = mapCommandApproval('r-grants', params({
+    command: 'npm test',
+    cwd: '/w',
+    availableDecisions: ['accept', 'acceptForSession', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] } }, 'decline', 'cancel'],
+  }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map((option) => [option.label, option.intent, option.grant]), [
+    ['Allow', 'approve', undefined],
+    ['Allow for this session', 'approveAlways', 'session-tool'],
+    ['Always allow commands like this', 'approveAlways', 'permanent'],
+    ['Deny', 'deny', undefined],
+    ['Cancel turn', 'cancel', undefined],
+  ])
+})
+
 test('a stdin approval (0.153.0) is input to the running command, never a command to run', () => {
   const { approval } = mapCommandApproval(
     'r2',

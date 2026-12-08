@@ -117,7 +117,9 @@ export const PHONE_POLICY: PhonePolicy = {
     // Disconnect on the phone: it removes itself from this desk, and only itself (the link names the caller).
     'phone/unpair': 'read',
   },
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen' },
+  // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
+  // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -298,6 +300,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Session pages extend beyond the metadata snapshot's bounded session portion. Every index change invalidates
     // them, even when that snapshot is byte-for-byte identical.
     else if (notification.method === 'session/indexChanged' || notification.method === 'lead/chats/controlChanged') feed.poke(true)
+    // The window's own state carries window titles; a phone is told only that it should read `screen/state` again.
+    else if (notification.method === 'screen/changed') service.publish('screenState', { v: 1 })
     else if (WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
   })
   const listeners = new Set<() => void>()
@@ -373,6 +377,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     }),
     setTiers: (device, tiers) => controlWork(async () => {
       if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
+      // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once.
+      service.publish('screenState', { v: 1 })
       return state()
     }),
     onChange: listener => {
