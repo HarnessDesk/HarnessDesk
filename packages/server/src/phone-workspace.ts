@@ -71,6 +71,8 @@ export interface PhoneWorkspacePorts {
     touchedSince(since: number): number
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
+    /** When a turn last ended on the desk: a runtime's record keeps the time a conversation was opened. */
+    lastRanAt?(runtime: RuntimeId, id: SessionId): number | undefined
   }
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
@@ -150,6 +152,7 @@ export class PhoneWorkspace {
     const one = live.get(keyOf(summary.runtime, summary.id))
     const id = `${summary.runtime}:${summary.id}`
     const linked = this.#ports.isLinked?.(summary.runtime, summary.id)
+    const activity = Math.max(summary.updatedAt, this.#ports.sessions.lastRanAt?.(summary.runtime, summary.id) ?? 0)
     return {
       id,
       canDelete: !linked && this.#ports.canDelete?.(summary.runtime) === true,
@@ -163,10 +166,10 @@ export class PhoneWorkspace {
       seat,
       ...this.#brand(summary.runtime),
       cost: money(one?.cost ?? entry.cost),
-      lastActivityAt: summary.updatedAt,
+      lastActivityAt: activity,
       // A start the agent never recorded, or one later than the last activity, is left out rather than guessed.
       ...(this.#ports.knowsStart?.(summary.runtime) === true && Number.isFinite(summary.createdAt) && summary.createdAt > 0 &&
-        summary.createdAt <= summary.updatedAt ? { startedAt: summary.createdAt } : {}),
+        summary.createdAt <= activity ? { startedAt: summary.createdAt } : {}),
       unread: (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0),
       pinned: summary.pinned === true,
       archived: summary.archived === true,

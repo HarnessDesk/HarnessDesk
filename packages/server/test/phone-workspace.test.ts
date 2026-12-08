@@ -67,6 +67,7 @@ const fixture = async (): Promise<Fixture> => {
       touchedSince: since => index.touchedSince(since),
       coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
+      lastRanAt: (runtime, id) => index.lastRanAt(runtime, id),
     },
     live: () => state.live,
     seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
@@ -162,6 +163,8 @@ test('a session row carries only the redacted fields, and the live figure beats 
       { project: 'acme-api', state: 'running', startedBy: 'you', seat: 'Fake Agent', cost: 2.5, pinned: false })
     assert.equal(running!.lastActivityAt, NOW - HOUR)
     assert.equal(running!.startedAt, NOW - 30 * HOUR, 'the phone reads how long a session has been open from when it began')
+    f.index.ranUntil(agent, sessionId('running'), NOW - 5 * 60_000)
+    assert.equal(f.workspace.sessionsList({}).rows[0]!.lastActivityAt, NOW - 5 * 60_000, 'a turn that ended on the desk is its last activity')
     assert.equal(waiting!.state, 'needs-you')
     assert.equal(waiting!.cost, null, 'no figure is zero, not invented')
     assert.equal(doneNew!.cost, 0.4, 'a finished session shows what the desk stored for it')

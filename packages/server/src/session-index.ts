@@ -125,6 +125,7 @@ export class SessionIndex {
   readonly #get: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
+  readonly #ranUntil = new Map<string, number>()
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
@@ -312,13 +313,19 @@ export class SessionIndex {
   /**
    * A turn this host watched run ended at `at`. The conversation's own record keeps the time it was opened (`updatedAt`
    * on the session a runtime hands back), so without this a conversation that has just worked reads as started and
-   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here moves
-   * it; a replayed completion is history and leaves activity alone. Never makes a row older.
+   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here counts;
+   * a replayed completion is history. Kept beside the row, never in `updated_at`: that column is the runtime's own
+   * time, and a kept transcript's base is checked against it. Never moves back; lasts as long as this host.
    */
   ranUntil(runtime: RuntimeId, id: SessionId, at: number): void {
-    const result = this.#db.prepare('UPDATE sessions SET updated_at=MAX(COALESCE(updated_at,0),?) WHERE runtime=? AND id=? AND removed_at IS NULL')
-      .run(at, runtime, id)
-    if (result.changes) this.#notify(runtime, id, false)
+    if (!this.#db.prepare('SELECT 1 FROM sessions WHERE runtime=? AND id=? AND removed_at IS NULL').get(runtime, id)) return
+    const key = `${runtime}\0${id}`
+    this.#ranUntil.set(key, Math.max(this.#ranUntil.get(key) ?? 0, at))
+  }
+
+  /** When a turn last ended on this desk for a conversation, if one has since this host started. */
+  lastRanAt(runtime: RuntimeId, id: SessionId): number | undefined {
+    return this.#ranUntil.get(`${runtime}\0${id}`)
   }
 
   list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {

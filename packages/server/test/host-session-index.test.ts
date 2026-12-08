@@ -792,11 +792,10 @@ test('a new turn announcement outside a read advances an indexed conversation', 
   live.finish('Finished')
   const after = await host.call('session/index', {})
   assert.deepEqual(after.data.map(row => row.id), [older.id, newer.id])
-  // The announcement moved it to 300; the turn then ended on the desk, which moves it to that moment.
-  assert.ok(after.data[0]!.updatedAt >= 300)
+  assert.equal(after.data[0]?.updatedAt, 300)
 })
 
-test('a turn that ends on the desk moves the conversation to when it ended', async t => {
+test('a turn that ends on the desk shows the phone when the conversation last worked', async t => {
   const root = tempDir('hd-index-turn-end-')
   const runtime = new FakeRuntime()
   const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
@@ -812,7 +811,10 @@ test('a turn that ends on the desk moves the conversation to when it ended', asy
   await host.call('turn/send', { runtime: runtime.info.id, sessionId: created.id, input: [{ type: 'text', text: 'Say done' }] })
   const before = Date.now()
   live.finish('Done')
-  const row = (await host.call('session/index', {})).data.find(one => one.id === created.id)
+  const row = (await host.call('workspace/sessions/list', {})).items.find(one => one.id === `${runtime.info.id}:${created.id}`)
   assert.ok(row, 'the conversation is listed')
   assert.ok(row.updatedAt >= before, `last activity ${row.updatedAt} follows the turn's end`)
+  // The index keeps the runtime's own time: a kept transcript's base is checked against it.
+  const indexed = (await host.call('session/index', {})).data.find(one => one.id === created.id)
+  assert.ok(indexed && indexed.updatedAt < before)
 })
