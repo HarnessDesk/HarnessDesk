@@ -161,7 +161,7 @@ export const workspaceMethods = {
 
   'workspace/pick': async (ctx) => {
     if (!ctx.options.pickDirectory) {
-      throw new Error('A native directory picker is not available in this build.')
+      throw Object.assign(new Error('A native directory picker is not available in this build.'), { wireCode: 'noFolderDialog' })
     }
     const picked = await ctx.options.pickDirectory()
     return picked ? ctx.workspaces.open(picked) : null

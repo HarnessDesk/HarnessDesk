@@ -1,5 +1,5 @@
-/** What the host says when this build has no system folder dialog to show. */
-const NO_NATIVE_PICKER = 'A native directory picker is not available in this build.'
+/** The host's refusal code when this build has no system folder dialog to show. */
+const NO_FOLDER_DIALOG = 'noFolderDialog'
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -26,9 +26,8 @@ export const chooseFolderWith = async ({ desktop, pick, browse, refuse }: {
   try {
     return await pick()
   } catch (error) {
-    const message = messageOf(error)
-    if (message.includes(NO_NATIVE_PICKER)) return browse()
-    refuse(message)
+    if ((error as { code?: unknown } | null)?.code === NO_FOLDER_DIALOG) return browse()
+    refuse(messageOf(error))
     return false
   }
 }
