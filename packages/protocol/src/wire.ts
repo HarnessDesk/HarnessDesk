@@ -2115,6 +2115,12 @@ export interface HostMethods {
   'workspace/repositories/read': { params: { readonly root: string; readonly discover?: boolean }; result: ProjectRepositories }
   /** Replace the linked repositories; an empty list records "Not now". */
   'workspace/repositories/set': { params: { readonly root: string; readonly paths: readonly string[] }; result: ProjectRepositories }
+  /**
+   * The native folder dialog, opened in the project folder `root`, to choose a repository to link. It answers where the
+   * chosen folder really is, or null when the person cancelled, and opens nothing: unlike `workspace/pick` the folder
+   * is not added to the opened workspaces, and the host's workspace and its plugins' scope stay where they were.
+   */
+  'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
   'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */

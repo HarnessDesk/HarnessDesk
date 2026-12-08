@@ -14,6 +14,7 @@ import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from '../works
 import {
   PathUnresolvableError,
   asText,
+  assertAbsolute,
   browseDirectories,
   browseWorkspaceEntries,
   confine,
@@ -138,6 +139,20 @@ export const workspaceMethods = {
     const saved = await saveProjectRepositories(ctx.state, anchor, params.paths, path => ctx.workspaces.realPath(path))
     ctx.workspaces.refreshRoots()
     return saved
+  },
+
+  'workspace/repositories/pick': async (ctx, params) => {
+    if (!ctx.options.pickDirectory) {
+      throw new Error('A native directory picker is not available in this build.')
+    }
+    // Held to the project as reading and saving its repositories are, and the dialog opens in its folder. The answer is
+    // where the chosen folder really is, so a caller can tell it from one already linked. Nothing is opened: the
+    // folder does not join the workspaces, the host's workspace stays, and it is not linked until `set` links it.
+    const start = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    const picked = await ctx.options.pickDirectory(start)
+    if (!picked) return null
+    assertAbsolute(picked)
+    return { path: await ctx.workspaces.realPath(picked) }
   },
 
   'workspace/verifyFolder': async (ctx, { folder }) => {

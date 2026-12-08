@@ -627,8 +627,8 @@ export interface HostOptions {
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
-  /** Opens a native directory picker. Supplied by the desktop shell. */
-  readonly pickDirectory?: () => Promise<string | null>
+  /** Opens a native directory picker, in `start` when it is given. Supplied by the desktop shell. */
+  readonly pickDirectory?: (start?: string) => Promise<string | null>
   /** Shows a folder in the OS file browser. Supplied by the desktop shell. */
   readonly revealPath?: (path: string) => Promise<void>
   /**

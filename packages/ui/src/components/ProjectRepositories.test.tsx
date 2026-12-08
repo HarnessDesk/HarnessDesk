@@ -1,5 +1,5 @@
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-import type { FoundRepository, ProjectRepositories, ProjectRepository, WorkspaceEntry } from '@harnessdesk/protocol'
+import type { FoundRepository, ProjectRepositories, ProjectRepository } from '@harnessdesk/protocol'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -19,19 +19,20 @@ const answer = (paths: readonly string[], over: Partial<ProjectRepositories> = {
   ({ anchor: '/acme', kind: 'folder', decided: true, found: FOUND, members: paths.map(member), ...over })
 const LINKED = ['/acme/web', '/acme/api']
 
-const entry = (path: string): WorkspaceEntry => ({ path, name: path.split('/').at(-1)!, lastOpenedAt: 1, realPath: path })
+/** What the host answers when a folder was chosen in its native dialog: where it really is. */
+const chosen = (path: string) => ({ path })
 
 type Handlers = {
   read?: () => ProjectRepositories | Promise<ProjectRepositories>
   set?: (paths: string[]) => ProjectRepositories | Promise<ProjectRepositories>
-  pick?: () => WorkspaceEntry | null | Promise<WorkspaceEntry | null>
+  pick?: () => { path: string } | null | Promise<{ path: string } | null>
 }
 /** A host that routes by method name, as ProjectCommands' test does, and says what it was asked. */
 const fakeStore = ({ read = () => answer(LINKED), set = paths => answer(paths), pick = () => null }: Handlers = {}) => {
   const request = vi.fn(async (method: string, params: { paths?: string[] }) => {
     if (method === 'workspace/repositories/read') return read()
     if (method === 'workspace/repositories/set') return set(params.paths ?? [])
-    if (method === 'workspace/pick') return pick()
+    if (method === 'workspace/repositories/pick') return pick()
     throw new Error(`unexpected ${method}`)
   })
   const snapshot = emptySnapshot()
@@ -105,7 +106,7 @@ it('moves a repository up, and the first cannot go up nor the last down', async 
 
 it('shows what the host answered, not what was asked: a path it resolved elsewhere', async () => {
   const { store } = fakeStore({
-    pick: () => entry('/acme-link/tools'),
+    pick: () => chosen('/acme-link/tools'),
     set: paths => answer(paths.map(path => path.replace('/acme-link/', '/acme/')), { found: [...FOUND, { path: '/acme/tools', folder: 'tools', branch: null }] }),
   })
   await show(store)
@@ -116,40 +117,38 @@ it('shows what the host answered, not what was asked: a path it resolved elsewhe
 })
 
 it('adds a picked folder with Add repository…', async () => {
-  const { request, store } = fakeStore({ pick: () => entry('/acme/tools') })
+  const { request, store } = fakeStore({ pick: () => chosen('/acme/tools') })
   await show(store)
   await settle()
   await press(button(host, 'Add repository…'))
-  expect(request).toHaveBeenCalledWith('workspace/pick', {})
+  // The dialog that opens in the project's folder and opens no workspace, not the one that does.
+  expect(request).toHaveBeenCalledWith('workspace/repositories/pick', { root: '/acme' })
+  expect(request.mock.calls.some(([method]) => method === 'workspace/pick')).toBe(false)
   expect(request).toHaveBeenLastCalledWith('workspace/repositories/set', { root: '/acme', paths: ['/acme/web', '/acme/api', '/acme/tools'] })
   expect(titles()).toEqual(['web', 'api', 'tools', 'services/billing'])
 })
 
 it('does nothing when the picker is cancelled or the picked folder is already linked', async () => {
-  let picked: WorkspaceEntry | null = null
+  let picked: { path: string } | null = null
   const { request, store } = fakeStore({ pick: () => picked })
   await show(store)
   await settle()
   await press(button(host, 'Add repository…'))
-  expect(request).toHaveBeenCalledWith('workspace/pick', {})
+  expect(request).toHaveBeenCalledWith('workspace/repositories/pick', { root: '/acme' })
   expect(writes(request)).toHaveLength(0)
 
-  picked = entry('/acme/api')
+  // The host answers where the folder really is, which is how a linked one is known again.
+  picked = chosen('/acme/api')
   await press(button(host, 'Add repository…'))
-  expect(request.mock.calls.filter(([method]) => method === 'workspace/pick')).toHaveLength(2)
+  expect(request.mock.calls.filter(([method]) => method === 'workspace/repositories/pick')).toHaveLength(2)
   expect(writes(request)).toHaveLength(0)
   expect(alert()).toBeNull()
-
-  // The folder as it really is counts, whatever spelling the picker named it by.
-  picked = { ...entry('/acme-link/api'), realPath: '/acme/api' }
-  await press(button(host, 'Add repository…'))
-  expect(writes(request)).toHaveLength(0)
 })
 
 it('says why a change was refused, keeps the rows, and lets the next try through', async () => {
   let refuse = true
   const { request, store } = fakeStore({
-    pick: () => entry('/acme/notes'),
+    pick: () => chosen('/acme/notes'),
     set: paths => { if (refuse) throw new Error('/acme/notes is not a git repository.'); return answer(paths) },
   })
   await show(store)

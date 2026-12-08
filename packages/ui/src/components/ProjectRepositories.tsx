@@ -46,10 +46,11 @@ export const ProjectRepositories = ({ root }: { root: string }) => {
     void attempt(() => save(next))
   }
   const pick = () => attempt(async () => {
-    const picked = await store.transport.request('workspace/pick', {})
+    // Not `workspace/pick`, which opens what it is given as a workspace. This one only says which folder was chosen,
+    // where it really is, so it can be told from the ones already linked.
+    const picked = await store.transport.request('workspace/repositories/pick', { root })
     // Cancelled, or already one of them: nothing to say and nothing to save.
-    const path = picked ? picked.realPath ?? picked.path : null
-    if (path && !paths.includes(path)) await save([...paths, path])
+    if (picked && !paths.includes(picked.path)) await save([...paths, picked.path])
   })
 
   return (
