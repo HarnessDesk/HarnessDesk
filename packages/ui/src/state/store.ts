@@ -5363,12 +5363,9 @@ export class AppStore {
     const place = this.#snapshot.draftPlace
     const folder = draftStartFolder(this.#snapshot)
     if (place?.kind === 'worktree') {
-      // The default worktree is named for the message that starts it, now
-      // that there is one; a name the person gave it is theirs.
-      if (place.fromDefault && text && !place.base) {
-        const armed = this.#armAutomaticWorktree(place.root, text)
-        return { cwd: armed.root, worktree: armed.name, fromDefault: true }
-      }
+      // An armed place keeps its name: the default one was named for the
+      // first message when that send armed it, and renaming it on a retry
+      // could cut a second checkout beside one still being made.
       return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
     }
     if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}

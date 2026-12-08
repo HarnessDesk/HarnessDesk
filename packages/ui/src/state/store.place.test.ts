@@ -322,6 +322,26 @@ describe('where a draft starts', () => {
     expect(names[2]).toBe('my-own-name')
   })
 
+  it('keeps one named worktree when the agent fails to start and the message is sent again', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    refused['session/create'] = 'Runtime unavailable'
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'Add a README' }])
+    delete refused['session/create']
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation('named-retry', options.cwd)
+    await store.send([{ type: 'text', text: 'Something else entirely' }])
+    expect((calls('worktree/create') as { name: string }[]).map(one => one.name)).toEqual(['add-a-readme'])
+    expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: '/state/add-a-readme' } })
+  })
+
+  it('keeps the id name for a message too short to name a worktree', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'ok' }])
+    expect((calls('worktree/create') as { name: string }[])[0]?.name).toMatch(/^session-[0-9a-f-]{36}$/)
+  })
+
   it('retains an explicit Local choice without allocating a checkout', async () => {
     answers['session/create'] = conversation('local', REPO.path)
     store.newDraft()
