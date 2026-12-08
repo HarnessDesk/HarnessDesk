@@ -426,3 +426,49 @@ test('typed text for a question that does not take it is never passed on', () =>
     { answers: { plain: { answers: ['Yes'] }, token: { answers: [] } } },
   )
 })
+
+test('a stopped turn closes its open approvals, so no card stays answerable on the desk or a phone', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  const ask = (id: number, extra: Partial<CodexProtocol.v2.CommandExecutionRequestApprovalParams>) => router.handle(
+    { id, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w', ...extra }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  ask(1, { threadId: 't1', turnId: 'turn-1' })
+  ask(2, { threadId: 't1', turnId: 'turn-2' })
+  ask(3, { threadId: 't2', turnId: 'turn-1' })
+
+  router.endTurn('t1', 'turn-1')
+
+  assert.equal(router.size, 2)
+  assert.equal(router.has('1' as never), false)
+  // Codex no longer waits on a stopped turn's request: nothing is sent back to it.
+  assert.deepEqual(replies, [])
+  const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
+  assert.equal(resolved.length, 1)
+  assert.equal(resolved[0]?.approvalId, '1')
+  assert.equal(resolved[0]?.sessionId, 't1')
+  assert.equal(resolved[0]?.resolution.outcome, 'abandoned')
+  // A late answer to the closed card is refused rather than sent to a turn that is over.
+  assert.throws(() => router.respond('1' as never, { type: 'option', optionId: 'x' }))
+})
+
+test('a request Codex settled itself closes here too, without a reply', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  router.handle(
+    { id: 7, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w' }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  router.settledByServer(7)
+  router.settledByServer(8)
+  assert.equal(router.size, 0)
+  assert.deepEqual(replies, [])
+  assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), ['7'])
+})
