@@ -29,10 +29,9 @@ import { BackgroundTasksView } from '../components/BackgroundTasks'
 import { Slot } from '../slots/registry'
 import { useRailLeave } from './top-bar'
 
-export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
+export const ConversationDetails = ({ session, placeAction }: {
   session: Session | null
   placeAction?: ReactNode
-  onChooseProject?: () => void | Promise<boolean>
 }) => {
   const store = useStore(), snapshot = useSnapshot(), runtime = useRuntime(), seated = useSeatAgent(session)
   const leave = useRailLeave()
@@ -96,8 +95,10 @@ export const ConversationDetails = ({ session, placeAction, onChooseProject }: {
     {context?.fill?.tone === 'bad' && <ToolSection label="Context" value={contextValue}>{contextDetails}</ToolSection>}
     <ToolSection label={session ? 'Workspace' : 'Starts in'} fold>
       <SummaryList surface="panel" keys="icon" aria-label="Workspace facts">
-        <SummaryItem label="Folder" icon={<FolderIcon />} action={!session && !cwd && onChooseProject
-          ? <Button variant="ghost" size="sm" onClick={() => void onChooseProject()}>Open folder…</Button> : placeAction} title={cwd ?? undefined}>
+        {/* A draft with no folder says so and offers nothing more here: the
+            composer's folder chip and the page's own Choose folder… already
+            ask, and a third button for the same dialog read as a different one. */}
+        <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
           {cwd ? folderName(cwd) : 'Not chosen'}
         </SummaryItem>
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>{sanitizeText(branch)}</SummaryItem>}

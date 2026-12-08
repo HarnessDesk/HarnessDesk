@@ -9,6 +9,8 @@ import {
   Button,
   Dialog,
   EmptyState,
+  FormStack,
+  Input,
   NavigationList,
 } from '../design'
 import { useSnapshot, useStore } from '../state/context'
@@ -23,6 +25,11 @@ import styles from './FolderPicker.module.css'
  * is unavailable. Without it, HarnessDesk in a browser could not open a
  * project at all. The path is a breadcrumb — every ancestor is one click
  * away, which is the navigation a folder tree actually needs.
+ *
+ * It opens beside the folder last worked in — the parent of the open project,
+ * else of the latest recent one — where the next project most likely sits,
+ * and only a desk with no project yet starts at the home folder. A filter
+ * narrows a long listing as it is typed, and Enter goes into the one match.
  *
  * `tall` is the point of the geometry: the surface takes a fixed height, so
  * walking into a folder with two entries does not shrink the dialog and move
@@ -39,6 +46,13 @@ const crumbsOf = (path: string): readonly { readonly name: string; readonly path
     crumbs.push({ name: part, path: current })
   }
   return crumbs
+}
+
+/** The folder that holds `path`, or null at the top. */
+const parentOf = (path: string): string | null => {
+  const trimmed = path.replace(/\/+$/, '')
+  const at = trimmed.lastIndexOf('/')
+  return at > 0 ? trimmed.slice(0, at) : at === 0 && trimmed.length > 1 ? '/' : null
 }
 
 interface Listing {
@@ -65,10 +79,12 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
 
   // The runtime's own directory listing where it has one, so the folders on
   // offer are the ones the agent can actually reach.
-  const runtime = useSnapshot().activeRuntime
+  const { activeRuntime: runtime, workspace, workspaces } = useSnapshot()
+  const [filter, setFilter] = useState('')
   const browse = useCallback(
     (path?: string) => {
       setLoading(true)
+      setFilter('')
       void store.transport
         .request('workspace/browse', {
           ...(path === undefined ? {} : { path }),
@@ -81,7 +97,16 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
     [store, runtime],
   )
 
-  useEffect(() => browse(), [browse])
+  // Read once, when the dialog opens: a project opened from it must not move
+  // the listing under the pointer.
+  const [start] = useState(() => {
+    const latest = workspace?.path ?? workspaces[0]?.path
+    return latest ? parentOf(latest) ?? undefined : undefined
+  })
+  useEffect(() => browse(start), [browse, start])
+
+  const needle = filter.trim().toLowerCase()
+  const shown = listing ? (needle ? listing.entries.filter(entry => entry.name.toLowerCase().includes(needle)) : listing.entries) : []
 
   const location = (
     <Breadcrumb aria-label="Location" title={listing?.path}>
@@ -113,17 +138,25 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
       </BreadcrumbList>
     </Breadcrumb>
   )
+  const prelude = <FormStack>
+    {location}
+    <Input aria-label="Filter folders" placeholder="Filter folders" value={filter} autoFocus
+      onInput={event => setFilter(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && shown.length === 1) { event.preventDefault(); browse(shown[0]!.path) }
+      }} />
+  </FormStack>
 
   return (
     <Dialog
       title={title}
-      description={problem ?? 'Click a folder to enter it; open the one you are in.'}
+      description={problem ?? 'Click a folder to go into it. Open uses the folder named in the path.'}
       scrollDescription={problem != null}
       size="lg"
       tall
       flush
       onClose={() => close()}
-      bodyPrelude={location}
+      bodyPrelude={prelude}
       footer={
         <>
           <Button
@@ -145,7 +178,10 @@ export const FolderPicker = ({ onClose, onChoose, title = 'Choose a project fold
         {!loading && listing?.entries.length === 0 && (
           <EmptyState variant="inline" title="No sub-folders here." />
         )}
-        {listing?.entries.map((entry) => (
+        {!loading && listing && listing.entries.length > 0 && shown.length === 0 && (
+          <EmptyState variant="inline" title="No folder here matches." />
+        )}
+        {shown.map((entry) => (
           <Button
             key={entry.path}
             type="button"

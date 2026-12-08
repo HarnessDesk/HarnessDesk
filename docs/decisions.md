@@ -7317,3 +7317,20 @@ command already running, keeps its step), and a declined one reads "Declined to 
 
 **The rule:** a phone may allow once or for the session, never lastingly; and a phone that is not allowed something
 still hears that it changed, never what it is.
+
+## The desktop chooses a folder in the system dialog only; a refused choice is said, not re-asked — 2026-12-08
+
+A blind usability sitting found two folder dialogs: the system one, then the in-app listing at the home folder. The
+in-app picker was the fallback for *any* failure of `workspace/pick`, so a folder chosen in the system dialog that then
+would not open was answered with a second, different dialog as if nothing had been chosen; and ⌘O, File › Open Folder
+and the palette's `/workspace` opened the in-app picker directly on the desktop. Every entry now goes through one
+`chooseFolderWith`: the system dialog on the desktop, the in-app picker only in the browser build or when the host says
+it has no system dialog, and a refusal of the chosen folder shown as an error. The in-app picker opens beside the
+latest project (its parent folder), at the home folder only on a desk with none, and filters its listing as it is typed.
+The Starts in panel no longer repeats **Open folder…** beside **Not chosen**: the composer's folder chip and the empty
+page already ask. Rejected: dropping the in-app picker (the browser build has nothing else).
+
+Escape still leaves Settings, as it leaves the other former window destinations (`App.tsx`), after any open menu or
+dialog has taken it. The sitting's "Escape left Settings while a dropdown was open" was the rig: Text size is a native
+select, whose macOS menu is drawn by the system, so a page screenshot never shows it and a key sent through the debugger
+bypasses it. A person's Escape closes that menu first.

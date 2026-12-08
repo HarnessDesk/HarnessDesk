@@ -29,6 +29,7 @@ import { useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
+import { chooseFolderWith } from '../lib/choose-folder'
 import { FrontDoor } from '../components/FrontDoor'
 import { CommitDialog } from '../components/GitDialogs'
 import { NewWorktree } from '../components/NewWorktree'
@@ -132,20 +133,20 @@ export const App = () => {
   // The resolved face, for anything that needs telling rather than styling —
   // Sonner paints its own surface and takes the theme as a value.
   const theme = useTheme()
-  // One way to choose a folder per build: the desktop app uses the system
-  // dialog, as Claude Code and Codex do; the browser build, which has none,
-  // gets the in-app picker. The picker is also the fallback should the
-  // native dialog be unavailable, so no entry point can dead-end.
-  const chooseFolder = useCallback(async (options: { readonly preserveDraft?: boolean } = {}): Promise<boolean> => {
-    if (isDesktop()) {
-      try { return await (options.preserveDraft ? store.pickWorkspace({ preserveDraft: true }) : store.pickWorkspace()) } catch { /* Use the in-app picker below. */ }
-    }
-    return new Promise<boolean>(resolve => {
+  // The system dialog on the desktop, the in-app picker in the browser build
+  // and wherever the system dialog is missing (`chooseFolderWith`). Every way
+  // in — the empty page, the composer, ⌘O, the File menu, the palette — comes
+  // through here, so the desktop never shows the in-app listing beside it.
+  const chooseFolder = useCallback((options: { readonly preserveDraft?: boolean } = {}): Promise<boolean> => chooseFolderWith({
+    desktop: isDesktop(),
+    pick: () => options.preserveDraft ? store.pickWorkspace({ preserveDraft: true }) : store.pickWorkspace(),
+    browse: () => new Promise<boolean>(resolve => {
       folderChoice.current?.resolve(false)
       folderChoice.current = { resolve, preserveDraft: options.preserveDraft === true }
       setFoldersOpen(true)
-    })
-  }, [store])
+    }),
+    refuse: message => store.resultNotice('error', message),
+  }), [store])
 
   // Menu commands and in-page shortcuts run the same handlers, so there is one
   // implementation of each action rather than two that can drift.
@@ -185,7 +186,7 @@ export const App = () => {
           store.newProjectDraft()
           return
         case 'open-folder':
-          setFoldersOpen(true)
+          void chooseFolder()
           return
         case 'toggle-terminal':
           toggleTerminal(store)
@@ -260,7 +261,7 @@ export const App = () => {
           return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage],
+    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder],
   )
 
   useEffect(() => onShortcut(run), [run])
@@ -358,10 +359,10 @@ export const App = () => {
   ])
 
   useEffect(() => {
-    const open = (): void => setFoldersOpen(true)
+    const open = (): void => { void chooseFolder() }
     window.addEventListener('harnessdesk:browse-folders', open)
     return () => window.removeEventListener('harnessdesk:browse-folders', open)
-  }, [])
+  }, [chooseFolder])
 
   // The desktop shell asks for the browser pane when an agent's browser tool
   // needs a page and none is open, for it to go when the tool closes it, and

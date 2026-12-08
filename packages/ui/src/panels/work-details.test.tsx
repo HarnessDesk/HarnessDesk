@@ -108,18 +108,17 @@ it('summarizes the latest turn and each distinct child, and opens the existing C
   expect(container.querySelector('section[aria-label="Changes"]')).toBeNull()
 })
 
-it('uses the carried folder for a handoff draft and offers the existing picker for an unplaced draft', async () => {
-  const store = previewStore(), choose = vi.fn()
+it('uses the carried folder for a handoff draft and leaves choosing an unplaced draft’s folder to the composer', async () => {
+  const store = previewStore()
   const container = document.createElement('div'); document.body.append(container)
   const root = createRoot(container); roots.push(root)
-  const draw = async () => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} onChooseProject={choose} /></StoreProvider>))
+  const draw = async () => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} /></StoreProvider>))
   Object.assign(store.getSnapshot(), { draftPlace: null, draftHandoff: { cwd: '/work/carried' } })
   await draw()
   expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('carried')
   expect(container.querySelector('section[aria-label="Worktree setup"]')).toBeNull()
   Object.assign(store.getSnapshot(), { draftHandoff: null, workspace: null })
   await draw()
-  const picker = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open folder…')!
-  await act(async () => picker.click())
-  expect(choose).toHaveBeenCalledOnce()
+  expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Open folder…')).toBe(false)
 })

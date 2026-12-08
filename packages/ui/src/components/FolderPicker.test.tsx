@@ -33,8 +33,8 @@ afterEach(() => {
   container.remove()
 })
 
-const rig = () => {
-  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+const rig = (extra: Partial<AppSnapshot> = {}) => {
+  const snapshot = { ...emptySnapshot(), status: 'open', ...extra } as unknown as AppSnapshot
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -83,7 +83,7 @@ it('draws a separator between crumbs as the item’s own sibling, not its child'
   await act(async () => {})
 
   expect(document.body.textContent).toContain('harness-desk')
-  expect(document.querySelector('[data-slot="dialog-description"]')?.textContent).toBe('Click a folder to enter it; open the one you are in.')
+  expect(document.querySelector('[data-slot="dialog-description"]')?.textContent).toBe('Click a folder to go into it. Open uses the folder named in the path.')
   const crumbs = [...document.querySelectorAll('[data-slot="breadcrumb-page"], [data-slot="breadcrumb-item"] button')]
   expect(crumbs.some((el) => el.textContent === 'harness-desk')).toBe(true)
 })
@@ -173,4 +173,33 @@ it.each(['Cancel', 'Escape', 'unmount'])('ignores an old folder open after %s wi
   await expect(second).resolves.toBe(true)
   expect(send).toHaveBeenCalledTimes(1)
   expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('opens beside the latest project rather than at the home folder, and at home only with none', async () => {
+  const { store } = rig({ workspaces: [{ path: '/Users/me/code/storefront', name: 'storefront', lastOpenedAt: 1 }] } as Partial<AppSnapshot>)
+  await act(async () => root.render(<StoreProvider store={store}><FolderPicker onClose={() => {}} /></StoreProvider>))
+  expect(store.transport.request).toHaveBeenCalledWith('workspace/browse', { path: '/Users/me/code' })
+  act(() => root.unmount())
+  root = createRoot(container)
+  const first = rig()
+  await act(async () => root.render(<StoreProvider store={first.store}><FolderPicker onClose={() => {}} /></StoreProvider>))
+  expect(first.store.transport.request).toHaveBeenCalledWith('workspace/browse', {})
+})
+
+it('narrows a long listing as a filter is typed, and Enter goes into the one match', async () => {
+  const { store } = rig()
+  await act(async () => root.render(<StoreProvider store={store}><FolderPicker onClose={() => {}} /></StoreProvider>))
+  await act(async () => {})
+  const filter = document.querySelector<HTMLInputElement>('input[aria-label="Filter folders"]')!
+  const type = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, value)
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  type('pack')
+  expect(document.body.textContent).toContain('packages')
+  expect(document.body.textContent).not.toContain('docs')
+  await act(async () => { filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(store.transport.request).toHaveBeenLastCalledWith('workspace/browse', { path: '/Users/me/code/harness-desk/packages' })
+  type('zzz')
+  expect(document.body.textContent).toContain('No folder here matches.')
 })
