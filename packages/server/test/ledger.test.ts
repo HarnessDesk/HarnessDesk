@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -1334,4 +1334,44 @@ test('a ledger keeps daily tokens whose records carry no time of day beside its 
     assert.equal(store.since(day).reduce((sum, row) => sum + row.input + row.output + row.cacheRead + row.cacheWrite, 0), 300)
     assert.equal(store.hourly(day, day + 86_400_000).reduce((sum, row) => sum + row.tokens, 0), 100)
   } finally { store.close() }
+})
+
+test('a line of tens of megabytes is read whole, once, beside the lines around it', async () => {
+  const dir = scratch()
+  const path = join(dir, 'pasted-image.jsonl')
+  // A pasted image: one line far longer than any read chunk, between two counted turns.
+  const image = `${JSON.stringify({ type: 'user', timestamp: new Date(NOON).toISOString(), message: { content: [{ type: 'image', source: { data: 'A'.repeat(12 * 1024 * 1024) } }] } })}\n`
+  writeFileSync(path, claudeLine('before', { input_tokens: 10, output_tokens: 2 }) + image + claudeLine('after', { input_tokens: 5, output_tokens: 1 }))
+  const size = statSync(path).size
+  const started = performance.now()
+  const result = await scanClaudeTranscript({ runtime: 'c', kind: 'claude', path, size, mtime: 0 }, 0, [])
+  assert.equal(result.offset, size)
+  assert.equal(result.rows.reduce((sum, row) => sum + row.input + row.output, 0), 18)
+  // Joining every chunk onto the last copied the line once per chunk: seconds, not this.
+  assert.ok(performance.now() - started < 1_500, `took ${Math.round(performance.now() - started)}ms`)
+})
+
+test('a first scan reads the newest transcripts first, so recent days are counted before old ones', async () => {
+  const dir = scratch()
+  const root = join(dir, 'projects', 'p')
+  mkdirSync(root, { recursive: true })
+  const now = new Date(2026, 8, 22, 12).getTime()
+  const old = new Date(now - 200 * DAY_MS)
+  const line = (id: string, at: Date) => `${JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), cwd: '/tmp/project', message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 } } })}\n`
+  // Twenty old sessions that list first, and today's, which lists last.
+  for (let index = 0; index < 20; index++) {
+    const path = join(root, `a${String(index).padStart(2, '0')}.jsonl`)
+    writeFileSync(path, line(`old-${index}`, old))
+    utimesSync(path, old, old)
+  }
+  writeFileSync(join(root, 'z.jsonl'), line('today', new Date(2026, 8, 22, 9)))
+  let todayAtFirstReport: number | null | undefined
+  const ledger: Ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [{ runtime: 'claude-code', kind: 'claude', root: join(dir, 'projects') }], now: () => now,
+    onProgress: ({ running, filesDone }) => {
+      if (running && filesDone > 0 && todayAtFirstReport === undefined) todayAtFirstReport = ledger.query({ days: 1, groupBy: 'runtime' }).totalTokens
+    } })
+  try {
+    await ledger.scan()
+    assert.equal(todayAtFirstReport, 12, 'today was counted before the history behind it')
+  } finally { ledger.close() }
 })

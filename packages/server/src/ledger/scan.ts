@@ -451,13 +451,23 @@ const readLines = async (
   const stream = nodeFs.createReadStream(path, budget === undefined ? { start: offset } : { start: offset, end: offset + budget - (resumeSize === undefined ? 0 : 1) })
   let consumed = offset
   let pending: Buffer = Buffer.alloc(0)
+  /* Chunks of a line still waiting for its `\n`, joined once it arrives.
+     Joining each chunk onto the last as it came copied a long line again per
+     64 KiB read: an image pasted into a transcript, one line of tens of
+     megabytes, took seconds on its own and stalled a first scan behind it. */
+  let waiting: Buffer[] = []
   const spend = (bytes: number): void => {
     if (budget !== undefined && consumed - offset + bytes > budget) throw new InsightBudgetExceededError()
   }
   try {
     for await (const chunk of stream) {
       const next = chunk as Buffer
-      pending = pending.length === 0 ? next : Buffer.concat([pending, next])
+      if (next.indexOf(NEWLINE) === -1) {
+        waiting.push(next)
+        continue
+      }
+      pending = pending.length === 0 && waiting.length === 0 ? next : Buffer.concat([pending, ...waiting, next])
+      waiting = []
       let at = pending.indexOf(NEWLINE)
       while (at !== -1) {
         // Everything through the `\n`, which is what the next pass must skip.
@@ -472,6 +482,7 @@ const readLines = async (
   } finally {
     stream.destroy()
   }
+  if (waiting.length > 0) pending = Buffer.concat([pending, ...waiting])
   /* What is left has no `\n` after it: the writer is mid-line, or the file
      simply ends without one. Told apart the way the old implementation did —
      by trying to parse it. A half-written line is not JSON and is left for

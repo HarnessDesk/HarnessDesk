@@ -103,6 +103,9 @@ const stepDay = (day: number, days: number): number => {
  */
 const REMOTE_INITIAL_DAYS = 90
 
+/** The longest a running scan goes without saying how far it has got. */
+const PROGRESS_EVERY_MS = 1_000
+
 const IDLE: ScanProgress = {
   running: false,
   filesDone: 0,
@@ -688,12 +691,17 @@ export class Ledger {
       return
     }
 
+    // Newest first. A first scan of a long history reads tens of gigabytes,
+    // and in the order the folders list it the oldest sessions came first:
+    // the Dashboard's last thirty days waited behind last year. Read by
+    // recency, the window people look at is counted within seconds and the
+    // rest of the history fills in behind it.
     const pending = targets.filter((target) => {
       if (full) return true
       const cursor = this.#store.cursor(target.path)
       if (!cursor) return true
       return target.size !== cursor.size || target.mtime !== cursor.mtime
-    })
+    }).sort((a, b) => b.mtime - a.mtime)
     const bytesTotal = pending.reduce((sum, target) => sum + target.size, 0)
     this.#report({
       running: true,
@@ -709,6 +717,7 @@ export class Ledger {
     let filesDone = 0
     let bytesDone = 0
     let readFailures = 0
+    let reportedAt = Date.now()
     for (const target of pending) {
       const cursor = full ? null : this.#store.cursor(target.path)
       // A file that shrank was rewritten, not appended to: its rows go and it
@@ -738,7 +747,11 @@ export class Ledger {
       bytesDone += target.size
       // Reporting every file is noisy on a first run of three hundred; every
       // twentieth, and always the last, keeps a progress bar honest and cheap.
-      if (filesDone % 20 === 0 || filesDone === pending.length) {
+      // A second without a report is also one: a single transcript can be
+      // gigabytes, and twenty of those said nothing for minutes.
+      const at = Date.now()
+      if (filesDone % 20 === 0 || filesDone === pending.length || at - reportedAt >= PROGRESS_EVERY_MS) {
+        reportedAt = at
         this.#report({
           running: true,
           filesDone,

@@ -7266,6 +7266,16 @@ own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
 - **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.
 
+## A first usage scan reads newest first and shows figures as soon as any are counted — 2026-12-08
+
+A blind tester's Dashboard showed dashes and **20 of 7133 files** for minutes. Measured: that history was about 98 GB of transcripts, listed oldest first (Codex's dated folders sort that way), and a single line of tens of megabytes (a pasted image) cost seconds because each 64 KiB chunk was joined onto the line so far, copying it again per chunk (a 48 MB line: 2.1 s before, 48 ms after). Per-file overhead was under a millisecond and was not the cause.
+
+- **Newest first.** `Ledger` sorts the files a scan will read by mtime, newest first, so the window people look at (the last thirty days) is counted before the history behind it. Totals at the end are the same whatever the order.
+- **A line is joined once.** `readLines` keeps the chunks of a line still waiting for its newline and joins them when it arrives.
+- **Progress at least once a second**, beside every twentieth file, so a scan of huge files never goes quiet.
+- **Ask again on the first count, then every three seconds.** The Dashboard used to re-read its figures at each tenth of the way through, which on a long history was minutes. It now re-reads the moment anything is counted and then at most every three seconds (`useScanRefresh` in `Usage.tsx`), still captioned **Still counting**.
+- **Say whose history it is, once.** The page's explanation says the figures are each agent's whole history on this Mac, not only work done here. The standing words keep one word on the card and explain themselves in a `title` (rule 9: the meaning is the same on every card); the old-reading note names what it is, **Last known figures — it may have used more since**.
+
 ## An empty browser offers the project's run command, and runs it only on a press — 2026-12-08
 
 A blind tester opening the Browser pane for a game project found an address box and nothing else, and had to start the dev server in a terminal by hand. The project already knew how to start itself: a saved run command, or a `dev`/`start` script in its package.json.

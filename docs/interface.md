@@ -708,11 +708,20 @@ Issue…** (the project's new-issue form, with nothing attached) and, after a
 separator, **Open Diagnostics Folder**. The three links only open the
 project's own pages in your browser.
 
-On a first scan, the Dashboard asks again each tenth of the way through and
-shows what has been counted so far, each figure captioned **Still counting · N
-of M files**; trends wait for the finished scan. Before anything is counted the
-figures read **Reading transcripts…**. Dashboard tabs change selection with no
-fade.
+A first scan reads the newest transcripts first, so the recent days fill in
+within seconds and older history follows. The Dashboard asks again as soon as
+anything is counted, then at most every three seconds while the scan goes on,
+and shows what has been counted so far, each figure captioned **Still counting
+· N of M files**; trends wait for the finished scan. Before anything is counted
+the figures read **Reading transcripts…**. Dashboard tabs change selection with
+no fade.
+
+The Dashboard says once, under its tabs, that its figures count each agent's
+whole history on this Mac, not only work done in HarnessDesk. A card's standing
+chip (**Ready**, **Low**, **Short**, **Out**, **Not current**…) explains itself
+on hover; **Short** means a limit runs out before it resets at the current
+rate. A reading too old to judge says **Last known figures — it may have used
+more since**, with how to read it again on hover.
 
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart

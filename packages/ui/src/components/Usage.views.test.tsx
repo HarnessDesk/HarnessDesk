@@ -192,6 +192,7 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('Low Agent is running low.')
     const card = [...host.querySelectorAll('article')].find(node => node.textContent?.includes('Low Agent'))
     expect(card?.textContent).toContain('Short')
+    expect([...card!.querySelectorAll('[title]')].find(node => node.textContent === 'Short')?.getAttribute('title')).toBe('At the rate it is going, a limit runs out before it resets.')
   })
 
   it('says it is reading transcripts on a first scan, then shows the figures by itself when the scan ends', async () => {
@@ -219,47 +220,53 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('$1,314')
   })
 
-  it('asks again as a first scan goes and shows the partial totals, labelled as still counting', async () => {
-    const store = makeStore()
-    const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
-      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
-      rows: [], daily: [], scannedAt: null }
-    // What the store holds a tenth of the way in: real rows, no finished scan behind them yet.
-    const partial = { ...empty, totalCost: 210, totalTokens: 400_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
-      daily: [{ day: Date.now(), runtime: 'good', cost: 210, tokens: 400_000 }] }
-    let snapshot = { ...store.getSnapshot(), scan: { running: true, filesDone: 20, filesTotal: 7115, bytesDone: 0, bytesTotal: 0,
-      startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
-    const listeners = new Set<() => void>()
-    store.getSnapshot = () => snapshot
-    store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
-    store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) >= 711 ? partial : empty) as never)
-    await render('overview', store)
-    expect(host.textContent).toContain('Reading transcripts…')
-    const asked = vi.mocked(store.ledger).mock.calls.length
-    // Progress within the same tenth asks nothing new; crossing into the next one does.
-    await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone: 600 } }; listeners.forEach(listener => listener()) })
-    expect(vi.mocked(store.ledger).mock.calls.length).toBe(asked)
-    await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone: 760 } }; listeners.forEach(listener => listener()) })
-    await act(async () => { await Promise.resolve() })
-    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
-    expect(host.textContent).toContain('$210')
-    expect(host.textContent).toContain('Still counting · 760 of 7,115 files')
-    expect(host.textContent).not.toContain('Reading transcripts…')
+  it('asks again as soon as a first scan has counted anything, then every few seconds, and shows the partial totals as still counting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const store = makeStore()
+      const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
+        coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
+        rows: [], daily: [], scannedAt: null }
+      // What the store holds after the newest transcripts: real rows, no finished scan behind them yet.
+      const partial = { ...empty, totalCost: 210, totalTokens: 400_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
+        daily: [{ day: Date.now(), runtime: 'good', cost: 210, tokens: 400_000 }] }
+      let snapshot = { ...store.getSnapshot(), scan: { running: true, filesDone: 0, filesTotal: 7115, bytesDone: 0, bytesTotal: 0,
+        startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
+      const listeners = new Set<() => void>()
+      const progress = async (filesDone: number) => {
+        await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone } }; listeners.forEach(listener => listener()) })
+        await act(async () => { await Promise.resolve() })
+      }
+      store.getSnapshot = () => snapshot
+      store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+      store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) > 0 ? partial : empty) as never)
+      await render('overview', store)
+      expect(host.textContent).toContain('Reading transcripts…')
+      // Twenty files of seven thousand is far short of a tenth: asked at once all the same.
+      const asked = vi.mocked(store.ledger).mock.calls.length
+      await progress(20)
+      expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
+      expect(host.textContent).toContain('$210')
+      expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
+      expect(host.textContent).not.toContain('Reading transcripts…')
 
-    // The next tenth asks again. Until that answer lands the last one stays
-    // on screen: the figures never blank back to a dash between two totals.
-    const waiting: ((value: unknown) => void)[] = []
-    const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
-    const before = vi.mocked(store.ledger).mock.calls.length
-    vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
-    await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone: 1500 } }; listeners.forEach(listener => listener()) })
-    await act(async () => { await Promise.resolve() })
-    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
-    expect(host.textContent).toContain('$210')
-    expect(host.textContent).not.toContain('Reading transcripts…')
-    expect(host.textContent).toContain('Still counting · 1,500 of 7,115 files')
-    await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
-    expect(host.textContent).toContain('$480')
+      // Progress within a few seconds of the last read asks nothing new; the
+      // read follows once they pass. Until that answer lands the last one
+      // stays on screen: the figures never blank back to a dash between two totals.
+      const waiting: ((value: unknown) => void)[] = []
+      const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
+      const before = vi.mocked(store.ledger).mock.calls.length
+      vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
+      await progress(40)
+      expect(vi.mocked(store.ledger).mock.calls.length).toBe(before)
+      expect(host.textContent).toContain('Still counting · 40 of 7,115 files')
+      await act(async () => { vi.advanceTimersByTime(3_000) })
+      await act(async () => { await Promise.resolve() })
+      expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
+      expect(host.textContent).toContain('$210')
+      await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
+      expect(host.textContent).toContain('$480')
+    } finally { vi.useRealTimers() }
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {
@@ -269,6 +276,12 @@ describe('the Dashboard first body row lists views', () => {
     await render('overview', store)
     expect(document.body.textContent).toContain('Read time unverified')
     expect(document.body.textContent).toContain('Not current')
+    // Each word explains itself on hover, and the page says once whose history it counts.
+    const notCurrent = [...host.querySelectorAll('[title]')].find(node => node.textContent === 'Not current')
+    expect(notCurrent?.getAttribute('title')).toContain('last figures the agent reported')
+    expect([...host.querySelectorAll('[title]')].some(node => node.textContent === 'Last known figures — it may have used more since'
+      && node.getAttribute('title')?.includes('Refresh asks again'))).toBe(true)
+    expect(host.textContent?.split('whole history on this Mac, not only work done in HarnessDesk').length).toBe(2)
     expect(host.textContent).not.toContain('Low Agent is running low.')
     expect(railButton('Plans').textContent).not.toContain('1 low')
   })
