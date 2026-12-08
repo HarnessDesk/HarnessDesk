@@ -241,6 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
+import { linkedMembers } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -7847,6 +7848,15 @@ export class Host {
       const path = savedWorkspaceFolder(entry)
       if (path) remembered.push(path)
       if (isAbsolute(entry.path)) remembered.push(entry.path)
+    }
+    // A repository the person linked into a remembered project is part of that project, wherever it lives on disk.
+    // Only a project the person opened can link: judged against the folders as they stood before any link joined
+    // them, so a linked repository cannot vouch for links recorded under its own path.
+    const opened = [...remembered]
+    for (const { anchor, path } of linkedMembers(this.#state)) {
+      if (!opened.some(root => samePath(root, anchor))) continue
+      captured.push({ path })
+      remembered.push(path)
     }
     for (const session of this.registry.snapshot()) {
       if (this.#consulting.has(sessionKey(session.runtime, session.id))) continue
