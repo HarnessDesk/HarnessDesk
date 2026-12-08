@@ -2203,12 +2203,12 @@ class PreviewStore {
             id: 'approvalsReviewer',
             type: 'select',
             label: 'Reviewed by',
-            description: 'Who decides on approval requests.',
+            description: 'Who answers when the agent asks for approval.',
             currentValue: 'user',
             choices: [
-              { value: 'user', label: 'You' },
-              { value: 'auto_review', label: 'Automatic review' },
-              { value: 'guardian_subagent', label: 'Guardian sub-agent' },
+              { value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
+              { value: 'auto_review', label: 'Automatic review', description: 'A review step gathers context and decides by risk before asking you.' },
+              { value: 'guardian_subagent', label: 'Guardian sub-agent', description: 'A second agent reads each approval request and answers it in your place.' },
             ],
           },
           {

@@ -142,3 +142,11 @@ it('shows the project’s remembered Approvals choice on the draft, and only on 
   // An agent's own permission control is never moved by it.
   expect(render(permissionMode)).toContain('Manual')
 })
+it('gives every permission choice the description its agent wrote, on hover', () => {
+  draw({ id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user',
+    choices: [{ value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
+      { value: 'guardian_subagent', label: 'Guardian sub-agent', description: 'A second agent reads each approval request and answers it in your place.' }] } as ConfigOption)
+  act(() => container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!.click())
+  const guardian = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.trim() === 'Guardian sub-agent')!
+  expect(guardian.closest('[title]')?.getAttribute('title')).toBe('A second agent reads each approval request and answers it in your place.')
+})
