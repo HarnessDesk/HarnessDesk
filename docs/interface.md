@@ -230,13 +230,20 @@ field.
 **Review** on a turn's changed-files card opens the Changes tool beside the
 conversation, leaving the window's mode and the two sides where the person put
 them, and lands on the turn's first file wherever it now is: this turn's
-patch, the not-committed tree, or what the conversation has committed on its
-branch since it started. Changes names those three apart — **This turn**,
-**Committed on this branch** (`git diff` from the conversation's review base
-to HEAD, read through `session/reviewBase` and `git/diffRange`) and **Not
-committed** — so an agent that commits its work never leaves the panel
-reading "No changes yet"; the review page and the Explorer's Changed filter
-show the committed files too. Each of those diffs takes line notes. Its hover title, like those of **Review first** on the merge card and
+patch, the not-committed tree, or what has been committed in the
+conversation's checkout since it started. Changes names those three apart —
+**This turn**, **Committed since this conversation started** (`git diff` from
+the conversation's review base to HEAD, read through `session/reviewBase` and
+`git/diffRange`) and **Not committed** — so an agent that commits its work
+never leaves the panel reading "No changes yet". The committed section is
+shown only while HEAD is after that start (`git/isAncestor`): in a project
+folder the conversation shares, a checkout of another branch or a reset would
+otherwise pass that branch's difference off as the conversation's work. Its
+name says "since this conversation started" rather than "on this branch"
+because in a shared folder the person's own commits land there too. A read
+that fails says **Could not read the committed changes** instead of
+"No changes yet". The review page and the Explorer's Changed filter show the
+committed files too, and each of those diffs takes line notes. Its hover title, like those of **Review first** on the merge card and
 **Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.

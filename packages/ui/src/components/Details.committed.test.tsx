@@ -38,17 +38,34 @@ let root: Root
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); lineNotes.clear(String(KEY)) })
 
-const rig = async ({ base = BASE, files = [] as readonly { path: string; status: string; staged: boolean }[] } = {}) => {
-  const session = { runtime: 'fixture', id: 'worktree', cwd: '/work/wt', status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
-  const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: '/work/wt', name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+interface Rig {
+  readonly base?: string
+  readonly files?: readonly { path: string; status: string; staged: boolean }[]
+  readonly ancestor?: boolean
+  readonly diffFails?: boolean
+  /** The status's branch: null is a detached HEAD. */
+  readonly branch?: string | null
+  /** The conversation's folder and the repository's: a project folder it shares, or its own worktree. */
+  readonly folder?: string
+  readonly treeDiff?: string
+}
+
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '' }: Rig = {}) => {
+  const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
   const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
-    if (method === 'git/status') return { root: '/work/wt', branch: 'harnessdesk/readme', headSha: HEAD, ahead: 1, behind: 0, files }
+    if (method === 'git/status') return { root: folder, branch, headSha: HEAD, ahead: 1, behind: 0, files }
     if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
-    if (method === 'git/diffRange') return { diff: params.from === BASE && params.to === HEAD ? BRANCH_DIFF : '' }
-    return { diff: '' }
+    if (method === 'git/isAncestor') return { ancestor }
+    if (method === 'git/diffRange') {
+      if (diffFails) throw new Error('Could not diff: object not found')
+      return { diff: params.from === BASE && params.to === HEAD ? BRANCH_DIFF : '' }
+    }
+    return { diff: treeDiff }
   })
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
   return request
 }
 
@@ -57,17 +74,51 @@ const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('
 it('shows what the conversation committed on its branch, never "No changes yet"', async () => {
   const request = await rig()
   expect(host.textContent).not.toContain('No changes yet')
-  expect(host.textContent).toContain('Committed on this branch · 1')
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
   expect(host.textContent).toContain('README.md')
   // The tree is clean, and says so under its own name.
   expect(host.textContent).toContain('Not committed · 0')
+  expect(request).toHaveBeenCalledWith('git/isAncestor', { root: '/work/wt', ancestor: BASE, descendant: HEAD })
   expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/work/wt', from: BASE, to: HEAD })
+})
+
+it('says it could not read the committed changes rather than "No changes yet" when the diff fails', async () => {
+  await rig({ diffFails: true })
+  expect(host.textContent).toContain('Could not read the committed changes.')
+  expect(host.textContent).not.toContain('No changes yet')
+})
+
+it('shows nothing committed when HEAD is not after the start: another branch checked out in a shared folder', async () => {
+  // The conversation began on main in the project folder; the person then checked out a branch beside it.
+  const request = await rig({ ancestor: false, branch: 'feature/elsewhere', folder: '/work/project' })
+  expect(host.textContent).not.toContain('Committed since')
+  expect(host.textContent).toContain('No changes yet')
+  expect(request).not.toHaveBeenCalledWith('git/diffRange', expect.anything())
+})
+
+it('names commits in a shared project folder for what they are: committed since the conversation started', async () => {
+  await rig({ branch: 'main', folder: '/work/project' })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).not.toContain('on this branch')
+})
+
+it('reads committed work on a detached HEAD the same way', async () => {
+  await rig({ branch: null })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+})
+
+it('lists a file edited again after its commit in both places', async () => {
+  const treeDiff = ['diff --git a/README.md b/README.md', '--- a/README.md', '+++ b/README.md', '@@ -1 +1 @@', '-# Lantern Drift — beta', '+# Lantern Drift - beta'].join('\n')
+  await rig({ files: [{ path: 'README.md', status: 'modified', staged: false }], treeDiff })
+  expect(host.textContent).toContain('Committed since this conversation started · 1')
+  expect(host.textContent).toContain('Not committed · 1')
+  expect([...host.querySelectorAll('[title="README.md"]')].length).toBe(2)
 })
 
 it('says "No changes yet" only when nothing is committed since the start either', async () => {
   await rig({ base: HEAD })
   expect(host.textContent).toContain('No changes yet')
-  expect(host.textContent).not.toContain('Committed on this branch')
+  expect(host.textContent).not.toContain('Committed since')
 })
 
 it('opens the committed file on Review, and takes a line note there', async () => {

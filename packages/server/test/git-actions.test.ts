@@ -14,6 +14,7 @@ import {
   deleteBranch,
   deleteTag,
   diffRange,
+  isAncestor,
   discardFiles,
   fetch,
   listRemotes,
@@ -988,6 +989,25 @@ test('patch is mail-format text and diffRange compares two revisions', async () 
   assert.ok(diff.includes('+three'))
   assert.equal(await diffRange(dir, 'HEAD^', 'main'), diff, 'HEAD^ names the same commit')
   await assert.rejects(diffRange(dir, 'no-such-ref', 'main'), /does not name a commit/)
+})
+
+test('isAncestor says whether a start is behind HEAD, so a diff from it is work done since', async () => {
+  const dir = await seedRepo()
+  const start = await sha(dir, 'HEAD')
+  await writeFile(join(dir, 'a.txt'), 'on main\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'work since the start')
+  assert.equal(await isAncestor(dir, start, 'HEAD'), true)
+  assert.equal(await isAncestor(dir, 'HEAD', start), false)
+  assert.equal(await isAncestor(dir, start, start), true)
+  // A branch that left before the start: checking it out puts HEAD beside the start, not after it.
+  await git(dir, 'checkout', '-q', '-b', 'aside', `${start}`)
+  await writeFile(join(dir, 'b.txt'), 'aside\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'another line of work')
+  const main = await sha(dir, 'main')
+  assert.equal(await isAncestor(dir, main, 'HEAD'), false)
+  await assert.rejects(isAncestor(dir, 'no-such-ref', 'HEAD'), /does not name a commit/)
 })
 
 // ------------------------------------------------------------- pull request

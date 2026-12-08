@@ -6,7 +6,7 @@ import { handOverToComposer } from '../lib/compose'
 import { lineNotes } from '../lib/line-notes'
 import { LineNotes } from './LineNotes'
 import { useWorkingTree } from '../lib/tree-refresh'
-import { committedStatus, useBranchChanges } from '../lib/branch-changes'
+import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { takeChangesReveal, useChangesReveal } from '../lib/changes-reveal'
 import { countChanges, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -54,9 +54,9 @@ import styles from './Details.module.css'
  *
  * Changes has three sources, deliberately kept apart: what this turn changed
  * (the runtime's aggregated turn diff), what the conversation has committed
- * on its branch since it started (git, base..HEAD), and what is not committed
+ * since it started (git, base..HEAD, while HEAD is after the start), and what is not committed
  * (the working tree). They answer different questions — "what did the agent
- * just do", "what would a merge bring", "what would I be committing" — and
+ * just do", "what has been committed since", "what would I be committing" — and
  * conflating them hides uncommitted work the agent did not make.
  */
 
@@ -409,7 +409,7 @@ const Changes = ({
     [turnDiff, needle],
   )
   const committedFiles = useMemo(
-    () => (branch?.files ?? []).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    () => branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [branch, needle],
   )
   const committedTotal = useMemo(
@@ -453,7 +453,7 @@ const Changes = ({
   /* Never empty while the branch read is out: "No changes yet" over work the
      agent already committed is the claim this panel exists to not make. */
   const empty = git !== undefined && git !== null && git.files.length === 0 && turnFiles.length === 0 &&
-    branch !== undefined && (branch?.files.length ?? 0) === 0
+    branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
 
   /*
    * A turn's Review lands here: on this turn's patch when the runtime gave
@@ -474,7 +474,7 @@ const Changes = ({
     const wanted = new Set(review.paths)
     const inTree = staged ? undefined : (git?.files ?? []).find((file) => inView(file, false) && wanted.has(file.path))
     if (inTree) { setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
-    const committed = branch?.files.find((file) => wanted.has(file.path)) ?? branch?.files[0]
+    const committed = branchFiles(branch).find((file) => wanted.has(file.path)) ?? branchFiles(branch)[0]
     if (committed) { setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`) }
   }, [review, git, branch, turnFiles.length, staged])
   useEffect(() => {
@@ -546,10 +546,16 @@ const Changes = ({
         </>
       )}
 
+      {!staged && branchFailed(branch) && (
+        <>
+          <GroupLine left={COMMITTED_TITLE} />
+          <PanelEmpty>{COMMITTED_FAILED}</PanelEmpty>
+        </>
+      )}
       {!staged && committedFiles.length > 0 && (
         <>
           <GroupLine
-            left={`Committed on this branch · ${committedFiles.length}`}
+            left={`${COMMITTED_TITLE} · ${committedFiles.length}`}
             right={committedTotal.added + committedTotal.removed > 0 ? `+${committedTotal.added} −${committedTotal.removed}` : undefined}
           />
           {committedFiles.map((file) => {

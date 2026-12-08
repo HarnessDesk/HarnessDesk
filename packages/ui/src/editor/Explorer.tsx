@@ -5,7 +5,7 @@ import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
 import { editorConversation, effectiveExplorerFilter } from './state'
 import { explorerChanges, explorerPath, explorerRows, type ExplorerEntry } from './explorer-tree'
-import { committedStatus, useBranchChanges } from '../lib/branch-changes'
+import { branchFiles, committedStatus, useBranchChanges } from '../lib/branch-changes'
 
 /** Session metadata owns both the folder and runtime; a selected workspace is never a substitute. */
 export const Explorer = ({ session, onOpen }: { readonly session: SessionKey; readonly onOpen?: (path: string) => void }) => {
@@ -16,7 +16,7 @@ export const Explorer = ({ session, onOpen }: { readonly session: SessionKey; re
   return root ? <ExplorerFolder key={`${session}:${runtime}:${root}`} subject={`session:${session}`} root={root} runtime={runtime} session={session} onOpen={onOpen} />
     : <LeftColumnBody><LeftColumnEmpty>This conversation's folder is not available yet.</LeftColumnEmpty></LeftColumnBody>
 }
-/** `session`, when the folder is a conversation's: what it committed on its branch counts as changed too. */
+/** `session`, when the folder is a conversation's: what was committed since it started counts as changed too. */
 export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { subject: string; root: string; runtime: RuntimeId; session?: SessionKey; onOpen?: (path: string) => void }) => {
   const store = useStore(), snapshot = useSnapshot()
   const state = editorConversation(snapshot.editorState, subject)
@@ -68,7 +68,7 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     return () => window.removeEventListener('harnessdesk:go-to-file', open)
   }, [onOpen])
   const branch = useBranchChanges(session ?? null, root, git?.headSha)
-  const committed = useMemo(() => (branch?.files ?? []).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
+  const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
   const changes = explorerChanges(root, git, committed)
   const filter = git ? effectiveExplorerFilter(state.filter, changes.size > 0) : 'all'
   const rows = explorerRows(root, listings, state.expanded, filter, changes)

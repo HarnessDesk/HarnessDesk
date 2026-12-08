@@ -2076,6 +2076,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/stashApply': { ref: 'stash@{0}' },
   'git/stashDrop': { ref: 'stash@{0}' },
   'git/patch': { sha: 'deadbeef' },
+  'git/isAncestor': { ancestor: 'HEAD', descendant: 'HEAD' },
   'git/diffRange': { from: 'HEAD', to: 'HEAD' },
   'git/pullRequestUrl': { branch: 'main' },
   'git/worktrees': {},

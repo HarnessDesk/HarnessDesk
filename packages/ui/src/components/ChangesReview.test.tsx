@@ -145,6 +145,7 @@ describe('the review workspace', () => {
     request.mockImplementation(async (method: string) => {
       if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
       if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
       if (method === 'git/diffRange') return { diff: 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# New' }
       return { diff: '' }
     })
@@ -153,9 +154,26 @@ describe('the review workspace', () => {
       await flush()
       await flush()
       expect(container.textContent).not.toContain('No changes yet')
-      expect(container.textContent).toContain('Committed on this branch')
+      expect(container.textContent).toContain('Committed since this conversation started')
       expect(container.textContent).toContain('README.md')
       expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('says it could not read the committed changes instead of "No changes yet" when the diff fails', async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') return { ...STATUS, headSha: 'b'.repeat(40), files: [] }
+      if (method === 'session/reviewBase') return { sha: 'a'.repeat(40), source: 'recorded' }
+      if (method === 'git/isAncestor') return { ancestor: true }
+      if (method === 'git/diffRange') throw new Error('Could not diff: object not found')
+      return { diff: '' }
+    })
+    try {
+      mount(() => true, true, '/w', '/w')
+      await flush()
+      await flush()
+      expect(container.textContent).toContain('Could not read the committed changes.')
+      expect(container.textContent).not.toContain('No changes yet')
     } finally { request.mockImplementation(answer) }
   })
 

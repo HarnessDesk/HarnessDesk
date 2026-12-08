@@ -3102,6 +3102,15 @@ export interface HostMethods {
     params: { readonly root: string; readonly sha: string }
     result: { readonly patch: string }
   }
+  /**
+   * Whether `ancestor` is reachable from `descendant` (`merge-base
+   * --is-ancestor`): what decides that a diff between them is work done since,
+   * not another branch's difference after a checkout or a reset.
+   */
+  'git/isAncestor': {
+    params: { readonly root: string; readonly ancestor: string; readonly descendant: string }
+    result: { readonly ancestor: boolean }
+  }
   /** The plain difference between two revisions' trees. */
   'git/diffRange': {
     params: { readonly root: string; readonly from: string; readonly to: string }

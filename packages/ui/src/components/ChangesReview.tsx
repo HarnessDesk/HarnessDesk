@@ -11,7 +11,7 @@ import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
 import { useWorkingTree } from '../lib/tree-refresh'
-import { committedStatus, useBranchChanges } from '../lib/branch-changes'
+import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { lineNotes } from '../lib/line-notes'
 import { LineNotes } from './LineNotes'
 
@@ -31,7 +31,6 @@ import { LineNotes } from './LineNotes'
 
 /** A committed file's place on the page, apart from the same path still changing in the tree. */
 const COMMITTED = 'committed:'
-const COMMITTED_TITLE = 'Committed on this branch'
 
 /** How much of a hunk rides a revise request; enough to identify, not a paste bomb. */
 const QUOTE_CAP = 1_800
@@ -108,7 +107,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const git = read.git ?? null
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 
-  /* What the conversation committed on its branch since it started — only
+  /* What the conversation's checkout committed since it started (HEAD after its start) — only
      for its own checkout, and only beside the working tree, not the index. */
   const branch = useBranchChanges(noteKey, root, git?.headSha)
 
@@ -131,7 +130,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   )
   const groups = useMemo(() => groupByFolder(files), [files])
   const committed = useMemo(
-    () => staged ? [] : (branch?.files ?? []).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
+    () => staged ? [] : branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [branch, staged, needle],
   )
 
@@ -202,7 +201,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
-  const empty = git !== null && git.files.length === 0 && branch !== undefined && (branch?.files.length ?? 0) === 0
+  const empty = git !== null && git.files.length === 0 && branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
   const noteTo = noteKey ? { addNote: (quoted: string, note: string) => lineNotes.add(noteKey, quoted, note) } : {}
 
   /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
@@ -295,6 +294,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
           </>}>
             <PageStack>
               <LineNotes sessionKey={noteKey} />
+              {!staged && branchFailed(branch) && (
+                <Section level="heading" title={COMMITTED_TITLE}><EmptyState variant="inline" title={COMMITTED_FAILED} /></Section>
+              )}
               {committed.length > 0 && (
                 <Section level="heading" title={COMMITTED_TITLE}>
                   {committed.map((file) => fileCard(`${COMMITTED}${file.path}`, file.path, file.diff, committedStatus(file.diff)))}
