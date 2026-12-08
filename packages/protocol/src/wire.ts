@@ -997,7 +997,7 @@ export interface HostMethods {
    * nothing wider, and only with `allow: true`. Answers `{}`; the new state arrives on the `workspace` topic.
    */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session' | 'always' }
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session' }
     result: Record<string, never>
   }
   /**

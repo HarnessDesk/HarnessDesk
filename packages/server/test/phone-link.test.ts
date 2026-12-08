@@ -498,6 +498,33 @@ test('a desk change to Use apps reaches a phone that may not use apps yet, as a 
   } finally { await s.done() }
 })
 
+test('only a change to what a phone may use publishes screenState: a session, a window or another tier does not', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair()
+    const device = s.running.control.state().devices[0]!
+    const state = (session: unknown, locked = false) => ({ method: 'screen/changed', params: {
+      enabled: true, available: !locked, ...(locked ? { reason: 'locked' } : {}),
+      permissions: { screenRecording: true, accessibility: true }, session } }) as never
+    s.broadcast(state(null))
+    const first = await phone.next(m => m.t === 'evt' && m.topic === 'screenState')
+    // The next event on either topic shows whether a screenState went out before the presence marker.
+    const after = async (seq: number) => phone.next(m => m.t === 'evt' && (m.topic === 'screenState' || m.topic === 'presence') && m.seq > seq)
+    // Another phone's session starts and its window moves: nothing this phone's Apps page shows has changed.
+    s.broadcast(state({ device: 'other', deviceName: 'Other', app: 'Notes', title: 'Plan' }))
+    s.broadcast(state({ device: 'other', deviceName: 'Other', app: 'Notes', title: 'Plan, renamed' }))
+    // A tier other than screen changes: `allowed` stays where it was.
+    await dispatch(s.ctx, 'phone/device/update', { device: device.id, tiers: ['read', 'run'] })
+    s.broadcast({ method: 'lead/presence/changed', params: {} } as never)
+    const marker = await after(first.seq)
+    assert.equal(marker.topic, 'presence')
+    // The screen locks: that is news.
+    s.broadcast(state(null, true))
+    assert.equal((await after(marker.seq)).topic, 'screenState')
+    phone.close()
+  } finally { await s.done() }
+})
+
 test('local metadata and newly issued pairing codes follow the current desk name', async () => {
   let name = 'Studio Computer'
   const s = await rig(() => name)

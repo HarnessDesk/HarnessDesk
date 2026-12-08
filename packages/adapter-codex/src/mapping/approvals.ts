@@ -42,7 +42,11 @@ const DEFAULT_COMMAND_DECISIONS: readonly CommandDecision[] = [
   'decline',
 ]
 
-/** A decision as a card reads it; `grant` types how far an `approveAlways` reaches, from Codex's own decision kind. */
+/**
+ * A decision as a card reads it. `grant` types only Codex's session choices (`session-tool`), which a phone may offer;
+ * the lasting ones (an exec-policy prefix Codex chooses, a host allow) stay untyped, as the desk's card has always read
+ * them, and a phone never offers them.
+ */
 type Described = { label: string; description?: string; intent: ApprovalOption['intent']; grant?: ApprovalOption['grant'] }
 
 const describeCommandDecision = (
@@ -54,14 +58,12 @@ const describeCommandDecision = (
         label: 'Always allow commands like this',
         description: 'Adds a rule so similar commands run without asking again.',
         intent: 'approveAlways',
-        grant: 'permanent',
       }
     }
     return {
       label: 'Allow this host',
       description: 'Permits network access to this host for future requests.',
       intent: 'approveAlways',
-      grant: 'permanent',
     }
   }
   switch (decision) {

@@ -639,11 +639,10 @@ export class PhoneWork {
 
   /**
    * Answers one approval for a phone. "Once" picks the approval's plain allow, "session" its option scoped to the
-   * session, "always" the one lasting choice the desk's own card offers beside them, and a deny its deny. The two
-   * grants are pressed only where the phone's projection offered them (never on a high-risk or unreadable request).
-   * What cannot be read on a phone, and what only the desk can answer, is refused rather than guessed.
+   * session and nothing wider (never a lasting rule), and a deny its deny. What cannot be read on a phone, and what
+   * only the desk can answer, is refused rather than guessed.
    */
-  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' | 'always' }): Promise<Record<string, never>> {
+  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' }): Promise<Record<string, never>> {
     const { runtime, session, key } = this.#target(params.session)
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
@@ -661,7 +660,9 @@ export class PhoneWork {
     const assessed = assessApproval(approval, held.cwd, this.#context(runtime))
     if (!assessed) return refuse('The agent asked a question. Answer it on the desk.')
     const scope = params.scope ?? 'once'
-    if (scope !== 'once' && !params.allow) return refuse('Only an allow can last beyond this request.')
+    // The wire refuses any other scope; one that reaches here anyway is never read as Allow once.
+    if (scope !== 'once' && scope !== 'session') return refuse('A phone can allow once or for this session only.')
+    if (scope === 'session' && !params.allow) return refuse('Only an allow can last for the session.')
 
     let option, state: PhoneApprovalState
     if (!params.allow) {
@@ -675,11 +676,6 @@ export class PhoneWork {
         option = assessed.turn.sessionGrant ? assessed.options.session : undefined
         state = 'allowedForSession'
         if (!option) return refuse('This request cannot be allowed for the whole session from a phone.')
-      } else if (scope === 'always') {
-        // The same rule: a request the phone calls high risk never carries the lasting grant either.
-        option = assessed.turn.alwaysGrant ? assessed.options.always : undefined
-        state = 'allowedAlways'
-        if (!option) return refuse('This request cannot be always allowed from a phone.')
       } else {
         option = assessed.options.once
         state = 'allowed'

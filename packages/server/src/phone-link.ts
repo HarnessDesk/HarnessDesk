@@ -282,6 +282,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     log: (message, fields) => log.info(message, fields),
     ...(options.pushDelayMs === undefined ? {} : { delayMs: options.pushDelayMs }),
   }) : null
+  // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
+  let screenKey: string | undefined
   const detach = host.addBroadcaster((notification: WireNotification) => {
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)
@@ -300,8 +302,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Session pages extend beyond the metadata snapshot's bounded session portion. Every index change invalidates
     // them, even when that snapshot is byte-for-byte identical.
     else if (notification.method === 'session/indexChanged' || notification.method === 'lead/chats/controlChanged') feed.poke(true)
-    // The window's own state carries window titles; a phone is told only that it should read `screen/state` again.
-    else if (notification.method === 'screen/changed') service.publish('screenState', { v: 1 })
+    // The window's own state carries window titles and the session; a phone is told only that what decides whether it
+    // may use the apps moved (the switch, a system grant, the lock, the macOS check), so it reads `screen/state` again.
+    // A session or window change alone says nothing new to a phone's Apps page and publishes nothing.
+    else if (notification.method === 'screen/changed') {
+      const { enabled, available, reason, permissions } = notification.params
+      const key = JSON.stringify([enabled, available, reason ?? null, permissions.screenRecording, permissions.accessibility])
+      if (key !== screenKey) { screenKey = key; service.publish('screenState', { v: 1 }) }
+    }
     else if (WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
   })
   const listeners = new Set<() => void>()
@@ -376,9 +384,11 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       return state()
     }),
     setTiers: (device, tiers) => controlWork(async () => {
+      const before = service.devices().find(known => known.id === device)?.tiers.includes('screen')
       if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
-      // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once.
-      service.publish('screenState', { v: 1 })
+      // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once. Another
+      // tier's change leaves `allowed` where it was and publishes nothing.
+      if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
       return state()
     }),
     onChange: listener => {

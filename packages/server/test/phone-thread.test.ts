@@ -396,19 +396,29 @@ test('a command waiting on its approval is not a step that ran, and a declined o
   assert.deepEqual((answered.turns[0] as Extract<typeof answered.turns[number], { type: 'work' }>).steps.map(s => s.title), ['cat notes.md'])
 })
 
-test('the phone offers the desk’s one lasting grant beside Allow once, never on a high-risk request, and never two', () => {
+test('the phone never offers a lasting grant, whatever the desk’s card offers beside the session choice', () => {
   const base = { sessionId: sessionId('chat'), requestedAt: 1, type: 'command' as const, cwd, actions: [] }
   const allowOnce = { id: 'yes', label: 'Allow', intent: 'approve' as const }
+  const session = { id: 'session', label: 'Allow for this session', intent: 'approveAlways' as const, grant: 'session-tool' as const }
   const always = { id: 'rule', label: 'Always allow commands like this', intent: 'approveAlways' as const, grant: 'permanent' as const }
-  const host = { id: 'host', label: 'Allow this host', intent: 'approveAlways' as const, grant: 'permanent' as const }
   const deny = { id: 'no', label: 'Deny', intent: 'deny' as const }
   const context = { home: '/Users/jane', seat: 'Agent' }
-  const low = assessApproval({ ...base, id: approvalId('a'), command: 'pnpm test', options: [allowOnce, always, deny] }, cwd, context)!
-  assert.equal(low.turn.type === 'approval' && low.turn.alwaysGrant, 'Always allow commands like this')
-  assert.equal(low.turn.type === 'approval' && low.turn.denyLabel, undefined, 'a plain deny keeps the phone’s own word')
-  assert.equal(low.options.always?.id, 'rule')
-  const risky = assessApproval({ ...base, id: approvalId('b'), command: 'rm -rf build', options: [allowOnce, always, deny] }, cwd, context)!
-  assert.equal(risky.turn.type === 'approval' && 'alwaysGrant' in risky.turn, false)
-  const two = assessApproval({ ...base, id: approvalId('c'), command: 'pnpm test', options: [allowOnce, always, host, deny] }, cwd, context)!
-  assert.equal(two.turn.type === 'approval' && 'alwaysGrant' in two.turn, false)
+  const low = assessApproval({ ...base, id: approvalId('a'), command: 'pnpm test', options: [allowOnce, session, always, deny] }, cwd, context)!
+  assert.ok(low.turn.type === 'approval')
+  assert.equal(low.turn.sessionGrant, 'Allow for this session')
+  assert.equal('alwaysGrant' in low.turn, false)
+  assert.deepEqual(Object.keys(low.options).sort(), ['deny', 'once', 'session'], 'the lasting option is not even a candidate')
+  assert.equal(low.turn.denyLabel, undefined, 'a plain deny keeps the phone’s own word')
+})
+
+test('a stdin approval keeps its running command’s step: the command has already run', () => {
+  const running: AgentItem = { id: itemId('run'), type: 'command', command: 'python3 repl.py', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const result = buildThread({ id, running: true, project: null, decided: [], pending: [{
+    id: approvalId('ap-in'), itemId: itemId('run'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', kind: 'stdin', command: 'python3 repl.py',
+    input: 'print(1)', cwd, actions: [], options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }],
+  }], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'inProgress', items: [running] }],
+  } }, { home: '/Users/jane', seat: 'Agent' })
+  const work = result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>
+  assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
 })

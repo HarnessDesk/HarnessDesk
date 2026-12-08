@@ -52,7 +52,7 @@ export interface ThreadContext {
 export interface Assessment {
   readonly turn: PhoneApprovalTurn
   /** The approval's own buttons the phone may press, by what each one does. */
-  readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly always?: ApprovalOption; readonly deny?: ApprovalOption }
+  readonly options: { readonly once?: ApprovalOption; readonly session?: ApprovalOption; readonly deny?: ApprovalOption }
   /** False when a person could not read the whole request on a phone, so a phone cannot allow it. */
   readonly readable: boolean
 }
@@ -135,10 +135,6 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const once = options.find(option => option.intent === 'approve' && !option.grant)
   const sessions = options.filter(option => option.intent === 'approveAlways' && (option.grant === 'session-tool' || option.grant === 'session-server'))
   const session = sessions.find(option => option.grant === 'session-tool') ?? sessions[0]
-  // The desk's choice that outlives the session, when it offers exactly one: two would be two different rules, and the
-  // phone has one button for it.
-  const permanent = options.filter(option => option.intent === 'approveAlways' && option.grant === 'permanent')
-  const always = permanent.length === 1 ? permanent[0] : undefined
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
@@ -177,14 +173,13 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
   return {
     readable,
-    options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(always ? { always } : {}), ...(deny ? { deny } : {}) },
+    options: { ...(once ? { once } : {}), ...(session ? { session } : {}), ...(deny ? { deny } : {}) },
     turn: {
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
-      // The desk's lasting rule, under exactly the same rule: the phone offers what the desk's card offers, less what a
-      // high-risk or unreadable request never carries on a phone.
-      ...(!highRisk && readable && always ? { alwaysGrant: scrub(always.label, 80) || 'Always allow' } : {}),
+      // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
+      // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
       // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
       ...(deny?.intent === 'cancel' ? { denyLabel: scrub(deny.label, 40) || 'Cancel turn' } : {}),
     },
@@ -533,7 +528,10 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   const occurrences = new Map<string, number>()
   const turns: PhoneWorkTurn[] = []
   // The items a pending approval belongs to, matched as the desk's rows match them.
-  const waiting = new Set(input.pending.flatMap(approval => approval.itemId !== undefined ? [String(approval.itemId)] : []))
+  // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
+  // so that command has run and keeps its step.
+  const waiting = new Set(input.pending.flatMap(approval =>
+    approval.itemId !== undefined && !(approval.type === 'command' && approval.kind === 'stdin') ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
     const sourceId = String(turn.id)
     const occurrence = occurrences.get(sourceId) ?? 0
