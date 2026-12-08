@@ -7231,7 +7231,11 @@ Who never starts on a remembered Allow:
   unseen. For the same reasons a phone start drops a default saved for the
   agent in Settings when that default is Allow, and starts on Ask me; this
   replaces the earlier rule that a saved Allow reaches a phone start. A saved
-  Ask me still applies.
+  Ask me still applies. The same holds for every saved default the agent marks
+  high risk (2026-12-07): an agent's own skip-all-permissions mode, or a switch
+  that approves everything, saved as its default in Settings still reaches a
+  conversation started at the desk, but a phone start drops it and takes the
+  agent's own starting choice instead, exactly as if nothing were saved.
 
 Rule: a remembered Allow reaches only a conversation the person starts from
 the composer in that project, on the host's own control, and a conversation's

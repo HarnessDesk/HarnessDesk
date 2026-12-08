@@ -529,15 +529,19 @@ test('phone starts resolve model selectors before dependent recommendations', as
 })
 
 
-test('a chat the Lead starts never inherits a high-risk permission the person saved for their own chats', async () => {
+test('neither a phone start nor a chat the Lead starts inherits a high-risk permission the person saved for their own chats', async () => {
   const resolve = async (params: { values?: Record<string, unknown> }) => [
     { id: 'mode', type: 'select' as const, category: 'mode' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'default') as string,
       choices: [{ value: 'default', label: 'Default' }, { value: 'acceptEdits', label: 'Accept edits' }, { value: 'bypassPermissions', label: 'Bypass permissions', risk: 'high' as const }],
       recommendedValue: 'acceptEdits' },
   ]
   const preferences = { draftValues: { [RT]: { mode: 'bypassPermissions' } } }
-  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, resolve), { mode: 'bypassPermissions' }, 'the person’s own start keeps their pick')
+  // The saved skip-all mode is the person's pick for chats started at the desk
+  // (store.defaults.test.ts); a phone start drops it and takes the agent's own start.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, resolve), { mode: 'acceptEdits' }, 'a phone start takes the recommendation')
   assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, resolve, {}, true), { mode: 'acceptEdits' }, 'the Lead’s start takes the recommendation')
+  // A saved choice that is not high risk is still the person's own.
+  assert.deepEqual(await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { mode: 'default' } } }, resolve), { mode: 'default' })
   // A runtime that would start on the high-risk choice is held to the first safe one.
   const risky = async (params: { values?: Record<string, unknown> }) => (await resolve(params)).map(option => ({ ...option, recommendedValue: 'bypassPermissions' }))
   assert.deepEqual(await phoneSessionValues(RT, undefined, {}, risky, {}, true), { mode: 'default' })
@@ -567,13 +571,20 @@ test('a chat the Lead starts never turns on an auto-approve switch, saved or rec
     { id: 'notify', type: 'boolean' as const, category: 'other' as const, label: 'Notify', currentValue: (params.values?.['notify'] ?? true) as boolean },
   ]
   const preferences = { draftValues: { [RT]: { autoApprove: true, notify: true } } }
-  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, resolve), { autoApprove: true, notify: true }, 'the person’s own start keeps their switch')
+  // A phone start drops the saved switch; the runtime's own start stands, as when nothing is saved.
+  const phone = await phoneSessionValues(RT, undefined, preferences, resolve)
+  assert.deepEqual(phone, await phoneSessionValues(RT, undefined, { draftValues: { [RT]: { notify: true } } }, resolve), 'a phone start is the same as no saved switch')
+  assert.equal(phone['notify'], true)
+  // Where the runtime would start with the switch off, the saved on never reaches a phone start.
+  const off = async (params: { values?: Record<string, unknown> }) => (await resolve(params)).map(option => option.id === 'autoApprove'
+    ? { ...option, currentValue: (params.values?.['autoApprove'] ?? false) as boolean, recommendedValue: false } : option)
+  assert.equal((await phoneSessionValues(RT, undefined, preferences, off))['autoApprove'], false, 'a phone start drops the saved switch')
   const lead = await phoneSessionValues(RT, undefined, preferences, resolve, {}, true)
   assert.equal(lead['autoApprove'], false, 'the Lead’s start turns it off, even though the runtime would start on')
   assert.equal(lead['notify'], true, 'a switch that grants nothing is kept')
 })
 
-test('a high-risk value a model only declares once it is chosen is not carried into a chat the Lead starts', async () => {
+test('a high-risk value a model only declares once it is chosen is not carried into a phone start or a chat the Lead starts', async () => {
   // The saved mode is not high risk on the base read; the chosen model declares it as such.
   const resolve = async (params: { values?: Record<string, unknown> }) => {
     const model = (params.values?.['model'] ?? 'one') as string
@@ -585,7 +596,10 @@ test('a high-risk value a model only declares once it is chosen is not carried i
     ]
   }
   const preferences = { draftValues: { [RT]: { mode: 'yolo' } } }
-  assert.deepEqual(await phoneSessionValues(RT, undefined, preferences, resolve), { model: 'two', mode: 'yolo' })
+  const phone = await phoneSessionValues(RT, undefined, preferences, resolve)
+  assert.deepEqual(phone, await phoneSessionValues(RT, undefined, {}, resolve), 'a phone start drops it too, as if nothing were saved')
+  assert.notEqual(phone['mode'], 'yolo')
+  assert.equal(phone['model'], 'two')
   const lead = await phoneSessionValues(RT, undefined, preferences, resolve, {}, true)
   assert.notEqual(lead['mode'], 'yolo')
   assert.equal(lead['model'], 'two')

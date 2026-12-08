@@ -688,3 +688,19 @@ describe('a model default that cannot be used', () => {
     await vi.waitFor(() => expect(preferences()['draftValues']).toEqual({ [runtime]: {} }))
   })
 })
+
+it('starts a desk conversation on a high-risk mode saved as the agent default, which a phone start drops (phone-work.test.ts)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method === 'runtime/sessionDefaults') {
+      return [{ id: 'mode', label: 'Mode', category: 'mode', type: 'select', currentValue: params.values?.mode ?? 'default', recommendedValue: 'default',
+        choices: [{ value: 'default', label: 'Default' }, { value: 'bypassPermissions', label: 'Skip all permissions', risk: 'high' }] }]
+    }
+    if (method === 'session/create') return { runtime, id: sessionId('skip-all'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
+    return {}
+  }) as never)
+  await store.setNewSessionDefault(runtime, 'mode', 'bypassPermissions')
+  await store.newSession({ runtime, cwd: '/workspace' })
+  expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
+    .toMatchObject({ options: { options: { mode: 'bypassPermissions' } } })
+})
