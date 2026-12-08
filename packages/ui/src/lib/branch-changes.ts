@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { splitSessionKey, type GitFileStatus, type SessionKey } from '@harnessdesk/protocol'
 
-import { splitByFile, type FileDiff } from '../editor/diff'
+import { splitByFile, type FileDiff } from '../editor'
 import { useStore } from '../state/context'
 
 /**
