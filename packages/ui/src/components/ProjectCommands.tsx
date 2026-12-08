@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session, type SessionKey } from '@harnessdesk/protocol'
-import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, ToolSection, Toolbar } from '../design'
+import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, Text, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
@@ -101,11 +101,17 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
     }}>
     {busy ? 'Starting…' : install ? 'Install and run' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
   </Button>
-  if (!failure) return button
+  /* A label that does not carry the command names it underneath, so what the
+     press runs is on screen before it is pressed, not only on hover. */
+  const named = install || shown.length > RUN_LABEL_CHARS
+    ? <Text role="meta">Runs {install ? <><CodeText>{sanitizeText(install)}</CodeText>, then </> : null}<CodeText>{shown}</CodeText></Text>
+    : null
+  if (!failure) return <>{button}{named}</>
   return <>
     <ActionError action={{ label: 'Open terminal', onSelect: () => store.showTerminal(failure.terminalId) }}>
       It stopped before opening a page (exit code {failure.exitCode}){failure.line ? <>: <CodeText>{failure.line}</CodeText></> : '.'}
     </ActionError>
     {button}
+    {named}
   </>
 }

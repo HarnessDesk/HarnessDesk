@@ -233,6 +233,8 @@ describe('BrowserPane blank page', () => {
     expect(button).toBeDefined()
     // Both lines are on the hover, and the press is still the only thing that runs them.
     expect(button!.title).toContain('npm ci, then npm run dev')
+    // And on screen under the button, before the press: the label alone does not name them.
+    expect(container.textContent).toContain('Runs npm ci, then npm run dev')
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)
     await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm ci && npm run dev', paneId: 'p1', tabId: view.active }))
