@@ -122,8 +122,13 @@ const mount = (node: React.ReactNode, over: Partial<AppSnapshot> = {}, folderAva
     ...over,
   } as unknown as AppSnapshot
   const store = {
-    transport: { request: vi.fn(async (method: string) => {
+    transport: { request: vi.fn(async (method: string, params?: { root?: string }) => {
       if (method === 'workspace/verifyFolder') return folderAvailable
+      // A repository has nothing to link; a plain folder is one the person has not yet said anything about.
+      if (method === 'workspace/repositories/read') {
+        const anchor = params?.root ?? ''
+        return { anchor, kind: anchor === STOREFRONT.path ? 'repository' : 'folder', members: [], found: [], decided: false }
+      }
       if (method === 'goal/list') return []
       if (method === 'git/log') return { commits: [] }
       if (method === 'git/record/list') return { repository: null, entries: [], counts: { all: 0, outside: 0, refused: 0 } }
@@ -292,6 +297,22 @@ it('a project’s checks follow its Agents, and a project with no checks file sh
   mount(<WorkspacesSection focus={DOCS.path} />)
   await settle()
   expect(container.querySelector('section[aria-label="Checks"]')).toBeNull()
+})
+
+it('a folder of repositories lists them above its commands; a repository has nothing to link', async () => {
+  mount(<WorkspacesSection focus={DOCS.path} />)
+  await settle()
+  const sections = [...container.querySelectorAll('section[aria-label]')].map((one) => one.getAttribute('aria-label'))
+  expect(sections.slice(0, 3)).toEqual(['Agents', 'Repositories', 'Commands'])
+  // Read for the folder the project page is about, not for a repository found inside it.
+  expect(button('Add repository…')).toBeDefined()
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  const { store } = mount(<WorkspacesSection focus={STOREFRONT.path} />)
+  await settle()
+  expect(store.transport.request).toHaveBeenCalledWith('workspace/repositories/read', { root: STOREFRONT.path })
+  expect(container.querySelector('section[aria-label="Repositories"]')).toBeNull()
 })
 
 it('workspace preferences do not read or offer project triggers', async () => {

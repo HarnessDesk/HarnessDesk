@@ -15,6 +15,7 @@ import { useSnapshot, useStore } from '../state/context'
 
 import { MemoryCitation } from './MemoryCitation'
 import { ProjectCommands } from './ProjectCommands'
+import { ProjectRepositories } from './ProjectRepositories'
 import { ProjectChecks } from './ProjectChecks'
 import { ProjectProvenance } from './ProjectProvenance'
 import {
@@ -176,6 +177,7 @@ const ProjectDetails = ({ root, current, repoRoot }: { readonly root: string; re
           <Note>Open this project to start its Agents, or to see each one’s page.</Note>
         )}
       </Section>
+      <ProjectRepositories root={root} />
       <ProjectCommands root={root} />
       <ProjectChecks root={root} />
       <ProjectProvenance root={root} />
