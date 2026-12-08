@@ -34,3 +34,13 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
   assert.equal(level, 0)
   assert.equal(calls.length, before)
 })
+
+test('every zoom name the menu sends is one the app’s shortcut handler answers', () => {
+  // The two ends live in different packages and nothing type-checks across
+  // the bridge, so a renamed action would compile and never fire. The
+  // renderer half of the behaviour is App.settings.test.tsx.
+  const app = readFileSync(new URL('../../ui/src/app/App.tsx', import.meta.url), 'utf8')
+  const sent = [...source.matchAll(/zoomShortcut\('([^']+)'/g)].map(match => match[1])
+  assert.deepEqual([...new Set(sent)].sort(), ['zoom-in', 'zoom-out', 'zoom-reset'])
+  for (const name of sent) assert.ok(app.includes(`case '${name}':`), `${name} has no case in App.tsx`)
+})

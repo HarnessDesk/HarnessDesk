@@ -393,3 +393,16 @@ it('native Skills requests open Customize scoped to the current runtime, includi
     }
   } finally { MAIN_PAGE_ENTRIES.library = previous }
 })
+it('the menu bar’s zoom keys step the window’s Text size and put it back', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  act(() => native.run('zoom-in'))
+  act(() => native.run('zoom-in'))
+  expect(store.getSnapshot().textSize).toBe(1.25)
+  act(() => native.run('zoom-out'))
+  expect(store.getSnapshot().textSize).toBe(1.1)
+  act(() => native.run('zoom-reset'))
+  expect(store.getSnapshot().textSize).toBe(1)
+  localStorage.clear()
+})
