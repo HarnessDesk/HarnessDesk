@@ -377,3 +377,31 @@ test('a question under way when the folders are gone is not taken for the one as
   assert.deepEqual(said(record), [])
   assert.equal(told.length, 1)
 })
+
+test('a folder judged the host\'s own is remembered as given when the links change and it is no longer one', async () => {
+  const { asked, judge, open, said } = desk()
+  const record = open(WITH_API)
+  asked[0]?.answer(['/api'])
+  await landed()
+  assert.deepEqual(record.rootsGiven, ['/api'])
+  // The repository was unlinked: asked again, the folder is no longer the project's, though the host gave it.
+  judge.judge(record, true)
+  assert.equal(said(record), undefined)
+  asked[1]?.answer([])
+  await landed()
+  assert.deepEqual(said(record), [])
+  assert.deepEqual(record.rootsGiven, ['/api'])
+})
+
+test('what an answer says that a later question has overtaken is not remembered as given', async () => {
+  const { asked, judge, open } = desk()
+  const record = open(WITH_API)
+  // The links may have changed while the first question was out, so it is asked again and the first answer is let go.
+  judge.judge(record, true)
+  asked[0]?.answer(['/api'])
+  await landed()
+  assert.deepEqual(record.rootsGiven, [])
+  asked[1]?.answer([])
+  await landed()
+  assert.deepEqual(record.rootsGiven, [])
+})

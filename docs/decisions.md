@@ -7238,3 +7238,61 @@ the composer in that project, on the host's own control, and a conversation's
 own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
 - **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.
+
+## A conversation in a project carries its linked repositories, and the host takes back only what it gave — 2026-12-08
+
+A project may link repositories that lie outside its folder. An agent that takes
+extra folders (`capabilities.workspaceRoots`) is told them as the folders a
+conversation works across, after its own; an agent that does not is told
+nothing. What each kind of conversation is told:
+
+- **Created.** Its own folder, then the folders its caller named, then the
+  project's links that lie outside its folder. The host judges which of the
+  folders the agent reports it gave itself (`projectRoots`), and a window
+  counts only the others against switching to another agent.
+- **Opened again, or branched.** The links as they stand now, read as a creation
+  reads them: one linked since is in, one unlinked since is not. An agent keeps
+  the folders it was told only as far as it chooses to, so an open that said
+  nothing would leave it with its own folder alone, or with every repository it
+  was ever given.
+- **Folders the caller named** are the caller's: passed as they came, nothing
+  added and nothing taken, and a conversation that began with them stays
+  restricted. A branch of one is told its project's links and never has
+  anything taken, since what it holds beyond them may be the caller's.
+- **A Seat, or a conversation of a Team,** was never given its project's
+  repositories and is not by being opened again. A branch of one is judged by
+  the conversation it is taken from.
+- **What cannot be read.** A conversation whose folder is not known, or whose
+  project cannot be read in time or at all, is told nothing to add or take, and
+  still opens.
+
+Where the project links none now, an agent that keeps what it held would
+otherwise keep every repository ever given it, so the host tells it what it
+holds less what the host gave it. That takes away a repository unlinked since,
+or one whose project was closed, and leaves a folder the person added from
+outside the desk. What the host gave is a folder that is the same as a link
+saved under any project whose links were ever decided, open or closed, or as a
+folder the host judged its own for this conversation (`rootsGiven` on the
+registry record), by spelling and then by where it leads. A folder the disk
+will not place in time, or at all, and one not spelled absolutely, is left in.
+The agent is told only where something is taken away. Where links exist it is
+told them on every open, with the folders it held that the host did not give.
+
+What the host cannot tell:
+
+- **After the host restarts** it knows neither what the agent holds nor what it
+  gave, so a first reopen takes nothing away and the conversation keeps its
+  repositories until it is opened a second time. Then a repository saved as a
+  link, a closed project's included, is taken back; one unlinked before the
+  restart, from a project whose links were all taken away, is saved nowhere and
+  stays, as a folder the person added does.
+- **A folder it gave that the person adds back by hand** is taken for its own,
+  and is taken away at the next reopen.
+- **A repository unlinked before the host had judged what it gave** was never
+  remembered as given, so it stays.
+- **What the agent holds** is what it last said to the host. A folder added
+  from elsewhere since is not in what a reopen tells it, where the host tells
+  it anything.
+
+Rule: the host tells an agent its project's repositories and takes back only a
+folder it can show it gave; any other folder is the person's.

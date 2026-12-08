@@ -705,6 +705,20 @@ export class FakeRuntime implements AgentRuntime {
     return this.#folders.get(String(id))
   }
 
+  /**
+   * A person adds a folder to an open conversation from outside the desk, as one can to a thread in another client: the
+   * agent holds it with the rest (`keepsFolders` keeps it across the agent's restart) and reports what it holds, as it
+   * does for any change of its settings.
+   */
+  async addFolder(id: SessionId, folder: string): Promise<void> {
+    const session = this.sessions.get(id)
+    if (!session) throw new Error(`fake runtime has no open conversation ${id} to add a folder to`)
+    const held = session.settings().workspaceRoots ?? [session.settings().cwd]
+    const next = [...held, folder]
+    if (this.keepsFolders) this.#folders.set(String(id), next)
+    await session.updateSettings({ workspaceRoots: next })
+  }
+
   /** Whether its conversations offer the host's Approvals control (Ask me / Allow without asking). */
   hostApprovalsOffered = false
 

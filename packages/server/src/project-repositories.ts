@@ -154,8 +154,8 @@ export const openProjectLinks = (state: StateStore, remembered: readonly string[
 
 /**
  * The projects the person has open (`remembered`, as `rememberedSpellings` gives them) whose links were ever decided,
- * with none left or some: a project that had links and has none now is still a project, and a folder in it was given
- * the links it had. A project nobody decided anything for, or one that is closed, is not among them.
+ * with none left or some. A project nobody decided anything for, or one that is closed, is not among them, and while no
+ * project is, a folder is not read at all (`readProjectRoots`).
  */
 const openProjectAnchors = (state: StateStore, remembered: readonly string[]): string[] =>
   Object.keys(record(state.state.preferences[KEY])).filter(anchor =>
@@ -233,12 +233,6 @@ export interface ProjectRootsRead {
    * read and nothing of what was left out is known to be gone, so no conclusion is drawn from its being absent.
    */
   readonly settled: boolean
-  /**
-   * Whether the folder is in a project that the person has open and decided links for, with none left or some. Such a
-   * conversation may have been handed repositories that are not linked now, and a project that never had links, or one
-   * that is closed, is not known to have.
-   */
-  readonly anchored: boolean
 }
 
 /**
@@ -260,12 +254,11 @@ export const readProjectRoots = async (
   deadlineMs: number = CONFINE_DEADLINE_MS,
 ): Promise<ProjectRootsRead> => {
   // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
-  if (!isAbsolute(cwd)) return { project: [], settled: false, anchored: false }
+  if (!isAbsolute(cwd)) return { project: [], settled: false }
   const remembered = state.state.workspaces.flatMap(rememberedSpellings)
-  const anchors = openProjectAnchors(state, remembered)
-  if (!anchors.length) return { project: [], settled: true, anchored: false }
+  if (!openProjectAnchors(state, remembered).length) return { project: [], settled: true }
   const here = await leads(cwd, () => realPath(cwd), deadlineMs)
-  if (here === undefined) return { project: [], settled: false, anchored: false }
+  if (here === undefined) return { project: [], settled: false }
   const members = openProjectLinks(state, remembered).filter(({ anchor }) => pathWithin(anchor, here))
   const found = await Promise.all(members.map(async ({ path }) => ({ path, answer: await bounded(path, () => stillLinked(path, realPath), deadlineMs) })))
   const project: ProjectRoot[] = []
@@ -274,7 +267,7 @@ export const readProjectRoots = async (
     if (answer.settled !== 'value') settled = false
     else if (answer.value !== undefined && !pathWithin(here, answer.value)) project.push({ path, real: answer.value })
   }
-  return { project, settled, anchored: anchors.some(anchor => pathWithin(anchor, here)) }
+  return { project, settled }
 }
 
 /** The repositories a project links that an agent working in `cwd` is handed as its own (`readProjectRoots`). */
@@ -310,6 +303,34 @@ export const projectRootsWith = async (
 /** The folders in `roots` other than the working folder itself. */
 export const extraRoots = (roots: readonly string[] | undefined, cwd: string): string[] =>
   (roots ?? []).filter(root => !samePath(directFolderPath(root), directFolderPath(cwd)))
+
+/**
+ * What is left of `roots` once the folders the host could have given are taken out: those that are the same folder as a
+ * repository linked under any project the person decided links for, open or closed (`linkedMembers`), or as one the host
+ * remembers having given (`given`). A repository unlinked since is saved under no project, which is why the host
+ * remembers what it gave: without that it could not tell the folder from one the person added.
+ *
+ * A folder is the same by its spelling, as the host compares folders everywhere; one whose spelling names none is
+ * placed (`realPath`) within `deadlineMs`, and is the same by where it leads. One the disk will not place, in time or at
+ * all, one that is not spelled absolutely, which is read against wherever the app was started, and one nothing names are
+ * left in: nothing says they are the host's, and the host takes away only what it gave.
+ */
+export const withoutGifts = async (
+  state: StateStore,
+  realPath: (path: string) => Promise<string>,
+  roots: readonly string[],
+  given: readonly string[] = [],
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<string[]> => {
+  const gifts = [...linkedMembers(state).map(({ path }) => path), ...given]
+  if (!gifts.length || !roots.length) return [...roots]
+  const named = (root: string): boolean => gifts.some(gift => samePath(directFolderPath(root), directFolderPath(gift)))
+  const placeIt = (root: string): Promise<string | undefined> =>
+    named(root) || !isAbsolute(root) ? Promise.resolve(undefined) : leads(root, () => realPath(root), deadlineMs)
+  // Asked together, so that this waits for one deadline, not for one volume after another.
+  const placed = await Promise.all(roots.map(placeIt))
+  return roots.filter((root, at) => !named(root) && !(placed[at] !== undefined && named(placed[at]!)))
+}
 
 /**
  * The folders in `roots`, beyond the working folder, that the host did not give from the project's links (`derived`):

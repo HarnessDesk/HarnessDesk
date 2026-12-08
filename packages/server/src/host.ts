@@ -241,7 +241,7 @@ import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
-import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, type ProjectRoot } from './project-repositories.js'
+import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
@@ -7914,38 +7914,11 @@ export class Host {
   }
 
   /**
-   * The options a conversation is opened again with, or branched with: the ones it came with, and its project's linked
-   * repositories as the folders it works across, read as a creation reads them (`projectRootsWith`). An agent is told
-   * its folders each time a conversation is opened and keeps them only as far as it chooses to, so one opened again
-   * without being told would reach its working folder alone, and the host would no longer see it holding what it gave
-   * it. The links are read as they stand now: a repository linked since is among them, one unlinked since is not.
-   *
-   * What an agent does with a conversation's folders when it is told none is also what keeps a repository that is no
-   * longer linked: one that holds on to what it had would go on reaching every repository ever given it. So where none
-   * is linked now, a conversation that was given them is told its own folder alone, which takes the rest away. That is
-   * said only where there may be something to take away, and only where the project was read to the end:
-   * - the conversation's folder is in a project the person has open and decided links for, with none left; or
-   * - the conversation is known to hold folders beyond its own, whatever its folder is in now: the project was closed
-   *   since, or the agent added one itself, which the host cannot tell from one it gave.
-   *
-   * What comes back is `options` itself wherever nothing is to be added or taken away, and is never wider than a creation
-   * in the same folder would have given:
-   * - a runtime that takes no extra folders is told none;
-   * - folders the caller names are the caller's: they are passed as they came, the conversation holding them is
-   *   restricted as it always has been, and nothing is added to them or taken from them. A creation, which merges the
-   *   project's repositories into them, is wider than this, and is not what a reopen or a branch follows;
-   * - a conversation already restricted is opened as it was started, with the folders it persisted, whatever its
-   *   project links now: the restriction records that it began with something an ordinary conversation does not (a
-   *   caller's folders among them), and not which. A branch of one is restricted too, since an agent may give it what
-   *   its source held: it is given its project's repositories where there are any, and is never told its own folder
-   *   alone, for what it holds beyond that may be a caller's;
-   * - a Seat, or a conversation of a Team, was never given its project's repositories, and is not by being opened again.
-   *   Nor is a branch of one, which the agent treats as the same Seat's or Team's: this is judged by the conversation
-   *   it is taken from, and nothing is added to the branch or taken from it;
-   * - a conversation whose folder is not known, and a project that cannot be read in time or at all, add none and take
-   *   none: a conversation that cannot be told its project's repositories is still opened, and holds what it did.
-   *
-   * A branch of any other conversation is judged as a new one is, by its folder alone.
+   * The options a conversation is opened again with, or branched with: the ones it came with and, where its project links
+   * repositories, the folders it works across, read as a creation reads them (`projectRootsWith`). Where none is linked
+   * now, an agent that keeps what it held is told what it holds less what the host gave it, which takes a repository
+   * unlinked since away and leaves a folder the person added. What each kind of conversation gets, and what the host
+   * cannot tell, is in docs/decisions.md ("A conversation in a project carries its linked repositories").
    */
   async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
@@ -7959,12 +7932,15 @@ export class Host {
       const known = this.registry.get(id, session)
       const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
       if (!cwd) return options
-      const read = await projectRootsWith(this.#state, path => this.#realPath(path), cwd, undefined)
-      if (read.roots) return { ...options, workspaceRoots: read.roots }
-      // None is linked now. An agent that keeps what it held is told its own folder alone, where there may be something
-      // to take away and the project was read to the end: a project that could not be is not one with nothing in it.
-      if (restricted || !read.settled) return options
-      return read.anchored || extraRoots(known?.session.settings?.workspaceRoots, cwd).length ? { ...options, workspaceRoots: [cwd] } : options
+      const realPath = (path: string) => this.#realPath(path)
+      const read = await projectRootsWith(this.#state, realPath, cwd, undefined)
+      // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
+      // Nothing is known of them after the host restarted, nor of a restricted conversation's, and a project that could not
+      // be read to the end is not one with nothing in it.
+      const held = restricted || !read.settled ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
+      const kept = await withoutGifts(this.#state, realPath, held, known?.rootsGiven)
+      if (read.roots) return { ...options, workspaceRoots: [...new Set([...read.roots, ...kept])] }
+      return kept.length < held.length ? { ...options, workspaceRoots: [cwd, ...kept] } : options
     } catch (error) {
       this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })
       return options

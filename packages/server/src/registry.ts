@@ -136,6 +136,13 @@ export interface SessionRecord {
    */
   rootsJudged: JudgedRoots | null
   /**
+   * Every folder the host has judged its own gift to the conversation (`JudgedRoots.projectRoots`), kept after a later
+   * judgement no longer names it: a repository unlinked since is saved under no project, and this is what still tells it
+   * from a folder the person added. Held while the conversation is held here, and not past it, as the host's own record
+   * of what it knows of the conversation.
+   */
+  rootsGiven: readonly string[]
+  /**
    * The Seat this conversation's attachments were frozen under, when it has
    * one — kept beside the session for the same reason `seatedAs` is: a
    * runtime re-announcing its settings has never heard of it, and folding a
@@ -499,6 +506,7 @@ export class SessionRegistry {
       set tasks(next: readonly BackgroundTask[]) { if (heldTasks !== next) { heldTasks = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,
       rootsJudged: null,
+      rootsGiven: [],
       attachmentSeat: null,
       shellCheckout: null,
     }
@@ -839,6 +847,7 @@ export class SessionRegistry {
     const settings = record.session.settings
     if (!settings || !judgementHolds(judged, settings)) return false
     record.rootsJudged = judged
+    record.rootsGiven = [...new Set([...record.rootsGiven, ...judged.projectRoots])]
     const next = seatedSession(record.session, record.seatedAs, judged)
     if (next === record.session) return false
     record.session = next

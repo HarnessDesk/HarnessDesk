@@ -523,3 +523,36 @@ test('forgetting a judgement takes it off the conversation, and off what a runti
   assert.equal(registry.forgetRootsJudged(record), false)
   assert.equal(record.rootsJudged, null)
 })
+
+test('the folders the host judged its own are remembered for as long as the conversation is held, whatever is judged of it after', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  assert.deepEqual(record.rootsGiven, [])
+  registry.judgeRoots(record, judged)
+  assert.deepEqual(record.rootsGiven, ['/api'])
+  // Judged again as the links stand, with the repository unlinked since: it was given, and the host remembers it.
+  assert.equal(registry.judgeRoots(record, { ...judged, projectRoots: [] }), true)
+  assert.deepEqual(record.session.settings?.projectRoots, [])
+  assert.deepEqual(record.rootsGiven, ['/api'])
+  // Another folder judged its own joins it, and one already remembered is not listed twice.
+  const more = [...held.workspaceRoots, '/lib']
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, workspaceRoots: more } })
+  registry.judgeRoots(record, { cwd: '/w', workspaceRoots: more, projectRoots: ['/lib', '/api'] })
+  assert.deepEqual(record.rootsGiven, ['/api', '/lib'])
+  // What a runtime announces, and the judgement being taken off, leave it as it is: it is the host's own record.
+  registry.apply(RUNTIME, { type: 'session/settings', sessionId: ID, settings: { ...held, workspaceRoots: more } })
+  registry.forgetRootsJudged(record)
+  assert.deepEqual(record.rootsGiven, ['/api', '/lib'])
+})
+
+test('a judgement made of other folders than the conversation has is not remembered as given', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([], { settings: held }), null)
+  // Of one folder fewer than the conversation holds, and of another working folder: of conversations that moved on.
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/api'], projectRoots: ['/api'] }), false)
+  assert.equal(registry.judgeRoots(record, { ...judged, cwd: '/elsewhere' }), false)
+  assert.deepEqual(record.rootsGiven, [])
+  registry.judgeRoots(record, judged)
+  assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/notes'], projectRoots: ['/notes'] }), false)
+  assert.deepEqual(record.rootsGiven, ['/api'])
+})

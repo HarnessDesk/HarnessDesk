@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
 import { StateStore, type WorkspaceRecord } from '../src/state.js'
-import { discoverRepositories, extraRoots, linkedMembers, openProjectLinks, projectRootsFor, projectRootsWith, readProjectRepositories, readProjectRoots, rememberedSpellings, requestedRoots, saveProjectRepositories } from '../src/project-repositories.js'
+import { discoverRepositories, extraRoots, linkedMembers, openProjectLinks, projectRootsFor, projectRootsWith, readProjectRepositories, readProjectRoots, rememberedSpellings, requestedRoots, saveProjectRepositories, withoutGifts } from '../src/project-repositories.js'
 import { workspaceMethods } from '../src/methods/workspace.js'
 import type { HostContext } from '../src/methods/context.js'
 import { confine } from '../src/workspace.js'
@@ -390,24 +390,27 @@ test('a folder whose volume does not answer is in no project', async t => {
 test('a folder says whether it is in a project, what the project reaches from it, and that the disk answered for all of it', async t => {
   const { root, anchor, away, web, api, state } = await project(t)
   await saveProjectRepositories(state, anchor, [web, api, away])
-  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [{ path: away, real: away }], settled: true, anchored: true })
-  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [{ path: api, real: api }, { path: away, real: away }], settled: true, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [{ path: away, real: away }], settled: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [{ path: api, real: api }, { path: away, real: away }], settled: true })
   // A folder that holds the project, or one that is not in it, is in no project.
-  assert.deepEqual(await readProjectRoots(state, realpath, root), { project: [], settled: true, anchored: false })
-  assert.deepEqual(await readProjectRoots(state, realpath, away), { project: [], settled: true, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, realpath, root), { project: [], settled: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, away), { project: [], settled: true })
   // What an agent is handed is the same, and the merge says as much.
   assert.deepEqual((await projectRootsWith(state, realpath, web, undefined)).roots, [web, api, away])
   assert.equal((await projectRootsWith(state, realpath, root, undefined)).roots, undefined)
 })
 
-test('a project whose repositories were all unlinked is still the project of a folder in it, with nothing left to reach', async t => {
+test('a project whose repositories were all unlinked has nothing left to reach, and is read to the end as before', async t => {
   const { root, anchor, away, web, state } = await project(t)
   await saveProjectRepositories(state, anchor, [web, away])
   await saveProjectRepositories(state, anchor, [])
-  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [], settled: true, anchored: true })
-  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [], settled: true, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [], settled: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, web), { project: [], settled: true })
   // The folder that holds it is still no part of it.
-  assert.deepEqual(await readProjectRoots(state, realpath, root), { project: [], settled: true, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, realpath, root), { project: [], settled: true })
+  // Its links were decided, so where a folder is is still read, and a disk that will not say is not taken for none left.
+  const missing = async () => { throw Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }) }
+  assert.deepEqual(await readProjectRoots(state, missing, anchor), { project: [], settled: false })
 })
 
 test('a project nobody decided links for, or nobody has open, is not one a folder is in, and the disk is not asked', async t => {
@@ -415,14 +418,14 @@ test('a project nobody decided links for, or nobody has open, is not one a folde
   const asked: string[] = []
   const spy = async (path: string) => { asked.push(path); return path }
   // Open, and nothing was ever decided about its links.
-  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true })
   // A record that holds no list of links, as a damaged or an older state can, is no decision either.
   await state.setPreferences({ projectRepositories: { [anchor]: { members: 'not a list' } } })
-  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true })
   // Decided, and then closed: the links are kept with it, and count again when it is opened.
   await saveProjectRepositories(state, anchor, [web, away])
   await state.forgetWorkspace(anchor)
-  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, spy, anchor), { project: [], settled: true })
   assert.deepEqual(asked, [])
 })
 
@@ -431,14 +434,14 @@ test('a working folder that is not spelled absolutely, or that the disk will not
   await saveProjectRepositories(state, anchor, [web, away])
   const asked: string[] = []
   const here = async (path: string) => { asked.push(path); return anchor }
-  for (const cwd of ['', '.', 'acme', '../acme']) assert.deepEqual(await readProjectRoots(state, here, cwd), { project: [], settled: false, anchored: false })
+  for (const cwd of ['', '.', 'acme', '../acme']) assert.deepEqual(await readProjectRoots(state, here, cwd), { project: [], settled: false })
   assert.deepEqual(asked, [])
   // A folder that is not there, or that the disk fails for, is not said to be in no project.
   const missing = async () => { throw Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }) }
   const failing = async () => { throw Object.assign(new Error('input/output error'), { code: 'EIO' }) }
-  assert.deepEqual(await readProjectRoots(state, missing, anchor), { project: [], settled: false, anchored: false })
-  assert.deepEqual(await readProjectRoots(state, failing, anchor), { project: [], settled: false, anchored: false })
-  assert.deepEqual(await readProjectRoots(state, async () => { throw new Error('unreadable') }, anchor), { project: [], settled: false, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, missing, anchor), { project: [], settled: false })
+  assert.deepEqual(await readProjectRoots(state, failing, anchor), { project: [], settled: false })
+  assert.deepEqual(await readProjectRoots(state, async () => { throw new Error('unreadable') }, anchor), { project: [], settled: false })
 })
 
 test('a working folder whose volume does not answer is not judged, and is not said to be in no project', async t => {
@@ -448,7 +451,7 @@ test('a working folder whose volume does not answer is not judged, and is not sa
   const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
   t.after(async () => release())
   const started = Date.now()
-  assert.deepEqual(await readProjectRoots(state, path => path === anchor ? hung : realpath(path), anchor, 50), { project: [], settled: false, anchored: false })
+  assert.deepEqual(await readProjectRoots(state, path => path === anchor ? hung : realpath(path), anchor, 50), { project: [], settled: false })
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
 })
 
@@ -463,19 +466,19 @@ test('a linked repository that is not there is an answer, and one the disk fails
   await rm(join(emptied, '.git'), { recursive: true })
   // Each of those is plainly not a repository now: the project reaches the others, and the disk has said all it can.
   const everyOneElse = [{ path: away, real: away }, { path: unread, real: unread }, { path: slow, real: slow }]
-  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: everyOneElse, settled: true, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: everyOneElse, settled: true })
   // The disk failing for one is no answer: it is left out, and what was left out is not known to be gone.
   const failing = async (path: string) => { if (path === unread) throw Object.assign(new Error('input/output error'), { code: 'EIO' }); return realpath(path) }
-  assert.deepEqual(await readProjectRoots(state, failing, anchor), { project: [{ path: away, real: away }, { path: slow, real: slow }], settled: false, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, failing, anchor), { project: [{ path: away, real: away }, { path: slow, real: slow }], settled: false })
   // Nor is a failure that names no errno, or a volume that does not answer when the deadline comes.
   const unreadable = async (path: string) => { if (path === unread) throw new Error('unreadable'); return realpath(path) }
-  assert.deepEqual(await readProjectRoots(state, unreadable, anchor), { project: [{ path: away, real: away }, { path: slow, real: slow }], settled: false, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, unreadable, anchor), { project: [{ path: away, real: away }, { path: slow, real: slow }], settled: false })
   let release!: () => void
   const hung = new Promise<string>(resolve => { release = () => resolve(slow) })
   t.after(async () => release())
   const started = Date.now()
   assert.deepEqual(await readProjectRoots(state, path => path === slow ? hung : realpath(path), anchor, 50),
-    { project: [{ path: away, real: away }, { path: unread, real: unread }], settled: false, anchored: true })
+    { project: [{ path: away, real: away }, { path: unread, real: unread }], settled: false })
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
 })
 
@@ -489,12 +492,12 @@ test('a linked repository whose .git the disk fails to read is not taken for one
   })
   syncBuiltinESMExports()
   t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
-  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [], settled: false, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [], settled: false })
   // It is left out of what an agent is handed, as it always was; only what the host may conclude from that differs.
   assert.deepEqual(await projectRootsFor(state, realpath, anchor), [])
   hook.mock.restore()
   syncBuiltinESMExports()
-  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [{ path: away, real: away }], settled: true, anchored: true })
+  assert.deepEqual(await readProjectRoots(state, realpath, anchor), { project: [{ path: away, real: away }], settled: true })
 })
 
 test('the folders asked for are those beyond the working folder that the host would not have given itself', () => {
@@ -511,4 +514,90 @@ test('the folders asked for are those beyond the working folder that the host wo
   assert.deepEqual(requestedRoots([cwd, '/shared/ui/inner', '/shared', 'shared/api'], cwd, derived), ['/shared/ui/inner', '/shared', 'shared/api'])
   // With nothing derived, every folder beyond the working one is asked for.
   assert.deepEqual(requestedRoots([cwd, '/shared/api'], cwd, []), ['/shared/api'])
+})
+
+test('of the folders a conversation holds, the ones the host could have given are the repositories linked under any project, open or closed', async t => {
+  const { root, anchor, away, web, api, state } = await project(t)
+  const notes = join(root, 'notes'); await mkdir(notes)
+  await saveProjectRepositories(state, anchor, [web, api, away])
+  // A link as it was saved is the host's, and any other folder is not; what is left keeps the order it came in.
+  assert.deepEqual(await withoutGifts(state, realpath, [notes, web, away, api]), [notes])
+  assert.deepEqual(await withoutGifts(state, realpath, [notes]), [notes])
+  assert.deepEqual(await withoutGifts(state, realpath, []), [])
+  // Closing the project keeps its links, which are as much the host's to take back as they were.
+  await state.forgetWorkspace(anchor)
+  assert.deepEqual(await withoutGifts(state, realpath, [web, notes, away]), [notes])
+})
+
+test('a repository unlinked since is saved under no project, and is the host\'s only where the host remembers having given it', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const notes = join(root, 'notes'); await mkdir(notes)
+  await saveProjectRepositories(state, anchor, [web, away])
+  await saveProjectRepositories(state, anchor, [web])
+  // Saved nowhere, it is the same as a folder the person added.
+  assert.deepEqual(await withoutGifts(state, realpath, [away, notes]), [away, notes])
+  // Remembered as a gift, it is the host's again, and the folder the person added is still not.
+  assert.deepEqual(await withoutGifts(state, realpath, [away, notes], [away]), [notes])
+  // And so it is where nothing at all is saved: a project whose links were all taken away.
+  await saveProjectRepositories(state, anchor, [])
+  assert.deepEqual(await withoutGifts(state, realpath, [web, away, notes], [web, away]), [notes])
+})
+
+test('a folder is the host\'s by where it leads when its spelling names none, and by the system folders\' two names as everywhere', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const notes = join(root, 'notes'); await mkdir(notes)
+  await saveProjectRepositories(state, anchor, [web, away])
+  const toAway = join(root, 'to-away'), toNotes = join(root, 'to-notes')
+  await symlink(away, toAway, 'dir')
+  await symlink(notes, toNotes, 'dir')
+  // A link to a repository that is linked is that repository; a link to a folder that is not stays the person's.
+  assert.deepEqual(await withoutGifts(state, realpath, [toAway, toNotes, notes]), [toNotes, notes])
+  // Where the host remembers having given the folder it leads to, it is the host's too.
+  assert.deepEqual(await withoutGifts(state, realpath, [toAway, toNotes], [notes]), [])
+  if (process.platform === 'darwin') {
+    const spelled = away.replace(/^\/private/, '')
+    assert.notEqual(spelled, away)
+    // Named by spelling alone: the disk is not asked where this leads.
+    assert.deepEqual(await withoutGifts(state, async () => { throw new Error('asked') }, [spelled]), [])
+  }
+})
+
+test('a folder the disk will not place in time, or at all, is left in, and is not waited for or asked about again while its call is out', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const notes = join(root, 'notes'), slow = join(root, 'slow'), unread = join(root, 'unread')
+  for (const path of [notes, slow, unread]) await mkdir(path)
+  await saveProjectRepositories(state, anchor, [web, away])
+  // A folder that is not there, one the disk fails for, and one that fails with no errno: none is known to be the host's.
+  for (const failure of [Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }), Object.assign(new Error('input/output error'), { code: 'EIO' }), new Error('unreadable')]) {
+    const failing = async (path: string) => { if (path === unread) throw failure; return realpath(path) }
+    assert.deepEqual(await withoutGifts(state, failing, [unread, notes, away]), [unread, notes], String(failure))
+  }
+  let calls = 0
+  let release!: () => void
+  const hung = new Promise<string>(resolve => { release = () => resolve(away) })
+  t.after(async () => release())
+  const realPath = (path: string): Promise<string> => { if (path !== slow) return realpath(path); calls += 1; return hung }
+  const started = Date.now()
+  assert.deepEqual(await withoutGifts(state, realPath, [slow, notes, web], [], 50), [slow, notes])
+  assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
+  assert.equal(calls, 1)
+  // Held until its call has come back: this answers at once, without asking again, and with it left in.
+  const again = Date.now()
+  assert.deepEqual(await withoutGifts(state, realPath, [slow, notes], [], 2_000), [slow, notes])
+  assert.equal(calls, 1, 'a volume that had not answered was asked again')
+  assert.ok(Date.now() - again < 1_500, 'the answer waited for a volume that was already known to be silent')
+})
+
+test('nothing is asked of the disk where nothing is linked or given, nor for a folder that is not spelled absolutely', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const notes = join(root, 'notes'); await mkdir(notes)
+  const asked: string[] = []
+  const spy = async (path: string) => { asked.push(path); return realpath(path) }
+  // Nothing is saved, nor remembered: nothing could have been the host's, and no folder needs placing.
+  assert.deepEqual(await withoutGifts(state, spy, [notes, 'shared/api']), [notes, 'shared/api'])
+  assert.deepEqual(asked, [])
+  await saveProjectRepositories(state, anchor, [web, away])
+  // A relative spelling is read against wherever the app was started, which is no folder anybody opened.
+  assert.deepEqual(await withoutGifts(state, spy, ['shared/api', '../away', notes, '']), ['shared/api', '../away', notes, ''])
+  assert.deepEqual(asked, [notes])
 })
