@@ -12,6 +12,22 @@ import { halt, start, stop } from './fixtures/harness.js'
 
 const typed = (text: string): UserContent[] => [{ type: 'text', text }]
 
+/**
+ * What `attempt` answers, asked again for as long as it is refused for a continuation still being decided: a turn that
+ * failed with no reason given opens a carry-on decision, which settles when the host has read the meter and said it is
+ * not a limit, and how soon that is depends on the machine. A refusal comes before anything is done, so asking again is
+ * safe; any other refusal is the answer, and so is this one if it has not settled in five seconds.
+ */
+const whenContinuationDecided = async <T>(attempt: () => Promise<T>): Promise<T> => {
+  const stop = Date.now() + 5_000
+  for (;;) {
+    try { return await attempt() } catch (error) {
+      if (!/pending continuation/.test(error instanceof Error ? error.message : String(error)) || Date.now() >= stop) throw error
+    }
+    await new Promise(done => setTimeout(done, 10))
+  }
+}
+
 test('a switch links native sessions once, fences the previous writer, and gives context only with the next message', async t => {
   const h = await start()
   let desk = h
@@ -398,8 +414,7 @@ test('a conversation whose first turn failed can be switched to another agent', 
   h.runtime.sessions.get(original.id)!.fail('Invalid API key', 'unknown')
   h.runtime.emit({ type: 'error', sessionId: original.id, error: { message: 'Invalid API key', code: 'unknown' } })
   assert.equal(h.host.registry.get(runtime, original.id)?.session.status.type, 'error')
-  await new Promise(done => setTimeout(done, 100))
-  const conversation = await h.host.call('session/switchAgent', { ...source, targetRuntime: target.info.id, attemptId: 'after-failure' })
+  const conversation = await whenContinuationDecided(() => h.host.call('session/switchAgent', { ...source, targetRuntime: target.info.id, attemptId: 'after-failure' }))
   assert.equal(conversation.segments.length, 2)
 })
 
