@@ -42,6 +42,7 @@ class FakeLink implements PhoneScreenLink {
   connection(device: string) { return this.connections.get(device) ?? null }
   publish(event: ScreenEvent): void { this.events.push(event) }
   onDevicesChanged(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  paired(): number { return this.phones.size }
   changed(): void { for (const listener of this.listeners) listener() }
   ended() { return this.events.filter((event): event is Extract<ScreenEvent, { kind: 'ended' }> => event.kind === 'ended') }
 }
@@ -412,10 +413,27 @@ for (const [what, reason, end] of endings) {
     assert.equal((await r.screen.state()).session, null)
     assert.equal(r.engine.holder(), null)
     await until(async () => (await r.lines('restores.ndjson')).length >= 1, 5000, 'the restore')
-    await assert.rejects(async () => r.screen.stats({ device: ref(), stream: started.stream, seq: 1 }), (error: { wireCode?: string }) => error.wireCode === (reason === 'turnedOff' ? 'screenOff' : 'noStream'))
+    await assert.rejects(async () => r.screen.stats({ device: ref(), stream: started.stream, seq: 1 }), (error: { wireCode?: string }) => error.wireCode === (reason === 'turnedOff' || what === 'the phone unpaired' ? 'screenOff' : 'noStream'))
     if (reason === 'stoppedAtDesk' && what.includes('lock')) assert.equal((await r.screen.state()).reason, 'locked')
   })
 }
+
+test('removing the last paired phone turns the switch off; removing one of two, or a desk with none, leaves it', async t => {
+  const r = await rig(t)
+  r.link.phones.set('phone-2', { id: 'phone-2', name: 'Phone B', tiers: ['read'] })
+  r.link.changed()
+  r.link.phones.delete('phone-2')
+  r.link.changed()
+  assert.equal((await r.screen.state()).enabled, true, 'one phone is still paired')
+  r.link.phones.delete(PHONE)
+  r.link.changed()
+  await until(async () => !(await r.screen.state()).enabled, 5000, 'the switch off')
+  assert.deepEqual(JSON.parse(await readFile(join(r.dir, 'phone-screen.json'), 'utf8')), { enabled: false })
+  // Turned on again with no phone paired, it stays on until a phone comes and goes.
+  await r.screen.setEnabled(true)
+  r.link.changed()
+  assert.equal((await r.screen.state()).enabled, true)
+})
 
 test('Mobile turning off ends the session as turnedOff, though no phone can hear it', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })

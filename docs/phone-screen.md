@@ -79,9 +79,10 @@ Turning on **Use this computer's apps from a phone** never turns on **Use apps
 for this phone**, even with only one phone paired: a phone that sees and drives
 the screen is an explicit choice, phone by phone.
 
-With no phone paired, the switch stays on (it is the computer's choice, kept for
-the next phone allowed), and its line says so: no phone is paired, so none can
-use this computer's apps. On the phone, Settings › Computer opens the paired
+Removing the last paired phone — at the desk, or with Disconnect on the phone —
+turns the switch off, so it is never left on with nothing to use it. Turned on
+again before any phone is paired, it stays on, and its line says so: no phone is
+paired, so none can use this computer's apps. On the phone, Settings › Computer opens the paired
 computer's details (name, status, when it was last heard from, Disconnect), and
 **Connect a computer** is its own row.
 
@@ -226,8 +227,9 @@ keeps painting while covered. The wire contract below does not change.
   browser windows apart — the same windows the phone could open and see in
   full. The switch's own description says so, where it is turned on.
 - **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per
-  phone at the desk, in the **Use apps** list under the switch (one switch per
-  paired phone, shown while the switch is on), removable at any time; removing
+  phone at the desk, in the **Use apps** list right under the switch (one switch
+  per paired phone, shown from the first paired phone and held until the desk's
+  switch is on, so turning it on never moves the page), removable at any time; removing
   it ends that phone's session at once. A phone's row in the Phones list names
   the tier with its others.
 - **Never allowed**, whatever the phone asks: HarnessDesk itself, Keychain

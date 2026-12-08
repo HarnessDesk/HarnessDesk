@@ -103,10 +103,13 @@ export const SWITCH_DESC = 'A phone you allow sees your open windows by title, a
 const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS.'
 const SWITCH_TURNING_OFF = 'Turning off.'
 /**
- * The switch is the desk's, not a phone's, so removing the last phone leaves it on; with no phone paired the row says
- * so (a fact that varies), so On does not read as a phone still using this computer's apps.
+ * Removing the last paired phone turns the switch off (the host does, whichever side removed it). It can still be on
+ * with no phone paired when it was turned on before any phone; the row says so (a fact that varies), so On does not
+ * read as a phone using this computer's apps.
  */
-export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. It stays on for the next phone you allow.'
+export const SWITCH_NO_PHONE = 'No phone is paired, so none can use this computer\'s apps. Removing the last phone turns this off.'
+/** The per-phone list is there from the first paired phone, its switches held until the desk's switch is on. */
+export const USE_APPS_NEEDS_SWITCH = 'Turn on Use this computer\'s apps from a phone first.'
 /**
  * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
  * phone's row name them; the question says what they let the phone do instead. Use apps is never part of it.
@@ -149,6 +152,17 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc
         control={<Button variant="outline" disabled={busy} onClick={actions.onStop}>Stop</Button>} />}
     </Rows>
+    {/* Right under the desk's switch, and there whether or not it is on: turning the switch on enables these in place
+        rather than adding a list that moves the page under the pointer. */}
+    {devices.length > 0 && <div>
+      <SectionHead name="Use apps" level="label" />
+      {!screen.enabled && <Text role="prose">{USE_APPS_NEEDS_SWITCH}</Text>}
+      <Rows>{devices.map(device => {
+        const allowed = device.tiers.includes('screen')
+        return <Row key={device.id} title={device.name}
+          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy || !screen.enabled} onCheckedChange={next => actions.onUseApps(device, next)} />} />
+      })}</Rows>
+    </div>}
     {screen.enabled && screen.reason === 'macos' && <Banner tone="warning">This computer needs macOS 14 or later to share its apps with a phone.</Banner>}
     {screen.enabled && screen.reason !== 'macos' && missing && <div>
       <SectionHead name="macOS permissions" level="label" />
@@ -157,14 +171,6 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
         return <Row key={permission} title={PERMISSION_NAMES[permission]} titleChip={<Chip tone="neutral">{granted ? 'Granted' : 'Not granted'}</Chip>}
           control={granted ? undefined : <Button variant="outline" disabled={busy} title="Asks macOS, or opens System Settings if macOS has asked before"
             onClick={() => actions.onAllowPermission(permission)}>Allow {PERMISSION_NAMES[permission]}</Button>} />
-      })}</Rows>
-    </div>}
-    {screen.enabled && devices.length > 0 && <div>
-      <SectionHead name="Use apps" level="label" />
-      <Rows>{devices.map(device => {
-        const allowed = device.tiers.includes('screen')
-        return <Row key={device.id} title={device.name}
-          control={<Switch aria-label={`Use apps on ${device.name}`} checked={allowed} disabled={busy} onCheckedChange={next => actions.onUseApps(device, next)} />} />
       })}</Rows>
     </div>}
   </Section>
@@ -186,19 +192,29 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
   const expired = usePassed(pairing?.expiresAt ?? null)
+  const used = !!pairing && state.usedCodes.includes(pairing.id)
+  // A used code's story ends when the phone that used it has been answered: "Allow this phone?" came up while it was
+  // used, and is gone now. From then on "A phone used this code." is history, so the row goes back to offering a code.
+  const [asked, setAsked] = useState<string | null>(null), [settled, setSettled] = useState<string | null>(null)
+  useEffect(() => {
+    if (!pairing || !used) return
+    if (state.pending.length > 0) setAsked(pairing.id)
+    else if (asked === pairing.id) setSettled(pairing.id)
+  }, [pairing, used, state.pending.length, asked])
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
+  const shown = pairing && settled === pairing.id ? null : pairing
   // New code here retires the code on the page before its answer comes back; while that request is out the page keeps
   // the old code up rather than calling it replaced for the moment between the two.
-  const gone = !pairing ? null : state.usedCodes.includes(pairing.id) ? 'used'
-    : state.replacedCodes.includes(pairing.id) && !busy ? 'replaced' : expired ? 'expired' : null
-  const live = pairing && !gone ? pairing : null
+  const gone = !shown ? null : used ? 'used'
+    : state.replacedCodes.includes(shown.id) && !busy ? 'replaced' : expired ? 'expired' : null
+  const live = shown && !gone ? shown : null
   return <>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
     <RefusedDevices refusals={state.refusals} more={state.refusalsMore} />
     <Section title="Add a phone">
       <Rows>
         <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live) : 'Shows a code that works once, for ten minutes.'}
-          control={<Button variant="outline" disabled={busy} onClick={onPair}>{pairing ? 'New code' : 'Show code'}</Button>} />
+          control={<Button variant="outline" disabled={busy} onClick={onPair}>{shown ? 'New code' : 'Show code'}</Button>} />
         {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
         {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
       </Rows>

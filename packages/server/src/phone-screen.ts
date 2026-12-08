@@ -24,6 +24,8 @@ export interface PhoneScreenLink {
   connection(device: string): { readonly route: 'nearby' | 'account'; readonly pressure: number } | null
   publish(event: ScreenEvent): void
   onDevicesChanged(listener: () => void): () => void
+  /** How many phones are paired now. */
+  paired(): number
 }
 
 /** The computer-use lease and grants, as the screen uses them. */
@@ -241,6 +243,8 @@ export class PhoneScreen {
   readonly #now: () => number
   readonly #listeners = new Set<() => void>()
   #link: PhoneScreenLink | null = null
+  /** Phones were paired at the last count: removing the last of them turns the switch off. */
+  #hadPhones = false
   #unlink: (() => void) | null = null
   #live: Live | null = null
   /** Sessions whose ending has not yet given the lease back. */
@@ -269,6 +273,7 @@ export class PhoneScreen {
   attach(link: PhoneScreenLink): () => void {
     this.#unlink?.()
     this.#link = link
+    this.#hadPhones = link.paired() > 0
     const off = link.onDevicesChanged(() => this.#devicesChanged())
     const detach = () => {
       off()
@@ -656,11 +661,24 @@ export class PhoneScreen {
   }
 
   #devicesChanged(): void {
+    const link = this.#link
+    if (!link) return
     const live = this.#live
-    if (!live || !this.#link) return
-    const phone = this.#link.device(live.device)
-    if (!phone || !phone.tiers.includes('screen')) { void this.#end(live, 'revoked'); return }
-    if (phone.name !== live.deviceName) { live.deviceName = phone.name; this.#changed() }
+    if (live) {
+      const phone = link.device(live.device)
+      if (!phone || !phone.tiers.includes('screen')) void this.#end(live, 'revoked')
+      else if (phone.name !== live.deviceName) { live.deviceName = phone.name; this.#changed() }
+    }
+    // The last paired phone removed, at the desk or from the phone: nothing is left to use this computer's apps, so
+    // the switch goes off with it rather than staying on for whichever phone is paired next. A desk that never had a
+    // phone keeps what the person set.
+    const hadPhones = this.#hadPhones
+    this.#hadPhones = link.paired() > 0
+    if (hadPhones && !this.#hadPhones && this.#settings.enabled()) {
+      void this.setEnabled(false).catch(error => {
+        this.options.logger.info('phone screen switch not turned off', { code: error instanceof Error ? error.name : 'failed' })
+      })
+    }
   }
 
   // ── checks ──
