@@ -395,3 +395,26 @@ it('shows "999+" once the count has reached its cap', () => {
   const { box } = mount({ ...linked, refusalsMore: 999, refusals: [{ reason: 'not-paired', at: Date.now(), name: null }] })
   expect(box.textContent).toContain('and 999+ more')
 })
+
+it('says what Allow grants in the words of the scope chips, and that Use apps stays off', () => {
+  const { box } = mount(linked)
+  expect(box.textContent).toContain('Allowing gives it Read, Run and Answer; Use apps stays off.')
+  expect(box.textContent).not.toContain('read the Lead\'s conversation, send to it')
+})
+
+it('while the switch is turning on, it shows where it is going and says the desk is checking with macOS', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: linked })
+  store.phone.changed({ method: 'screen/changed', params: { enabled: false, available: false, reason: 'off', permissions: { screenRecording: false, accessibility: false }, session: null } })
+  vi.spyOn(store.phone, 'refreshScreen').mockResolvedValue()
+  let finish!: () => void
+  vi.spyOn(store.phone, 'setScreenEnabled').mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  const box = await openPage(store)
+  expect(box.textContent).not.toContain('Turning on')
+  await act(async () => { (switchOf(box) as HTMLElement).click() })
+  expect(box.textContent).toContain('Turning on: checking Screen Recording and Accessibility with macOS.')
+  expect(switchOf(box)!.getAttribute('aria-busy')).toBe('true')
+  expect(switchOf(box)!.getAttribute('aria-checked')).toBe('true')
+  await act(async () => { finish() })
+  expect(box.textContent).not.toContain('Turning on')
+})

@@ -935,6 +935,12 @@ export interface HostMethods {
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }
+  /**
+   * A paired phone removes itself: Disconnect on the phone. The phone link names the caller in `device`; a call
+   * without it (the window) is refused, since the window has `phone/revoke`. The desk closes the phone's link at once
+   * as it does for any removed phone (4423), usually before this answer can arrive, and the phone takes either as done.
+   */
+  'phone/unpair': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef }; result: Record<string, never> }
   /** The window only: a paired phone's tiers, which is how the person grants or takes back Use apps (`screen`). */
   'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[] }; result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */

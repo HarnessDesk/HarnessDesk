@@ -75,6 +75,19 @@ public struct Request {
     }
 }
 
+/// What a pipe holds now, up to `count` bytes; nil at end of input. read(2) returns as soon as
+/// anything arrives. FileHandle's read(upToCount:) waits for the whole count or end of input, so a
+/// one-line request sat unanswered until the host gave up on it.
+public func readAvailable(_ fd: Int32, upTo count: Int = 4096) -> Data? {
+    var buffer = [UInt8](repeating: 0, count: count)
+    while true {
+        let n = read(fd, &buffer, count)
+        if n > 0 { return Data(buffer[0..<n]) }
+        if n < 0 && errno == EINTR { continue }
+        return nil
+    }
+}
+
 /// Incremental NDJSON framing retains at most one bounded request and one read
 /// chunk, discarding an oversized line before allowing the next request through.
 public final class BoundedLines {

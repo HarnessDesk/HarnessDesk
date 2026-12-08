@@ -188,6 +188,29 @@ test('the window sees who is waiting and can remove a phone, which ends its sess
   } finally { await s.done() }
 })
 
+test('Disconnect on a phone removes that phone from the desk, and only that phone', async () => {
+  const s = await rig()
+  try {
+    assert.equal(PHONE_POLICY.methods['phone/unpair'], 'read')
+    const first = await s.pair()
+    const kept = s.running.control.state().devices[0]!
+    const second = await s.pair()
+    const leaving = s.running.control.state().devices.find(device => device.id !== kept.id)!
+    // Whatever the phone names, the link names the caller: the second phone removes itself and nobody else.
+    const reply = second.request('phone/unpair', { device: { id: `phone:${kept.id}`, label: 'Spoofed' } }).catch(() => null)
+    assert.equal((await second.closedWith()).code, 4423)
+    await reply
+    const after = s.running.control.state()
+    assert.deepEqual(after.devices.map(device => device.id), [kept.id])
+    assert.equal(after.devices.some(device => device.id === leaving.id), false)
+    const still = await first.request('lead/thread/read')
+    assert.equal(still.ok, true, JSON.stringify(still))
+    // The window has its own Remove; without a phone's name the call is refused.
+    await assert.rejects(dispatch(s.ctx, 'phone/unpair', {}), (error: { wireCode?: string }) => error.wireCode === 'badInput')
+    first.close()
+  } finally { await s.done() }
+})
+
 test('with the phone link off, the window is told so', async () => {
   const d = await desk()
   const state = await dispatch(d.ctx, 'phone/state', {})

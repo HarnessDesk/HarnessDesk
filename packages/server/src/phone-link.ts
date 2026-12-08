@@ -114,6 +114,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'screen/keyframe': 'screen',
     'screen/stats': 'screen',
     'screen/stop': 'screen',
+    // Disconnect on the phone: it removes itself from this desk, and only itself (the link names the caller).
+    'phone/unpair': 'read',
   },
   topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
@@ -175,6 +177,8 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
 const PHONE_DEVICE_METHODS = new Set([
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
+  // Disconnect names the phone that asks, so a phone can never remove another.
+  'phone/unpair',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 const phoneDeviceRef = (device: Device) => ({

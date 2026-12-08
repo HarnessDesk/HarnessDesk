@@ -62,6 +62,8 @@ const UNREACHED = {
     'the raw attribution lookup is the pull half of the attribution already carried by git/record/list; the window reads those complete rows',
   'phone/sessions/list':
     'a paired phone is the caller, over the phone link: its allowlist is `PHONE_POLICY`, and the iOS app is outside the directories searched',
+  'phone/unpair':
+    'likewise — a paired phone removes itself here when the person chooses Disconnect; the window removes a phone with phone/revoke',
   'phone/teams/list':
     'likewise — the paired phone reads Teams through this projection, and the window already holds the full records',
   'phone/dashboard/read':

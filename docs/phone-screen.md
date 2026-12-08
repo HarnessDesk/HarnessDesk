@@ -54,6 +54,14 @@ minute picks up where it was; after a minute away the desk ends the session.
 
 The phone keeps the last picture while the screen is still; nothing is sent then.
 
+When the phone cannot use the desk's apps, **Use apps** says why and where it
+is changed, from `screen/state`: the desk's switch is off (Settings › Mobile on
+the computer), this phone is not allowed (its own **Use apps** switch further
+down the same page), macOS is older than 14, a grant is missing (named, in
+System Settings › Privacy & Security on the computer), or the screen is locked.
+Only a state the phone could not read at all says the computer is unreachable,
+and the phone reads it again whenever its link to the desk comes back.
+
 ## Why it is part of the desk, not a plugin
 
 A plugin was considered and rejected. Four facts decide it:
@@ -179,7 +187,12 @@ keeps painting while covered. The wire contract below does not change.
   pane in System Settings once macOS has asked before (the helper never
   prompts); below macOS 14 the reason shows with no button. The page reads the
   state again whenever the desk window regains focus, and draws the switch
-  held until the first answer; reads never disable the page's controls. A running session shows
+  held until the first answer; reads never disable the page's controls.
+  Turning it on reads the grants from the helper, which answers in
+  milliseconds; the row says it is checking them, with a spinner, until the
+  desk answers, and reads that arrive together share one question to the
+  helper. (The helper once read its input in 4096-byte blocks, so a one-line
+  request waited out the 15-second timeout; it now reads what the pipe holds.) A running session shows
   under the switch — the phone, the app and the window title — with **Stop**,
   which ends it as `stoppedAtDesk`.
 - **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per
