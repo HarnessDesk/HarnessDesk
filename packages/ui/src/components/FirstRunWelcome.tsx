@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -21,6 +21,15 @@ export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, a
 
 /** Three first tasks that work in any folder, so the first send needs no idea of its own. */
 export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
+
+/**
+ * How many not-yet-added programs a ready desk shows before the rest fold
+ * behind one row. With a runtime that can already take the task, the list is
+ * a side door, and a Mac with eight agent programs installed pushed the
+ * folder — the one choice left before a first send — under the fold (blind
+ * test round 9, tester B's goal P2).
+ */
+export const WELCOME_OFFERS_SHOWN = 2
 
 /** An offer is not a runtime yet: its face is drawn from its key and name, as the Add a runtime page draws one. */
 const OfferFace = ({ offer }: { offer: InstalledOffer }) => {
@@ -116,6 +125,12 @@ export const FirstRunWelcome = ({
   for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
   for (const key of rows.keys()) if (!slots.current.includes(key)) slots.current.push(key)
   const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
+  // A desk that cannot take the task yet needs every offer in view, since one
+  // of them is how it gets ready. A ready one shows a few and folds the rest.
+  const [allOffers, setAllOffers] = useState(false)
+  const offerKeys = orderedRows.flatMap(row => row.kind === 'offer' ? [row.key] : [])
+  const foldedOffers = ready && !allOffers ? offerKeys.slice(WELCOME_OFFERS_SHOWN) : []
+  const shownRows = orderedRows.filter(row => !foldedOffers.includes(row.key))
 
   // With nothing ready yet, the one line under the list names the moves that would make it so.
   const moves = [
@@ -130,9 +145,19 @@ export const FirstRunWelcome = ({
           <Text as="h2" role="page">Welcome to HarnessDesk</Text>
           <Text as="p" role="prose" align="center">{WELCOME_PITCH}</Text>
         </ConversationEmptySection>
+        {/* The folder comes first and is the page's one primary action: with a
+            runtime ready it is the only choice left before a first send. */}
+        {ready && (folder ? (
+          <Text as="p" role="meta" align="center">
+            Working in <Text as="span" role="row">{folder}</Text>{' · '}
+            <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
+          </Text>
+        ) : (
+          <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
+        ))}
         <ConversationEmptySection align="start">
           <Rows aria-label="Runtimes">
-            {orderedRows.map(row => row.kind === 'runtime' ? (() => {
+            {shownRows.map(row => row.kind === 'runtime' ? (() => {
               const info = row.info
               const state = states.get(info.id) ?? 'unknown'
               return (
@@ -155,18 +180,14 @@ export const FirstRunWelcome = ({
                   )} />
               )
             })())}
+            {foldedOffers.length > 0 && (
+              <Row title={`${foldedOffers.length} more installed on this Mac`}
+                control={<Button type="button" size="sm" variant="ghost" onClick={() => setAllOffers(true)}>Show</Button>} />
+            )}
           </Rows>
         </ConversationEmptySection>
         {ready ? (
           <>
-            {folder ? (
-              <Text as="p" role="meta" align="center">
-                Working in <Text as="span" role="row">{folder}</Text>{' · '}
-                <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
-              </Text>
-            ) : (
-              <Button type="button" variant="outline" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
-            )}
             <ConversationEmptySection>
               <Text as="span" role="meta">Or start from an example</Text>
               <InlineParts role="group" aria-label="Examples">

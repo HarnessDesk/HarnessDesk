@@ -48,6 +48,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('menuitemradio', { name: /Gamma/ })).toBeVisible()
   })
 
+  test(`a ready desk leads with the folder and folds all but two offers in ${theme}`, async ({ page }) => {
+    await open(page, theme)
+    const choose = welcome(page).getByRole('button', { name: 'Choose folder…', exact: true })
+    await expect(choose).toHaveAttribute('data-variant', 'default')
+    const list = welcome(page).locator('[aria-label="Runtimes"]')
+    expect((await choose.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y)
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma|Delta|Epsilon)$/ })).toHaveCount(2)
+    await expect(list).toContainText('2 more installed on this Mac')
+    await list.getByRole('button', { name: 'Show', exact: true }).click()
+    await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma|Delta|Epsilon)$/ })).toHaveCount(4)
+  })
+
   test(`an example fills the composer without sending, and the folder is one click in ${theme}`, async ({ page }) => {
     await open(page, theme)
     const text = page.locator('[data-slot="composer-text"]')

@@ -1925,6 +1925,24 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).not.toContain('Or start from an example')
   })
 
+  it('leads a ready desk with the folder and folds all but two offers behind one row', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace: null })
+    vi.mocked(store.agentCatalog).mockResolvedValue(['beta', 'gamma', 'delta', 'epsilon'].map(key => installedTemplate(key, key[0]!.toUpperCase() + key.slice(1))))
+    render(store, null)
+    await act(async () => {})
+    const buttons = () => [...welcome()!.querySelectorAll<HTMLButtonElement>('button')]
+    const choose = buttons().find(button => button.textContent === 'Choose folder…')!
+    expect(choose.getAttribute('data-variant')).toBe('default')
+    // The folder sits above the list, so a long list never pushes it out of view.
+    expect(choose.compareDocumentPosition(welcome()!.querySelector('[aria-label="Runtimes"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const adds = () => buttons().filter(button => /^Add /.test(button.getAttribute('aria-label') ?? '')).map(button => button.getAttribute('aria-label'))
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
+    expect(welcome()?.textContent).toContain('2 more installed on this Mac')
+    await act(async () => buttons().find(button => button.textContent === 'Show')!.click())
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma', 'Add Delta', 'Add Epsilon'])
+    expect(welcome()?.textContent).not.toContain('more installed on this Mac')
+  })
+
   it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null })
     render(store, null)

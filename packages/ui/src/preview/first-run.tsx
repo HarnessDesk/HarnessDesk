@@ -7,7 +7,8 @@ import { StoreProvider } from '../state/context'
 import { previewStore, runtime } from './harness'
 import '../styles/app.css'
 
-const names = ['Alpha', 'Beta', 'Gamma']
+// Four programs installed but not added, so a ready desk shows two and folds the rest.
+const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']
 // Gamma is known by a second name too, so the gallery and frames show the alias chip.
 const ALIAS: Record<string, string> = { Gamma: 'Gamma Classic' }
 const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name, ...(ALIAS[name] ? { alias: ALIAS[name] } : {}) } }))
