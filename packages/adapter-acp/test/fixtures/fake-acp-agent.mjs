@@ -705,6 +705,18 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  if (text.includes('ask and move on')) {
+    // An agent that asks, then ends its prompt without waiting for the answer.
+    void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'tc-moved-on', title: 'poke_the_other_thing', kind: 'other' },
+      options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).then(({ outcome }) => sequence(`permission ${outcome.outcome}`), () => sequence('permission failed'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    say('moved on.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('use the tool')) {
     update(state.id, {
       sessionUpdate: 'tool_call',

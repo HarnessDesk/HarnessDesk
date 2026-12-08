@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import type { AgentEvent } from '@harnessdesk/protocol'
+
+import { AcpRuntime } from '../src/index.js'
+
+// A stopped or ended turn closes the permission requests it left open, as the
+// Codex adapter does; a question (AskUserQuestion, a form) stays the desk's, as
+// docs/decisions.md says every stopped turn's question does.
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
+
+const rig = async (t: TestContext) => {
+  const sequence = join(mkdtempSync(join(tmpdir(), 'acp-stopped-')), 'sequence.log')
+  const runtime = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SEQUENCE: sequence },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const events: AgentEvent[] = []
+  runtime.subscribe((event) => events.push(event))
+  const until = async (predicate: (event: AgentEvent) => boolean, timeoutMs = 5000): Promise<AgentEvent> => {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const found = events.find(predicate)
+      if (found) return found
+      if (Date.now() > deadline) throw new Error(`timed out; saw ${events.map((e) => e.type).join(', ')}`)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+  const lines = () => (existsSync(sequence) ? readFileSync(sequence, 'utf8').split('\n').filter(Boolean) : [])
+  return { runtime, events, until, lines }
+}
+
+const requested = (event: AgentEvent) => (event as Extract<AgentEvent, { type: 'approval/requested' }>).approval
+
+test('a stop closes the turn’s open permission request before the turn ends, and a late answer does nothing', async (t) => {
+  const { runtime, events, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'use the tool' }])
+  const approval = requested(await until((event) => event.type === 'approval/requested'))
+  await session.interrupt()
+  const resolved = await until((event) => event.type === 'approval/resolved')
+  assert.ok(resolved.type === 'approval/resolved' && resolved.approvalId === approval.id)
+  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'abandoned')
+  const completed = await until((event) => event.type === 'turn/completed')
+  assert.ok(events.indexOf(resolved) < events.indexOf(completed), 'the card closes before the turn is told ended')
+  // The agent heard `cancelled`, not an allow: the tool never ran.
+  const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+  const tool = turn.items.find((item) => item.type === 'toolCall')
+  assert.ok(tool && tool.type === 'toolCall' && tool.status === 'failed', JSON.stringify(tool))
+  await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+  assert.equal(events.filter((event) => event.type === 'approval/resolved').length, 1, 'a late answer resolves nothing')
+})
+
+test('a turn that ends with a permission request still open closes it, and the agent hears cancelled', async (t) => {
+  const { runtime, events, until, lines } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'ask and move on' }])
+  const approval = requested(await until((event) => event.type === 'approval/requested'))
+  const completed = await until((event) => event.type === 'turn/completed')
+  const resolved = events.find((event) => event.type === 'approval/resolved')
+  assert.ok(resolved && resolved.type === 'approval/resolved' && resolved.approvalId === approval.id)
+  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'abandoned')
+  assert.ok(events.indexOf(resolved) < events.indexOf(completed))
+  const deadline = Date.now() + 2_000
+  while (!lines().includes('permission cancelled') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+  assert.ok(lines().includes('permission cancelled'), lines().join('\n'))
+})
+
+test('a stopped turn’s question stays on the desk, unanswered, so a late answer is still heard', async (t) => {
+  const { runtime, events, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'ask me' }])
+  const approval = requested(await until((event) => event.type === 'approval/requested'))
+  assert.equal(approval.type, 'userInput')
+  await session.interrupt()
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(events.some((event) => event.type === 'approval/resolved'), false, 'the question was not closed')
+  await session.respondToApproval(approval.id, { type: 'answers', answers: { q: ['answer-1'] } })
+  const resolved = await until((event) => event.type === 'approval/resolved')
+  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'decided')
+})
