@@ -840,8 +840,9 @@ interface CommitResult {
  * It commits the repositories the dialog counted when it opened, and only those: one that has changes since was not
  * agreed to, and a repository that was clean then is left alone however it looks now. Each of them is read again as
  * its turn comes. One committed meanwhile has nothing left to commit, and an empty commit is an error nobody asked
- * for. One with files in conflict is not committed, and a merge that waits for its commit with no file listed is
- * reported rather than finished here: both are the person's to settle from the repository's own Commit….
+ * for. One with files in conflict is not committed, and neither is one with a merge, cherry-pick or revert waiting for
+ * its commit, whatever files it lists: that commit has a message of its own, which one shared message would replace.
+ * Both are reported rather than finished here, and are the person's to settle from the repository's own Commit….
  */
 const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepository[]; changed: readonly ProjectRepository[]; onRan: () => void }) => {
   const store = useStore()
@@ -865,10 +866,10 @@ const CommitAll = ({ members, changed, onRan }: { members: readonly ProjectRepos
           if (!status) throw new Error('This folder is not a git repository.')
           const conflicted = distinctFiles(status.files.filter((file) => file.status === 'conflicted'))
           if (conflicted > 0) throw new Error(`${conflicted} file${conflicted === 1 ? '' : 's'} in conflict. Resolve ${conflicted === 1 ? 'it' : 'them'} first.`)
-          if (status.files.length === 0) {
-            if (status.concluding) throw new Error(`A ${status.concluding} waits for its commit, with no file left to add to it. Commit it from its own Commit….`)
-            continue
-          }
+          // A merge, cherry-pick or revert is finished by one commit that starts from git's own message, which the
+          // shared message here would replace: so it is refused whatever files it lists, or none.
+          if (status.concluding) throw new Error(`A ${status.concluding} waits for its commit, with a message of its own. Finish it from this repository's Commit… instead.`)
+          if (status.files.length === 0) continue
           await store.transport.request('git/commitAll', { root: member.path, message: text })
           done.push({ ...member, error: null })
         } catch (thrown) {

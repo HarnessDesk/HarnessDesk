@@ -3161,11 +3161,14 @@ person says make up the project.
   checkout, stays one list.
 - **Commit all…** sits above the groups. It asks for one message and commits
   every repository that had changes when its dialog opened, one after another,
-  each as its own commit. A repository with files in conflict, or a merge that
-  waits for its commit with no file left to add, is not committed and is
-  reported with its reason; one that git refuses is reported and the rest go
-  on. The dialog then lists each as **Committed** or **Not committed**. There
-  is no undoing it from here: each commit is undone in its own repository.
+  each as its own commit. A repository with files in conflict is not
+  committed, and neither is one with a merge, cherry-pick or revert waiting
+  for its commit, whatever files it lists: that commit has a message of its
+  own, which one shared message would replace, so it is left for the
+  repository's own **Commit…** and the reason says so. One that git refuses is
+  reported and the rest go on. The dialog then lists each as **Committed** or
+  **Not committed**. There is no undoing it from here: each commit is undone in
+  its own repository.
 - **In a conversation.** On agents that accept extra folders, a conversation
   started or opened again in the project is given the linked repositories to
   read and change, as well as its own folder. Removing a link takes it back the

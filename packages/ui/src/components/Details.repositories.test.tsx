@@ -504,7 +504,46 @@ describe('Commit all…', () => {
     expect(rows[0]!.textContent).toContain('web')
     expect(rows[0]!.textContent).toContain('Not committed')
     expect(rows[0]!.textContent).toContain('merge')
+    expect(rows[0]!.textContent).toContain('Commit… instead')
     expect(rows[1]!.textContent).toContain('Committed')
+  })
+
+  it.each(['merge', 'cherry-pick', 'revert'] as const)('does not finish a %s with the shared message, and sends the person to that repository\'s own Commit…', async (conclusion) => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    // web is partway through it with every conflict settled: files are listed, and the commit that finishes it is still owed.
+    view.concludes.set('/acme/web', conclusion)
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([{ root: '/acme/api', message: 'Ship login' }])
+    const rows = [...view.dialog()!.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+    expect(rows[0]!.textContent).toContain('web')
+    expect(rows[0]!.textContent).toContain('Not committed')
+    expect(rows[0]!.textContent).toContain(`A ${conclusion} waits for its commit`)
+    // The way out is named once, and its label is not left with a second stop after its own ellipsis.
+    expect(rows[0]!.textContent).toContain('this repository\'s Commit… instead.')
+    expect(rows[0]!.textContent).not.toContain('….')
+    expect(rows[1]!.textContent).toContain('api')
+    expect(rows[1]!.textContent).toContain('Committed')
+    expect(rows[1]!.textContent).not.toContain('Not committed')
+    // Nothing was done to web, and the other repository's commit stands.
+    expect(view.trees.get('/acme/web')).toEqual(changed('a.ts', 'b.ts'))
+  })
+
+  it('names the conflicts first when a merge that waits has files in conflict', async () => {
+    const view = await threeWithTwoDirty()
+    await act(async () => view.strip()!.click())
+    await view.typeMessage('Ship login')
+    view.trees.set('/acme/web', [{ path: 'a.ts', status: 'conflicted', staged: false }, ...changed('b.ts')])
+    view.concludes.set('/acme/web', 'merge')
+    await act(async () => view.inDialog('Commit all')!.click())
+    await frame()
+    expect(view.calls('git/commitAll')).toEqual([{ root: '/acme/api', message: 'Ship login' }])
+    const rows = [...view.dialog()!.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+    expect(rows[0]!.textContent).toContain('Not committed')
+    expect(rows[0]!.textContent).toContain('1 file in conflict')
+    expect(rows[0]!.textContent).not.toContain('waits for its commit')
   })
 
   it('refreshes every group afterwards: a committed repository shows clean', async () => {

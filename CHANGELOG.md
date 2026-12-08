@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A folder holding several repositories opens as one project.** Changes shows each repository, Commit all commits them together, and a conversation there can work across all of them.
+- **A folder holding several repositories opens as one project.** Changes shows each repository, Commit all commits each repository in turn with one message, and a conversation there can work across all of them.
 - **Request independent review works after the agent has committed.** It refused with "no recorded starting commit" whenever the agent committed during its turn, which Claude Code and OpenCode do on their own. The desk now records the commit a conversation starts on when its first message is sent, and reviews from there; an older conversation with none reviews from where its worktree branched.
 - **Add a note on a line of the diff and send them all to the agent.** Pick a line (Shift for a range) in Changes, choose **Add note…**, and write what should change. The notes collect above the diff, and **Send notes to agent** sends them as one message with each file, lines, quoted code and note.
 - **A Flow that reviews changes says so instead of refusing a project start.** In Flows, its **Start Team** is off with a line saying it starts from a branch, a pull request, or a conversation's review.
