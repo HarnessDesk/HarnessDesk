@@ -197,6 +197,16 @@ export const EditorSurface = ({
   // when the view was built.
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
+  /**
+   * Where a selection starts when its character has no screen position yet
+   * (a line not drawn, a layout not measured): the line's own block from the
+   * height map, at the content's left edge. A pick from the note "+" or ⌥⌘N
+   * always gets an anchor, so its note opens rather than doing nothing.
+   */
+  const lineRect = (current: EditorView, pos: number): DOMRect => {
+    const block = current.lineBlockAt(pos), content = current.contentDOM.getBoundingClientRect()
+    return new DOMRect(content.left, current.documentTop + block.top, 0, block.height)
+  }
   const reportSelection = (current: EditorView, selectionChanged = false): void => {
     // Removed text is a native widget selection, not a range in the current
     // document. FileView owns its quote and refreshes its geometry on scroll.
@@ -208,7 +218,7 @@ export const EditorSurface = ({
     const { from, to, empty } = current.state.selection.main
     if (empty) { onSelectionRef.current?.(null, selectionChanged); return }
     const at = current.coordsAtPos(from)
-    onSelectionRef.current?.({ source: current.state.doc.toString(), from, to, rect: at ? new DOMRect(at.left, at.top, at.right - at.left, at.bottom - at.top) : null }, selectionChanged)
+    onSelectionRef.current?.({ source: current.state.doc.toString(), from, to, rect: at ? new DOMRect(at.left, at.top, at.right - at.left, at.bottom - at.top) : lineRect(current, from) }, selectionChanged)
   }
 
   const onChangeRef = useRef(onChange)
