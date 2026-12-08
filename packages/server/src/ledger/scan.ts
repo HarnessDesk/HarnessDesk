@@ -441,14 +441,20 @@ const parseTime = (value: unknown): number | null => {
  * before it was rejected, and `offset` alone said none of it had been,
  * which a shared Insight budget took at face value.
  */
-const readLines = async (
+export const readLines = async (
   path: string,
   offset: number,
   onLine: (record: unknown, bytes: number) => void,
   budget?: number,
   resumeSize?: number,
+  /** The read size; left to the stream's default except where a test splits lines across many reads. */
+  chunkBytes?: number,
 ): Promise<{ offset: number; bytesRead: number; limited?: boolean }> => {
-  const stream = nodeFs.createReadStream(path, budget === undefined ? { start: offset } : { start: offset, end: offset + budget - (resumeSize === undefined ? 0 : 1) })
+  const stream = nodeFs.createReadStream(path, {
+    start: offset,
+    ...(budget === undefined ? {} : { end: offset + budget - (resumeSize === undefined ? 0 : 1) }),
+    ...(chunkBytes === undefined ? {} : { highWaterMark: chunkBytes }),
+  })
   let consumed = offset
   let pending: Buffer = Buffer.alloc(0)
   /* Chunks of a line still waiting for its `\n`, joined once it arrives.

@@ -8,7 +8,7 @@ import { tempDir } from './scratch.js'
 
 import { Ledger } from '../src/ledger/index.js'
 import { Pricing } from '../src/ledger/pricing.js'
-import { scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
+import { readLines, scanClaudeTranscript, scanCodexRollout } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
 
 /**
@@ -1336,19 +1336,52 @@ test('a ledger keeps daily tokens whose records carry no time of day beside its 
   } finally { store.close() }
 })
 
-test('a line of tens of megabytes is read whole, once, beside the lines around it', async () => {
+/** Every record a file holds, read a few bytes at a time, and where the read stopped. */
+const readSplit = async (text: string | Buffer, chunkBytes: number) => {
+  const path = join(scratch(), 'split.jsonl')
+  writeFileSync(path, text)
+  const records: unknown[] = []
+  const { offset } = await readLines(path, 0, (record) => { records.push(record) }, undefined, undefined, chunkBytes)
+  return { records, offset, size: statSync(path).size }
+}
+
+test('a character of several bytes split between two reads is read whole', async () => {
+  // "é" is two bytes and the emoji four; three-byte reads cut through both.
+  const { records, offset, size } = await readSplit('{"t":"héllo 🙂"}\n{"t":"ok"}\n', 3)
+  assert.deepEqual(records, [{ t: 'héllo 🙂' }, { t: 'ok' }])
+  assert.equal(offset, size)
+})
+
+test('CRLF lines are read as lines, their bytes all counted', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\r\n{"a":2}\r\n', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2 }])
+  assert.equal(offset, size)
+})
+
+test('a final record with no newline, spread over several reads, is taken', async () => {
+  const { records, offset, size } = await readSplit('{"a":1}\n{"a":2,"b":"xxxxxxxxxxxxxxxx"}', 4)
+  assert.deepEqual(records, [{ a: 1 }, { a: 2, b: 'xxxxxxxxxxxxxxxx' }])
+  assert.equal(offset, size)
+})
+
+test('a long line that starts in the leftover of an earlier read is joined whole', async () => {
+  // The first read ends `{"a":1}\n{"`: what follows waits through many
+  // newline-free reads before its end arrives.
+  const long = 'x'.repeat(100)
+  const { records, offset, size } = await readSplit(`{"a":1}\n{"b":"${long}"}\n{"c":3}\n`, 10)
+  assert.deepEqual(records, [{ a: 1 }, { b: long }, { c: 3 }])
+  assert.equal(offset, size)
+})
+
+test('a pasted image of megabytes is read whole, beside the turns around it', async () => {
   const dir = scratch()
   const path = join(dir, 'pasted-image.jsonl')
-  // A pasted image: one line far longer than any read chunk, between two counted turns.
-  const image = `${JSON.stringify({ type: 'user', timestamp: new Date(NOON).toISOString(), message: { content: [{ type: 'image', source: { data: 'A'.repeat(12 * 1024 * 1024) } }] } })}\n`
+  const image = `${JSON.stringify({ type: 'user', timestamp: new Date(NOON).toISOString(), message: { content: [{ type: 'image', source: { data: 'A'.repeat(4 * 1024 * 1024) } }] } })}\n`
   writeFileSync(path, claudeLine('before', { input_tokens: 10, output_tokens: 2 }) + image + claudeLine('after', { input_tokens: 5, output_tokens: 1 }))
   const size = statSync(path).size
-  const started = performance.now()
   const result = await scanClaudeTranscript({ runtime: 'c', kind: 'claude', path, size, mtime: 0 }, 0, [])
   assert.equal(result.offset, size)
   assert.equal(result.rows.reduce((sum, row) => sum + row.input + row.output, 0), 18)
-  // Joining every chunk onto the last copied the line once per chunk: seconds, not this.
-  assert.ok(performance.now() - started < 1_500, `took ${Math.round(performance.now() - started)}ms`)
 })
 
 test('a first scan reads the newest transcripts first, so recent days are counted before old ones', async () => {

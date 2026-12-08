@@ -684,6 +684,12 @@ export interface AppSnapshot {
   readonly usageAsked?: readonly RuntimeId[]
   /** Progress of the transcript scan behind the money figures. */
   readonly scan: ScanProgress | null
+  /**
+   * Bumped when a running scan's figures are worth asking for again: the
+   * moment anything is counted, then at most every `SCAN_REFRESH_MS`. One
+   * tick for the window, so two Dashboards never double the reads.
+   */
+  readonly scanRefresh: number
 
   /**
    * The inspector on screen, wherever it is docked — right panel, bottom
@@ -1042,6 +1048,7 @@ const EMPTY: AppSnapshot = {
   historyCursor: null,
   usage: [],
   scan: null,
+  scanRefresh: 0,
   workbench: EMPTY_WORKBENCH,
   layout: EMPTY_WORKBENCH.main,
   activeSessionKey: null,

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
-import { dockViews, terminals as terminalsIn } from './workbench'
+import { activeView, dockViews, terminals as terminalsIn } from './workbench'
 import { BLANK, type BrowserView, type PaneId } from './layout'
 import type { TransportEvents } from '../lib/transport'
 
@@ -591,6 +591,9 @@ it('says in the blank tab when the project stopped before printing an address, w
 for (const [label, run] of [
   ['a server that stops after printing its address', () => { output('  Local: http://localhost:5190/\n'); exited(1) }],
   ['a command that ends cleanly', () => { output('built in 2s\n'); exited(0) }],
+  ['a run stopped with Ctrl-C', () => { output('starting\n'); exited(130) }],
+  ['a run stopped by a signal', () => { output('starting\n'); exited(143) }],
+  ['a terminal the person closed', () => { output('starting\n'); store.closeTerminal('fixture-pty'); exited(1) }],
 ] as const) {
   it(`does not call ${label} a failure`, async () => {
     await store.selectRuntime(RUNTIME)
@@ -602,3 +605,37 @@ for (const [label, run] of [
     expect(store.getSnapshot().browserRunFailures.size).toBe(0)
   })
 }
+
+it('reads a character split across two output chunks whole', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  const bytes = new TextEncoder().encode('✗ Cannot find module “vite”\n')
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  const send = (part: Uint8Array) => handlers.onNotification({ method: 'terminal/output', params: { terminalId: 'fixture-pty', data: btoa(String.fromCharCode(...part)) } } as never)
+  // The cut falls inside the three bytes of ✗.
+  send(bytes.slice(0, 1))
+  send(bytes.slice(1))
+  exited(1)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)?.line).toBe('✗ Cannot find module “vite”')
+})
+
+it('Open terminal brings the terminal forward where no conversation holds the frame', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  let next = 0
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  request.mockImplementation(((method: HostMethodName, params: unknown) => method === 'terminal/open'
+    ? Promise.resolve({ terminalId: `pty-${++next}`, runtime: RUNTIME })
+    : fallback(method as never, params as never)) as never)
+  await store.openTerminal({ cwd: PROJECT })
+  await store.openTerminal({ cwd: PROJECT })
+  const active = () => activeView(store.getSnapshot().workbench.bottom)?.view
+  expect(active()).toMatchObject({ terminalId: 'pty-2' })
+  store.showTerminal('pty-1')
+  expect(active()).toMatchObject({ terminalId: 'pty-1' })
+})

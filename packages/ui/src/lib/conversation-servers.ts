@@ -24,6 +24,18 @@ export const firstLocalUrl = (output: string): string | null => {
   return null
 }
 
+/**
+ * One base64 chunk of terminal output as text, through a decoder kept for
+ * that terminal: a character of several bytes split between two chunks comes
+ * out whole, where `atob` alone reads every byte as a Latin-1 character.
+ */
+export const decodeTerminalChunk = (decoder: TextDecoder, data: string): string => {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return decoder.decode(bytes, { stream: true })
+}
+
 /** Long enough for `sh: vite: command not found` and most of a stack trace's first line. */
 const LAST_LINE_CHARS = 240
 

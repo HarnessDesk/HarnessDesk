@@ -216,7 +216,7 @@ describe('BrowserPane blank page', () => {
     // Reading what the project would run starts nothing.
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)
-    expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active })
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active }))
   })
 
   test('installs and then runs, as one press, a checkout whose packages were never installed', async () => {
@@ -235,7 +235,26 @@ describe('BrowserPane blank page', () => {
     expect(button!.title).toContain('npm ci, then npm run dev')
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)
-    expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm ci && npm run dev', paneId: 'p1', tabId: view.active })
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm ci && npm run dev', paneId: 'p1', tabId: view.active }))
+  })
+
+  test('reads the commands again at the press, so packages installed since are not installed twice', async () => {
+    const harness = storeOf()
+    let installed = false
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'npm run dev', ...(installed ? {} : { installFirst: 'npm ci' }) } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Install and run')
+    expect(button).toBeDefined()
+    // The person ran the install in a terminal of their own meanwhile.
+    installed = true
+    click(button)
+    await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm run dev', paneId: 'p1', tabId: view.active }))
   })
 
   test('says when the project stopped before opening a page, with its last line and a way to the terminal', async () => {

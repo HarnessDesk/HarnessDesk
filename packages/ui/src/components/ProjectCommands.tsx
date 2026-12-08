@@ -91,7 +91,13 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
       : `Runs ${shown} in a terminal beside this page, which runs this project’s own scripts, and opens the address it prints here.`}
     onClick={() => {
       setBusy(true)
-      void store.runProjectInBrowser({ cwd, command: install ? `${install} && ${command}` : command, ...(session ? { session } : {}), paneId, tabId }).finally(() => setBusy(false))
+      // Read again at the press: packages installed since the card was read
+      // (in a terminal, by another run) are not installed a second time.
+      void store.transport.request('workspace/commands/read', { root: cwd }).then(fresh => fresh, () => commands).then(now => {
+        const run = now?.run ?? now?.suggestedRun ?? command
+        const first = now?.installFirst
+        return store.runProjectInBrowser({ cwd, command: first ? `${first} && ${run}` : run, ...(session ? { session } : {}), paneId, tabId })
+      }).finally(() => setBusy(false))
     }}>
     {busy ? 'Starting…' : install ? 'Install and run' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
   </Button>

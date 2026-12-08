@@ -220,53 +220,52 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('$1,314')
   })
 
-  it('asks again as soon as a first scan has counted anything, then every few seconds, and shows the partial totals as still counting', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    try {
-      const store = makeStore()
-      const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
-        coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
-        rows: [], daily: [], scannedAt: null }
-      // What the store holds after the newest transcripts: real rows, no finished scan behind them yet.
-      const partial = { ...empty, totalCost: 210, totalTokens: 400_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
-        daily: [{ day: Date.now(), runtime: 'good', cost: 210, tokens: 400_000 }] }
-      let snapshot = { ...store.getSnapshot(), scan: { running: true, filesDone: 0, filesTotal: 7115, bytesDone: 0, bytesTotal: 0,
-        startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
-      const listeners = new Set<() => void>()
-      const progress = async (filesDone: number) => {
-        await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone } }; listeners.forEach(listener => listener()) })
-        await act(async () => { await Promise.resolve() })
-      }
-      store.getSnapshot = () => snapshot
-      store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
-      store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) > 0 ? partial : empty) as never)
-      await render('overview', store)
-      expect(host.textContent).toContain('Reading transcripts…')
-      // Twenty files of seven thousand is far short of a tenth: asked at once all the same.
-      const asked = vi.mocked(store.ledger).mock.calls.length
-      await progress(20)
-      expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
-      expect(host.textContent).toContain('$210')
-      expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
-      expect(host.textContent).not.toContain('Reading transcripts…')
-
-      // Progress within a few seconds of the last read asks nothing new; the
-      // read follows once they pass. Until that answer lands the last one
-      // stays on screen: the figures never blank back to a dash between two totals.
-      const waiting: ((value: unknown) => void)[] = []
-      const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
-      const before = vi.mocked(store.ledger).mock.calls.length
-      vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
-      await progress(40)
-      expect(vi.mocked(store.ledger).mock.calls.length).toBe(before)
-      expect(host.textContent).toContain('Still counting · 40 of 7,115 files')
-      await act(async () => { vi.advanceTimersByTime(3_000) })
+  it('asks again on each of the store’s scan ticks, not on each file, and shows the partial totals as still counting', async () => {
+    const store = makeStore()
+    const empty = { days: 30, currency: 'USD', totalCost: 0, totalTokens: 0, provenance: 'listPrice',
+      coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: 30 },
+      rows: [], daily: [], scannedAt: null }
+    // What the store holds after the newest transcripts: real rows, no finished scan behind them yet.
+    const partial = { ...empty, totalCost: 210, totalTokens: 400_000, coverage: { ...empty.coverage, priced: 1, daysCovered: 30 },
+      daily: [{ day: Date.now(), runtime: 'good', cost: 210, tokens: 400_000 }] }
+    let snapshot = { ...store.getSnapshot(), scanRefresh: 0, scan: { running: true, filesDone: 0, filesTotal: 7115, bytesDone: 0, bytesTotal: 0,
+      startedAt: Date.now(), finishedAt: null, error: null } } as AppSnapshot
+    const listeners = new Set<() => void>()
+    const progress = async (filesDone: number, tick = false) => {
+      await act(async () => {
+        snapshot = { ...snapshot, scanRefresh: snapshot.scanRefresh + (tick ? 1 : 0), scan: { ...snapshot.scan!, filesDone } }
+        listeners.forEach(listener => listener())
+      })
       await act(async () => { await Promise.resolve() })
-      expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
-      expect(host.textContent).toContain('$210')
-      await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
-      expect(host.textContent).toContain('$480')
-    } finally { vi.useRealTimers() }
+    }
+    store.getSnapshot = () => snapshot
+    store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+    store.ledger = vi.fn(async () => ((snapshot.scan?.filesDone ?? 0) > 0 ? partial : empty) as never)
+    await render('overview', store)
+    expect(host.textContent).toContain('Reading transcripts…')
+    // Twenty files of seven thousand: the store ticks at the first count, and the figures follow.
+    const asked = vi.mocked(store.ledger).mock.calls.length
+    await progress(20, true)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
+    expect(host.textContent).toContain('$210')
+    expect(host.textContent).toContain('Still counting · 20 of 7,115 files')
+    expect(host.textContent).not.toContain('Reading transcripts…')
+
+    // Progress between ticks asks nothing new; the next tick does. Until that
+    // answer lands the last one stays on screen: the figures never blank back
+    // to a dash between two totals.
+    const waiting: ((value: unknown) => void)[] = []
+    const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
+    const before = vi.mocked(store.ledger).mock.calls.length
+    vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
+    await progress(40)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBe(before)
+    expect(host.textContent).toContain('Still counting · 40 of 7,115 files')
+    await progress(60, true)
+    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
+    expect(host.textContent).toContain('$210')
+    await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
+    expect(host.textContent).toContain('$480')
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {
