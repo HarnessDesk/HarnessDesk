@@ -214,7 +214,7 @@ signed in while it is connected). Removing a phone closes its
 connection and requires pairing again. A phone can remove itself: Disconnect on
 the phone calls `phone/unpair` (read tier), which the phone link names with the
 calling phone, so it never reaches another phone; the desk removes it exactly as
-Remove in Settings › Mobile does, its account link included, and closes its link. Turning Mobile off closes LAN and relay
+Remove in Settings › Mobile does, its account link included, and closes its link. A call that would remove no phone is refused rather than answered as done. Turning Mobile off closes LAN and relay
 connections but keeps the independent pairing registry; turning it back on uses
 the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own

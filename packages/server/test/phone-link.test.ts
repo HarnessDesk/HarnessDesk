@@ -79,10 +79,10 @@ const desk = async () => {
   return { host, journal, controls, ctx, performed, presenceCalls, sends, screenCalls, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
 }
 
-const rig = async (name: string | (() => string) = 'Test desk') => {
+const rig = async (name: string | (() => string) = 'Test desk', account?: import('../src/phone-link.js').PhoneRelayAccount) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-server-'))
   const d = await desk()
-  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name })
+  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name, ...(account ? { account } : {}) })
   const pair = async (tiers?: readonly import('@harnessdesk/protocol').PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -208,6 +208,45 @@ test('Disconnect on a phone removes that phone from the desk, and only that phon
     // The window has its own Remove; without a phone's name the call is refused.
     await assert.rejects(dispatch(s.ctx, 'phone/unpair', {}), (error: { wireCode?: string }) => error.wireCode === 'badInput')
     first.close()
+  } finally { await s.done() }
+})
+
+test('a phone/unpair that would remove nothing is refused, not answered as done', async () => {
+  const s = await rig()
+  try {
+    const phone = await s.pair()
+    const before = s.running.control.state().devices.map(device => device.id)
+    // The window can name any id it likes; one the desk does not hold removes nothing, and says so.
+    await assert.rejects(dispatch(s.ctx, 'phone/unpair', { device: { id: 'phone:gone', label: 'Phone' }, phone: 'not-a-paired-phone' }),
+      (error: { wireCode?: string; message?: string }) => error.wireCode === 'badInput' && /not paired/.test(error.message ?? ''))
+    assert.deepEqual(s.running.control.state().devices.map(device => device.id), before)
+    const still = await phone.request('lead/thread/read')
+    assert.equal(still.ok, true, JSON.stringify(still))
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('Disconnect on a phone also removes its account link', async () => {
+  const unlinked: string[] = []
+  const status = { status: 'signedIn', desk: { name: 'Studio Mac', reachable: false }, phones: [] } as unknown as import('@harnessdesk/protocol').HarnessDeskAccountStatus
+  const account: import('../src/phone-link.js').PhoneRelayAccount = {
+    status: async () => status,
+    onChange: () => () => {},
+    relayAccess: async () => { throw new Error('not used') },
+    createPhoneInvite: async () => { throw new Error('not used') },
+    unlinkPhone: async id => { unlinked.push(id); return status },
+    sendPush: async () => 'sent' as const,
+  }
+  const s = await rig('Test desk', account)
+  try {
+    const phone = await s.pair()
+    const id = s.running.control.state().devices[0]!.id
+    const reply = phone.request('phone/unpair', {}).catch(() => null)
+    assert.equal((await phone.closedWith()).code, 4423)
+    await reply
+    for (let i = 0; i < 300 && unlinked.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    assert.deepEqual(unlinked, [id])
+    assert.deepEqual(s.running.control.state().devices, [])
   } finally { await s.done() }
 })
 

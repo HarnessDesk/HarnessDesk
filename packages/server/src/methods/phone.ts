@@ -9,9 +9,12 @@ export const phoneMethods = {
   'phone/revoke': (ctx, params) => ctx.phone.revoke(params.device),
   // A phone's own Disconnect: the link names the caller, so a phone can only ever remove itself.
   'phone/unpair': async (ctx, params) => {
-    if (!params.device) throw Object.assign(new Error('Only a paired phone can remove itself.'), { wireCode: 'badInput' })
-    const id = params.device.id.startsWith('phone:') ? params.device.id.slice('phone:'.length) : params.device.id
-    await ctx.phone.revoke(id)
+    const id = params.phone
+    if (!params.device || !id) throw Object.assign(new Error('Only a paired phone can remove itself.'), { wireCode: 'badInput' })
+    // Done means removed: a phone the desk does not hold is told so, never a quiet success.
+    if (!ctx.phone.state().devices.some(device => device.id === id)) throw Object.assign(new Error('This phone is not paired with this computer.'), { wireCode: 'badInput' })
+    const after = await ctx.phone.revoke(id)
+    if (after.devices.some(device => device.id === id)) throw Object.assign(new Error('This phone could not be removed from this computer.'), { wireCode: 'badInput' })
     return {}
   },
   // The window only: Use apps on a phone's row grants or takes back the `screen` tier.
