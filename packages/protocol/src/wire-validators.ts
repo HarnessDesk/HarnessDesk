@@ -1252,6 +1252,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
+  'phone/unpair': phoneShape({ device: optional(parseLeadDeviceRef) }),
   'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
