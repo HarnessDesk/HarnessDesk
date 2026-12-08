@@ -288,6 +288,45 @@ test('a folder is held to where it leads, not to how it is spelled, and one that
   assert.equal((await readProjectRepositories(state, anchor)).decided, false)
 })
 
+test('a repository that holds the project folder is refused, however it is spelled, and nothing is saved', async t => {
+  const { root, anchor, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web])
+  // A folder kept under version control whole, a home folder of dotfiles or a monorepo, holds the project. It lies
+  // outside the project's own folder, so an agent would be handed all of it as a folder of its own.
+  await repo(root)
+  await assert.rejects(saveProjectRepositories(state, anchor, [web, root]), /holds the project/)
+  // Held to where each leads: a link to the repository is the repository, and a project reached through a link from
+  // outside it is where it really is.
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'hd-repos-link-')))
+  t.after(() => rm(elsewhere, { recursive: true, force: true }))
+  const toRoot = join(elsewhere, 'to-root'), spelled = join(elsewhere, 'acme-link')
+  await symlink(root, toRoot, 'dir'); await symlink(anchor, spelled, 'dir')
+  await assert.rejects(saveProjectRepositories(state, anchor, [web, toRoot]), /holds the project/)
+  await assert.rejects(saveProjectRepositories(state, spelled, [root]), /holds the project/)
+  if (process.platform === 'darwin' && /^\/private\/(?:var|tmp|etc)\//.test(anchor)) {
+    // Where the project's folder is given under the system folders' other name, the repository still holds it.
+    const other = anchor.replace(/^\/private/, '')
+    await assert.rejects(saveProjectRepositories(state, anchor, [root], async path => path === anchor ? other : realpath(path)), /holds the project/)
+  }
+  // A project's own folder that is a repository is the project, and has nothing to link to itself.
+  await assert.rejects(saveProjectRepositories(state, root, [root]), /holds the project/)
+  assert.deepEqual((await readProjectRepositories(state, anchor)).members, [{ path: web, folder: 'web' }])
+  assert.deepEqual(linkedMembers(state), [{ anchor, path: web }])
+  // A folder whose name is only the start of the project's is beside it, not around it.
+  const beside = join(root, 'acm'); await repo(beside)
+  assert.deepEqual((await saveProjectRepositories(state, anchor, [web, beside])).members, [{ path: web, folder: 'web' }, { path: beside, folder: 'acm' }])
+})
+
+test('the wire refuses a repository that holds the project, and has no folder to open for it', async t => {
+  const { root, anchor, web, state } = await project(t)
+  await repo(root)
+  let refreshed = 0
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [anchor]); return anchor }, openRoots: () => [anchor], realPath: (path: string) => realpath(path), refreshRoots: () => { refreshed += 1 } } } as unknown as HostContext
+  await assert.rejects(methods['workspace/repositories/set']!(ctx, { root: anchor, paths: [web, root] }), /holds the project/)
+  assert.equal(refreshed, 0)
+  assert.deepEqual(linkedMembers(state), [])
+})
+
 test('a repository is named by where it is in the project as it really is, when the project is spelled through a link', async t => {
   const { root, anchor, state } = await project(t)
   const spelled = join(root, 'acme-link'); await symlink(anchor, spelled, 'dir')

@@ -3152,7 +3152,9 @@ person says make up the project.
   holds that is not linked is listed after them, marked **Not linked**, with
   **Add**, and **Add repository…** chooses another folder, which is linked
   without being opened as a workspace.
-  A folder that is not a git repository is refused with the reason, and a
+  A folder that is not a git repository is refused with the reason. So is a
+  repository that holds the project's own folder, a home folder kept under
+  version control say, which would give every conversation all of it. A
   project links at most 64.
 - **In Changes.** A conversation working in the project's own folder sees one
   group for each linked repository, in that order: its name, branch, how many

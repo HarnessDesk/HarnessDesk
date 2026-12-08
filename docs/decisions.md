@@ -7256,6 +7256,13 @@ agent reports it gave (`projectRoots`).
   what the agent is told (one that replaces its folders loses it for that
   open), and nothing is taken back for it; the conversation still opens.
 
+A repository that holds the project's own folder, a home folder of dotfiles or a
+monorepo the project is one folder of, is refused when the link is saved. It lies
+outside the working folder, so an agent would be given all of it as a folder of
+its own, which is far more than the repository beside the project that linking
+one means. Reading does not repeat the refusal: a link already saved, as a
+backup can carry, is given as it was.
+
 Where the project links none now, an agent that keeps what it held would keep
 every repository ever given it, so it is told what it holds less what the host
 gave: a link saved under any project whose links were ever decided, open or

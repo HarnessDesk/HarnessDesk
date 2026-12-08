@@ -97,6 +97,8 @@ export const readProjectRepositories = async (state: StateStore, anchor: string,
  * folder, or by a link to itself. Two spellings of one repository are one member, under the first that was given. A
  * folder that is not a repository where it leads, or whose volume does not answer within `deadlineMs`, is refused, and
  * nothing is saved; one that does not answer is held, and not asked about again until its call has come back (`bounded`).
+ * So is a repository that holds the project's own folder, where it really is: a home folder of dotfiles, or a monorepo
+ * the project is one folder of, lies outside the project, and an agent would be handed all of it as a folder of its own.
  * A name is given by where the repository is in the project as it really is.
  */
 export const saveProjectRepositories = async (
@@ -121,6 +123,8 @@ export const saveProjectRepositories = async (
     if (answer.settled === 'late') throw new Error(`This folder did not answer in time, so it was not linked: ${path}`)
     if (answer.settled === 'error' || !answer.value.repository) throw new Error(`This folder is not a git repository: ${path}`)
     const { real } = answer.value
+    // The project's folder lies in this repository, or is it: the repository is around the project, not beside it, and is no link.
+    if (pathWithin(directFolderPath(real), directFolderPath(home))) throw new Error(`This repository holds the project's folder, so it was not linked: ${path}`)
     if (members.some(member => samePath(directFolderPath(member.path), directFolderPath(real)))) continue
     const folder = folderName(home, real)
     if (members.some(member => member.folder === folder)) throw new Error(`Two repositories have the same name: ${folder}`)
