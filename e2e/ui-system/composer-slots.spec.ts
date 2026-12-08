@@ -193,12 +193,23 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   await page.goto('/preview.html?composer-slots&isolate')
   await page.waitForSelector('[data-composer-width="composer"] [data-composer-layout="live"] [data-composer-track="model"]')
 
+  // A new conversation's extra folder chip used to fold the model to a glyph
+  // that came back once the conversation started, so the model moved under
+  // the pointer between the two (blind test round 8). The folder's name
+  // yields instead: the model keeps its words and its place across the switch.
   const switchCase = page.locator('[data-layout-switch-case]')
-  await expect.poll(() => switchCaseModelFolded(page)).toBe(true)
+  const modelPlace = () => switchCase.locator('[data-composer-track="model"]').evaluate(node => Math.round(node.getBoundingClientRect().left))
+  const switchOverflows = () => switchCase.locator('[data-slot="composer-tools"]').evaluate(node => node.scrollWidth > node.clientWidth)
+  await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await switchOverflows()).toBe(false)
+  const draftModel = await modelPlace()
   await switchCase.locator('[data-layout-switch]').click()
   await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await modelPlace()).toBe(draftModel)
   await switchCase.locator('[data-layout-switch]').click()
-  await expect.poll(() => switchCaseModelFolded(page)).toBe(true)
+  await expect.poll(() => switchCaseModelFolded(page)).toBe(false)
+  expect(await modelPlace()).toBe(draftModel)
+  expect(await switchOverflows()).toBe(false)
 
   // Pin this mutation fixture between its trailing padding and total padding below the real More fold boundary.
   // The frame foundation changed the track measures; the production fold
@@ -207,7 +218,11 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   const contentCase = page.locator('[data-composer-width-extension-case]')
   // The full fixture choices fill the supported content-sized tracks.
   // Pin this fixture's folder so an incorrect fold cannot hide in a shortened name.
-  await contentCase.locator('[data-composer-track="work-in"]').evaluate(node => { (node as HTMLElement).style.flexShrink = '0' })
+  // Its name is pinned whole, so the fold counts it whole too.
+  await contentCase.locator('[data-composer-track="work-in"]').evaluate(node => {
+    (node as HTMLElement).style.flexShrink = '0'
+    for (const word of node.querySelectorAll('[data-composer-yields]')) word.removeAttribute('data-composer-yields')
+  })
   // Exercise the nominal wide floors as well as content-sized labels. Short
   // values can otherwise conceal an incorrect fold in spare track width.
   const wideTracks = { add:'add', 'work-in':'work-in', agent:'agent', permissions:'permissions-wide', mode:'mode-wide', extension:'extension', more:'more', context:'context-wide', model:'model', send:'send' }

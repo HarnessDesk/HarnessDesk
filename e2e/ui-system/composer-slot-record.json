@@ -2,35 +2,15 @@
   "composer": {
     "draft": {
       "folded": [
-        "more",
-        "context"
-      ],
-      "tight": [
         "more"
-      ]
+      ],
+      "tight": []
     },
     "live": {
       "folded": [],
       "tight": []
     },
     "overrides": {
-      "Assistant B": {
-        "draft": {
-          "folded": [
-            "mode",
-            "more",
-            "context"
-          ],
-          "tight": [
-            "more",
-            "context"
-          ]
-        },
-        "live": {
-          "folded": [],
-          "tight": []
-        }
-      },
       "Assistant C": {
         "draft": {
           "folded": [],
@@ -50,8 +30,7 @@
         "permissions",
         "mode",
         "more",
-        "context",
-        "model"
+        "context"
       ],
       "tight": [
         "mode",
@@ -74,8 +53,7 @@
             "permissions",
             "mode",
             "more",
-            "context",
-            "model"
+            "context"
           ],
           "tight": [
             "mode",
@@ -165,8 +143,7 @@
             "agent",
             "permissions",
             "more",
-            "context",
-            "model"
+            "context"
           ]
         },
         "live": {

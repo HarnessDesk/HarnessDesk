@@ -163,7 +163,19 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     if (!track || track.hasAttribute('data-folded') || track.hasAttribute('data-tight')) continue
     const previousShrink = track.style.flexShrink
     if (trackName === 'work-in') track.style.flexShrink = '0'
-    const width = track.getBoundingClientRect().width
+    let width = track.getBoundingClientRect().width
+    if (trackName === 'work-in') {
+      // The folder's name is the one word in the row that may shorten: it is
+      // a name, its whole path is on hover, and the track already lets it
+      // shrink. Counted at its full length, a long folder made the agent and
+      // the model give up their words in a new conversation, and they came
+      // back once it started, so the model moved under the pointer between
+      // the two. Counted at the floor it will truncate to, the folder yields
+      // first and the controls after it keep the places they have live.
+      const floor = px(style.getPropertyValue('--hd-composer-track-work-in-folded'), style)
+      for (const word of track.querySelectorAll<HTMLElement>('[data-composer-yields]'))
+        width -= Math.max(0, word.getBoundingClientRect().width - floor)
+    }
     track.style.flexShrink = previousShrink
     measuredWidths.set(trackName, width)
   }
@@ -1463,7 +1475,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   if (session) return null
   const folderPicker = <Popover title={carried ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
     triggerVariant={{ variant: 'ghost', size: 'content-min' }}
-    label={<><FolderOpenIcon size={13} /><Text role="row" truncate className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : workspace?.name ?? 'No folder'}</Text></>}>
+    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-yields className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : workspace?.name ?? 'No folder'}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
@@ -1597,7 +1609,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
             )}
             {onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? null : armed || automatic
               ? <Text role="row" tone="brand" className={sheet.word}>{word}</Text>
-              : <Text role="row" truncate title={workspace.path} className={sheet.word}>{word}</Text>}
+              : <Text role="row" truncate data-composer-yields title={workspace.path} className={sheet.word}>{word}</Text>}
             {tagged && <Badge variant="secondary">worktree</Badge>}
             {(!onChooseProject || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
           </>
