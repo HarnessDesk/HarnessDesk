@@ -1531,6 +1531,12 @@ test('a skill shell claim from a peer that is not a shipped bridge earns no fact
 for (const [label, toolCall, asks] of [
   ['a shell command', { toolCallId: 'tc-run', title: '`npm test`', kind: 'execute', rawInput: { command: 'npm test' } }, 'command'],
   ['a wider sandbox', { toolCallId: 'tc-wide', title: 'Write outside the workspace', kind: 'other' }, undefined],
+  // A command that asks to escalate is a wider grant, whatever its kind says:
+  // "Run this command?" would understate it.
+  ['a command that escalates', { toolCallId: 'tc-escalate', title: 'Escalate to run `npm publish`', kind: 'execute', rawInput: { command: 'npm publish' } }, undefined],
+  ['a command outside the sandbox', { toolCallId: 'tc-unsandboxed', title: '`curl example.com`', kind: 'execute', rawInput: { command: ['curl', 'example.com'], sandbox_permissions: 'require_escalated', justification: 'needs the network' } }, undefined],
+  ['a command with full access', { toolCallId: 'tc-full', title: '`rm -rf build`', kind: 'execute', rawInput: { command: 'rm -rf build', reason: 'Needs full access to the disk' } }, undefined],
+  ['an execute call with no command', { toolCallId: 'tc-empty', title: 'Run something', kind: 'execute', rawInput: {} }, undefined],
 ] as const) {
   test(`a permission for ${label} ${asks ? 'asks to run a command' : 'stays a grant of access'}`, async () => {
     const runtime = make()
