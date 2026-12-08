@@ -346,6 +346,7 @@ const SessionRow = memo(({
           icon={<ArchiveIcon size={13} />}
           label="Archive"
           disabled={Boolean(summary.conversation)}
+          hint="Can be restored from Archive"
           title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; find it in Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
@@ -353,8 +354,8 @@ const SessionRow = memo(({
           icon={<TrashIcon size={13} />}
           label="Remove from HarnessDesk"
           disabled={Boolean(summary.conversation)}
-          hint={onlyCopy ? 'This is the only copy.' : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : runtime && !onlyCopy ? `${agentName} keeps its own copy` : undefined}
+          hint={onlyCopy ? 'This is the only copy.' : runtime ? `${agentName} keeps its own copy` : undefined}
+          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -363,6 +364,7 @@ const SessionRow = memo(({
           label="Delete everywhere…"
           danger
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
+          hint="Moves it to the Trash"
           title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}

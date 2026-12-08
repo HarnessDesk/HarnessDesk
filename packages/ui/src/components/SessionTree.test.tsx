@@ -87,7 +87,7 @@ it('shows a host pin spelled runtime:id as pinned and first, and unpins it from 
   expect(request).toHaveBeenCalledWith('session/pin', { runtime, sessionId: 'older:part', pinned: false })
 })
 
-it('keeps Archive self-explanatory without a subtitle', () => {
+it('says on the Archive row that it can be undone', () => {
   const runtime = {
     id: 'agent',
     name: 'Agent',
@@ -138,7 +138,8 @@ it('keeps Archive self-explanatory without a subtitle', () => {
   const archive = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
     (button) => button.textContent?.startsWith('Archive'),
   )
-  expect(archive?.textContent).toBe('Archive')
+  expect(archive?.querySelector('[data-menu-label]')?.textContent).toBe('Archive')
+  expect(archive?.querySelector('[data-menu-hint]')?.textContent).toBe('Can be restored from Archive')
 })
 
 it('keeps one tab stop and moves row focus with arrows, Home, End, and type-ahead', () => {
@@ -2628,9 +2629,12 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Synthetic task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
+  // Three ways to put a conversation away, each with its consequence on the row.
   expect(item('Archive').title).toBe('Hide it from the sidebar; find it in Archive')
-  expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? '' : 'Agent keeps its own copy')
+  expect(item('Archive').querySelector('[data-menu-hint]')?.textContent).toBe('Can be restored from Archive')
+  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Agent keeps its own copy')
   const deletion = item('Delete everywhere…')
+  if (disposition === 'trash') expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe('Moves it to the Trash')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
   expect(deletion.title).toBe(disposition === 'erase' ? 'Agent erases it for good, so delete it there'
@@ -2655,7 +2659,7 @@ it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, r
   expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('This is the only copy.')
 })
 
-it('keeps the agent-copy tooltip for an unlisted agent with readable history', () => {
+it('keeps the agent-copy line for an unlisted agent with readable history', () => {
   const owner = runtimeId('agent')
   const row = summary({ id: 'unlisted-copy', runtime: owner, title: 'Unlisted copy' })
   const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { listHistory: false, readableHistory: true } } as unknown as RuntimeInfo
@@ -2663,8 +2667,8 @@ it('keeps the agent-copy tooltip for an unlisted agent with readable history', (
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Unlisted copy"]')!.click())
-  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Remove from HarnessDesk')!
-  expect(remove.title).toBe('Agent keeps its own copy')
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Agent keeps its own copy')
 })
 
 it('the project keeps one-click New session and its keyboard context menu', async () => {
