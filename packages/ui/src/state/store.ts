@@ -5,7 +5,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
-import { isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
+import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -958,7 +958,7 @@ export class AppStore {
   }
 
   // A window that has not had a usage answer yet says so, so no agent is called Not reporting before it was asked.
-  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [] }
+  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [], textSize: cachedTextSize() }
   #accountOwners = new Map<RuntimeId, number>()
   #teamFrameSerial = 0
   /**
@@ -10250,8 +10250,10 @@ export class AppStore {
         ...(preferences['typography'] === 'system' || preferences['typography'] === 'default'
           ? { typography: preferences['typography'] }
           : {}),
-        ...(isTextSize(preferences['textSize']) ? { textSize: preferences['textSize'] } : {}),
+        // A size chosen with ⌘= / ⌘- before preferences arrived is the newer answer.
+        ...(!this.#textSizeChosen && isTextSize(preferences['textSize']) ? { textSize: preferences['textSize'] } : {}),
       })
+      cacheTextSize(this.#snapshot.textSize)
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
       setDockIcon(isAvatarId(appIcon) ? appIcon : null)
@@ -10966,10 +10968,15 @@ export class AppStore {
     void this.#writePreference({ typography }, 'The typography theme')
   }
 
+  /** Set once the person picks a size, so a later preference load cannot undo it. */
+  #textSizeChosen = false
+
   /** Settings › Appearance › Text size, and ⌘= / ⌘- / ⌘0. */
   setTextSize(textSize: TextSize): void {
+    this.#textSizeChosen = true
     if (textSize === this.#snapshot.textSize) return
     this.#patch({ textSize })
+    cacheTextSize(textSize)
     void this.#writePreference({ textSize }, 'The text size')
   }
 

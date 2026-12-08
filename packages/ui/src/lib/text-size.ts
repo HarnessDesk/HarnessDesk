@@ -23,3 +23,28 @@ export const stepTextSize = (current: TextSize, direction: -1 | 0 | 1): TextSize
 
 export const textSizeLabel = (size: TextSize): string =>
   size === DEFAULT_TEXT_SIZE ? 'Default' : `${Math.round(size * 100)}%`
+
+/**
+ * The last size this window drew at, kept in the renderer's own storage.
+ *
+ * Preferences arrive from the host after the first frame; reading the size
+ * from there alone drew every launch at 100% and then jumped. The host copy
+ * stays the one a backup carries; this one only spares the first paint.
+ */
+const CACHE_KEY = 'hd-text-size'
+
+export const cachedTextSize = (): TextSize => {
+  try {
+    const kept = Number(globalThis.localStorage?.getItem(CACHE_KEY))
+    return isTextSize(kept) ? kept : DEFAULT_TEXT_SIZE
+  } catch {
+    return DEFAULT_TEXT_SIZE
+  }
+}
+
+export const cacheTextSize = (size: TextSize): void => {
+  try {
+    if (size === DEFAULT_TEXT_SIZE) globalThis.localStorage?.removeItem(CACHE_KEY)
+    else globalThis.localStorage?.setItem(CACHE_KEY, String(size))
+  } catch { /* Storage can be unavailable; the host copy still applies once loaded. */ }
+}
