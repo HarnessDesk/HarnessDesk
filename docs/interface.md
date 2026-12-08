@@ -981,8 +981,10 @@ worktree's own folder is on the hover of that name.
 
 ### Imported History
 
-Settings › Conversations › History lists metadata imported from a runtime's
-settings page. The command palette also reaches History by name. Runtime and
+Settings › Conversations › Imported lists metadata imported from a runtime's
+settings page; its explanation points to the sidebar and Archive for the
+person's own conversations, since a page called History read as the place they
+live. The command palette also reaches Imported by name, and by "history". Runtime and
 project filters, title search and Show hidden narrow a windowed list; an
 Archived chip records the runtime's archive state. Opening a row previews it in
 the main pane. Sending a message adds it to the sidebar. Its row menu offers

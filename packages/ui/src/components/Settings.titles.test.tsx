@@ -13,7 +13,7 @@ import { Settings } from './Settings'
 it.each([
   ['profile', 'Account'], ['general', 'General'], ['appearance', 'Appearance'],
   ['notifications', 'Notifications'], ['shortcuts', 'Keyboard shortcuts'],
-  ['workspaces', 'Workspaces'], ['archive', 'Archive'], ['history', 'History'],
+  ['workspaces', 'Workspaces'], ['archive', 'Archive'], ['history', 'Imported'],
   ['storage', 'Storage'], ['runtimes', 'Runtimes'], ['models', 'Models'],
   ['hooks', 'Hooks'], ['extensions', 'Extensions'], ['permissions', 'Permissions'], ['browser', 'Browser'],
 ] as const)('%s names the page visibly above its content, with no title in the bar', async (section: SettingsSection, label) => {

@@ -62,7 +62,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
     ] },
     { label: 'Conversations', entries: [
       { id: 'workspaces', label: 'Workspaces', icon: <FolderIcon size={16} />, keywords: ['folders', 'projects', 'worktrees', 'forget', 'open folder', 'checkout', 'branch'] },
-      { id: 'history', label: 'History', icon: <HistoryIcon size={16} />, keywords: ['history', 'import', 'other runtimes', 'past conversations'] },
+      { id: 'history', label: 'Imported', icon: <HistoryIcon size={16} />, keywords: ['history', 'imported', 'import', 'other runtimes', 'past conversations'] },
       { id: 'archive', label: 'Archive', icon: <ArchiveIcon size={16} />, keywords: ['archived', 'history', 'restore', 'delete', 'trash', 'old sessions'] },
       { id: 'storage', label: 'Storage', icon: <ResourceIcon size={16} />, keywords: ['storage', 'disk', 'space', 'clean up', 'worktrees', 'cache'] },
     ] },

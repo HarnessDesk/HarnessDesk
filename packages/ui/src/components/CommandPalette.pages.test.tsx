@@ -124,10 +124,10 @@ it('Agents opens the window, never Settings — it is not one of the settings pa
   expect(openSettings).not.toHaveBeenCalled()
 })
 
-it('history import keywords reach the History settings section', async () => {
+it('history import keywords reach the Imported settings section', async () => {
   const { openSettings } = await mount()
   type('past conversations')
-  await choose('Settings › History')
+  await choose('Settings › Imported')
   expect(openSettings).toHaveBeenCalledWith('history')
 })
 

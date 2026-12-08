@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Settings › History is now Settings › Imported.** The page only ever held conversations imported from a runtime's own history, so its name sent people looking there for their own; it now says your conversations are in the sidebar under their project, and archived ones in Archive. Searching settings or ⌘K for "history" still finds it.
 - **Keyboard shortcuts opens on ⌘K.** The page listed the command palette last, below the fold; Finding things (⌘K, ⌘F, ⌘P) is now its first group.
 - **Changes follows an amended commit.** When an agent amended its commit, the diff in Changes could keep showing the first commit's lines until the window was refocused; it now reads the branch again when the agent's turn ends, however the turn's start and end reached the window.
 - **New Team says why Start Team is off.** When a dry run refuses a Flow, the footer now names the refusal instead of "Resolve the dry-run errors above.", and the list of refusals sits over the plan rather than below its graph, where it could not be seen. An empty task says **Add a task first.** under the task field too.
