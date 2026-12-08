@@ -8,6 +8,7 @@ import { newSessionRootOf } from '../lib/projects'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
+import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createPhoneState } from './phone'
@@ -5333,8 +5334,8 @@ export class AppStore {
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
   }
 
-  #armAutomaticWorktree(root: string): Extract<DraftPlace, { kind: 'worktree' }> {
-    const place = { kind: 'worktree' as const, root, name: `session-${crypto.randomUUID()}`, fromDefault: true }
+  #armAutomaticWorktree(root: string, text?: string): Extract<DraftPlace, { kind: 'worktree' }> {
+    const place = { kind: 'worktree' as const, root, name: automaticWorktreeName(text), fromDefault: true }
     this.#patch({ draftPlace: place })
     return place
   }
@@ -5354,7 +5355,7 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
@@ -5362,6 +5363,12 @@ export class AppStore {
     const place = this.#snapshot.draftPlace
     const folder = draftStartFolder(this.#snapshot)
     if (place?.kind === 'worktree') {
+      // The default worktree is named for the message that starts it, now
+      // that there is one; a name the person gave it is theirs.
+      if (place.fromDefault && text && !place.base) {
+        const armed = this.#armAutomaticWorktree(place.root, text)
+        return { cwd: armed.root, worktree: armed.name, fromDefault: true }
+      }
       return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
     }
     if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
@@ -5374,7 +5381,7 @@ export class AppStore {
       if (navigation !== this.#navigationEpoch || this.#snapshot.workspace?.path !== root) return null
       if (runtime !== this.#snapshot.activeRuntime || handoff !== this.#snapshot.draftHandoff) return null
       // An explicit choice made while the read was pending wins.
-      if (this.#snapshot.draftPlace !== null) return this.#draftStart()
+      if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
       workspace = this.#snapshot.workspace
       if (!checked || workspace.git === undefined) {
         this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or explicitly choose Local.')
@@ -5384,7 +5391,7 @@ export class AppStore {
     if (workspace && canIsolateDraft(workspace)) {
       // Keep the choice before allocation so a failed runtime start retries
       // in the checkout already made for this draft.
-      const place = this.#armAutomaticWorktree(workspace.path)
+      const place = this.#armAutomaticWorktree(workspace.path, text)
       return { cwd: place.root, worktree: place.name, fromDefault: true }
     }
     return {}
@@ -5405,7 +5412,7 @@ export class AppStore {
     // send, so the first message is one gesture rather than two.
     if (!key) {
       const approvals = this.#composerApprovals()
-      const place = await this.#draftStart()
+      const place = await this.#draftStart(messageText(input))
       if (!place) return
       key = await this.newSession({ ...place, ...approvals })
     }
@@ -9815,7 +9822,7 @@ export class AppStore {
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
     if (!key) {
       const approvals = this.#composerApprovals()
-      const place = await this.#draftStart()
+      const place = await this.#draftStart(messageText(input))
       if (!place) return false
       key = await this.newSession({ ...place, ...approvals })
     }

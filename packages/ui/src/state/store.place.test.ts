@@ -306,6 +306,22 @@ describe('where a draft starts', () => {
     expect(sessions.every(one => one.options.cwd !== REPO.path)).toBe(true)
   })
 
+  it('names the default worktree after the message that starts it, and keeps a name the person gave', async () => {
+    answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
+    answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
+    store.newDraft()
+    await store.send([{ type: 'text', text: 'Add a README to the project, with install steps' }])
+    store.newDraft()
+    await store.send([{ type: 'text', text: '修复这个错误' }])
+    await store.armWorktree(REPO.path, 'my-own-name')
+    await store.send([{ type: 'text', text: 'Fix the third bug' }])
+    const names = (calls('worktree/create') as { name: string }[]).map(one => one.name)
+    expect(names[0]).toBe('add-a-readme-to-the-project-with')
+    // Nothing the slug can spell keeps the id name.
+    expect(names[1]).toMatch(/^session-[0-9a-f-]{36}$/)
+    expect(names[2]).toBe('my-own-name')
+  })
+
   it('retains an explicit Local choice without allocating a checkout', async () => {
     answers['session/create'] = conversation('local', REPO.path)
     store.newDraft()

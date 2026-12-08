@@ -434,7 +434,9 @@ docked panels, notices and the seat.
 **New session** starts a draft in the current project with the default runtime,
 in one click, just like ⌘N. In a repository with a commit, the draft defaults to
 **New worktree**: the first message makes a checkout and branch of its own from
-the known default branch. **Local** and an existing worktree are explicit choices;
+the known default branch, named for the message's first words
+(`harnessdesk/add-a-readme`; a message the slug cannot spell keeps an id name,
+and a repeat gets `-2`). **Local** and an existing worktree are explicit choices;
 non-Git folders and repositories before their first commit keep their folder.
 An explicitly opened linked worktree or repository subfolder also keeps its
 selected location. Unread Git facts show **Checking Git…** until the place is known.
