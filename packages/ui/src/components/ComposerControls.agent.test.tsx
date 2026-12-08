@@ -117,7 +117,8 @@ it('offers hand-off once as a submenu whose recipient rows keep their agent mark
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Hand off to')
   expect(handoff).toBeDefined()
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
-  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2)
+  // Switch agent, Hand off to, and the way to Settings › Runtimes.
+  expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3)
   expect(document.body.textContent).toContain('Switch agent')
   const switchRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === 'Switch agent')!
@@ -307,4 +308,45 @@ it('a plain conversation on a one-runtime desk names its runtime, and reads noth
   })
   expect(container.querySelector('button[title="This conversation is with Claude Code"]')).not.toBeNull()
   expect(store.readSeatAgent).not.toHaveBeenCalled()
+})
+
+it('offers an agent installed on this Mac in the draft picker, and one Add starts the draft with it', async () => {
+  const only = runtime('current', 'Current', 'The current agent.')
+  const added = runtime('other', 'Other', 'The other agent.')
+  let snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', runtimes: [only], activeRuntime: only.id }
+  const listeners = new Set<() => void>()
+  const publish = (next: AppSnapshot) => { snapshot = next; act(() => listeners.forEach(listener => listener())) }
+  const store = {
+    transport: { request: vi.fn(async () => null) },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    getSnapshot: () => snapshot,
+    agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
+    acpRegistry: vi.fn(async () => ({ agents: [] })),
+    addAgent: vi.fn(async () => {
+      publish({ ...snapshot, runtimes: [only, added] })
+      return 'other'
+    }),
+    selectRuntime: vi.fn(async () => {}),
+  } as unknown as AppStore
+
+  act(() => root.render(<StoreProvider store={store}><AgentControl /></StoreProvider>))
+  click(document.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')!)
+  await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+
+  expect(document.body.textContent).toContain('Installed on this Mac')
+  const offer = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(row => row.querySelector('[data-menu-label]')?.textContent === 'Other')
+  expect(offer).toBeDefined()
+  expect(offer?.title).toBe('Adds Other to HarnessDesk and starts this conversation with it.')
+  // The verb is the value, not a second line (rule 9).
+  expect(offer?.querySelector('[data-menu-hint]')).toBeNull()
+  expect(offer?.textContent).toContain('Add')
+
+  await act(async () => { offer!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(store.addAgent).toHaveBeenCalledWith({ template: 'other' })
+  expect(store.selectRuntime).toHaveBeenCalledWith('other')
+  // The menu stayed open, and the offer became a runtime to start with.
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].map(row => row.querySelector('[data-menu-label]')?.textContent)
+  expect(rows).toEqual(['Current', 'Other'])
+  expect(document.body.textContent).not.toContain('Installed on this Mac')
 })

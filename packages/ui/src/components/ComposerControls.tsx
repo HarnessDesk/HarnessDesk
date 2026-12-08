@@ -1,5 +1,5 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
-import { sessionKey } from '@harnessdesk/protocol'
+import { runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
@@ -7,6 +7,7 @@ import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text } 
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
+import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sessionBranches } from '../lib/session-branches'
@@ -1013,6 +1014,48 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
 }
 
 /**
+ * The agents installed on this Mac that the desk has not added yet, each one
+ * Add away (the welcome's and Settings › Runtimes' own detection and add).
+ * On a draft the one added also starts the draft, since that is why it was
+ * pressed; in a conversation it joins the list "Switch agent" offers. The
+ * menu stays open while it is added, so the row the person pressed turns into
+ * the runtime they wanted in place.
+ */
+const InstalledOfferRows = ({ draft }: { draft: boolean }) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+  if (installed.offers.length === 0) return null
+  return (
+    <>
+      <MenuSeparator />
+      <MenuLabel>Installed on this Mac</MenuLabel>
+      {installed.offers.map((offer) => (
+        <MenuItem
+          key={offer.key}
+          icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
+          label={offer.name}
+          value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
+          title={draft ? `Adds ${offer.name} to HarnessDesk and starts this conversation with it.` : `Adds ${offer.name} to HarnessDesk.`}
+          disabled={installed.busy !== null && installed.busy !== offer.key}
+          keepOpen
+          onSelect={() => {
+            if (installed.busy !== null) return
+            void installed.add(offer.key).then((added) => {
+              if (!draft || !added || store.getSnapshot().activeRuntime === added) return
+              void store.selectRuntime(added).then(() => {
+                // As choosing it under Start with: an idle agent loads its draft controls.
+                if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
+              })
+            })
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
+/**
  * Who reads this message. For a conversation, that is the agent it belongs
  * to — every vendor owns its own threads — and the menu offers to hand the
  * conversation to another agent instead. For a draft, it is the agent the
@@ -1038,42 +1081,6 @@ export const AgentControl = () => {
           <RefusedComposerControl label="Runtime" reason="No runtime is available" narrow={folded} tight={tight}>
             <AgentIcon size={13} />
           </RefusedComposerControl>
-        </InToolbar>
-      </ComposerTrack>
-    )
-  }
-  /* With one runtime there is nothing to choose between, but there is
-     somewhere to go: the menu names the one in use and leads to adding
-     another, rather than refusing with no way forward. */
-  if (snapshot.runtimes.length < 2 && !seated) {
-    const purpose = session ? `This conversation is with ${owner.presentation.name}` : 'Which runtime starts this conversation'
-    return (
-      <ComposerTrack name="agent" folded={folded} tight={tight}>
-        <InToolbar refer={ref}>
-          <Popover
-            fullWidth
-            tightTrigger={tight}
-            title={folded ? `${brandOf(owner.presentation.name)} — ${purpose}` : purpose}
-            drop="up"
-            align="left"
-            label={
-              <>
-                <RuntimeMark runtime={owner} size={13} />
-                {!folded && <Text role="row">{brandOf(owner.presentation.name)}</Text>}
-                {!tight && <Chevron />}
-              </>
-            }
-            panelWidth="wide"
-            icons="all"
-          >
-            {(close) => (
-              <Menu close={close}>
-                <MenuItem icon={<RuntimeMark runtime={owner} />} selected label={owner.presentation.name} onSelect={() => undefined} />
-                <MenuSeparator />
-                <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
-              </Menu>
-            )}
-          </Popover>
         </InToolbar>
       </ComposerTrack>
     )
@@ -1196,6 +1203,12 @@ export const AgentControl = () => {
                 })}
               </>
             )}
+            {/* Switching is one menu: an agent installed on this Mac but not
+                yet added is one Add away here, on the same path Settings ›
+                Runtimes takes, and Settings stays a row below for the rest. */}
+            <InstalledOfferRows draft={!session} />
+            <MenuSeparator />
+            <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
           </Menu>
         )}
         </Popover>

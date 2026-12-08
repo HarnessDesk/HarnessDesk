@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeInfo } from '@harnessdesk/protocol'
+import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { isBlocking, readinessOfRuntime } from './readiness'
@@ -98,8 +98,9 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
 
-  const add = async (key: string) => {
-    if (pending.current) return
+  /** Adds the offer and answers the runtime it became, or null when nothing was added. */
+  const add = async (key: string): Promise<RuntimeId | null> => {
+    if (pending.current) return null
     pending.current = true
     setBusy(key)
     try {
@@ -121,6 +122,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
           setRegistry(current => current.filter(agent => !ids.has(agent.id)))
         }
       }
+      return added
     } finally {
       pending.current = false
       if (mounted.current) setBusy(null)
