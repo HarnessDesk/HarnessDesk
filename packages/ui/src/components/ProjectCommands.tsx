@@ -80,32 +80,38 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
   // A press that ended before an address says so here, and the commands are
   // read again: an install that went through no longer needs offering.
   const failure = useSnapshot().browserRunFailures.get(tabId)
-  const { store, commands } = useProjectCommands(cwd, failure?.terminalId), [busy, setBusy] = useState(false)
+  const { store, commands, settle } = useProjectCommands(cwd, failure?.terminalId), [busy, setBusy] = useState(false)
+  // The line the last press actually ran, from the read taken at the press.
+  const [ran, setRan] = useState<string | null>(null)
   const command = commands?.run ?? commands?.suggestedRun
   if (!command) return null
   const install = commands?.installFirst
   const shown = sanitizeText(command)
   const button = <Button type="button" variant="default" disabled={busy}
-    title={install
-      ? `Its packages are not installed here: runs ${sanitizeText(install)}, then ${shown}, in a terminal beside this page. Both run this project’s own scripts; the address it prints opens here.`
-      : `Runs ${shown} in a terminal beside this page, which runs this project’s own scripts, and opens the address it prints here.`}
+    title="Runs in a terminal beside this page, which runs this project’s own scripts, and opens the address it prints here."
     onClick={() => {
       setBusy(true)
       // Read again at the press: packages installed since the card was read
-      // (in a terminal, by another run) are not installed a second time.
-      void store.transport.request('workspace/commands/read', { root: cwd }).then(fresh => fresh, () => commands).then(now => {
+      // (in a terminal, by another run) are not installed a second time. The
+      // card takes that read, so what it names is what the press runs.
+      void store.transport.request('workspace/commands/read', { root: cwd }).then(fresh => { settle(fresh); return fresh }, () => commands).then(now => {
         const run = now?.run ?? now?.suggestedRun ?? command
         const first = now?.installFirst
-        return store.runProjectInBrowser({ cwd, command: first ? `${first} && ${run}` : run, ...(session ? { session } : {}), paneId, tabId })
+        const line = first ? `${first} && ${run}` : run
+        setRan(line)
+        return store.runProjectInBrowser({ cwd, command: line, ...(session ? { session } : {}), paneId, tabId })
       }).finally(() => setBusy(false))
     }}>
     {busy ? 'Starting…' : install ? 'Install and run' : shown.length <= RUN_LABEL_CHARS ? <>Run <CodeText>{shown}</CodeText></> : 'Run the project'}
   </Button>
   /* A label that does not carry the command names it underneath, so what the
-     press runs is on screen before it is pressed, not only on hover. */
-  const named = install || shown.length > RUN_LABEL_CHARS
-    ? <Text role="meta">Runs {install ? <><CodeText>{sanitizeText(install)}</CodeText>, then </> : null}<CodeText>{shown}</CodeText></Text>
-    : null
+     press runs is on screen before it is pressed, not only on hover. Once
+     pressed, the line says what actually ran. */
+  const named = ran !== null
+    ? <Text role="meta">{busy ? 'Running' : 'Ran'} <CodeText>{sanitizeText(ran)}</CodeText></Text>
+    : install || shown.length > RUN_LABEL_CHARS
+      ? <Text role="meta">Runs {install ? <><CodeText>{sanitizeText(install)}</CodeText>, then </> : null}<CodeText>{shown}</CodeText></Text>
+      : null
   if (!failure) return <>{button}{named}</>
   return <>
     <ActionError action={{ label: 'Open terminal', onSelect: () => store.showTerminal(failure.terminalId) }}>

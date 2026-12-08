@@ -231,9 +231,9 @@ describe('BrowserPane blank page', () => {
     await act(async () => { await Promise.resolve() })
     const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Install and run')
     expect(button).toBeDefined()
-    // Both lines are on the hover, and the press is still the only thing that runs them.
-    expect(button!.title).toContain('npm ci, then npm run dev')
-    // And on screen under the button, before the press: the label alone does not name them.
+    // Both lines are on screen under the button, before the press: the label
+    // alone does not name them, and the hover does not repeat them.
+    expect(button!.title).not.toContain('npm ci')
     expect(container.textContent).toContain('Runs npm ci, then npm run dev')
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)
@@ -257,6 +257,9 @@ describe('BrowserPane blank page', () => {
     installed = true
     click(button)
     await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'npm run dev', paneId: 'p1', tabId: view.active }))
+    // The pane names what ran, not the install it offered before the press.
+    await vi.waitFor(() => expect(container.textContent).toContain('Ran npm run dev'))
+    expect(container.textContent).not.toContain('npm ci')
   })
 
   test('says when the project stopped before opening a page, with its last line and a way to the terminal', async () => {
