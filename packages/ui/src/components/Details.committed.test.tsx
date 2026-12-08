@@ -147,3 +147,67 @@ it('lands on the file in the tree when the turn left it uncommitted', async () =
   expect(button('Stage')).toBeDefined()
   expect([...host.querySelectorAll('button')].filter(one => one.textContent === 'Revise…')).toHaveLength(1)
 })
+
+// Blind test round 6, G4: the agent amended its commit, and the open diff kept
+// the first commit's line. An amend moves HEAD sideways, the file list and its
+// counts stay the same; the diff must still follow the new HEAD.
+it('follows an amended commit after the turn that amended it ends', async () => {
+  const AMENDED = 'c'.repeat(40)
+  const AMENDED_DIFF = BRANCH_DIFF.replace('+# Lantern Drift — beta', '+# Lantern Drift - beta')
+  let head = HEAD
+  let session = { runtime: 'fixture', id: 'worktree', cwd: '/work/wt', status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const listeners = new Set<() => void>()
+  let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: '/work/wt', name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const publish = (next: Session): void => {
+    session = next
+    snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+    listeners.forEach(one => one())
+  }
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { root: '/work/wt', branch: 'harnessdesk/readme', headSha: head, ahead: 1, behind: 0, files: [] }
+    if (method === 'session/reviewBase') return { sha: BASE, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: params.to === AMENDED ? AMENDED_DIFF : BRANCH_DIFF }
+    return { diff: '' }
+  })
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  expect(host.textContent).toContain('Lantern Drift — beta')
+  await act(async () => publish({ ...session, status: { type: 'active' }, turns: [...session.turns, { id: turnId('t2'), status: 'inProgress', items: [] }] } as unknown as Session))
+  head = AMENDED
+  await act(async () => publish({ ...session, status: { type: 'idle' }, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [] }] } as unknown as Session))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('Lantern Drift - beta')
+  expect(host.textContent).not.toContain('Lantern Drift — beta')
+})
+
+// The same amend when the desk's busy and idle reach the window together (or
+// the busy state is never seen): only the finished turn says anything moved.
+it('follows an amended commit when the turn ends without a busy state the panel saw', async () => {
+  const AMENDED = 'c'.repeat(40)
+  const AMENDED_DIFF = BRANCH_DIFF.replace('+# Lantern Drift — beta', '+# Lantern Drift - beta')
+  let head = HEAD
+  let session = { runtime: 'fixture', id: 'worktree', cwd: '/work/wt', status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+  const listeners = new Set<() => void>()
+  let snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: '/work/wt', name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'git/status') return { root: '/work/wt', branch: 'harnessdesk/readme', headSha: head, ahead: 1, behind: 0, files: [] }
+    if (method === 'session/reviewBase') return { sha: BASE, source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    if (method === 'git/diffRange') return { diff: params.to === AMENDED ? AMENDED_DIFF : BRANCH_DIFF }
+    return { diff: '' }
+  })
+  const store = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) }, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  expect(host.textContent).toContain('Lantern Drift — beta')
+  head = AMENDED
+  session = { ...session, turns: [session.turns[0], { id: turnId('t2'), status: 'completed', items: [] }] } as unknown as Session
+  snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) }
+  await act(async () => { listeners.forEach(one => one()) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(host.textContent).toContain('Lantern Drift - beta')
+})

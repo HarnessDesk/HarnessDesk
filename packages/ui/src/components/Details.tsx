@@ -316,7 +316,12 @@ const Changes = ({
   // The whole tree's diff is what makes a per-file count possible without a
   // request for every row.
   const busy = session?.status.type === 'active'
-  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turnDiff, moved], !busy)
+  // The turn itself is a reason too, not only the busy flag: an agent that
+  // amends its commit leaves the tree and the file list as they were and
+  // reports no diff of its own, and when busy and idle reach the window in
+  // one update nothing else moved — Changes kept the first commit's lines
+  // (blind test round 6, G4).
+  const { git, treeDiff } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, moved], !busy)
   /* What the conversation committed since it started. Only for its own
      folder: a Changes pinned to another checkout shows that checkout's tree. */
   const ownKey = session && ownTurn ? sessionKey : null
