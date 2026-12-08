@@ -52,8 +52,8 @@ test('the Settings middle keeps preference order across agent capabilities', () 
   const groups = settingsGroups(snapshot, runtime)
   expect(groups.map(group => group.label)).toEqual(['Preferences', 'Agents', 'Conversations', 'Access'])
   expect(groups.flatMap(group => group.entries.map(entry => entry.id))).toEqual([
-    'profile', 'general', 'appearance', 'notifications', 'shortcuts',
-    'runtimes', 'models', 'lead', 'hooks', 'extensions', 'workspaces', 'history', 'archive', 'storage', 'phone', 'permissions', 'computer', 'simulator', 'browser',
+    'profile', 'general', 'appearance', 'notifications', 'phone', 'shortcuts',
+    'runtimes', 'models', 'lead', 'hooks', 'extensions', 'workspaces', 'history', 'archive', 'storage', 'permissions', 'computer', 'simulator', 'browser',
   ])
   const skills = groups.flatMap(group => group.entries).find(entry => entry.id === 'hooks')!
   expect(skills.label).toBe('Hooks')
@@ -179,7 +179,7 @@ test('feature search finds disabled services by enablement and nearby-phone lang
   const matches = () => [...container.querySelectorAll<HTMLButtonElement>('[data-left-settings-list] [data-left-row] button')].map(button => button.getAttribute('aria-label'))
   for (const query of ['enable', 'disable', 'feature', 'features']) {
     filter(query)
-    expect(matches(), query).toEqual(['Lead', 'Mobile'])
+    expect(matches(), query).toEqual(['Mobile', 'Lead'])
   }
   for (const query of ['mobile', 'nearby', 'relay', 'pairing', 'enable phone', 'disable mobile']) {
     filter(query)
@@ -187,6 +187,10 @@ test('feature search finds disabled services by enablement and nearby-phone lang
   }
   filter('phone')
   expect(matches()).toContain('Mobile')
+  for (const query of ['connect a phone', 'add a phone', 'iphone', 'use apps']) {
+    filter(query)
+    expect(matches(), query).toContain('Mobile')
+  }
   filter('enable lead')
   expect(matches()).toEqual(['Lead'])
 })

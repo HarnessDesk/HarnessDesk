@@ -97,15 +97,16 @@ const refusal = (error: unknown): string => {
 type ScreenPermission = keyof ScreenState['permissions']
 const PERMISSION_NAMES: Readonly<Record<ScreenPermission, string>> = { screenRecording: 'Screen Recording', accessibility: 'Accessibility' }
 const SWITCH_LABEL = 'Use this computer\'s apps from a phone'
-const SWITCH_DESC = 'A phone you allow shows one app\'s window and operates it. Press Esc at the desk to stop it.'
+/** Said where it is granted: an allowed phone lists every open window by its title, so the person knows before turning it on. */
+export const SWITCH_DESC = 'A phone you allow sees your open windows by title, and shows one app\'s window and operates it. Press Esc at the desk to stop it.'
 /** While the switch goes on the desk asks macOS for its grants, which can take seconds; the row says so meanwhile. */
 const SWITCH_TURNING_ON = 'Turning on: checking Screen Recording and Accessibility with macOS.'
 const SWITCH_TURNING_OFF = 'Turning off.'
 /**
- * What a phone may do once allowed, in the words of the chips on its row. Read, Run and Answer are what Allow gives;
- * Use apps is never part of it.
+ * What a phone may do once allowed, in plain words. Read, Run and Answer are what Allow gives, and the chips on the
+ * phone's row name them; the question says what they let the phone do instead. Use apps is never part of it.
  */
-export const PHONE_ALLOW_WORDS = 'Once allowed, it can see your sessions, Teams and the Lead\'s conversation (Read), start, reply to and stop sessions and write to the Lead (Run), and answer permission requests and the Lead\'s cards (Answer). Using this computer\'s apps stays off until you turn it on for this phone.'
+export const PHONE_ALLOW_WORDS = 'Once allowed, it can see your sessions, Teams and the Lead\'s conversation; start, reply to and stop sessions and write to the Lead; and answer permission requests and the Lead\'s cards. Using this computer\'s apps stays off until you turn it on for this phone.'
 
 export interface PhoneScreenActions {
   readonly onEnable: (enabled: boolean) => void
@@ -193,7 +194,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
         <Row title="Pairing code" desc={gone ? CODE_GONE[gone] : live ? pairingText(live) : 'Shows a code that works once, for ten minutes.'}
           control={<Button variant="outline" disabled={busy} onClick={onPair}>{pairing ? 'New code' : 'Show code'}</Button>} />
         {live && <Row title="Scan with the phone" desc="Open HarnessDesk on the phone and point it here." control={<QrCode text={live.url} label="Pairing code" />} />}
-        {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" onError={onCopyFailed} />} />}
+        {live && <Row title="Or paste the link on the phone" control={<CopyButton text={live.url} label="Copy the pairing link" caption="Copy link" onError={onCopyFailed} />} />}
       </Rows>
     </Section>
     {state.pending.length > 0 && <Section title="Waiting for you">

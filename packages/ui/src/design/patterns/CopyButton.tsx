@@ -15,12 +15,17 @@ export const copyButtonIconMarkup = copyIconMarkup
  * this layer has no store — so it is handed back rather than dropped. A row
  * that stays shown while the tick is up hears about it through
  * `onCopiedChange`.
+ *
+ * Where the copy is the row's main action rather than a convenience beside
+ * some text, `caption` gives it words ("Copy link"), drawn as an outline
+ * button that reads "Copied" for the same moment.
  */
 export const CopyButton = ({
   text,
   label,
   onError,
   onCopiedChange,
+  caption,
   className,
 }: {
   text: string
@@ -28,6 +33,8 @@ export const CopyButton = ({
   label: string
   onError?: () => void
   onCopiedChange?: (copied: boolean) => void
+  /** Visible words, for a copy that is the row's action; without it the button is an icon. */
+  caption?: string
   className?: string
 }) => {
   const [copied, setCopied] = useState(false)
@@ -37,9 +44,9 @@ export const CopyButton = ({
   }
   return (
     <Button
-      variant="quiet"
-      size="icon-xs"
-      title="Copy"
+      variant={caption ? 'outline' : 'quiet'}
+      size={caption ? 'default' : 'icon-xs'}
+      title={caption ? undefined : 'Copy'}
       aria-label={label}
       className={className}
       onClick={() =>
@@ -53,6 +60,7 @@ export const CopyButton = ({
       }
     >
       {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+      {caption && (copied ? 'Copied' : caption)}
     </Button>
   )
 }
