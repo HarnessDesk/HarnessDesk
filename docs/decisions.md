@@ -7262,6 +7262,11 @@ gave: a link saved under any project whose links were ever decided, open or
 closed, or a folder the host remembers giving this conversation (`rootsGiven`),
 by spelling, then by where it leads. A folder the disk will not place, or one
 not spelled absolutely, stays; nothing is sent unless something is taken away.
+For an agent that is told its folders in a list, the ACP adapter sends that
+list empty when the caller named roots and none lies beyond the working
+folder: the empty list is how an agent that keeps what it was told lets go of
+what it held. A caller that named none is sent no list, and the agent goes on
+with what it has.
 
 What the host cannot tell:
 

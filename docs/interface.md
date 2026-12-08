@@ -3129,3 +3129,46 @@ Project settings › Commands saves one run command on this computer, shared by 
 ### Worktree setup
 
 Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+
+### Projects with several repositories
+
+A folder that holds several git repositories side by side, a `web` and an `api`
+say, can be one project. Nothing is guessed: the repositories are the ones the
+person says make up the project.
+
+- **The first time it opens.** A dialog says **N repositories found**, with a
+  row for each repository, its branch and a switch, all on. **Open project**
+  links the ones left on and **Not now** links none; both are answers, and
+  neither asks again. Escape or a click outside puts the question away without
+  answering, so the folder is asked about the next time it is opened, though
+  not again while it stays open. A folder that is itself a repository, or has
+  fewer than two inside it, is not asked about.
+- **In the sidebar.** A project that links more than one repository shows how
+  many in a chip after its name. The count is read from what was saved, so
+  listing the projects searches no folder.
+- **On the project page.** **Repositories** lists the linked ones in order,
+  each with its path, arrows to move it and **Remove**; a repository the folder
+  holds that is not linked is listed with **Add**, and **Add repository…**
+  chooses another folder, which is linked without being opened as a workspace.
+  A folder that is not a git repository is refused with the reason, and a
+  project links at most 64.
+- **In Changes.** A conversation working in the project's own folder sees one
+  group for each linked repository, in that order: its name, branch, how many
+  files changed and how far it is from its upstream on the heading's own line,
+  and **Commit…** for that repository alone. A repository with nothing
+  changed starts folded, and so does every one past the eighth with changes. A
+  conversation working in a worktree, or a Changes view History pointed at one
+  checkout, stays one list.
+- **Commit all…** sits above the groups. It asks for one message and commits
+  every repository that had changes when its dialog opened, one after another,
+  each as its own commit. A repository with files in conflict, or a merge that
+  waits for its commit with no file left to add, is not committed and is
+  reported with its reason; one that git refuses is reported and the rest go
+  on. The dialog then lists each as **Committed** or **Not committed**. There
+  is no undoing it from here: each commit is undone in its own repository.
+- **In a conversation.** On agents that accept extra folders, a conversation
+  started or opened again in the project is given the linked repositories to
+  read and change, as well as its own folder. Removing a link takes it back the
+  next time the conversation is opened, and a folder the person added themselves
+  is left. An agent that takes no extra folders works in the project's own
+  folder, as it always did ([why](decisions.md#a-conversation-in-a-project-carries-its-linked-repositories-and-the-host-takes-back-only-what-it-gave--2026-12-08)).

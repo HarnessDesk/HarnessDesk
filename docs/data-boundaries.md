@@ -109,6 +109,10 @@ Simulator settings read the local Xcode installation and device inventory
 through the desktop host. The selected simulator UUID is saved in the desk
 preferences. Refresh and boot contact the local Simulator service.
 
+Finding the repositories inside a project folder reads the local filesystem
+only, folder listings and each repository's HEAD file; it runs no program and
+sends nothing anywhere. The chosen list stays in the desk preferences.
+
 ### Git publication and its local record
 
 The host gateway uses the person's forge credentials to push an exact commit
