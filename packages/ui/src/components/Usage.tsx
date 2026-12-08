@@ -259,7 +259,8 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={oldest === null ? null : hostTime && formatAge(oldest, hostTime.lowerMs) === formatAge(oldest, hostTime.upperMs) ? `Read ${formatAge(oldest, hostTime.lowerMs)}` : 'Read time unverified'}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
-    <DashboardBar view={view} attention={lowCount} changeView={onView} />
+    <DashboardBar view={view} attention={lowCount} changeView={onView}
+      pending={refreshing || !hostTime || reports.some(report => describeHostReport(report, hostTime).stale)} />
     <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
           {view === 'overview' && (
             <OverviewView

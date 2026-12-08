@@ -40,9 +40,9 @@ test('five Dashboard views start the body; the permanent bar holds only its titl
 test('Plans keeps the width of its "low" count while a refresh hides it, so later tabs stay put', async () => {
   const node = document.createElement('div'); document.body.append(node)
   const root = createRoot(node)
-  const draw = (attention: number) => root.render(<StoreProvider store={previewStore()}><TopBarProvider>
+  const draw = (attention: number, pending = false) => root.render(<StoreProvider store={previewStore()}><TopBarProvider>
     <DestinationPageScope owner="destination:dashboard" active>
-      <DashboardBar view="overview" attention={attention} changeView={() => {}} />
+      <DashboardBar view="overview" attention={attention} pending={pending} changeView={() => {}} />
     </DestinationPageScope>
   </TopBarProvider></StoreProvider>)
   const plans = () => [...node.querySelectorAll('[role="tab"]')].find(tab => tab.textContent?.startsWith('Plans'))!
@@ -51,9 +51,15 @@ test('Plans keeps the width of its "low" count while a refresh hides it, so late
     expect(plans().textContent).toBe('Plans')
     await act(async () => draw(1))
     expect(plans().textContent).toBe('Plans1 low')
-    await act(async () => draw(0))
+    await act(async () => draw(0, true))
     const held = plans().querySelector('[aria-hidden]')!
     expect(held.textContent).toBe('1 low')
     expect(held.className).toContain('invisible')
+    // The refresh lands and nothing is low: a real 0 gives the gap back.
+    await act(async () => draw(0))
+    expect(plans().textContent).toBe('Plans')
+    expect(plans().querySelector('[aria-hidden]')).toBeNull()
+    await act(async () => draw(0, true))
+    expect(plans().querySelector('[aria-hidden]')).toBeNull()
   } finally { await act(async () => root.unmount()); node.remove() }
 })

@@ -419,7 +419,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : policyPending || !preview ? 'Checking the seats and inputs…'
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
-    : errors.length ? errors[0]!.text.split('\n').join(' ')
+    // Several refusals: the first, and a count of the rest the list holds.
+    : errors.length ? `${errors[0]!.text.split('\n').join(' ')}${errors.length > 1 ? ` (and ${errors.length - 1} more above)` : ''}`
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
@@ -637,7 +638,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         {conversationReview && preview && <Note>{conversationReview.localFiles > 0 && `${conversationReview.localFiles} uncommitted file${conversationReview.localFiles === 1 ? '' : 's'} excluded. `}
           {preview.target.independence === 'unknown' && `The conversation used ${conversationReview.author}. Reviewer independence from the author is unverified.`}
         </Note>}
-        <Field label={taskLabel} hint={reason === 'Add a task first.' ? reason : undefined} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
+        <Field label={taskLabel} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
           {control => <Textarea {...control} aria-label={taskLabel} maxLength={conversationReview ? 4096 : undefined} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
             const next = event.target.value
             taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)

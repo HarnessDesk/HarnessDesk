@@ -8,18 +8,21 @@ const labels: Record<DashboardView, string> = {
 }
 /**
  * Plans' "1 low" goes away while a refresh leaves its readings unconfirmed and
- * comes back when they land. Once shown, its width stays reserved, so the tabs
- * after it never move under the pointer (blind test round 6, G12: a second
- * click meant for Spend landed on Activity).
+ * comes back when they land. While that refresh is in flight (`pending`) its
+ * width stays reserved, so the tabs after it never move under the pointer
+ * (blind test round 6, G12: a second click meant for Spend landed on
+ * Activity). A 0 read once nothing is pending is a real 0 and gives the gap back.
  */
-export const DashboardBar = ({ view, attention, changeView }: {
-  readonly view: DashboardView; readonly attention: number; readonly changeView: (view: DashboardView) => void
+export const DashboardBar = ({ view, attention, pending = false, changeView }: {
+  readonly view: DashboardView; readonly attention: number; readonly pending?: boolean
+  readonly changeView: (view: DashboardView) => void
 }) => {
   const [reserved, setReserved] = useState(0)
   if (attention > 0 && attention !== reserved) setReserved(attention)
+  else if (attention === 0 && !pending && reserved !== 0) setReserved(0)
   const count = attention > 0
     ? <Text role="meta" tone="warning">{attention} low</Text>
-    : reserved > 0 ? <Text role="meta" tone="warning" className="invisible" aria-hidden>{reserved} low</Text> : undefined
+    : pending && reserved > 0 ? <Text role="meta" tone="warning" className="invisible" aria-hidden>{reserved} low</Text> : undefined
   return <>
     <DestinationBar place="Dashboard" />
     <Tabs scrollable value={view} onValueChange={value => changeView(value as DashboardView)}>

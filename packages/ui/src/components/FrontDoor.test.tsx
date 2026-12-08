@@ -266,6 +266,25 @@ it('shows three quick Flows, then replaces the catalogue with the selected polic
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Flow e')
 })
 
+// Round 6: with several refusals the footer names the first and counts the rest.
+it('names the first of several dry-run refusals and counts the others', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': () => previewOf({ ...emptyFlow(null), problems: [
+      { level: 'error', at: 'roles.a', text: 'First refusal.' },
+      { level: 'error', at: 'roles.b', text: 'Second refusal.' },
+      { level: 'error', at: 'roles.c', text: 'Third refusal.' },
+    ] }),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect(document.getElementById('team-start-reason')?.textContent).toBe('First refusal. (and 2 more above)')
+  expect(button('Start Team').disabled).toBe(true)
+})
+
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
