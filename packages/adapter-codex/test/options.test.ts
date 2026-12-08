@@ -212,6 +212,18 @@ test('full access and unattended approvals are marked as risks', () => {
   assert.equal(custom && custom.description, 'From the project')
 })
 
+test('every approval and reviewer choice says what it does, for the menu row hover', () => {
+  const options = sessionOptions(state, catalog)
+  for (const id of ['approvals', 'approvalsReviewer']) {
+    const option = byId(options, id)
+    assert.ok(option.type === 'select')
+    for (const choice of option.choices) assert.ok((choice.description ?? '').length > 20, `${id}:${choice.value} explains itself`)
+  }
+  const approvals = byId(options, 'approvals')
+  assert.match(approvals.type === 'select' ? approvals.choices.find((c) => c.value === 'on-request')!.description! : '', /asks you when/)
+  assert.match(approvals.type === 'select' ? approvals.choices.find((c) => c.value === 'on-failure')!.description! : '', /fails there/)
+})
+
 test('a granular approval policy is shown as a custom choice rather than misreported', () => {
   const granular: ThreadState = {
     ...state,

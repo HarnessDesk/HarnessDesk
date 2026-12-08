@@ -131,7 +131,7 @@ export const FileView = (props: FileViewProps) => {
   const selectionId = useId()
   const keyboardHere = useContext(KeyboardHereContext)
   const surface = useRef<HTMLDivElement>(null)
-  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range; span?: NoteSpan } | null>(null)
+  const [selection, setSelection] = useState<{ text: string; rect: DOMRect; removedRange?: Range; span?: NoteSpan; noting?: true } | null>(null)
   const selected = useRef(selection); selected.current = selection
   const ask = useRef<() => boolean>(() => false)
   const callbacks = useRef(props); callbacks.current = props
@@ -409,6 +409,8 @@ export const FileView = (props: FileViewProps) => {
     lineNotes.add(noteKey, quoted, note)
     setSelection(null)
   }
+  /** The note gutter or ⌥⌘N picked the lines; the floating action opens on its note field. */
+  const openNote = (): void => setSelection(one => one ? { ...one, noting: true as const } : one)
   ask.current = () => {
     const one = selected.current
     if (!one || !pane?.paneId || !subject || !canAskInChat(store, pane.paneId, subject)) return false
@@ -506,10 +508,10 @@ export const FileView = (props: FileViewProps) => {
         : actualMode === 'preview' && markdown ? <div className={styles.document}><div className={styles.documentControls}><Button variant="ghost" size="sm" onClick={() => changeView('source')}>{builtinAgentId ? 'Source' : 'Edit'}</Button></div><MarkdownView text={content} /></div>
         : actualMode === 'preview' && csv ? <CsvView text={content} delimiter={/\.tsv$/i.test(path) ? '\t' : ','} />
         : <Suspense fallback={<div className={styles.editor} />}>
-          {state.comparing && conflict?.kind === 'text' ? <MergeView {...editorProps} original={conflict.content} /> : actualMode === 'changes' ? <MergeView {...editorProps} original={state.head ?? ''} /> : <CodeView {...editorProps} />}
+          {state.comparing && conflict?.kind === 'text' ? <MergeView {...editorProps} original={conflict.content} /> : actualMode === 'changes' ? <MergeView {...editorProps} original={state.head ?? ''} {...(noteKey ? { onNoteLines: openNote } : {})} /> : <CodeView {...editorProps} />}
         </Suspense>}
       {state.base?.truncated && <ToolPaneMessage>Showing the first part of a large file.</ToolPaneMessage>}
     </ToolPaneBody>
-    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: addNote } : {})} onDismiss={() => setSelection(null)} />}
+    {keyboardHere !== false && selection && pane?.paneId && subject && <SelectionAction key={selection.noting ? 'note' : 'actions'} id={selectionId} rect={selection.rect} onAsk={() => { ask.current() }} {...(notable ? { onNote: addNote, noting: selection.noting === true } : {})} onDismiss={() => setSelection(null)} />}
   </ToolPane>
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -22,15 +22,61 @@ test('saved run commands are shared by project worktrees and survive a host relo
   const worktree = join(root, 'feature'); await mkdir(worktree)
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [root]); return root }, openRoots: () => [root], repoOf: async () => ({ root, worktree: true }), realPath: async (path: string) => path } } as unknown as HostContext
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
   await methods['workspace/commands/set']!(ctx, { root: worktree, run: 'pnpm dev -- --host 127.0.0.1' })
   const reloaded = new StateStore(join(root, 'state.json')); await reloaded.load()
-  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null, suggestedSetup: null })
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'bad\0command' }))
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'x'.repeat(16_385) }))
   await methods['workspace/commands/set']!(ctx, { root, run: null })
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
 })
+test('a project with no saved setup is offered the command its lockfile implies, and a saved one is not second-guessed', async t => {
+  const { detectSetupCommand } = await import('../src/project-commands.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-setup-detect-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const at = async (files: Record<string, string>) => {
+    const dir = await mkdtemp(join(root, 'p-'))
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text)
+    return detectSetupCommand(dir)
+  }
+  const deps = '{"dependencies":{"left-pad":"1"}}'
+  assert.equal(await at({ 'package.json': '{}', 'package-lock.json': '{}' }), 'npm ci')
+  assert.equal(await at({ 'package.json': deps }), 'npm install')
+  // A package.json with nothing to install and no lockfile needs no setup.
+  assert.equal(await at({ 'package.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': '{"devDependencies":{}}' }), null)
+  assert.equal(await at({ 'package.json': '{}', 'pnpm-lock.yaml': '' }), 'pnpm install')
+  assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '' }), 'yarn install')
+  assert.equal(await at({ 'package.json': '{}', 'bun.lock': '' }), 'bun install')
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}' }), 'pnpm install')
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'pnpm-lock.yaml': '' }), 'pnpm install')
+  // Manifests that disagree earn no guess: a declaration against another
+  // manager's lockfile, two managers' lockfiles, an unreadable declaration.
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': '{"packageManager":"pip@1"}' }), null)
+  assert.equal(await at({ 'package.json': '{"packageManager":7}' }), null)
+  assert.equal(await at({ 'uv.lock': '' }), 'uv sync')
+  assert.equal(await at({ 'README.md': '' }), null)
+  // A symlinked lockfile counts when it stays inside the root; one leading out does not.
+  const linked = await mkdtemp(join(root, 'linked-'))
+  await mkdir(join(linked, 'locks')); await writeFile(join(linked, 'locks', 'pnpm-lock.yaml'), '')
+  await writeFile(join(linked, 'package.json'), '{}'); await symlink(join(linked, 'locks', 'pnpm-lock.yaml'), join(linked, 'pnpm-lock.yaml'))
+  assert.equal(await detectSetupCommand(linked), 'pnpm install')
+  const outside = await mkdtemp(join(root, 'outside-')), escaped = await mkdtemp(join(root, 'escaped-'))
+  await writeFile(join(outside, 'uv.lock'), ''); await symlink(join(outside, 'uv.lock'), join(escaped, 'uv.lock'))
+  assert.equal(await detectSetupCommand(escaped), null)
+
+  const project = await mkdtemp(join(root, 'project-'))
+  await writeFile(join(project, 'package.json'), '{}'); await writeFile(join(project, 'package-lock.json'), '{}')
+  const state = new StateStore(join(root, 'state.json')); await state.load()
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => path, openRoots: () => [project], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'npm ci' })
+  await methods['workspace/commands/set']!(ctx, { root: project, run: null, setup: 'make deps' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: 'make deps' })
+})
+
 test('saving a command refuses unopened roots and invalid command text without spawning anything', async () => {
   assert.equal(typeof methods['workspace/commands/set'], 'function')
   const ctx = { workspaces: { confineProjectRoot: async (path: string) => confine(path, []), openRoots: () => [] } } as unknown as HostContext
@@ -48,6 +94,9 @@ test('setup is saved explicitly and an older run-only edit preserves it', async 
   assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev', setup: 'pnpm install --frozen-lockfile' })
   await methods['workspace/commands/set']!(ctx, { root, run: 'npm run dev' })
   assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'npm run dev', setup: 'pnpm install --frozen-lockfile' })
+  // And the other way: saving setup alone keeps a run command edited since the caller read it.
+  await methods['workspace/commands/set']!(ctx, { root, setup: 'npm ci' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'npm run dev', setup: 'npm ci' })
 })
 
 test('project settings can read and save the main checkout when only its linked worktree is open', async t => {

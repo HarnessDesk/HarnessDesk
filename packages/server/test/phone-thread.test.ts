@@ -348,3 +348,27 @@ test('only the phone thread\'s latest stopped turn says how to carry on', () => 
   }, { home: '/Users/jane', seat: 'Agent' })
   assert.deepEqual(result.turns.flatMap(t => t.type === 'agent' ? [t.markdown] : []), ['first was cut', 'Stopped.', 'second was cut', 'Stopped. Send a message to continue.'])
 })
+
+test('a write still waiting on its approval reads as a proposal, and turns into an edit only once it lands (blind test P6)', () => {
+  const proposed: AgentItem = { id: itemId('hi'), type: 'fileChange', status: 'inProgress', changes: [{ path: `${cwd}/hi.txt`, kind: { type: 'add' }, diff: 'hi\n' }] }
+  const asking = { id: approvalId('ask'), type: 'fileChange', sessionId: sessionId('chat'), turnId: turnId('turn'), itemId: itemId('hi'), requestedAt: 1, changes: [{ path: `${cwd}/hi.txt`, kind: { type: 'add' }, diff: 'hi\n' }], options: [] } as never
+  const at = (item: AgentItem, status: 'inProgress' | 'completed', pending: never[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status, items: [item] }] } as Session,
+    running: status === 'inProgress', project: 'project', pending, decided: [],
+  }, { home: '/Users/jane', seat: 'Agent' })
+  const waiting = at(proposed, 'inProgress', [asking])
+  const step = waiting.turns.find(t => t.type === 'work')!.type === 'work' ? (waiting.turns.find(t => t.type === 'work') as Extract<typeof waiting.turns[number], { type: 'work' }>).steps[0]! : null
+  assert.equal(step?.title, 'Wants to create hi.txt')
+  assert.equal(step?.added, undefined)
+  assert.equal((waiting.turns.find(t => t.type === 'work') as Extract<typeof waiting.turns[number], { type: 'work' }>).summary, 'Wants to change 1 file')
+  assert.equal(waiting.turns.find(t => t.type === 'changes'), undefined, 'no "1 file changed" card before the change is applied')
+  const landed = at({ ...proposed, status: 'completed' }, 'completed', [])
+  assert.equal((landed.turns.find(t => t.type === 'work') as Extract<typeof landed.turns[number], { type: 'work' }>).steps[0]!.title, 'Edited hi.txt')
+  assert.ok(landed.turns.find(t => t.type === 'changes'))
+  // Asked before naming a file: a plain proposal, never "Wants to edit 0 files".
+  const blank = at({ ...proposed, changes: [] }, 'inProgress', [asking])
+  const work = blank.turns.find(t => t.type === 'work') as Extract<typeof blank.turns[number], { type: 'work' }>
+  assert.equal(work.steps[0]!.title, 'Wants to make changes')
+  assert.equal(work.summary, 'Wants to make changes')
+})

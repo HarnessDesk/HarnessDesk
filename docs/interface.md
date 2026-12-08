@@ -99,7 +99,11 @@ a turn's card, a history view — has no line buttons.
 
 For a conversation's own changes the bar also offers **Add note…**: a field
 opens under it for what should change on the picked lines, and **Add note**
-keeps it. The notes of a conversation collect above its diff, in the panel and
+keeps it. So the note can be found without knowing the line number is a
+button, each code line shows a small filled **+** at its start while the
+pointer is over the row or the button has the keyboard (Tab reaches it after
+the line's number): it picks that line, or keeps a pick that already covers
+it, and opens the same note field. The notes of a conversation collect above its diff, in the panel and
 on the review page alike, with a button per note to remove it. **Send notes to
 agent** sends all of them as one message — each with its file, line numbers,
 quoted lines and note — through the message box's own queue, and empties the
@@ -218,6 +222,10 @@ line number picks its line, and Shift-click extends the pick, as in the
 Changes panel's diff. On a conversation's own Changes view the same floating
 action also offers **Add note…**: the note joins the list the Changes panel
 keeps, which shows above the editor with its **Send note to agent** button.
+There a narrow gutter beside the line numbers shows a **+** on the line under
+the pointer and on the cursor's line; pressing it, or **⌥⌘N**, picks that line
+(or keeps the pick that covers it) and opens the floating action on its note
+field.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
 selected and the first file in Changes, scrolled to its first changed line and
@@ -3137,6 +3145,12 @@ Settings › Lead › Memory says the Lead reads Core at the start of each conve
 
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 
+A write that waits on its approval is a proposal on both screens: the desk's
+row reads **Wants to edit hi.txt** (or *create*) with no line counts, and the
+phone's step says the same, its fold summary says *wants to change 1 file*,
+and neither shows the turn's changed-files card until the change has landed.
+After Allow it reads **Edited hi.txt** with its counts.
+
 Queued phone replies are acknowledged as waiting. If Stop or a failed turn pauses the queue, further phone replies refuse before enqueueing and keep their drafts, with an instruction to continue on the desk. Stop reports any replies still waiting. Model and profile selectors resolve before dependent saved choices and recommendations.
 
 
@@ -3151,4 +3165,15 @@ Project settings › Commands saves one run command on this computer, shared by 
 
 ### Worktree setup
 
-Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, Save setup command opens project settings › Commands. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, the row says in one line what setup is for. Where the
+project's manifest and lockfiles imply one (`pnpm install`, `npm ci`, `yarn
+install`, `bun install`, `uv sync` and the like), **Use `npm ci`** saves it as
+the project's setup command, as project settings › Commands would, without
+running it, and leaves the saved run command alone; **Other…** opens that
+page. The host reads the project root only, follows a symlinked lockfile only
+while it stays inside the root, and offers a command only when the manifests
+agree: a `packageManager` field against another manager's lockfile, or two
+managers' lockfiles, earn none, and a `package.json` with no lockfile earns
+`npm install` only when it declares dependencies. With nothing implied, Save setup
+command opens it. Once saved, Run setup works on a worktree that already
+exists too, so one created without its packages can be set up on demand. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.

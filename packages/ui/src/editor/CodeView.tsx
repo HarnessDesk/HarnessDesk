@@ -38,6 +38,7 @@ import { countTextChanges, type ChangeCounts } from './counts'
 import { mergeTheme } from './merge-theme'
 import type { EditorLineTarget } from './state'
 import { rebaseFileChange } from './rebase'
+import { noteGutter } from './note-gutter'
 
 /**
  * A CodeMirror view, as a React component.
@@ -135,6 +136,11 @@ export interface CodeViewProps {
   readonly onSelection?: (selection: EditorSelection | null, selectionChanged?: boolean) => void
   /** Cmd/Ctrl+S. The pane decides what saving means; the editor only reports it. */
   readonly onSave?: () => void
+  /**
+   * Where the lines can take a note for the agent: a "+" beside the hovered and
+   * the cursor's line, and ⌥⌘N, pick the lines and then call this.
+   */
+  readonly onNoteLines?: () => void
   readonly ariaLabel?: string
   readonly className?: string
 }
@@ -162,6 +168,7 @@ export const EditorSurface = ({
   onChange,
   onSelection,
   onSave,
+  onNoteLines,
   ariaLabel,
   className,
   original,
@@ -182,6 +189,7 @@ export const EditorSurface = ({
     minimap: new Compartment(),
     tab: new Compartment(),
     save: new Compartment(),
+    note: new Compartment(),
   }).current
 
   // Held in refs so the keymap and update listener — installed once, at
@@ -189,6 +197,16 @@ export const EditorSurface = ({
   // when the view was built.
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
+  /**
+   * Where a selection starts when its character has no screen position yet
+   * (a line not drawn, a layout not measured): the line's own block from the
+   * height map, at the content's left edge. A pick from the note "+" or ⌥⌘N
+   * always gets an anchor, so its note opens rather than doing nothing.
+   */
+  const lineRect = (current: EditorView, pos: number): DOMRect => {
+    const block = current.lineBlockAt(pos), content = current.contentDOM.getBoundingClientRect()
+    return new DOMRect(content.left, current.documentTop + block.top, 0, block.height)
+  }
   const reportSelection = (current: EditorView, selectionChanged = false): void => {
     // Removed text is a native widget selection, not a range in the current
     // document. FileView owns its quote and refreshes its geometry on scroll.
@@ -200,11 +218,15 @@ export const EditorSurface = ({
     const { from, to, empty } = current.state.selection.main
     if (empty) { onSelectionRef.current?.(null, selectionChanged); return }
     const at = current.coordsAtPos(from)
-    onSelectionRef.current?.({ source: current.state.doc.toString(), from, to, rect: at ? new DOMRect(at.left, at.top, at.right - at.left, at.bottom - at.top) : null }, selectionChanged)
+    onSelectionRef.current?.({ source: current.state.doc.toString(), from, to, rect: at ? new DOMRect(at.left, at.top, at.right - at.left, at.bottom - at.top) : lineRect(current, from) }, selectionChanged)
   }
 
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
+  const onNoteRef = useRef(onNoteLines)
+  onNoteRef.current = onNoteLines
+  const notes = onNoteLines !== undefined
+  const noteExtension = useMemo((): Extension => notes ? noteGutter(() => onNoteRef.current?.()) : [], [notes])
   onChangeRef.current = onChange
   onSaveRef.current = onSave
   const onCountsRef = useRef(onCountsChange)
@@ -241,6 +263,7 @@ export const EditorSurface = ({
           mergeTheme,
         ]),
         compartments.gutter.of(gutterExtension),
+        compartments.note.of(noteExtension),
         linkedLine,
         EditorView.theme({ '.cm-linkedLine': { backgroundColor: 'var(--hd-accent-dim)' } }),
         highlightSpecialChars(),
@@ -393,6 +416,10 @@ export const EditorSurface = ({
   useEffect(() => {
     view.current?.dispatch({ effects: compartments.gutter.reconfigure(gutterExtension) })
   }, [compartments, gutterExtension])
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: compartments.note.reconfigure(noteExtension) })
+  }, [compartments, noteExtension])
 
   useEffect(() => {
     view.current?.dispatch({

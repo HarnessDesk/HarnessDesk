@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
-import { ChevronIcon } from '../components/Icons'
+import { ChevronIcon, PlusIcon } from '../components/Icons'
 import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
@@ -144,6 +144,20 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     const quoted = quote ? quoteDiffLines(quote.path, pickedLines) : null
     if (quoted) setNoting({ quoted, text: '' })
   }
+  /**
+   * The visible way in to a note: the button a row shows on hover or focus.
+   * On a picked line it notes the whole pick; on any other line it picks that
+   * line and opens the note on it. Either way it is the bar's own note.
+   */
+  const noteHere = (index: number): void => {
+    if (!quote) return
+    const inPick = picked !== null && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head)
+    const line = displayLines[index]
+    const quoted = quoteDiffLines(quote.path, inPick ? pickedLines : line && quotable(line) ? [line] : [])
+    if (!quoted) return
+    if (!inPick) setPicked({ anchor: index, head: index })
+    setNoting({ quoted, text: '' })
+  }
   const saveNote = (): void => {
     if (!quote?.addNote || !noting?.text.trim()) return
     quote.addNote(noting.quoted, noting.text)
@@ -273,6 +287,19 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                   </>
                 )}
                 <td className={styles.code}>
+                  {!inline && quote?.addNote && quotable(line) && (
+                    <span className={styles.noteHere}>
+                      <Button
+                        variant="default"
+                        size="content"
+                        aria-label={line.newNumber === null ? `Add a note on removed line ${line.oldNumber}` : `Add a note on line ${line.newNumber}`}
+                        title="Add a note on this line for the agent"
+                        onClick={() => noteHere(index)}
+                      >
+                        <PlusIcon size={11} />
+                      </Button>
+                    </span>
+                  )}
                   <span className={styles.marker}>
                     {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
                   </span>

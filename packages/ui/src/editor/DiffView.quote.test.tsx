@@ -93,3 +93,43 @@ describe('quoting diff lines into the conversation (#2341)', () => {
     expect(container.querySelector('[data-picked]')).toBeNull()
   })
 })
+
+describe('the visible way in to a line note (blind test round 2, G4)', () => {
+  const drawNotes = (addNote = vi.fn()) => {
+    act(() => root.render(<DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), addNote }} />))
+    return addNote
+  }
+  const type = (text: string) => act(() => {
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  it('draws a note button on every code line only where notes can be kept', () => {
+    draw()
+    expect(container.querySelector('button[aria-label^="Add a note"]')).toBeNull()
+    drawNotes()
+    expect(container.querySelectorAll('button[aria-label^="Add a note"]').length).toBe(4)
+    // A real button, so Tab reaches it and Enter or Space presses it.
+    expect(pick('Add a note on line 2').tagName).toBe('BUTTON')
+  })
+
+  it('picks its line, opens the note on it, and keeps it in the same quoted form', () => {
+    const addNote = drawNotes()
+    press(pick('Add a note on line 2'))
+    expect(pick('Quote line 2').getAttribute('aria-pressed')).toBe('true')
+    type('Use a constant')
+    press(named('Add note')!)
+    expect(addNote).toHaveBeenCalledWith('src/cart.js:2\n```diff\n+const b = 3\n```\n', 'Use a constant')
+  })
+
+  it('notes the whole pick when pressed on a picked line', () => {
+    const addNote = drawNotes()
+    press(pick('Quote line 1'))
+    press(pick('Quote line 3'), { shiftKey: true })
+    press(pick('Add a note on removed line 2'))
+    type('Simplify')
+    press(named('Add note')!)
+    expect(addNote).toHaveBeenCalledWith('src/cart.js:1–3\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4\n```\n', 'Simplify')
+  })
+})

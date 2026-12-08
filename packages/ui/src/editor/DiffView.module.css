@@ -60,6 +60,7 @@
 }
 
 .code {
+  position: relative; /* the line-note button sits over its start */
   padding: 0 10px; /* desk: the cell class owns its spacing (#954) */
   width: 100%;
 }
@@ -147,3 +148,27 @@
 
 .add .word { background: var(--hd-code-add-word-fill); }
 .remove .word { background: var(--hd-code-remove-word-fill); }
+
+/* The visible way in to a line note, as code-review tools draw it: a small
+   filled "+" over the start of the line, shown while the row is hovered or the
+   button has the keyboard. It sits over the marker column, so it moves no text. */
+/* The slot carries the reveal; the Button inside keeps its own look. */
+.noteHere {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--hd-space-1-5);
+  display: flex;
+  opacity: 0;
+}
+
+.row:hover .noteHere,
+.noteHere:focus-within {
+  opacity: 1;
+}
+
+/* The button stands where the line's own +/− mark is; the mark steps aside. */
+.row:hover .noteHere + .marker,
+.noteHere:focus-within + .marker {
+  visibility: hidden;
+}

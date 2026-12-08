@@ -11,7 +11,10 @@ import { handOverToComposer } from '../lib/compose'
 vi.mock('../lib/compose', () => ({ handOverToComposer: vi.fn(async () => true) }))
 vi.mock('./head', () => ({ readHead: vi.fn(async () => ({ content: 'previous', status: 'tracked' })) }))
 vi.mock('./CodeView', () => ({ CodeView: ({ value, onSelection }: any) => <button data-editor onClick={() => onSelection?.({ source: value, from: 0, to: 3, rect: new DOMRect(100, 100, 20, 20) })}>Select source</button> }))
-vi.mock('./MergeView', () => ({ MergeView: ({ value, onSelection, lineTarget }: any) => <button data-editor data-line={lineTarget?.line} onClick={() => onSelection?.({ source: value, from: 0, to: 3, rect: new DOMRect(100, 100, 20, 20) })}>Select change</button> }))
+vi.mock('./MergeView', () => ({ MergeView: ({ value, onSelection, onNoteLines, lineTarget }: any) => <>
+  <button data-editor data-line={lineTarget?.line} onClick={() => onSelection?.({ source: value, from: 0, to: 3, rect: new DOMRect(100, 100, 20, 20) })}>Select change</button>
+  {onNoteLines && <button data-note-gutter onClick={() => { onSelection?.({ source: value, from: 0, to: 3, rect: new DOMRect(100, 100, 20, 20) }, true); onNoteLines() }}>+</button>}
+</> }))
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root, container: HTMLDivElement, store: AppStore
 let request: ReturnType<typeof vi.fn>
@@ -101,6 +104,25 @@ it('takes a note on a change and keeps it on the conversation list the Changes p
     expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1\n```diff\n+one\n```\n', note: 'Say one, not uno' })])
     expect(find('Send note to agent')).toBeTruthy()
     expect(find('Add note…')).toBeUndefined()
+  } finally { lineNotes.clear(session) }
+})
+
+it('opens the note field straight from the gutter "+" on a change, with the same quote, and offers no gutter outside Changes', async () => {
+  const { lineNotes } = await import('../lib/line-notes')
+  lineNotes.clear(session)
+  try {
+    await mount('source')
+    expect(container.querySelector('[data-note-gutter]')).toBeNull()
+    await mount('changes')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-note-gutter]')!.focus(); container.querySelector<HTMLButtonElement>('[data-note-gutter]')!.click() })
+    expect(find('Add note…')).toBeUndefined()
+    const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Say one')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => find('Add note').click())
+    expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1\n```diff\n+one\n```\n', note: 'Say one' })])
   } finally { lineNotes.clear(session) }
 })
 

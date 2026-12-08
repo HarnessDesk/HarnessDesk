@@ -6885,6 +6885,19 @@ A project keeps one run command in the host’s existing local project preferenc
 ## Worktree setup is an explicit terminal action — 2026-11-22
 
 A project’s setup command is saved beside its run command (#2329). Details offers Run setup for a draft defaulting to a new worktree, an explicitly armed draft or an existing worktree, and Save setup command opens the project settings when none is saved. Setup never runs from a mount, a save, worktree creation, or Send. Run setup on an armed draft creates its checkout before any agent session or turn and then uses the same terminal/open process provider introduced for saved run commands (#2330); setup is sent as shell text for host-platform selection, and output and Stop stay in the terminal. A late allocation cannot repoint a newer draft or run under a changed runtime. Once created, the draft points at the existing checkout so Send or retry does not make another one. Rejected: inferred installation commands, automatic installs, and a second process runner.
+
+Revised after a blind usability test (2026-12, round 2): a new worktree failed
+`npm run dev` with "vite: command not found" because it had no packages, and
+the tester could not tell what the "No setup command saved" row was for. The
+row now says what setup is for in one line, and while none is saved the host
+reads the project's manifest and lockfile (`workspace/commands/read`'s
+`suggestedSetup`) and the row offers **Use `npm ci`** — or `pnpm install`,
+`yarn install`, `bun install`, `uv sync`, and so on. That button only saves the
+command the way project settings › Commands does; running it is still the
+separate Run setup click. Automatic installs and a second process runner stay
+rejected; a suggestion is offered only when the manifests agree, and only
+from what sits in the project root.
+
 ## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
 
 *Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.

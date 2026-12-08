@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sessionKey, type ProjectCommands as Commands, type Session } from '@harnessdesk/protocol'
+import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session } from '@harnessdesk/protocol'
 import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
@@ -7,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 
 export const useProjectCommands = (root: string) => {
   const store = useStore(), active = useDestinationActive(), destination = useSnapshot().workbench.navigation.current
-  const [read, setRead] = useState<{ root: string; commands: Commands } | null>(null)
+  const [read, setRead] = useState<{ root: string; commands: ProjectCommandsRead } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     if (!active) return
@@ -18,7 +18,9 @@ export const useProjectCommands = (root: string) => {
     }, (error: unknown) => { if (live) setProblem(error instanceof Error ? error.message : String(error)) })
     return () => { live = false }
   }, [store, root, active, destination])
-  return { store, commands: read?.root === root ? read.commands : null, problem }
+  /** Takes what a save returned as the read: the host answered with every saved field, so the card shows the store, not a guess. */
+  const settle = (commands: ProjectCommandsRead) => setRead({ root, commands })
+  return { store, commands: read?.root === root ? read.commands : null, problem, settle }
 }
 
 export const ProjectCommands = ({ root }: { root: string }) => <ProjectCommandEditor key={root} root={root} />

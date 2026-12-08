@@ -247,14 +247,22 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
   return step(String(item.id), 'run', commandTitle(item.command), { ...common, output: outputTail(item.output ?? '', cwd, noteTruncated) })
 }
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void): PhoneWorkStep | null => {
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set()): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     case 'command': return commandStep(item, cwd, noteTruncated)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
+      const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
+      // A write still waiting on its approval is a proposal, not a change, as the desk's row says (#2355): no counts yet.
+      if (item.status === 'inProgress' && waiting.has(id)) {
+        // Before the agent has named a file there is nothing to count: never "Wants to edit 0 files".
+        if (merged.length === 0) return step(id, 'edit', 'Wants to make changes', { files: [] })
+        const created = item.changes.length > 0 && item.changes.every(change => change.kind.type === 'add')
+        return step(id, 'edit', `Wants to ${created ? 'create' : 'edit'} ${target}`, { files: merged.map(file => file.path) })
+      }
       const added = merged.reduce((sum, file) => sum + file.added, 0), removed = merged.reduce((sum, file) => sum + file.removed, 0)
-      return step(id, 'edit', merged.length === 1 ? `Edited ${basename(merged[0]!.path)}` : `Edited ${plural(merged.length, 'file')}`, {
+      return step(id, 'edit', `Edited ${target}`, {
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
@@ -335,10 +343,14 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
 
 const summaryOf = (steps: readonly PhoneWorkStep[]): string => {
   const count = (kind: PhoneWorkStep['kind']): number => steps.filter(one => one.kind === kind).length
-  const edited = new Set(steps.filter(one => one.kind === 'edit').flatMap(one => one.files)).size
+  // Only a landed edit carries its counts; a proposal waiting on approval is not an edit yet.
+  const edited = new Set(steps.filter(one => one.kind === 'edit' && one.added !== undefined).flatMap(one => one.files)).size
+  const proposals = steps.filter(one => one.kind === 'edit' && one.added === undefined)
+  const proposed = new Set(proposals.flatMap(one => one.files)).size
   const parts = [
     count('run') > 0 ? `ran ${plural(count('run'), 'command')}` : '',
     edited > 0 ? `edited ${plural(edited, 'file')}` : '',
+    proposed > 0 ? `wants to change ${plural(proposed, 'file')}` : proposals.length > 0 ? 'wants to make changes' : '',
     count('read') > 0 ? `read ${plural(count('read'), 'file')}` : '',
     count('search') > 0 ? `searched ${count('search') === 1 ? 'once' : `${count('search')} times`}` : '',
   ].filter(Boolean)
@@ -380,7 +392,7 @@ const resetTime = (at: number): string => {
 
 interface Timed { readonly id: string; readonly startedAt?: number; readonly completedAt?: number; readonly durationMs?: number }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set()): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -417,7 +429,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated)
+    const one = stepOf(item, cwd, noteTruncated, waiting)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position)
@@ -426,7 +438,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
 
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
-  const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined' ? item.changes : []), cwd, noteTruncated)
+  // A change still in flight in a running turn is not applied yet; the desk's card leaves it out by the same rule (turn-view).
+  const files = changesWithHunks(turn.items.flatMap(item => item.type === 'fileChange' && item.status !== 'failed' && item.status !== 'declined'
+    && !(item.status === 'inProgress' && turn.status === 'inProgress') ? item.changes : []), cwd, noteTruncated)
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
   // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
   const stopped = stoppedTurnLine(turn, latest)
@@ -496,6 +510,8 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   const sent = new Set(input.leadControl?.sent ?? [])
   const occurrences = new Map<string, number>()
   const turns: PhoneWorkTurn[] = []
+  // The items a pending approval belongs to, matched as the desk's rows match them.
+  const waiting = new Set(input.pending.flatMap(approval => approval.itemId !== undefined ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
     const sourceId = String(turn.id)
     const occurrence = occurrences.get(sourceId) ?? 0
@@ -504,7 +520,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting))
   }
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input
