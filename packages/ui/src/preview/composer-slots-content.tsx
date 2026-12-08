@@ -39,7 +39,7 @@ const optionsFor = (shape: number): ConfigOption[] => {
 
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
-const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean }) => {
+const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false, noFolder = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean; noFolder?: boolean }) => {
   const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : SHAPES[shape] ?? 'Assistant'
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
@@ -54,13 +54,13 @@ const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = f
   const snapshot: AppSnapshot = {
     ...emptySnapshot(), runtimes: [runtime], activeRuntime: runtime.id,
     ...(live ? { sessions: new Map([[key, session]]), activeSessionKey: key } : { draftOptions: options }),
-    workspace: { path: contentBoxProbe ? '/workspace/project-with-a-detailed-folder-name' : '/workspace', name: contentBoxProbe ? 'project-with-a-detailed-folder-name' : 'Workspace' } as AppSnapshot['workspace'],
+    workspace: noFolder ? null : { path: contentBoxProbe ? '/workspace/project-with-a-detailed-folder-name' : '/workspace', name: contentBoxProbe ? 'project-with-a-detailed-folder-name' : 'Workspace' } as AppSnapshot['workspace'],
   }
   const state = previewStore(snapshot)
   const toolbar = (
     <ComposerTools className="w-full min-w-0" data-composer-layout={live ? 'live' : 'draft'}>
       <ComposerTrack name="add"><Button variant="ghost" size="sm" aria-label="Add" title="Add">+</Button></ComposerTrack>
-      <PlaceControl />
+      <PlaceControl onChooseProject={noFolder ? () => {} : undefined} />
       <AgentControl />
       <PermissionControl />
       <ModeControl />
@@ -106,6 +106,25 @@ const ExtensionWidthCase = () => (
 const ComposerWidthExtensionCase = () => (
   <section data-composer-width-extension-case className="grid w-(--hd-column) max-w-full">
     <SlotToolbar shape={0} live={false} extensionAction contentBoxProbe />
+  </section>
+)
+
+/*
+ * A new conversation with no folder yet, its controls wearing long words, in
+ * the composer widths a 1024, 900 and 800px window gives it. "No folder" is
+ * the word that yields: it has to shorten inside its own button, never run
+ * under the agent beside it (blind test round 9, at 125% text size).
+ */
+export const NO_FOLDER_WIDTHS = [704, 600, 500] as const
+const NoFolderCase = () => (
+  <section data-no-folder-case className="grid gap-1">
+    <h3 className="text-sm font-medium">No folder yet — long words, narrowing</h3>
+    {NO_FOLDER_WIDTHS.map(width => (
+      <div key={width} data-no-folder-width={width} className="grid gap-1 max-w-full" style={{ width }}>
+        <SlotToolbar shape={0} live={false} contentBoxProbe noFolder />
+        <SlotToolbar shape={0} live contentBoxProbe noFolder />
+      </div>
+    ))}
   </section>
 )
 
@@ -166,5 +185,6 @@ export const ComposerSlotsContent = () => (
       <ExtensionWidthCase />
       <ComposerWidthExtensionCase />
       <EmptyMoreCase />
+      <NoFolderCase />
     </div>
 )

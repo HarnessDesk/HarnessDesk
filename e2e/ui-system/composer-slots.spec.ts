@@ -384,3 +384,45 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   await truncationMutation.evaluate((node) => { (node as HTMLElement).style.removeProperty('width') })
   expect(await labelsUntruncated(page, 'composer', 'live')).toBe(true)
 })
+
+// A new conversation with no folder, at the composer widths a 1024, 900 and
+// 800px window gives it (125% text on a 1280px window is 1024). "No folder"
+// is the word that yields: it used to keep its button whole while the track
+// around it shrank, so the agent beside it was drawn over its last letter
+// (blind test round 9). Every control keeps to its own box, at every width
+// down to the narrowest toolbar, draft and live.
+const controlsKeepTheirBoxes = (page: Page, width: number) => page.locator(`[data-no-folder-width="${width}"]`).evaluate(box =>
+  [...box.querySelectorAll<HTMLElement>('[data-slot="composer-tools"]')].flatMap((tools) => {
+    const problems: string[] = []
+    const buttons = [...tools.querySelectorAll<HTMLElement>('button')].filter(button => button.getBoundingClientRect().width > 0)
+    buttons.slice(1).forEach((button, index) => {
+      const before = buttons[index]!.getBoundingClientRect()
+      if (before.right > button.getBoundingClientRect().left + 0.5) problems.push(`${tools.dataset.composerLayout}: "${buttons[index]!.textContent}" runs under "${button.textContent}"`)
+    })
+    for (const word of tools.querySelectorAll<HTMLElement>('[data-slot="text"]')) {
+      const button = word.closest('button')
+      if (button && word.getBoundingClientRect().right > button.getBoundingClientRect().right + 0.5) problems.push(`${tools.dataset.composerLayout}: "${word.textContent}" spills its button`)
+    }
+    if (tools.scrollWidth > tools.clientWidth) problems.push(`${tools.dataset.composerLayout}: toolbar overflows`)
+    return problems
+  }))
+
+test('a folder-less composer keeps each word inside its own control as it narrows', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.goto('/preview.html?composer-slots&isolate')
+  await page.waitForSelector('[data-no-folder-case] [data-composer-track="model"]')
+  await page.evaluate(() => document.fonts.ready)
+  const folder = page.locator('[data-no-folder-width="704"] [data-composer-layout="draft"] [data-composer-track="work-in"] button')
+  await expect(folder).toContainText('No folder')
+  for (const width of [704, 600, 500]) expect(await controlsKeepTheirBoxes(page, width), `${width}px`).toEqual([])
+
+  const box = page.locator('[data-no-folder-width="704"]')
+  let shortened = false
+  for (let width = 704; width >= 320; width -= 8) {
+    await box.evaluate((node, value) => { (node as HTMLElement).style.width = `${value}px` }, width)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(await controlsKeepTheirBoxes(page, 704), `${width}px`).toEqual([])
+    shortened ||= await folder.locator('[data-slot="text"]').evaluate(word => word.scrollWidth > word.clientWidth)
+  }
+  expect(shortened, 'the folder word must have shortened with an ellipsis somewhere in the sweep').toBe(true)
+})
