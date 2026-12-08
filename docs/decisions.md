@@ -7265,3 +7265,15 @@ the composer in that project, on the host's own control, and a conversation's
 own reopen; never a seat, the Lead, a phone, or an agent's own control.
 
 - **Failure toasts leave after a minute (2026-12-07).** A failure toast stayed until closed, so one was still on screen 40 minutes later across pages. Failure toasts now carry a × and leave after `FAILURE_TOAST_MS` (60 s, in `design/patterns/Notices.tsx`). The rule: every failure toast that leaves on its own is kept in the notification center (unless its kind is muted), and a toast that carries an action, which needs an answer, stays until closed and is not copied. Results keep their short life and Undo its deadline.
+
+## An empty browser offers the project's run command, and runs it only on a press — 2026-12-08
+
+A blind tester opening the Browser pane for a game project found an address box and nothing else, and had to start the dev server in a terminal by hand. The project already knew how to start itself: a saved run command, or a `dev`/`start` script in its package.json.
+
+- **Read, never run.** `workspace/commands/read` returns `suggestedRun` from the root package.json and its lockfile only, exactly as `suggestedSetup` is read: no process, port or folder scan, and nothing guessed when the manifests disagree about the manager. A saved run command replaces the suggestion.
+- **One button, one press.** The blank page shows the command on the button. Pressing it opens a docked terminal with the line (the same terminal, sandbox and permission rules as Details › Run command) and watches its output for the first loopback address, colour codes stripped, for a minute; the tab loads it. Opening the pane, reading the suggestion or rendering the button runs nothing.
+- **Not agent pages.** A pane that shows the pages an agent opens does not offer it; nor does the preview, which cannot frame a dev server.
+
+## The composer folds every other chip before the permission mode or the model — 2026-12-08
+
+The permission chip folded to its icon in an ordinary draft composer (a folder chip and a New worktree chip were enough), because chips folded one whole chip at a time in a fixed order. Folding now goes in stages: the agent, More, context and mode chips lose their names, then their chevrons, and only then do Permissions and the model. The chip names the permission choice the person moved off the adapter's recommendation, so on Codex a changed approvals choice is what it shows, not the sandbox. A request to run a shell line is titled as a command on the approval card (`PermissionApproval.asks`), and the wider-access title is kept for requests that widen the sandbox.

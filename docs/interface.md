@@ -695,6 +695,12 @@ Issue…** (the project's new-issue form, with nothing attached) and, after a
 separator, **Open Diagnostics Folder**. The three links only open the
 project's own pages in your browser.
 
+On a first scan, the Dashboard asks again each tenth of the way through and
+shows what has been counted so far, each figure captioned **Still counting · N
+of M files**; trends wait for the finished scan. Before anything is counted the
+figures read **Reading transcripts…**. Dashboard tabs change selection with no
+fade.
+
 Dashboard's Overview names the ledger total **Usage cost**; its title explains
 whether that cost was metered or priced at public rates. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,
@@ -1455,8 +1461,18 @@ in [extending.md](extending.md).
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
+  Overflow folds in stages: the agent, More, context and mode chips each give up
+  their name, then their chevron, before Permissions or the model give up
+  theirs, so the model and the permission mode stay named in an ordinary draft.
+  The Permissions chip names the choice the person moved off the adapter's
+  `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
+  else the first permission option.
   A missing-permissions
   placeholder appears only when no permission option is declared.
+- An approval card is titled for what it asks. A command reads **Run this
+  command?**, including an agent's permission request to run a shell line
+  (`asks: 'command'`, set by the adapter for an ACP `execute` call); **Grant
+  additional access?** is kept for a request that widens what the agent may do.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**
@@ -1610,6 +1626,10 @@ No folder, whichever startup read finishes first. Suggested tasks whose source
 folder is unknown use the open project. An explicit No folder start uses folderless runtime recommendations,
 even while another project is open. Non-repository conversations
 use the existing repository-state checks to omit Git and worktree controls.
+
+In a conversation with turns, the composer’s agent menu offers **New chat with**
+first: an empty conversation with another agent in the same project, which
+carries nothing from this one. **Switch agent** and **Hand off to** follow it.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch agent**.
 Choose an available agent to continue in the same folder and sidebar entry.
@@ -2356,6 +2376,11 @@ closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
 tab closes the panel too. A blank page offers **Reopen closed page** when one
 was closed, else **Enter an address**, which puts the caret in the address bar.
+In the desktop app a blank page also offers the project's run command as one
+button, **Run `pnpm dev`**: the saved run command, else the one its package.json
+names (`dev`, else `start`, through the manager its lockfile pins). Pressing it
+runs the line in a docked terminal and loads the first loopback address the
+server prints into that tab. Nothing runs until it is pressed.
 
 **Simulator** opens beside the conversation from its View menu or `/simulator`.
 A toolbar shortcut appears when the conversation uses the Simulator tools.
@@ -3162,7 +3187,7 @@ Details › Servers and an empty Browser pane offer the conversation agent’s r
 
 ### Saved project run command
 
-Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
+Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 
 
 ### Worktree setup
