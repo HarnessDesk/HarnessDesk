@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { splitSessionKey, type FileChange, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
-import { firstChangedLine, splitByFile } from '../editor/diff'
+import { firstChangedLine, splitByFile } from '../editor'
 import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
 import { repositoryRootFor, shellWrittenPaths, totalsByFile } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'

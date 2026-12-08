@@ -35,6 +35,7 @@ export {
   drawnWhole,
   linesIn,
   parseDiff,
+  firstChangedLine,
   splitByFile,
   splitHunks,
   wholeFileOf,
