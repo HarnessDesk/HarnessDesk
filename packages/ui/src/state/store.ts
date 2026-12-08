@@ -5111,16 +5111,20 @@ export class AppStore {
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
-      const left = options.draft !== undefined && draftIdOf(this.#snapshot, options.draft.pane) !== options.draft.id
-      let reveal = options.reveal !== false && !left
-      if (left) {
-        // The person moved on before it was ready. Say where it went, quietly,
-        // rather than letting the first message seem to vanish.
+      // A fresh draft shown in the pane since the send means the person
+      // moved on — read again after every wait below, because the window's
+      // move to the conversation's folder takes time too.
+      const left = (): boolean => options.draft !== undefined && draftIdOf(this.#snapshot, options.draft.pane) !== options.draft.id
+      // The person moved on before it was ready. Say where it went, quietly,
+      // rather than letting the first message seem to vanish.
+      const sayStarted = (): void => {
         const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
         const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
         this.resultNotice('info', label ? `“${label}” started` : 'Your conversation started',
           { label: 'Open', run: () => void this.openSession(session.id, { runtime }) })
       }
+      let reveal = options.reveal !== false && !left()
+      if (left()) sayStarted()
       // A conversation's view state is saved under its own folder, the one a
       // later open of it restores. One started in a worktree, or in a folder
       // the host chose, moves the window there now with the draft's tools, so
@@ -5131,11 +5135,16 @@ export class AppStore {
         // A folder that will not open leaves a chosen folder's conversation
         // shown where it started, as it always was; only a host-chosen one
         // waits for its folder.
+        // New session pressed during the move keeps its draft and its folder.
         const selected = navigation === this.#navigationEpoch
-          ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch,
+          ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch && !left(),
             undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
           : null
         reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
+        if (left()) {
+          reveal = false
+          sayStarted()
+        }
       }
       if (reveal) {
         this.#showInPane(key, options.split, options.area, draftPane?.id)

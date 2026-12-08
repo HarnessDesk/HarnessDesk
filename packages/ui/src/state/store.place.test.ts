@@ -473,6 +473,35 @@ describe('where a draft starts', () => {
     ])
   })
 
+  it('keeps a new draft opened while the last one moves the window to its worktree', async () => {
+    // Round 8: the conversation existed and the window was still moving to
+    // its worktree when New session was pressed; the move then put the
+    // conversation over the new draft, so the press looked ignored and the
+    // next message queued behind a busy turn.
+    answers['worktree/create'] = { path: TREE, branch: 'harnessdesk/parser-fix', head: 'abc', isMain: false, managed: true }
+    answers['session/create'] = conversation('hello', TREE)
+    let moved!: () => void
+    const gate = new Promise<void>(resolve => { moved = resolve })
+    answers['workspace/open'] = async (params: { path: string }) => {
+      if (params.path === TREE) { await gate; return TREE_WORKSPACE }
+      return params.path === OTHER.path ? OTHER : REPO
+    }
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('workspace/open').some(one => (one as { path: string }).path === TREE)).toBe(true))
+
+    store.newDraft()
+    const fresh = draftIdOf(store.getSnapshot())
+    moved()
+    expect(await first).toBe(true)
+
+    const snapshot = store.getSnapshot()
+    expect(snapshot.activeSessionKey).toBeNull()
+    expect(draftIdOf(snapshot)).toBe(fresh)
+    expect(snapshot.workspace?.path).toBe(REPO.path)
+    expect(snapshot.notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
+  })
+
   it('treats the draft left after closing a conversation as a fresh draft', async () => {
     answers['session/create'] = conversation('hello', REPO.path)
     store.newDraft()
