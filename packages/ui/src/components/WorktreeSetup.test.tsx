@@ -44,7 +44,8 @@ it('says what setup is for and saves the command the project implies in one clic
     const use = [...host.querySelectorAll('button')].find(one => one.textContent === 'Use npm ci')
     expect(use).toBeTruthy()
     await act(async () => use!.click())
-    expect(request).toHaveBeenCalledWith('workspace/commands/set', { root: '/project', run: 'npm run dev', setup: 'npm ci' })
+    // Setup alone: a run command saved elsewhere since the read is the host's to keep.
+    expect(request).toHaveBeenCalledWith('workspace/commands/set', { root: '/project', setup: 'npm ci' })
     expect(openTerminal).not.toHaveBeenCalled()
     // An existing worktree that lacks its packages can now run setup once, on demand.
     const run = [...host.querySelectorAll('button')].find(one => one.textContent === 'Run setup')

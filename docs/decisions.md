@@ -6895,7 +6895,9 @@ reads the project's manifest and lockfile (`workspace/commands/read`'s
 `yarn install`, `bun install`, `uv sync`, and so on. That button only saves the
 command the way project settings › Commands does; running it is still the
 separate Run setup click. Automatic installs and a second process runner stay
-rejected; a suggestion is offered only when the manifest and lockfiles agree.
+rejected; a suggestion is offered only when the manifests agree, and only
+from what sits in the project root.
+
 ## A diff line is quoted from its number, through the hunk's own hand-over — 2026-11-22
 
 *Issue #2341.* A hunk could be sent to the composer whole ("Revise this hunk…"), but a person reading a diff usually means one line or three, and had to copy it and type the file and line numbers by hand.

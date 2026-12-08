@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -40,17 +40,33 @@ test('a project with no saved setup is offered the command its lockfile implies,
     for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text)
     return detectSetupCommand(dir)
   }
+  const deps = '{"dependencies":{"left-pad":"1"}}'
   assert.equal(await at({ 'package.json': '{}', 'package-lock.json': '{}' }), 'npm ci')
-  assert.equal(await at({ 'package.json': '{}' }), 'npm install')
+  assert.equal(await at({ 'package.json': deps }), 'npm install')
+  // A package.json with nothing to install and no lockfile needs no setup.
+  assert.equal(await at({ 'package.json': '{}' }), null)
+  assert.equal(await at({ 'package.json': '{"devDependencies":{}}' }), null)
   assert.equal(await at({ 'package.json': '{}', 'pnpm-lock.yaml': '' }), 'pnpm install')
   assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '' }), 'yarn install')
   assert.equal(await at({ 'package.json': '{}', 'bun.lock': '' }), 'bun install')
-  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'package-lock.json': '{}' }), 'pnpm install')
-  // Two lockfiles that disagree, or an unreadable declaration, earn no guess.
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}' }), 'pnpm install')
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'pnpm-lock.yaml': '' }), 'pnpm install')
+  // Manifests that disagree earn no guess: a declaration against another
+  // manager's lockfile, two managers' lockfiles, an unreadable declaration.
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'package-lock.json': '{}' }), null)
   assert.equal(await at({ 'package.json': '{}', 'yarn.lock': '', 'package-lock.json': '{}' }), null)
   assert.equal(await at({ 'package.json': '{"packageManager":"pip@1"}' }), null)
+  assert.equal(await at({ 'package.json': '{"packageManager":7}' }), null)
   assert.equal(await at({ 'uv.lock': '' }), 'uv sync')
   assert.equal(await at({ 'README.md': '' }), null)
+  // A symlinked lockfile counts when it stays inside the root; one leading out does not.
+  const linked = await mkdtemp(join(root, 'linked-'))
+  await mkdir(join(linked, 'locks')); await writeFile(join(linked, 'locks', 'pnpm-lock.yaml'), '')
+  await writeFile(join(linked, 'package.json'), '{}'); await symlink(join(linked, 'locks', 'pnpm-lock.yaml'), join(linked, 'pnpm-lock.yaml'))
+  assert.equal(await detectSetupCommand(linked), 'pnpm install')
+  const outside = await mkdtemp(join(root, 'outside-')), escaped = await mkdtemp(join(root, 'escaped-'))
+  await writeFile(join(outside, 'uv.lock'), ''); await symlink(join(outside, 'uv.lock'), join(escaped, 'uv.lock'))
+  assert.equal(await detectSetupCommand(escaped), null)
 
   const project = await mkdtemp(join(root, 'project-'))
   await writeFile(join(project, 'package.json'), '{}'); await writeFile(join(project, 'package-lock.json'), '{}')
@@ -78,6 +94,9 @@ test('setup is saved explicitly and an older run-only edit preserves it', async 
   assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev', setup: 'pnpm install --frozen-lockfile' })
   await methods['workspace/commands/set']!(ctx, { root, run: 'npm run dev' })
   assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'npm run dev', setup: 'pnpm install --frozen-lockfile' })
+  // And the other way: saving setup alone keeps a run command edited since the caller read it.
+  await methods['workspace/commands/set']!(ctx, { root, setup: 'npm ci' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root }), { run: 'npm run dev', setup: 'npm ci' })
 })
 
 test('project settings can read and save the main checkout when only its linked worktree is open', async t => {

@@ -2462,7 +2462,7 @@ class PreviewStore {
          does — there is no shell here to receive them. */
       // Like the host: while no setup is saved, the command the project's lockfile implies.
       if (method === 'workspace/commands/read') return this.#projectCommands.setup ? this.#projectCommands : { ...this.#projectCommands, suggestedSetup: 'pnpm install' }
-      if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...(params as { run: string | null; setup?: string | null }) }; return this.#projectCommands }
+      if (method === 'workspace/commands/set') { this.#projectCommands = { ...this.#projectCommands, ...Object.fromEntries(Object.entries(params as { run?: string | null; setup?: string | null }).filter(([key, value]) => key !== 'root' && value !== undefined)) }; return this.#projectCommands }
       if (method === 'terminal/stop') {
         for (const listener of this.#terminalListeners.get('frame-pty') ?? []) listener({ method: 'terminal/exited', params: { terminalId: 'frame-pty', exitCode: 0 } })
         return null

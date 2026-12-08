@@ -18,7 +18,9 @@ export const useProjectCommands = (root: string) => {
     }, (error: unknown) => { if (live) setProblem(error instanceof Error ? error.message : String(error)) })
     return () => { live = false }
   }, [store, root, active, destination])
-  return { store, commands: read?.root === root ? read.commands : null, problem }
+  /** Takes what a save returned as the read: the host answered with every saved field, so the card shows the store, not a guess. */
+  const settle = (commands: ProjectCommandsRead) => setRead({ root, commands })
+  return { store, commands: read?.root === root ? read.commands : null, problem, settle }
 }
 
 export const ProjectCommands = ({ root }: { root: string }) => <ProjectCommandEditor key={root} root={root} />

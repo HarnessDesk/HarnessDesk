@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import type { ProjectCommands } from '@harnessdesk/protocol'
 import { ActionError, Button, CodeText, Row, Rows, SectionBody, Toolbar, ToolProse, ToolSection } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { useProjectCommands } from './ProjectCommands'
@@ -9,12 +8,10 @@ const SETUP_PURPOSE = 'Prepares each new worktree before work starts, such as in
 
 /** Mounting, saving or creating a checkout never executes setup. Only this click does. */
 export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null }) => {
-  const { store, commands: read, problem } = useProjectCommands(root), [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState<{ root: string; commands: ProjectCommands } | null>(null)
+  const { store, commands, problem, settle } = useProjectCommands(root), [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const commands = saved?.root === root ? saved.commands : read
   const command = commands?.setup
-  const suggested = !command ? read?.suggestedSetup ?? null : null
+  const suggested = !command ? commands?.suggestedSetup ?? null : null
   const run = async () => {
     if (!command) return
     setBusy(true)
@@ -26,7 +23,8 @@ export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null 
   /** Saves the detected command exactly as project settings › Commands would; it does not run it. */
   const use = async (setup: string) => {
     setBusy(true); setError(null)
-    try { setSaved({ root, commands: await store.transport.request('workspace/commands/set', { root, run: commands?.run ?? null, setup }) }) }
+    // Setup alone: the host keeps the saved run command, even one edited after this card read it.
+    try { settle(await store.transport.request('workspace/commands/set', { root, setup })) }
     catch (thrown) { setError(thrown instanceof Error ? thrown.message : String(thrown)) }
     finally { setBusy(false) }
   }

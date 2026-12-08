@@ -3155,9 +3155,14 @@ Project settings › Commands saves one run command on this computer, shared by 
 ### Worktree setup
 
 Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, the row says in one line what setup is for. Where the
-project's manifest and lockfile imply one (`pnpm install`, `npm ci`, `yarn
+project's manifest and lockfiles imply one (`pnpm install`, `npm ci`, `yarn
 install`, `bun install`, `uv sync` and the like), **Use `npm ci`** saves it as
 the project's setup command, as project settings › Commands would, without
-running it; **Other…** opens that page. With nothing implied, Save setup
+running it, and leaves the saved run command alone; **Other…** opens that
+page. The host reads the project root only, follows a symlinked lockfile only
+while it stays inside the root, and offers a command only when the manifests
+agree: a `packageManager` field against another manager's lockfile, or two
+managers' lockfiles, earn none, and a `package.json` with no lockfile earns
+`npm install` only when it declares dependencies. With nothing implied, Save setup
 command opens it. Once saved, Run setup works on a worktree that already
 exists too, so one created without its packages can be set up on demand. Setup uses the same host-selected command shell as Run, including on Windows. Setup output, Stop command and Run again use the existing terminal.

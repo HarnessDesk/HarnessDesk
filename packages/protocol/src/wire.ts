@@ -2108,7 +2108,8 @@ export interface HostMethods {
   /** Whether an opened physical directory still exists at its recorded location. Null if the disk has not answered. */
   'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommandsRead }
-  'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
+  /** Saves the project's commands. A field left out keeps its saved value, so a caller saving one cannot undo a newer edit of the other. */
+  'workspace/commands/set': { params: { readonly root: string; readonly run?: string | null; readonly setup?: string | null }; result: ProjectCommands }
   'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
