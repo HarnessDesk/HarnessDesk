@@ -2935,8 +2935,9 @@ export interface HostMethods {
    */
   'git/conflictMarkerSize': { params: { readonly root: string; readonly path: string }; result: { readonly size: number } }
   'git/branches': {
-    params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }
-    result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number }[]
+    /** `withBase` also counts the commits each branch has beyond the project's base (`aheadOfBase`; null when no base is named). */
+    params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly withBase?: boolean }
+    result: readonly { readonly name: string; readonly current: boolean; readonly committedAt: number; readonly aheadOfBase?: number | null }[]
   }
   /** Checks a branch out (creating it when `create`); refuses on a dirty tree. */
   'git/checkout': {

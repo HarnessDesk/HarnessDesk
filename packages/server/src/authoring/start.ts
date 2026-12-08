@@ -17,7 +17,7 @@ import { CHANGED_PREVIEW, type FlowPreviews } from '../flow-preview.js'
 import { parseFlowPolicy } from '../flow-policy.js'
 import { REVIEW_OWN_GOAL } from '../flow-execution.js'
 import { GOAL_TAKEN } from '../goals/operations.js'
-import { isRevisionName } from '../git-revision.js'
+import { isRevisionName, reviewBaseRef } from '../git-revision.js'
 import { canonicalRepository } from '../git-gateway/record.js'
 import { repositoryOf } from '../findings/publication.js'
 import { readShapeLayout } from './model.js'
@@ -121,14 +121,14 @@ export async function resolveContext(port: ContextPort, context: StartContext): 
       })
       // Its base, when the project says what its default branch is; unknown otherwise, and said so.
       let base: string | null = null
-      try {
-        const upstream = (await port.git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])).trim()
-        if (upstream.startsWith('refs/remotes/') && isRevisionName(upstream)) {
+      const upstream = await reviewBaseRef(args => port.git(root, args))
+      if (upstream) {
+        try {
           const merged = (await port.git(root, ['merge-base', '--end-of-options', head, upstream])).trim()
           base = FULL_SHA.test(merged) ? merged : null
+        } catch {
+          base = null
         }
-      } catch {
-        base = null
       }
       return { kind: 'branch', label: `branch ${context.branch}`, branch: context.branch, pr: null, base, head, diff: null, dirty: false }
     }

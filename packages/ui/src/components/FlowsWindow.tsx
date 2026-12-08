@@ -9,6 +9,7 @@ import { acceptsContext, FrontDoor } from './FrontDoor'
 import { ProjectTriggers } from './ProjectTriggers'
 import { TriggerSettings } from './TriggerSettings'
 import { ClockIcon } from './Icons'
+import { BranchReviewPicker } from './BranchReviewPicker'
 
 export const FlowsWindow = ({ onOpen, onNew }: {
   readonly onOpen: (root: string, id: string, origin: FlowOrigin) => void
@@ -29,6 +30,8 @@ export const FlowsWindow = ({ onOpen, onNew }: {
   const detailRef = useRef<HTMLElement>(null)
   /** A Flow that reviews changes names its starts, and a whole project is not one of them. */
   const wholeProject = selected ? acceptsContext(selected.entry, 'project') : false
+  /** ...but a Flow that starts from a branch can be pointed at one of the project's own. */
+  const fromBranch = selected ? acceptsContext(selected.entry, 'branch') : false
   const changeStart = 'This Flow starts from changes, not a whole project. Start it from a branch in Git, from a pull request, or with “Request independent review…” in a conversation.'
   const exampleModel = useMemo(() => selected?.entry.policy ? flowModel(selected.entry.policy) : null, [selected?.entry.policy])
   useEffect(() => {
@@ -36,7 +39,7 @@ export const FlowsWindow = ({ onOpen, onNew }: {
     detailRef.current?.focus({ preventScroll: true })
     detailRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [selection])
-  const [startFlow, setStartFlow] = useState<{ root: string; entry: FlowEntry } | null>(null)
+  const [startFlow, setStartFlow] = useState<{ root: string; entry: FlowEntry; branch?: string } | null>(null)
   const [triggersOpen, setTriggersOpen] = useState(false)
   const [triggerRoot, setTriggerRoot] = useState<string | null>(null)
   const countKnown = useFlowRunCoverage(active)
@@ -69,11 +72,11 @@ export const FlowsWindow = ({ onOpen, onNew }: {
       {!loading && !roots.length && !problems.length && <Note>Open a project folder to build or start a Flow.</Note>}
       {selected && <section ref={detailRef} tabIndex={-1} aria-label={selected.entry.name}>
         <SectionHead name={selected.entry.name} action={<>
-            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || !wholeProject} title={wholeProject ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
+            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || (!wholeProject && !fromBranch)} title={wholeProject || fromBranch ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
             <Button variant="outline" size="sm" onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin)}>Edit Flow</Button>
             <Button variant="outline" size="sm" onClick={() => setSelected(null)}>Close</Button>
         </>} />
-        {!selected.entry.problem && !wholeProject && <Note>{changeStart}</Note>}
+        {!selected.entry.problem && !wholeProject && (fromBranch ? <Note>This Flow reviews changes. Start Team asks which branch.</Note> : <Note>{changeStart}</Note>)}
         {selected.entry.problem ? <ActionError>{selected.entry.problem}</ActionError> : exampleModel ? <FlowExample key={JSON.stringify([selected.root, selected.entry.origin, selected.entry.id])} model={exampleModel} rounds={selected.entry.policy?.budget?.rounds ?? 3} /> : <Note>This earlier Flow format has no drawable policy. Edit Flow to inspect its source.</Note>}
       </section>}
       <FlowCardGrid size="large">
@@ -86,7 +89,8 @@ export const FlowsWindow = ({ onOpen, onNew }: {
       </FlowCardGrid>
       {!loading && visible.length === 0 && !plain && <EmptyState variant="inline" title="No matching Flows" />}
     </Page>
-    {active && startFlow && <FrontDoor context={{ kind: 'project', root: startFlow.root }} initial={{ id: startFlow.entry.id, origin: startFlow.entry.origin }} startBlocked={startBlocked(startFlow.root)} onClose={() => setStartFlow(null)} onStarted={execution => { setStartFlow(null); store.openGoal(execution.goal) }} />}
+    {active && startFlow && !startFlow.branch && !acceptsContext(startFlow.entry, 'project') && <BranchReviewPicker key={startFlow.root} root={startFlow.root} flowName={startFlow.entry.name} onPick={branch => setStartFlow({ ...startFlow, branch })} onClose={() => setStartFlow(null)} />}
+    {active && startFlow && (startFlow.branch || acceptsContext(startFlow.entry, 'project')) && <FrontDoor context={startFlow.branch ? { kind: 'branch', root: startFlow.root, branch: startFlow.branch } : { kind: 'project', root: startFlow.root }} initial={{ id: startFlow.entry.id, origin: startFlow.entry.origin }} startBlocked={startBlocked(startFlow.root)} onClose={() => setStartFlow(null)} onStarted={execution => { setStartFlow(null); store.openGoal(execution.goal) }} />}
     {active && newTeam && <FrontDoor context={{ kind: 'project', root: newTeam }} initialPlain startBlocked={startBlocked(newTeam)} onClose={() => setNewTeam(null)} onStarted={execution => { setNewTeam(null); store.openGoal(execution.goal) }} />}
     {active && triggersOpen && <Dialog title="Triggers" size="lg" onClose={() => setTriggersOpen(false)} footer={<Button variant="default" onClick={() => setTriggersOpen(false)}>Close</Button>}>
       {currentTriggerRoot && <>

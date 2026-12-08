@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { parseClientMessage, ValidationError, type AgentEntry, type SeatPlan } from '@harnessdesk/protocol'
 
 import { factsKey, hostContextPort, previewStart, resolveContext, type FrontDoorPort } from '../src/authoring/start.js'
+import { listBranches } from '../src/git-ops.js'
 import { REVIEW_OWN_GOAL } from '../src/flow-execution.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { CHANGED_PREVIEW, FlowPreviews } from '../src/flow-preview.js'
@@ -347,4 +348,21 @@ test('a review of a committed change starts a Goal of its own, and a pull reques
     previewStart(remote.port, { context: { kind: 'pull-request', root, number: 9 }, source: shape('pr', 'pull-request'), vars: {} }),
     /Pull request #9’s head commit is not in this project yet\. Fetch it/,
   )
+})
+
+test('a branch start and the branch picker measure from the same base: origin/HEAD, or none', async () => {
+  const root = await repository()
+  await git(root, 'checkout', '-q', 'feature')
+  await writeFile(join(root, 'app.txt'), 'feature work\n')
+  await git(root, 'commit', '-q', '-am', 'feature work')
+  await git(root, 'checkout', '-q', 'main')
+  const port = { git: async (cwd: string, args: readonly string[]) => git(cwd, ...args), pullRequest: async () => null }
+  const aheadOf = async () => (await listBranches(root, { withBase: true })).find((branch) => branch.name === 'feature')!.aheadOfBase
+  // A local main is not a base: with origin/HEAD unset neither side has one.
+  assert.equal((await resolveContext(port, { kind: 'branch', root, branch: 'feature' })).base, null)
+  assert.equal(await aheadOf(), null)
+  await git(root, 'update-ref', 'refs/remotes/origin/main', 'main')
+  await git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  assert.equal((await resolveContext(port, { kind: 'branch', root, branch: 'feature' })).base, await git(root, 'rev-parse', 'main'))
+  assert.equal(await aheadOf(), 1)
 })

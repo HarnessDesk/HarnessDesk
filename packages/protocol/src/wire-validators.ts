@@ -1877,7 +1877,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/status': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'git/concludingMessage': shape({ root: isString }),
   'git/conflictMarkerSize': shape({ root: isString, path: isString }),
-  'git/branches': withWorkspaceFolder(shape({ root: isString })),
+  'git/branches': withWorkspaceFolder(shape({ root: isString, withBase: optional(isBoolean) })),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),
   'git/log': shape({

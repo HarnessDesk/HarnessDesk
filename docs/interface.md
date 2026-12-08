@@ -2373,6 +2373,13 @@ parser refusal. **Just a Team** has no steps: it opens the same New Team
 dialog with a shared board and chat.
 Unavailable project folders share one warning with folded details and Retry;
 only folders whose catalogue was read can be chosen for editing or starting.
+A Flow that reviews changes (one whose Front Door contexts name a branch and
+not a whole project, such as **Review a change**) shows **Start Team** all the
+same: it opens a picker of the project's local branches, each row saying how many
+commits it has beyond its base, or that it has none (and then cannot be picked). With no remote default branch recorded the base is unknown: the row carries a **Base unknown** chip and can still be picked. A failed read shows its error with Retry, never an empty list.
+Picking one opens the same Front Door the Git pane's branch review opens, on
+that branch. A Flow that can start from no branch keeps **Start Team** disabled
+with a note naming where it can start: a pull request or a conversation's review.
 
 Opening a Flow puts the editable graph in main. Its title menu holds Rename,
 Duplicate and Delete; deletion moves a writable file to the Trash only if it

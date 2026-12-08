@@ -48,7 +48,7 @@ export const gitMethods = {
 
   'git/branches': async (ctx, params) => {
     const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
-    return gitOps.listBranches(root)
+    return gitOps.listBranches(root, params.withBase ? { withBase: true } : {})
   },
 
   'git/checkout': async (ctx, params) => {

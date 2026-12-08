@@ -38,3 +38,18 @@ export const isRevisionName = (ref: string): boolean =>
  * refused all of them, in both files that kept a copy of the check. #67.
  */
 export const isSha = (value: string): boolean => /^[0-9a-f]{4,64}$/i.test(value)
+
+/**
+ * The remote branch a project's work is measured from: what `origin/HEAD`
+ * names, as a full ref; null when the project does not say (no remote, or its
+ * default was never set). The one answer for both a Flow's branch start and
+ * the branch picker's ahead counts, so neither shows a base the other lacks.
+ */
+export const reviewBaseRef = async (git: (args: readonly string[]) => Promise<string>): Promise<string | null> => {
+  try {
+    const upstream = (await git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])).trim()
+    return upstream.startsWith('refs/remotes/') && isRevisionName(upstream) ? upstream : null
+  } catch {
+    return null
+  }
+}

@@ -10246,11 +10246,12 @@ export class AppStore {
 
   // -------------------------------------------------------------- branches
 
-  async listBranches(root: string, expectedFolder?: WorkspaceFolderBinding): Promise<readonly { name: string; current: boolean; committedAt: number }[]> {
+  async listBranches(root: string, expectedFolder?: WorkspaceFolderBinding, options: { readonly withBase?: boolean; /** Let a failed read reject instead of answering an empty list. */ readonly strict?: boolean } = {}): Promise<readonly { name: string; current: boolean; committedAt: number; aheadOfBase?: number | null }[]> {
     if (requiresWorkspaceOpen(this.#snapshot, root)) return []
     try {
-      return await this.transport.request('git/branches', { root: expectedFolder?.path ?? root, ...(expectedFolder ? { expectedFolder } : {}) })
+      return await this.transport.request('git/branches', { root: expectedFolder?.path ?? root, ...(expectedFolder ? { expectedFolder } : {}), ...(options.withBase ? { withBase: true } : {}) })
     } catch (error) {
+      if (options.strict) throw error
       this.infoNotice('error', describe(error))
       return []
     }

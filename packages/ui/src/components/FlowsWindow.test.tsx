@@ -574,12 +574,52 @@ it('keeps a real Flow Team draft and captured project through failure and recove
   expect(start).toHaveBeenCalledWith(expect.objectContaining({ root: '/work/demo' }))
 })
 
-it('says a change-review Flow starts from changes and offers no whole-project start', async () => {
-  await mount(store => {
-    vi.spyOn(store, 'flowCatalog').mockResolvedValue([{ ...entry('review', 'builtin'), frontDoor: { order: null, contexts: ['branch', 'pull-request', 'diff', 'working-diff'] } }])
-  })
+const reviewEntry = (contexts: readonly ('branch' | 'pull-request' | 'diff' | 'working-diff')[]): FlowEntry => ({ ...entry('review', 'builtin'), frontDoor: { order: null, contexts } })
+const startButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Start Team')!
+
+it('says a change-review Flow that cannot start from a branch starts from changes elsewhere, and offers no start', async () => {
+  await mount(store => { vi.spyOn(store, 'flowCatalog').mockResolvedValue([reviewEntry(['pull-request', 'diff'])]) })
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open Review a change"]')!.click())
-  const start = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Start Team')!
-  expect(start.disabled).toBe(true)
+  expect(startButton().disabled).toBe(true)
   expect(container.querySelector('section[aria-label="Review a change"]')?.textContent).toContain('starts from changes, not a whole project')
+})
+
+it('asks which branch a change-review Flow should look at, then starts it as Git does', async () => {
+  const launch = vi.spyOn(frontDoor, 'FrontDoor').mockImplementation(() => <div data-test-launch="" />)
+  const { store } = await mount(store => { vi.spyOn(store, 'flowCatalog').mockResolvedValue([reviewEntry(['branch', 'pull-request'])]) })
+  const branches = vi.spyOn(store, 'listBranches').mockResolvedValue([
+    { name: 'main', current: true, committedAt: 3, aheadOfBase: 0 },
+    { name: 'feat/retry', current: false, committedAt: 2, aheadOfBase: 2 },
+  ])
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open Review a change"]')!.click())
+  expect(startButton().disabled).toBe(false)
+  await act(async () => startButton().click())
+  expect(branches).toHaveBeenCalledWith('/work/demo', undefined, { withBase: true, strict: true })
+  expect(launch).not.toHaveBeenCalled()
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('No commits ahead of its base')
+  expect(dialog.textContent).toContain('2 commits ahead of its base')
+  const review = (name: string) => dialog.querySelector<HTMLButtonElement>(`button[aria-label="Review ${name}"]`)!
+  expect(review('main').disabled).toBe(true)
+  await act(async () => review('feat/retry').click())
+  // The very context the Git pane's branch review opens the Front Door with.
+  expect(launch.mock.calls.at(-1)?.[0]).toMatchObject({ context: { kind: 'branch', root: '/work/demo', branch: 'feat/retry' }, initial: { id: 'review', origin: 'builtin' } })
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('says a branch read failed instead of an empty project, and retries it', async () => {
+  vi.spyOn(frontDoor, 'FrontDoor').mockImplementation(() => <div data-test-launch="" />)
+  const { store } = await mount(store => { vi.spyOn(store, 'flowCatalog').mockResolvedValue([reviewEntry(['branch'])]) })
+  const branches = vi.spyOn(store, 'listBranches').mockRejectedValueOnce(new Error('Git is unavailable')).mockResolvedValue([
+    { name: 'feat/retry', current: false, committedAt: 2, aheadOfBase: null },
+  ])
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open Review a change"]')!.click())
+  await act(async () => startButton().click())
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  expect(dialog().textContent).toContain('Git is unavailable')
+  expect(dialog().textContent).not.toContain('no local branches')
+  await act(async () => [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Retry')!.click())
+  expect(branches).toHaveBeenCalledTimes(2)
+  expect(dialog().textContent).toContain('Base unknown')
+  expect(dialog().querySelector<HTMLButtonElement>('button[aria-label="Review feat/retry"]')!.disabled).toBe(false)
 })

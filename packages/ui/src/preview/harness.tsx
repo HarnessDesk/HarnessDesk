@@ -2093,10 +2093,10 @@ class PreviewStore {
   ]
   loadWorktrees = async () => {}
   /** `BranchSwitcher`'s own list — a few ordinary branches, one of them checked out, so the switcher has something to filter and pick from. */
-  listBranches = async (): Promise<readonly { name: string; current: boolean; committedAt: number }[]> => [
-    { name: 'main', current: true, committedAt: now },
-    { name: 'feat/checkout-retry', current: false, committedAt: now - 3_600_000 },
-    { name: 'fix/worktree-listing', current: false, committedAt: now - 86_400_000 },
+  listBranches = async (): Promise<readonly { name: string; current: boolean; committedAt: number; aheadOfBase?: number | null }[]> => [
+    { name: 'main', current: true, committedAt: now, aheadOfBase: 0 },
+    { name: 'feat/checkout-retry', current: false, committedAt: now - 3_600_000, aheadOfBase: 3 },
+    { name: 'fix/worktree-listing', current: false, committedAt: now - 86_400_000, aheadOfBase: 1 },
   ]
   agentCatalog = async () => []
   agentsIn = async (): Promise<readonly AgentEntry[]> => this.#snapshot.agents ?? PREVIEW_AGENTS
