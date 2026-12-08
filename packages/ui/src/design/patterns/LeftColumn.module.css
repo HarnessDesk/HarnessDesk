@@ -131,6 +131,9 @@
 
 .seats .row .button { padding-inline-start: calc(var(--hd-space-2) + var(--hd-space-4) + var(--hd-left-menu-gap)); }
 .row[data-left-prefix] .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
+/* A badge is a word beside the name, so the name gives way to it and the label's space is not left open before it. */
+.badge { flex: none; display: inline-flex; margin-inline-start: var(--hd-space-1); }
+.row[data-left-badged] .button [data-slot='sidebar-menu-label-content'] { flex: 0 1 auto; }
 .markPrefix { flex: none; margin-inline-end: calc(var(--hd-icon-target) + var(--hd-space-1)); white-space: nowrap; }
 
 /* List selection has its own state; the current conversation remains current. */

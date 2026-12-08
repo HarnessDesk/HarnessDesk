@@ -229,3 +229,35 @@ test('the seat owns an inset slot directly above its hairline', () => {
   expect(notice.querySelector('[data-sign-in-notice]')).not.toBeNull()
   expect(notice.nextElementSibling?.getAttribute('data-rule')).toBe('top')
 })
+
+test('a badge is a word on the label line, after the name, the fold and any prefix, never a second line or the trailing slot', () => {
+  mount(<LeftColumnGroup label="Projects">
+    <LeftColumnRow project label="Storefront" expanded badge={<span>2 repos</span>} />
+    <LeftColumnRow label="Plain row" badge={<span>3 repos</span>} />
+    <LeftColumnRow label="Prefixed row" badge={<span>4 repos</span>} trailing={{ kind: 'mark', icon: <span>!</span>, label: 'Held', prefix: 'M' }} />
+    <LeftColumnRow label="No badge" />
+  </LeftColumnGroup>)
+  const rows = [...container.querySelectorAll<HTMLElement>('[data-left-row]')]
+  expect(rows).toHaveLength(4)
+  for (const [index, words] of ['2 repos', '3 repos', '4 repos'].entries()) {
+    const line = rows[index]!.querySelector('[data-slot="sidebar-menu-label"]')!
+    expect(line.textContent).toContain(words)
+    expect(rows[index]!.querySelector('[data-left-trailing]')!.textContent).not.toContain(words)
+    expect(rows[index]!.hasAttribute('data-left-badged')).toBe(true)
+  }
+  expect(rows[3]!.hasAttribute('data-left-badged')).toBe(false)
+  expect(rows[3]!.querySelector(`.${styles.badge}`)).toBeNull()
+  // The accessible name is still the row's own label; the badge is what the row says besides, so it describes it.
+  const described = button('Storefront').getAttribute('aria-describedby')!
+  expect(container.querySelector(`[id="${described}"]`)?.textContent).toBe('2 repos')
+  expect(button('No badge').hasAttribute('aria-describedby')).toBe(false)
+  expect(rows[0]!.querySelectorAll('[data-slot="sidebar-menu-label"]')).toHaveLength(1)
+  // The fold still follows the name directly; the badge follows the fold.
+  const name = rows[0]!.querySelector('[data-left-fold-name]')!, fold = rows[0]!.querySelector('[data-slot="disclosure-chevron"]')!
+  expect(name.nextElementSibling).toBe(fold)
+  expect(fold.compareDocumentPosition(rows[0]!.querySelector(`.${styles.badge}`)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // After a labelEnd prefix, never before it.
+  const prefix = rows[2]!.querySelector('[data-left-mark-prefix]')!, badge = rows[2]!.querySelector(`.${styles.badge}`)!
+  expect(prefix.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(sheet).toMatch(/\.badge\s*\{[^}]*flex: none;[^}]*margin-inline-start: var\(--hd-space-1\);/)
+})

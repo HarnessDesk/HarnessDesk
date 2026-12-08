@@ -84,6 +84,7 @@ import { RuntimeMark } from './BrandIcons'
 import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { useTeamActions } from './TeamActions'
+import { useProjectRepositories } from './useProjectRepositories'
 
 /**
  * The session list, grouped by the folder each session belongs to.
@@ -508,6 +509,11 @@ const GroupHead = ({
     .map((root) => captureForRoot(root, snapshot.captureHealth, snapshot.workspaces))
     .find((health) => health?.state === 'stopped')
   const edge = drag.over?.root === group.root ? drag.over.edge : null
+  /* A folder that links several repositories says so on its own line. Asked of
+     the folder the row's menu opens the project page with (`group.root`), and
+     only of one that is verified: the others have no folder to read. A read
+     that fails is a row without the word, as it was before there was one. */
+  const linked = useProjectRepositories(verified ? group.root : null).repositories?.members.length ?? 0
   return (
     <div
       {...(menu.at ? { 'data-menu-open': '' } : {})}
@@ -524,6 +530,7 @@ const GroupHead = ({
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
         expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
+        badge={linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
         action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
