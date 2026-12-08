@@ -193,14 +193,24 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onAllow, on
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
   const expired = usePassed(pairing?.expiresAt ?? null)
   const used = !!pairing && state.usedCodes.includes(pairing.id)
-  // A used code's story ends when the phone that used it has been answered: "Allow this phone?" came up while it was
-  // used, and is gone now. From then on "A phone used this code." is history, so the row goes back to offering a code.
+  // A used code's story ends when the phone that used it has been answered. Allowed, it is a paired phone that was not
+  // paired when the code was shown, however fast the answer came; turned away after "Allow this phone?" was seen, the
+  // ask is gone with no new phone. From then on "A phone used this code." is history, so the row offers a code again,
+  // and it stays that way when that phone is later removed.
+  const [shownWith, setShownWith] = useState<{ readonly id: string; readonly devices: ReadonlySet<string> } | null>(null)
   const [asked, setAsked] = useState<string | null>(null), [settled, setSettled] = useState<string | null>(null)
+  const pairingId = pairing?.id ?? null
   useEffect(() => {
-    if (!pairing || !used) return
-    if (state.pending.length > 0) setAsked(pairing.id)
-    else if (asked === pairing.id) setSettled(pairing.id)
-  }, [pairing, used, state.pending.length, asked])
+    if (pairingId) setShownWith({ id: pairingId, devices: new Set(state.devices.map(device => device.id)) })
+    // Only the devices paired at the moment the code appears count as already there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pairingId])
+  useEffect(() => {
+    if (!pairingId || !used || settled === pairingId) return
+    const joined = shownWith?.id === pairingId && state.devices.some(device => !shownWith.devices.has(device.id))
+    if (state.pending.length > 0) setAsked(pairingId)
+    else if (joined || asked === pairingId) setSettled(pairingId)
+  }, [pairingId, used, state.pending.length, state.devices, shownWith, asked, settled])
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
   const shown = pairing && settled === pairing.id ? null : pairing
   // New code here retires the code on the page before its answer comes back; while that request is out the page keeps

@@ -154,6 +154,24 @@ it('a used code leaves the page once its phone is answered: unpairing later does
   expect(box.textContent).not.toContain('A phone used this code.')
 })
 
+it('a used code leaves the page when its phone is allowed between two reads, with no ask ever drawn', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  const tablet = { ...linked.devices[0]!, id: 'd2', name: 'Jane Doe’s tablet' }
+  render({ ...linked, pending: [], devices: [...linked.devices, tablet], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+  expect([...box.querySelectorAll('button')].some(button => button.textContent === 'Show code')).toBe(true)
+  render({ ...linked, pending: [], devices: [], usedCodes: [pairing.id] })
+  expect(box.textContent).not.toContain('A phone used this code.')
+})
+
+it('a used code with no new phone and no ask seen still says it was used', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, pending: [], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+})
+
 it('a code a newer code replaced leaves the page and says so, and New code stays', () => {
   const pairing = code(Date.now() + 600_000)
   const { box, render } = mount({ ...linked, pending: [], replacedCodes: ['code-0'] }, pairing)

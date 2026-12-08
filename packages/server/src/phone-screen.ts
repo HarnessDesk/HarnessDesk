@@ -245,6 +245,12 @@ export class PhoneScreen {
   #link: PhoneScreenLink | null = null
   /** Phones were paired at the last count: removing the last of them turns the switch off. */
   #hadPhones = false
+  /** The last phone went and the switch is off from that moment, but the file does not say so yet: the write is retried
+   * until it does, so the switch never reads as on with no phone paired. */
+  #offOwed = false
+  #settling: Promise<void> | null = null
+  #retry: ReturnType<typeof setTimeout> | null = null
+  #retries = 0
   #unlink: (() => void) | null = null
   #live: Live | null = null
   /** Sessions whose ending has not yet given the lease back. */
@@ -302,8 +308,12 @@ export class PhoneScreen {
     }
   }
 
+  /** The switch as everything here obeys it: off while a turn-off is still owed to the file. */
+  #on(): boolean { return !this.#offOwed && this.#settings.enabled() }
+
   async state(params: ScreenStateParams = {}): Promise<ScreenState> {
-    const enabled = this.#settings.enabled()
+    if (this.#offOwed) void this.#settleOff()
+    const enabled = this.#on()
     const supported = this.options.streams.supported()
     // Off, the grants answer nothing anyone is shown, and asking the helper can take its whole timeout: a desk
     // opening Settings › Mobile must not wait on macOS to learn that the switch is off.
@@ -324,6 +334,8 @@ export class PhoneScreen {
 
   /** Settings › Mobile › Use this computer's apps from a phone. Off ends any session at once. */
   async setEnabled(enabled: boolean): Promise<ScreenState> {
+    // The person's own choice supersedes a turn-off still owed for the last phone.
+    if (enabled) this.#forgetOwedOff()
     await this.#settings.write(enabled)
     if (!enabled && this.#live) await this.#end(this.#live, 'turnedOff')
     this.#changed()
@@ -415,7 +427,7 @@ export class PhoneScreen {
       const live = this.#live
       return { restored: live ? await this.#end(live, 'stoppedAtDesk') : false }
     }
-    if (!this.#settings.enabled()) throw screenError('screenOff')
+    if (!this.#on()) throw screenError('screenOff')
     const id = deviceId(params.device)
     const live = this.#live
     if (!live || live.device !== id || (params.stream !== undefined && live.stream !== params.stream)) throw screenError('noStream')
@@ -459,6 +471,7 @@ export class PhoneScreen {
     if (live) await this.#end(live, 'stoppedAtDesk')
     this.#unlink?.()
     this.#stopTimer()
+    if (this.#retry) { clearTimeout(this.#retry); this.#retry = null }
     await this.#fits.idle()
   }
 
@@ -546,7 +559,7 @@ export class PhoneScreen {
     }
     // Every fit is on disk before the phone hears the window moved.
     await this.#fits.idle()
-    if (lost || this.#disposed || !this.#settings.enabled()) {
+    if (lost || this.#disposed || !this.#on()) {
       await this.#abandon(helper, fitted, lease)
       throw screenError(lost ? 'busy' : 'screenOff', lost ? 'Stopped at the desk.' : undefined)
     }
@@ -674,11 +687,38 @@ export class PhoneScreen {
     // phone keeps what the person set.
     const hadPhones = this.#hadPhones
     this.#hadPhones = link.paired() > 0
-    if (hadPhones && !this.#hadPhones && this.#settings.enabled()) {
-      void this.setEnabled(false).catch(error => {
-        this.options.logger.info('phone screen switch not turned off', { code: error instanceof Error ? error.name : 'failed' })
-      })
+    if (hadPhones && !this.#hadPhones && this.#on()) {
+      this.#offOwed = true
+      this.#retries = 0
+      const live = this.#live
+      if (live) void this.#end(live, 'turnedOff')
+      this.#changed()
+      void this.#settleOff()
     }
+  }
+
+  /** Writes the owed turn-off; a failed write is tried again, sooner at first, until the file says off. */
+  #settleOff(): Promise<void> {
+    if (!this.#offOwed || this.#disposed) return Promise.resolve()
+    this.#settling ??= (async () => {
+      try {
+        await this.#settings.write(false)
+        if (this.#offOwed) { this.#forgetOwedOff(); this.#changed() }
+      } catch (error) {
+        this.#retries += 1
+        this.options.logger.warn('phone screen switch not yet written off', { attempt: this.#retries, code: (error as NodeJS.ErrnoException)?.code ?? 'failed' })
+        if (this.options.timers !== false && !this.#retry && !this.#disposed) {
+          this.#retry = setTimeout(() => { this.#retry = null; void this.#settleOff() }, Math.min(30_000, 1000 * 2 ** (this.#retries - 1)))
+          this.#retry.unref?.()
+        }
+      } finally { this.#settling = null }
+    })()
+    return this.#settling
+  }
+
+  #forgetOwedOff(): void {
+    this.#offOwed = false
+    if (this.#retry) { clearTimeout(this.#retry); this.#retry = null }
   }
 
   // ── checks ──
@@ -687,12 +727,12 @@ export class PhoneScreen {
     if (!ref) throw screenError('badInput', 'Only a paired phone can do that.')
     const phone = this.#link?.device(deviceId(ref))
     if (!phone) throw screenError('screenOff', 'Mobile is off on this computer.')
-    if (!this.#settings.enabled()) throw screenError('screenOff')
+    if (!this.#on()) throw screenError('screenOff')
     return { id: phone.id, name: phone.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone' }
   }
 
   async #ready(): Promise<void> {
-    if (!this.#settings.enabled()) throw screenError('screenOff')
+    if (!this.#on()) throw screenError('screenOff')
     if (!this.options.streams.supported()) throw screenError('screenOff', 'This computer needs macOS 14 or later to share its apps with a phone.')
     const permissions = await this.#permissions()
     if (!permissions.screenRecording || !permissions.accessibility) throw screenError('permissions')
@@ -700,7 +740,7 @@ export class PhoneScreen {
 
   #session(ref: LeadDeviceRef | undefined, stream: number): Live {
     if (!ref) throw screenError('badInput', 'Only a paired phone can do that.')
-    if (!this.#settings.enabled()) throw screenError('screenOff')
+    if (!this.#on()) throw screenError('screenOff')
     const live = this.#live
     if (!live || live.ending || live.device !== deviceId(ref) || live.stream !== stream) throw screenError('noStream')
     return live
