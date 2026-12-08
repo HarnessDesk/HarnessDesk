@@ -61,13 +61,19 @@ down the same page), macOS is older than 14, a grant is missing (named, in
 System Settings › Privacy & Security on the computer), or the screen is locked.
 When both switches are off, it names both, in the order they are turned on.
 Only a state the phone could not read at all says the computer is unreachable,
-and the phone reads it again whenever its link to the desk comes back. While
+and the phone reads it again whenever its link to the desk comes back. Whenever
+the desk's switch, a system grant, the lock or the macOS check changes, or a
+phone's own `screen` tier (`phone/device/update`), the desk publishes a bare
+`{v: 1}` on the read-tier topic `screenState` (a session or window change alone
+publishes nothing),
+so a phone that does not hold `screen` yet still hears that something changed; it
+carries no state, and the phone reads `screen/state` at once. As a fallback, while
 **Use apps** is open on a reason, the phone reads `screen/state` again after 3,
-then 10, then every 30 seconds, so a switch turned on at the desk shows without
-closing the page: the desk sends a phone without the `screen` tier no event
-about it. Only that page watches, one watch at a time, and it stops while the
-link is down and for a reason the desk cannot fix while the page is open (an
-older macOS, a missing grant, a locked screen).
+then 10, then every 30 seconds. Only that page watches, one watch at a time, and
+it stops while the link is down and for a reason the desk cannot fix while the
+page is open (an older macOS, a missing grant, a locked screen). "Not allowed for
+this phone" is never such a reason, even when the desk also reports a missing
+grant: the desk can change it.
 
 Turning on **Use this computer's apps from a phone** never turns on **Use apps
 for this phone**, even with only one phone paired: a phone that sees and drives

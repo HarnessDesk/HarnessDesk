@@ -668,6 +668,8 @@ export type PhoneWorkTurn =
       readonly state: PhoneApprovalState
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string
+      /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */
+      readonly denyLabel?: string
     }
 
 export interface PhoneWorkThread {

@@ -28,6 +28,41 @@ test('an ordinary command approval reads as the command to run', () => {
   assert.equal(approval.cwd, '/w')
 })
 
+test('a command approval types only its session choice, so the desk card reads the lasting ones as it always has', () => {
+  const { approval } = mapCommandApproval('r-grants', params({
+    command: 'npm test',
+    cwd: '/w',
+    availableDecisions: ['accept', 'acceptForSession', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] } }, 'decline', 'cancel'],
+  }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map((option) => [option.label, option.intent, option.grant]), [
+    ['Allow', 'approve', undefined],
+    ['Allow for this session', 'approveAlways', 'session-tool'],
+    // Untyped on purpose: the rule's prefix is Codex's to choose and can reach wider than this command, so no phone
+    // offers it, and the desk's Approvals card keeps reading it exactly as before (no `permanent` grant on Codex).
+    ['Always allow commands like this', 'approveAlways', undefined],
+    ['Deny', 'deny', undefined],
+    ['Cancel turn', 'cancel', undefined],
+  ])
+})
+
+test('no Codex approval carries a permanent grant: the desk card’s board-tool hint and labels read as before', () => {
+  const { approval } = mapCommandApproval('r-host', params({
+    command: 'curl https://example.com',
+    cwd: '/w',
+    availableDecisions: ['accept', { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.com', action: 'allow' } } }, 'decline'],
+  }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map((option) => [option.label, option.grant]), [['Allow', undefined], ['Allow this host', undefined], ['Deny', undefined]])
+  // A permission request (the only kind the board-tool card explains) keeps its options untyped, as before.
+  const permission = mapPermissionApproval('r-perm', { threadId: 't', turnId: 'u', itemId: 'i', reason: null, permissions: {} } as never).approval
+  assert.equal(permission.type, 'permission')
+  if (permission.type !== 'permission') return
+  assert.equal(permission.options.some((option) => option.grant !== undefined), false)
+})
+
 test('a stdin approval (0.153.0) is input to the running command, never a command to run', () => {
   const { approval } = mapCommandApproval(
     'r2',

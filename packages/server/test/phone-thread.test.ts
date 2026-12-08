@@ -372,3 +372,53 @@ test('a write still waiting on its approval reads as a proposal, and turns into 
   assert.equal(work.steps[0]!.title, 'Wants to make changes')
   assert.equal(work.summary, 'Wants to make changes')
 })
+
+test('a command waiting on its approval is not a step that ran, and a declined one never reads as run or failed', () => {
+  const waiting: AgentItem = { id: itemId('wait'), type: 'command', command: 'cat notes.md', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'git status', cwd, origin: 'agent', status: 'completed', actions: [], exitCode: 0 }
+  const declined: AgentItem = { id: itemId('no'), type: 'command', command: 'rm -rf build', cwd, origin: 'agent', status: 'declined', actions: [] }
+  const result = buildThread({ id, running: true, project: null, decided: [], pending: [{
+    id: approvalId('ap-wait'), itemId: itemId('wait'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', command: 'cat notes.md', cwd,
+    actions: [], options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'stop', label: 'Cancel turn', intent: 'cancel' }],
+  }], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'inProgress', items: [ran, declined, waiting] }],
+  } }, { home: '/Users/jane', seat: 'Agent' })
+  const steps = (result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>).steps
+  assert.deepEqual(steps.map(s => [s.title, s.failed]), [['git status', false], ['Declined to run rm', false]])
+  const ask = result.turns.find(t => t.type === 'approval') as Extract<typeof result.turns[number], { type: 'approval' }>
+  assert.equal(ask.state, 'pending')
+  // The desk's only refusal here ends the turn, and the phone's button says so.
+  assert.equal(ask.denyLabel, 'Cancel turn')
+  assert.equal(result.status, 'asksYou')
+  // Once it is answered and running, it is a step again.
+  const answered = buildThread({ id, running: true, project: null, decided: [], pending: [], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd,
+    status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [{ id: turnId('turn'), status: 'inProgress', items: [waiting] }] } }, { home: '/Users/jane', seat: 'Agent' })
+  assert.deepEqual((answered.turns[0] as Extract<typeof answered.turns[number], { type: 'work' }>).steps.map(s => s.title), ['cat notes.md'])
+})
+
+test('the phone never offers a lasting grant, whatever the desk’s card offers beside the session choice', () => {
+  const base = { sessionId: sessionId('chat'), requestedAt: 1, type: 'command' as const, cwd, actions: [] }
+  const allowOnce = { id: 'yes', label: 'Allow', intent: 'approve' as const }
+  const session = { id: 'session', label: 'Allow for this session', intent: 'approveAlways' as const, grant: 'session-tool' as const }
+  const always = { id: 'rule', label: 'Always allow commands like this', intent: 'approveAlways' as const, grant: 'permanent' as const }
+  const deny = { id: 'no', label: 'Deny', intent: 'deny' as const }
+  const context = { home: '/Users/jane', seat: 'Agent' }
+  const low = assessApproval({ ...base, id: approvalId('a'), command: 'pnpm test', options: [allowOnce, session, always, deny] }, cwd, context)!
+  assert.ok(low.turn.type === 'approval')
+  assert.equal(low.turn.sessionGrant, 'Allow for this session')
+  assert.equal('alwaysGrant' in low.turn, false)
+  assert.deepEqual(Object.keys(low.options).sort(), ['deny', 'once', 'session'], 'the lasting option is not even a candidate')
+  assert.equal(low.turn.denyLabel, undefined, 'a plain deny keeps the phone’s own word')
+})
+
+test('a stdin approval keeps its running command’s step: the command has already run', () => {
+  const running: AgentItem = { id: itemId('run'), type: 'command', command: 'python3 repl.py', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const result = buildThread({ id, running: true, project: null, decided: [], pending: [{
+    id: approvalId('ap-in'), itemId: itemId('run'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', kind: 'stdin', command: 'python3 repl.py',
+    input: 'print(1)', cwd, actions: [], options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }],
+  }], session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'inProgress', items: [running] }],
+  } }, { home: '/Users/jane', seat: 'Agent' })
+  const work = result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>
+  assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
+})

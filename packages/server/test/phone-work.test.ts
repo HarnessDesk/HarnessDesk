@@ -412,6 +412,17 @@ test('allowing for the session picks the session-scoped option and nothing wider
   assert.equal(server.responded[0]?.decision.optionId, 'always-server')
 })
 
+test('a phone is never offered, and cannot send, an allow that outlasts the session', async () => {
+  const r = rig()
+  r.setPending([command('pnpm test', { options: [allow, forTool, forever, deny] })])
+  const turn = (await r.work.threadRead({ id: key })).turns[0] as any
+  assert.equal(turn.alwaysGrant, undefined)
+  assert.equal(turn.sessionGrant, 'Yes, and stop asking this session')
+  // The wire refuses the scope before any handler sees it; a direct call is refused here too, and nothing is pressed.
+  await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, allow: true, scope: 'always' as never }), /once or for this session only/)
+  assert.deepEqual(r.responded, [])
+})
+
 test('the session grant is refused for a high risk request, for a deny, and where the desk has no session option', async () => {
   const cases: [string, Approval, { allow: boolean; scope: 'session' | 'once' }, RegExp][] = [
     ['high risk', command('rm -rf build'), { allow: true, scope: 'session' }, /cannot be allowed for the whole session/],

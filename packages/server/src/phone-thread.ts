@@ -178,6 +178,10 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       type: 'approval', id: String(approval.id), title, who: context.seat, command, why, highRisk, state,
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
+      // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
+      // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
+      // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
+      ...(deny?.intent === 'cancel' ? { denyLabel: scrub(deny.label, 40) || 'Cancel turn' } : {}),
     },
   }
 }
@@ -236,6 +240,8 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
 }
 
 const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void): PhoneWorkStep => {
+  // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
+  if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
   const failed = item.status === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0)
   const common: Partial<PhoneWorkStep> = {
@@ -250,7 +256,9 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
 const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set()): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
-    case 'command': return commandStep(item, cwd, noteTruncated)
+    // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
+    // a step here would read "Ran" beside them.
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
@@ -520,7 +528,10 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   const occurrences = new Map<string, number>()
   const turns: PhoneWorkTurn[] = []
   // The items a pending approval belongs to, matched as the desk's rows match them.
-  const waiting = new Set(input.pending.flatMap(approval => approval.itemId !== undefined ? [String(approval.itemId)] : []))
+  // An item whose own run waits on an approval. A stdin approval asks to type into a command that is already running,
+  // so that command has run and keeps its step.
+  const waiting = new Set(input.pending.flatMap(approval =>
+    approval.itemId !== undefined && !(approval.type === 'command' && approval.kind === 'stdin') ? [String(approval.itemId)] : []))
   for (const [index, turn] of session.turns.entries()) {
     const sourceId = String(turn.id)
     const occurrence = occurrences.get(sourceId) ?? 0

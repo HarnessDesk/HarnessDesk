@@ -639,8 +639,8 @@ export class PhoneWork {
 
   /**
    * Answers one approval for a phone. "Once" picks the approval's plain allow, "session" its option scoped to the
-   * session and nothing wider, and a deny its deny. What cannot be read on a phone, and what only the desk can
-   * answer, is refused rather than guessed.
+   * session and nothing wider (never a lasting rule), and a deny its deny. What cannot be read on a phone, and what
+   * only the desk can answer, is refused rather than guessed.
    */
   async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session' }): Promise<Record<string, never>> {
     const { runtime, session, key } = this.#target(params.session)
@@ -660,6 +660,8 @@ export class PhoneWork {
     const assessed = assessApproval(approval, held.cwd, this.#context(runtime))
     if (!assessed) return refuse('The agent asked a question. Answer it on the desk.')
     const scope = params.scope ?? 'once'
+    // The wire refuses any other scope; one that reaches here anyway is never read as Allow once.
+    if (scope !== 'once' && scope !== 'session') return refuse('A phone can allow once or for this session only.')
     if (scope === 'session' && !params.allow) return refuse('Only an allow can last for the session.')
 
     let option, state: PhoneApprovalState
