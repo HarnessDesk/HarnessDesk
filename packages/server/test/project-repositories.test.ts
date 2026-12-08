@@ -9,7 +9,7 @@ import { StateStore, type WorkspaceRecord } from '../src/state.js'
 import { discoverRepositories, extraRoots, linkedMembers, openProjectLinks, projectRootsFor, projectRootsWith, readProjectRepositories, readProjectRoots, rememberedSpellings, requestedRoots, saveProjectRepositories, withoutGifts } from '../src/project-repositories.js'
 import { workspaceMethods } from '../src/methods/workspace.js'
 import type { HostContext } from '../src/methods/context.js'
-import { confine } from '../src/workspace.js'
+import { confine, rootHeld } from '../src/workspace.js'
 
 // Dynamic access lets the regression fail as an assertion on the old table.
 const methods = workspaceMethods as unknown as Record<string, (ctx: HostContext, params: Record<string, unknown>) => Promise<unknown>>
@@ -17,6 +17,23 @@ const methods = workspaceMethods as unknown as Record<string, (ctx: HostContext,
 const repo = async (path: string, head = 'ref: refs/heads/main\n') => {
   await mkdir(join(path, '.git'), { recursive: true })
   await writeFile(join(path, '.git', 'HEAD'), head)
+}
+
+/**
+ * The deadline of a call whose answer rests on real disk reads as well as on one volume that never answers. It is given
+ * room so that only the stalled read is late: a window of a few tens of milliseconds is missed by a disk that is merely
+ * busy, and the test then fails for a reason that is not the code's. A call whose window holds nothing but the stalled
+ * read, or whose answer is the same whether or not the disk is in time, keeps a short one.
+ */
+const ROOM = 2_000
+
+/** Waits for what a call coming back lets go of, and says what it waited for when that does not happen. */
+const until = async (check: () => boolean, what: string): Promise<void> => {
+  const stop = Date.now() + 5_000
+  while (!check()) {
+    assert.ok(Date.now() < stop, `timed out waiting for ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
 }
 
 const fixture = async (t: { after: (fn: () => Promise<void>) => void }) => {
@@ -290,7 +307,7 @@ test('repositories whose volume does not answer are refused when the deadline co
   // Each of these only answers once it is let go.
   const realPath = async (path: string): Promise<string> => { if (path !== slow && path !== slower) return realpath(path); asked.push(path); await hung; return path }
   const started = Date.now()
-  await assert.rejects(saveProjectRepositories(state, anchor, [web, slow, slower], realPath, 50), /did not answer in time/)
+  await assert.rejects(saveProjectRepositories(state, anchor, [web, slow, slower], realPath, ROOM), /did not answer in time/)
   assert.ok(Date.now() - started < 5_000, 'the save waited for the volume')
   assert.deepEqual(asked.sort(), [slow, slower])
   // Nothing was saved: the links the person had are as they were.
@@ -302,8 +319,8 @@ test('repositories whose volume does not answer are refused when the deadline co
   assert.ok(Date.now() - again < 1_500, 'the save waited for a volume that was already known to be silent')
   // Once the calls have come back, they are asked about again.
   release()
-  await new Promise(done => setTimeout(done, 50))
-  const saved = await saveProjectRepositories(state, anchor, [web, slow, slower], realPath, 50)
+  await until(() => !rootHeld(slow) && !rootHeld(slower), 'the volumes that came back to be let go')
+  const saved = await saveProjectRepositories(state, anchor, [web, slow, slower], realPath, ROOM)
   assert.deepEqual(saved.members.map(member => member.path), [web, slow, slower])
   assert.equal(asked.length, 4)
 })
@@ -399,7 +416,7 @@ test('a linked repository whose volume does not answer is left out when the dead
   const realPath = (path: string): Promise<string> => { if (path !== slow) return realpath(path); calls += 1; return hung }
   t.after(async () => release())
   const started = Date.now()
-  assert.deepEqual(await projectRootsFor(state, realPath, anchor, 50), [{ path: away, real: away }])
+  assert.deepEqual(await projectRootsFor(state, realPath, anchor, ROOM), [{ path: away, real: away }])
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
   assert.equal(calls, 1)
   // A volume that has not come back is not asked again: this answers at once rather than at its deadline.
@@ -409,8 +426,8 @@ test('a linked repository whose volume does not answer is left out when the dead
   assert.ok(Date.now() - again < 1_500, 'the answer waited for a volume that was already known to be silent')
   // Once the call has come back the repository is asked about again.
   release()
-  await new Promise(done => setTimeout(done, 50))
-  assert.deepEqual(await projectRootsFor(state, realPath, anchor, 50), [{ path: away, real: away }, { path: slow, real: slow }])
+  await until(() => !rootHeld(slow), 'the volume that came back to be let go')
+  assert.deepEqual(await projectRootsFor(state, realPath, anchor, ROOM), [{ path: away, real: away }, { path: slow, real: slow }])
   assert.equal(calls, 2)
 })
 
@@ -421,6 +438,7 @@ test('a folder whose volume does not answer is in no project', async t => {
   const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
   t.after(async () => release())
   const started = Date.now()
+  // Only the stalled read is inside this window: the folder is placed first, and nothing else is read until it is.
   assert.deepEqual(await projectRootsFor(state, path => path === anchor ? hung : realpath(path), anchor, 50), [])
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
 })
@@ -489,6 +507,7 @@ test('a working folder whose volume does not answer is not judged, and is not sa
   const hung = new Promise<string>(resolve => { release = () => resolve(anchor) })
   t.after(async () => release())
   const started = Date.now()
+  // Only the stalled read is inside this window, as above.
   assert.deepEqual(await readProjectRoots(state, path => path === anchor ? hung : realpath(path), anchor, 50), { project: [], settled: false })
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
 })
@@ -515,7 +534,7 @@ test('a linked repository that is not there is an answer, and one the disk fails
   const hung = new Promise<string>(resolve => { release = () => resolve(slow) })
   t.after(async () => release())
   const started = Date.now()
-  assert.deepEqual(await readProjectRoots(state, path => path === slow ? hung : realpath(path), anchor, 50),
+  assert.deepEqual(await readProjectRoots(state, path => path === slow ? hung : realpath(path), anchor, ROOM),
     { project: [{ path: away, real: away }, { path: unread, real: unread }], settled: false })
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
 })
@@ -616,6 +635,8 @@ test('a folder the disk will not place in time, or at all, is left in, and is no
   t.after(async () => release())
   const realPath = (path: string): Promise<string> => { if (path !== slow) return realpath(path); calls += 1; return hung }
   const started = Date.now()
+  // A folder the disk does not place in time is left in, as one it places and finds is not the host's is, and a saved
+  // link is named by its spelling: a busy disk cannot change this answer, only the stalled read is waited out.
   assert.deepEqual(await withoutGifts(state, realPath, [slow, notes, web], [], 50), [slow, notes])
   assert.ok(Date.now() - started < 5_000, 'the answer waited for the volume')
   assert.equal(calls, 1)
