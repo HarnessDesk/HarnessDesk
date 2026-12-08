@@ -7262,19 +7262,27 @@ gave: a link saved under any project whose links were ever decided, open or
 closed, or a folder the host remembers giving this conversation (`rootsGiven`),
 by spelling, then by where it leads. A folder the disk will not place, or one
 not spelled absolutely, stays; nothing is sent unless something is taken away.
-For an agent that is told its folders in a list, the ACP adapter sends that
-list empty when the caller named roots and none lies beyond the working
-folder: the empty list is how an agent that keeps what it was told lets go of
-what it held. A caller that named none is sent no list, and the agent goes on
-with what it has.
+An agent that is told its folders in a list (the ACP adapter) is told them on
+every reopen and every branch, empty where none lies beyond the working folder,
+whether or not the host named any: the host cannot tell what such an agent kept
+once it has restarted, and the empty list is how an agent that keeps what it was
+told lets go of it. So what the agent holds is what its conversation reports, and
+a repository unlinked before a restart goes at the first reopen. A new
+conversation has nothing to let go of and is sent a list only where roots were
+named. A read of a conversation names no folders and sends none, so reading it
+does not change what the agent holds; an open that finds the handle a read
+loaded, which is how a window opens a conversation, loads it again to say so.
 
 What the host cannot tell:
 
 - **After a restart** it knows neither what the agent holds nor what it gave.
   With links, the first reopen states the derivation alone, so an agent that
   replaces its folders drops the ones the person added (a narrowing). With none,
-  it takes nothing; from the second reopen a saved link goes, and a repository
-  unlinked before the restart, saved nowhere, stays.
+  it takes nothing from a thread: from the second reopen a saved link goes, and
+  a repository unlinked before the restart, saved nowhere, stays. An agent told
+  its folders in a list is told them whatever the host knows, so the repository
+  goes at the first reopen; the folders a caller named at an earlier open go
+  with it, unless the caller names them again.
 - **A folder it gave, added back by hand,** goes at the next reopen, and **one
   unlinked before its first judgement** stays. **What the agent holds** is what
   it last said to the host.

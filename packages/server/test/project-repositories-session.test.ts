@@ -1204,6 +1204,35 @@ test('a conversation over ACP is given its project\'s linked repositories when i
   }
 })
 
+test('a conversation over ACP that a window reads and then opens is told what its project links, or that it holds none, as one opened alone is', async t => {
+  const { host, scratch, anchor, web, api, outside } = await desk(t)
+  const folder = await mkdtemp(join(tmpdir(), 'hd-linked-acp-read-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const log = join(folder, 'opens.jsonl')
+  const acp = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [ACP_PEER],
+    env: { FAKE_ACP_ADDITIONAL_DIRECTORIES: '1', FAKE_ACP_STORE: join(folder, 'peer.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_OPENS: log },
+  })
+  host.register(acp)
+  const original = await host.call('session/create', { runtime: acp.info.id, options: { cwd: anchor } })
+  await host.call('session/close', { runtime: acp.info.id, sessionId: original.id })
+  // A window opens a conversation by reading it and then resuming it. The read names no folders; the resume is handed the
+  // handle the read loaded, which would hold what the agent kept while the conversation said it held none.
+  const added = await library(scratch)
+  await host.call('workspace/repositories/set', { root: anchor, paths: [web, api, outside, added] })
+  await host.call('session/read', { runtime: acp.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: acp.info.id, sessionId: original.id })
+  assert.deepEqual(await openedWith(log, original.id), [['session/new', [outside]], ['session/load', null], ['session/load', [outside, added]]])
+  assert.deepEqual(settingsOf(host, acp.info.id, original.id)?.workspaceRoots, [anchor, outside, added])
+  // Unlinked, and opened the same way: the agent is told it holds nothing beyond the folder it is in.
+  await host.call('workspace/repositories/set', { root: anchor, paths: [] })
+  await host.call('session/close', { runtime: acp.info.id, sessionId: original.id })
+  await host.call('session/read', { runtime: acp.info.id, sessionId: original.id })
+  await host.call('session/resume', { runtime: acp.info.id, sessionId: original.id })
+  assert.deepEqual((await openedWith(log, original.id)).slice(-2), [['session/load', null], ['session/load', []]])
+  assert.equal(settingsOf(host, acp.info.id, original.id)?.workspaceRoots, undefined)
+})
+
 const THREAD_PEER = fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url))
 
 test('a conversation over the thread adapter is given its project\'s linked repositories when it is reopened and when it is forked, and reports them', async t => {

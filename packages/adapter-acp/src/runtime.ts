@@ -3158,8 +3158,9 @@ export class AcpRuntime implements AgentRuntime {
         cwd,
         // The same conversation keeps the extra folders it was opened with:
         // this handle goes on reporting them, so the reopen sends them again
-        // rather than rely on the agent to have kept them across the close.
-        ...this.#additionalDirectories(cwd, held.workspaceRoots?.filter((root) => root !== held.cwd)),
+        // rather than rely on the agent to have kept them across the close, and
+        // says it holds none where it reports none.
+        ...this.#carriedDirectories(cwd, held.workspaceRoots?.filter((root) => root !== held.cwd)),
         ...(environment
           ? { _meta: environmentMeta(ceiling ?? {}, environment, this.info.capabilities.sessionEnvironment) }
           : ceiling ? { _meta: ceiling } : {}),
@@ -4298,11 +4299,26 @@ export class AcpRuntime implements AgentRuntime {
    * beyond cwd. An agent that keeps what it was told needs the empty list to
    * let go of what it held, and that is how a repository that was unlinked is
    * taken back from a conversation that has it. A caller that named none is
-   * sent no field, and the agent goes on with what it holds.
+   * sent no field, and the agent goes on with what it holds: right for a new
+   * conversation, which holds nothing, and for a load that only reads one.
+   * Opening a conversation that exists, to work in it, is `#carriedDirectories`.
    */
   #additionalDirectories(cwd: string, roots: readonly string[] | undefined): { additionalDirectories?: string[] } {
     if (!roots || !this.info.capabilities.workspaceRoots) return {}
     return { additionalDirectories: [...new Set(roots.filter((root) => root !== cwd))] }
+  }
+
+  /**
+   * The roots of a conversation that is opened again, or branched, to be
+   * worked in: always a list, empty where none lies beyond cwd. An agent that
+   * keeps what it was told goes on holding it, and after the host restarts
+   * nothing here knows what that was, so a field left out would leave a
+   * repository that was unlinked in the conversation for good while the
+   * session reported it held none. Sent every time, what the agent holds is
+   * what the session reports.
+   */
+  #carriedDirectories(cwd: string, roots: readonly string[] | undefined): { additionalDirectories?: string[] } {
+    return this.#additionalDirectories(cwd, roots ?? [])
   }
 
   async createSession(options: SessionOptions): Promise<AgentSession> {
@@ -4466,6 +4482,8 @@ export class AcpRuntime implements AgentRuntime {
       return this.#resumeSession(id, options, track, takePreview)
     }
     const live = this.#sessions.get(id)
+    // The handle a read loaded, which an explicit open takes over just below.
+    const readLoaded = takePreview && live !== undefined && this.#transientReads.has(id)
     if (takePreview && this.#transientReads.has(id)) {
       if (live) {
         // A silent history read can have loaded this handle before the person
@@ -4496,7 +4514,14 @@ export class AcpRuntime implements AgentRuntime {
     // filter. A session already on a filter is the Seat's, whatever key a
     // second reopen carries; and a running turn is never cancelled by one.
     const unfiltered = live !== undefined && options.attachments !== undefined && !this.#attachmentInputs.has(id) && !live.busy
-    if (live && !unfiltered && !unguarded) {
+    // A read names no folders either. A conversation is opened by reading it and
+    // then resuming it, so the handle the read loaded is the one an open finds:
+    // taken over as it is, it would hold whatever the agent kept and say it held
+    // none. So it too is let go, while idle, and loaded again naming the folders
+    // it is to hold. An agent that does not take folders was told none, and has
+    // nothing to be told again.
+    const unstated = live !== undefined && readLoaded && this.info.capabilities.workspaceRoots === true && !live.busy
+    if (live && !unfiltered && !unstated && !unguarded) {
       if (environment && !saved) throw new Error('An already-open session cannot acquire a lane environment.')
       return live
     }
@@ -4549,9 +4574,12 @@ export class AcpRuntime implements AgentRuntime {
       const cwd = folder?.path ?? source
       // The roots are the caller's to name on every open: nothing is read back
       // from the agent, so a load or resume that names none reports the
-      // conversation as holding its own folder alone, and sends no list: an
-      // agent that keeps what it was told goes on with that.
-      const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
+      // conversation as holding its own folder alone, and says so to the agent
+      // with an empty list, which is how one that keeps what it was told lets
+      // go of a repository that was unlinked since. Only an explicit open is
+      // that: a read of the conversation, and the load of the one a branch is
+      // made from, name no folders and leave what the agent holds as it is.
+      const extra = takePreview ? this.#carriedDirectories(cwd, options.workspaceRoots) : this.#additionalDirectories(cwd, options.workspaceRoots)
       const session = AcpSession.forReplay(this, id, cwd, folder?.historyCwd, heldFolders(cwd, extra))
       this.#sessions.set(id, session)
       if (track) { track.replay = session; this.#trackOwnedReplay(track) }
@@ -4752,8 +4780,9 @@ export class AcpRuntime implements AgentRuntime {
     // The filter is inherited, its staging directory is not: closing either
     // conversation must never remove files the other query still reads.
     const attachments = options.attachments ?? (sourceAttachments ? { ...sourceAttachments, key: randomUUID() } : undefined)
-    // A branch is a new conversation: it is told the extra folders it is asked for, as a new one is, and none the source held.
-    const extra = this.#additionalDirectories(cwd, options.workspaceRoots)
+    // A branch is a new conversation: it is told the extra folders it is asked for, as a new one is, and none the source held;
+    // told so with an empty list where it is asked for none, as an agent may copy what its source holds.
+    const extra = this.#carriedDirectories(cwd, options.workspaceRoots)
     const opened = await this.#openWithTools<AcpNewSessionResult>('session/fork', {
       sessionId: id, cwd,
       ...extra,
