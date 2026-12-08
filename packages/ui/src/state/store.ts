@@ -4,6 +4,8 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
+import { newSessionRootOf } from '../lib/projects'
+import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { browserProfileSession, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -956,7 +958,7 @@ export class AppStore {
   }
 
   // A window that has not had a usage answer yet says so, so no agent is called Not reporting before it was asked.
-  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [] }
+  #snapshot: AppSnapshot = { ...emptySnapshot(), usageAsked: [], textSize: cachedTextSize() }
   #accountOwners = new Map<RuntimeId, number>()
   #teamFrameSerial = 0
   /**
@@ -3200,6 +3202,25 @@ export class AppStore {
     // even if they hold the same conversation.
     if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
     return opened
+  }
+
+  /**
+   * "New session" from the shell (the left column, ⌘N, the palette): a fresh
+   * draft in the project. When the window is in a linked worktree, which is
+   * where opening the last conversation left it, the draft starts from the
+   * checkout the worktree was cut from — the project itself — rather than
+   * silently in the last conversation's worktree. A worktree is still one
+   * choice away under "Work in".
+   */
+  newProjectDraft(): void {
+    const workspace = this.#snapshot.workspace
+    const here = workspace?.realPath ?? workspace?.path ?? null
+    const root = here ? newSessionRootOf(workspace, here) : null
+    if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
+      void this.startSessionIn(root)
+      return
+    }
+    this.newDraft()
   }
 
   /** One click on a workspace group's +: that folder, a fresh draft. */
@@ -5599,7 +5620,17 @@ export class AppStore {
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
       const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-      if (pane) this.closePane(pane.id)
+      if (pane) {
+        const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
+        this.closePane(pane.id)
+        // Closing the conversation you were in leaves a new-session page in
+        // the folder it ran in. When that was a worktree, the page lands in
+        // the project instead, the same place "New session" starts. A draft
+        // some other split already held is not this page, so it is left be.
+        const left = findPane(this.#snapshot.layout, pane.id)
+        const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
+        if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
+      }
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),
@@ -10219,7 +10250,10 @@ export class AppStore {
         ...(preferences['typography'] === 'system' || preferences['typography'] === 'default'
           ? { typography: preferences['typography'] }
           : {}),
+        // A size chosen with ⌘= / ⌘- before preferences arrived is the newer answer.
+        ...(!this.#textSizeChosen && isTextSize(preferences['textSize']) ? { textSize: preferences['textSize'] } : {}),
       })
+      cacheTextSize(this.#snapshot.textSize)
       // Usage may have arrived first; the saved rule applies to it now.
       this.#followPool(this.#snapshot.usage)
       setDockIcon(isAvatarId(appIcon) ? appIcon : null)
@@ -10932,6 +10966,22 @@ export class AppStore {
   setTypography(typography: AppSnapshot['typography']): void {
     this.#patch({ typography })
     void this.#writePreference({ typography }, 'The typography theme')
+  }
+
+  /** Set once the person picks a size, so a later preference load cannot undo it. */
+  #textSizeChosen = false
+
+  /** Settings › Appearance › Text size, and ⌘= / ⌘- / ⌘0. */
+  setTextSize(textSize: TextSize): void {
+    this.#textSizeChosen = true
+    if (textSize === this.#snapshot.textSize) return
+    this.#patch({ textSize })
+    cacheTextSize(textSize)
+    void this.#writePreference({ textSize }, 'The text size')
+  }
+
+  stepTextSize(direction: -1 | 0 | 1): void {
+    this.setTextSize(stepTextSize(this.#snapshot.textSize, direction))
   }
 
   /** Choose application artwork independently; null is an explicit reset, never legacy fallback. */

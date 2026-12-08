@@ -2628,7 +2628,11 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Synthetic task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  expect(item('Archive').title).toBe('Hide it from the sidebar; find it in Archive')
+  expect(item('Archive').title).toBe('Hide it from the sidebar; restore it from Archive')
+  // Archive's title already says it can be undone, so the row spends no second line on it.
+  expect(item('Archive').querySelector('[data-menu-hint]')).toBeNull()
+  // Only a deletion that will happen says where it goes; a refused one keeps its reason alone.
+  expect(item('Delete everywhere…').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'trash' ? 'Moves it to the Trash' : item('Delete everywhere…').title)
   expect(item('Remove from HarnessDesk').title).toBe(disposition === 'unavailable' ? '' : 'Agent keeps its own copy')
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
@@ -2640,6 +2644,23 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   }
   act(() => item('Remove from HarnessDesk').click())
   expect(removeSession).toHaveBeenCalledWith(summary.id, summary.runtime)
+})
+
+it('gives a linked conversation\'s refused rows their reason, never the consequence of acting', () => {
+  const owner = runtimeId('agent')
+  const runtime = { id: owner, presentation: { name: 'Agent' }, capabilities: { deleteHistory: 'trash', listHistory: true } } as unknown as RuntimeInfo
+  const summary = { runtime: owner, id: sessionId('linked-row'), title: 'Linked task', cwd: '/repo', createdAt: 1, updatedAt: 2,
+    status: { type: 'notLoaded' }, conversation: { conversationId: 'c1', segments: [] } } as unknown as SessionSummary
+  const snapshot = { ...emptySnapshot(), history: [summary], runtimes: [runtime] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
+  const menu = document.querySelector('[role="menu"]')!
+  const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
+  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+    expect(item(label).getAttribute('aria-disabled')).toBe('true')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+  }
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {

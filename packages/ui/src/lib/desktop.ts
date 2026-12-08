@@ -71,6 +71,8 @@ export interface DesktopBridge {
    * `prefers-color-scheme`, so an explicit Light or Dark reaches sites too.
    */
   setTheme?(theme: 'light' | 'dark' | 'system'): void
+  /** Settings › Appearance › Text size: the window's zoom, as Chromium's own ⌘+ sets it. */
+  setZoomFactor?(factor: number): void
   /**
    * What the menu bar's status item says. The renderer already decides what
    * every plan has left; handing over the finished sentence is what keeps the
@@ -164,6 +166,19 @@ export const openExternal = (url: string): void => {
 
 export const setNativeTheme = (theme: 'light' | 'dark' | 'system'): void => {
   desktop()?.setTheme?.(theme)
+}
+
+/**
+ * Draws the whole window at `factor`. The desktop shell zooms the page; the
+ * browser build, which has no hand on its own zoom, scales the document.
+ */
+export const setWindowZoom = (factor: number): void => {
+  const bridge = desktop()
+  if (bridge?.setZoomFactor) {
+    bridge.setZoomFactor(factor)
+    return
+  }
+  document.documentElement.style.zoom = factor === 1 ? '' : String(factor)
 }
 
 export const setTraySummary = (summary: TraySummary): void => {

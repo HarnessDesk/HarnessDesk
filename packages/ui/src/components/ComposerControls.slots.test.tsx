@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type ConfigOption, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
+import { ShellProvider } from '../panels/views'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ComposerTrack } from '../design'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl } from './ComposerControls'
@@ -90,7 +91,6 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
   draw()
 
   for (const reason of [
-    'Only one runtime is available',
     'The runtime has not reported its settings yet',
   ]) {
     const control = container.querySelector<HTMLButtonElement>(`button[title="${reason}"]`)
@@ -104,6 +104,28 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
   expect(container.querySelector('[data-composer-track="extension"] button')).toBeNull()
   expect(container.querySelector('[data-composer-track="more"] button')).toBeNull()
   expect(container.querySelector('button[aria-label="Usage"][data-info-source="context"]')).not.toBeNull()
+})
+
+it('offers a way to add a runtime when only one is set up, instead of a dead end', async () => {
+  const openRuntimes = vi.fn()
+  const state = snapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }}>
+        <AgentControl />
+      </ShellProvider>
+    </StoreProvider>,
+  ))
+  const trigger = container.querySelector<HTMLButtonElement>('button[title="Which runtime starts this conversation"]')
+  expect(trigger).not.toBeNull()
+  expect(trigger?.getAttribute('aria-disabled')).not.toBe('true')
+  expect(trigger?.textContent).toContain('Agent One')
+  await act(async () => { trigger?.click() })
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent?.includes('Add a runtime…'))
+  expect(add).toBeDefined()
+  await act(async () => { add?.click() })
+  expect(openRuntimes).toHaveBeenCalledTimes(1)
 })
 
 it.each([false, true])('says a runtime has no permission or model setting only once it has reported its controls (live: %s)', (isLive) => {

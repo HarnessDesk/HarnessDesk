@@ -43,6 +43,13 @@ Settings › Appearance › Typography extends the system face to the whole
 interface. Body text uses the regular 14px step. Headings and labels keep
 their roles, and the code editor uses its own font preference.
 
+Settings › Appearance › Text size makes the whole window larger or smaller
+(80% to 150%), and ⌘=, ⌘− and ⌘0 step it. It is a zoom of the window, not a
+larger type scale: the four sizes, the row heights and the composer's fold
+widths are measured in the same pixels, so they grow together and a word never
+outgrows its row. A focused page in the browser pane keeps its own zoom on the
+same keys. `lib/text-size.ts` holds the steps.
+
 `--hd-font-code` is `ui-monospace` first, then the platform's monospace. It
 never prefers a downloaded face: code should look the same on every machine,
 and a face like JetBrains Mono means the app looks like itself only where

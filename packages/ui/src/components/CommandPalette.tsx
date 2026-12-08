@@ -353,7 +353,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         icon: <PlusIcon size={14} />,
         run: () => {
           close()
-          store.newDraft()
+          store.newProjectDraft()
         },
       },
       {
@@ -485,6 +485,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         id: 'archive',
         group: 'Actions',
         label: 'Archive',
+        title: 'Archived conversations; restore one from here',
         icon: <ArchiveIcon size={14} />,
         keywords: 'archived sessions old deleted restore settings',
         run: () => {

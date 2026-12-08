@@ -334,7 +334,7 @@ export const MenuItem = ({
       badge={typeof badge === 'string' ? <Chip size="sm" tone="neutral">{badge}</Chip> : badge}
       meter={meter}
       trailing={trailing ?? (value != null || shortcut || selected !== undefined ? <>
-        {value}
+        {typeof value === 'string' ? <span data-menu-value="">{value}</span> : value}
         {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
         {selected !== undefined && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
       </> : undefined)}

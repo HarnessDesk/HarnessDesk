@@ -38,6 +38,7 @@ import {
   ModelIcon,
   NewWorktreeIcon,
   PlanIcon,
+  PlusIcon,
   PresetIcon,
   RetryIcon,
   RouteIcon,
@@ -54,6 +55,7 @@ import {
 import { ModelMark, RuntimeMark } from './BrandIcons'
 import { Menu, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
+import { useShell } from '../panels/views'
 import { Popover } from '../design'
 import sheet from './ComposerControls.module.css'
 
@@ -1018,6 +1020,7 @@ const useSeatAttachmentsHint = (session: ReturnType<typeof useActiveSession>, se
  */
 export const AgentControl = () => {
   const store = useStore()
+  const shell = useShell()
   const snapshot = useSnapshot()
   const { ref, folded, tight } = useNarrowToolbar('agent')
   const session = useActiveSession()
@@ -1028,14 +1031,49 @@ export const AgentControl = () => {
   const owner = snapshot.runtimes.find((entry) => entry.id === ownerId)
   /* A conversation seated as an Agent says who it is and the seat it took even
      on a desk with one runtime, where there is otherwise nothing to choose. */
-  if (!owner || (snapshot.runtimes.length < 2 && !seated)) {
-    const reason = owner ? 'Only one runtime is available' : 'No runtime is available'
+  if (!owner) {
     return (
       <ComposerTrack name="agent" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <RefusedComposerControl label={owner?.presentation.name ?? 'Runtime'} reason={reason} narrow={folded} tight={tight}>
-            {owner ? <RuntimeMark runtime={owner} size={13} /> : <AgentIcon size={13} />}
+          <RefusedComposerControl label="Runtime" reason="No runtime is available" narrow={folded} tight={tight}>
+            <AgentIcon size={13} />
           </RefusedComposerControl>
+        </InToolbar>
+      </ComposerTrack>
+    )
+  }
+  /* With one runtime there is nothing to choose between, but there is
+     somewhere to go: the menu names the one in use and leads to adding
+     another, rather than refusing with no way forward. */
+  if (snapshot.runtimes.length < 2 && !seated) {
+    const purpose = session ? `This conversation is with ${owner.presentation.name}` : 'Which runtime starts this conversation'
+    return (
+      <ComposerTrack name="agent" folded={folded} tight={tight}>
+        <InToolbar refer={ref}>
+          <Popover
+            fullWidth
+            tightTrigger={tight}
+            title={folded ? `${brandOf(owner.presentation.name)} — ${purpose}` : purpose}
+            drop="up"
+            align="left"
+            label={
+              <>
+                <RuntimeMark runtime={owner} size={13} />
+                {!folded && <Text role="row">{brandOf(owner.presentation.name)}</Text>}
+                {!tight && <Chevron />}
+              </>
+            }
+            panelWidth="wide"
+            icons="all"
+          >
+            {(close) => (
+              <Menu close={close}>
+                <MenuItem icon={<RuntimeMark runtime={owner} />} selected label={owner.presentation.name} onSelect={() => undefined} />
+                <MenuSeparator />
+                <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
+              </Menu>
+            )}
+          </Popover>
         </InToolbar>
       </ComposerTrack>
     )

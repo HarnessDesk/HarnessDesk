@@ -99,6 +99,28 @@ it('starts from the branch you are on unless you pick another', async () => {
   expect(store.armWorktree).toHaveBeenCalledWith('/repos/harness-desk', 'parser fix', 'main', undefined)
 })
 
+it('from inside a worktree, starts from the project checkout’s branch, not the worktree’s', async () => {
+  const { store } = rig()
+  const worktree = { path: '/repos/worktrees/session-one', name: 'session-one', lastOpenedAt: 1, repo: { root: PROJECT.path, worktree: true } }
+  Object.assign(store.getSnapshot(), {
+    workspace: worktree,
+    worktrees: [
+      { path: PROJECT.path, branch: 'main', isMain: true, managed: false },
+      { path: worktree.path, branch: 'harnessdesk/session-one', isMain: false, managed: true },
+    ],
+  })
+  ;(store.listBranches as ReturnType<typeof vi.fn>).mockResolvedValue([
+    { name: 'harnessdesk/session-one', current: true, committedAt: 3 },
+    { name: 'main', current: false, committedAt: 2 },
+  ])
+  await act(async () => {
+    root.render(<StoreProvider store={store}><NewWorktree root={worktree.path} onClose={() => {}} /></StoreProvider>)
+  })
+  await type('parser fix')
+  await act(async () => button('Open new session').click())
+  expect(store.armWorktree).toHaveBeenCalledWith(worktree.path, 'parser fix', 'main', undefined)
+})
+
 it('uses the originally displayed checkout for the branch list and for submitting a changed recent', async () => {
   const { store } = rig()
   const workspace = { ...PROJECT, path: '/selected', realPath: PROJECT.path, folderIdentity: 'alpha' }

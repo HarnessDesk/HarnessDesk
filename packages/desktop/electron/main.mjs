@@ -556,9 +556,13 @@ const buildMenu = () => {
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        /* Zoom is Settings › Appearance › Text size, so it is remembered and
+           the setting and the keys agree. Electron's zoomIn role answers only
+           to ⌘+ (Shift held), so ⌘= did nothing; both are bound here. */
+        { label: 'Actual Size', accelerator: 'Cmd+0', click: () => zoomShortcut('zoom-reset', 0) },
+        { label: 'Zoom In', accelerator: 'Cmd+=', click: () => zoomShortcut('zoom-in', 0.5) },
+        { label: 'Zoom In', accelerator: 'Cmd+Plus', visible: false, acceleratorWorksWhenHidden: true, click: () => zoomShortcut('zoom-in', 0.5) },
+        { label: 'Zoom Out', accelerator: 'Cmd+-', click: () => zoomShortcut('zoom-out', -0.5) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -597,6 +601,20 @@ const buildMenu = () => {
  */
 const sendShortcut = (name) => {
   mainWindow?.webContents.send('harnessdesk:shortcut', name)
+}
+
+/**
+ * A zoom key. A page in the browser pane that has focus zooms itself, by the
+ * step Electron's own zoom roles take; anywhere else it is the app's Text
+ * size, which the renderer remembers.
+ */
+const zoomShortcut = (name, guestStep) => {
+  const focused = webContents.getFocusedWebContents()
+  if (focused && focused.getType() === 'webview') {
+    focused.setZoomLevel(guestStep === 0 ? 0 : focused.getZoomLevel() + guestStep)
+    return
+  }
+  sendShortcut(name)
 }
 
 /**

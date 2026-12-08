@@ -275,7 +275,7 @@ it('a fully loaded seat earns no hint — silence is not "nothing to say", it is
   expect(document.body.textContent).not.toContain('did not load')
 })
 
-it('a plain conversation on a one-runtime desk shows no control, and reads nothing about an Agent', () => {
+it('a plain conversation on a one-runtime desk names its runtime, and reads nothing about an Agent', () => {
   const only = runtime('claude-code', 'Claude Code', 'An agent.')
   const key = sessionKey('claude-code', 's1')
   const live = {
@@ -305,6 +305,6 @@ it('a plain conversation on a one-runtime desk shows no control, and reads nothi
       </StoreProvider>,
     )
   })
-  expect(container.querySelector('button')).toBeNull()
+  expect(container.querySelector('button[title="This conversation is with Claude Code"]')).not.toBeNull()
   expect(store.readSeatAgent).not.toHaveBeenCalled()
 })

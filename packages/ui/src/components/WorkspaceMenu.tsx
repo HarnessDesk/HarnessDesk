@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { migratedRoots, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
+import { migratedRoots, newSessionRootOf, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
 import { projectMenuGit } from '../lib/project-menu-git'
 import { isPathInside } from '../lib/paths'
 import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
@@ -248,7 +248,7 @@ const WorkspaceRows = ({
         label="New session"
         hint={current || needsOpen ? undefined : 'Switches to this folder first.'}
         disabled={needsOpen || !ready}
-        onSelect={() => void store.startSessionIn(actualRoot)}
+        onSelect={() => void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot)}
       />
       {!isRepo ? (
         <MenuItem

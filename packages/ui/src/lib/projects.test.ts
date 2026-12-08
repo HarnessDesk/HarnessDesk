@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionKey } from '@harnessdesk/protocol'
 import type { RepoInfo, SessionSummary, TeamState, WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
+import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
 
 const session = (
   id: string,
@@ -815,4 +815,16 @@ it('keeps an older conversation with an unproven alias separate from the newly o
   expect(groupByProject([old, current], [recent]).map(group => [group.root, group.sessions[0]?.id]).sort()).toEqual([
     [beta, 'new'], [alias, 'old'],
   ])
+})
+
+describe('newSessionRootOf', () => {
+  it('starts a project’s new session in the project, not in the worktree the window is in', () => {
+    const worktree = { path: '/wt/session-1', name: 'session-1', lastOpenedAt: 1, repo: { root: '/repo', worktree: true } } as unknown as WorkspaceEntry
+    expect(newSessionRootOf(worktree, '/wt/session-1')).toBe('/repo')
+  })
+  it('keeps the folder when it is the project itself', () => {
+    const project = { path: '/repo', name: 'repo', lastOpenedAt: 1, repo: { root: '/repo', worktree: false } } as unknown as WorkspaceEntry
+    expect(newSessionRootOf(project, '/repo')).toBe('/repo')
+    expect(newSessionRootOf(null, '/repo')).toBe('/repo')
+  })
 })

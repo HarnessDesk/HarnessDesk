@@ -76,6 +76,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'tile-expand', label: 'Expand or return the focused tile', key: 'enter', code: 'Enter', alt: true, group: 'Window' },
   { action: 'show-changes', label: 'Show changes', key: 'd', shift: true, group: 'Window' },
   { action: 'settings', label: 'Settings', key: ',', group: 'Window' },
+  /* Settings › Appearance › Text size, a step at a time. */
+  { action: 'zoom-in', label: 'Make everything larger', key: '=', group: 'Window' },
+  { action: 'zoom-out', label: 'Make everything smaller', key: '-', group: 'Window' },
+  { action: 'zoom-reset', label: 'Actual size', key: '0', group: 'Window' },
   { action: 'usage', label: 'Dashboard', key: 'u', group: 'Window' },
   { action: 'palette', label: 'Command palette', key: 'k', group: 'Finding things' },
   { action: 'find', label: 'Find in conversation', key: 'f', group: 'Finding things' },
