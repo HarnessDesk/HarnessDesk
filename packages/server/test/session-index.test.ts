@@ -507,22 +507,21 @@ test('opening and completing a session publish unread facts without changing act
   } finally { index.close() }
 })
 
-test('a turn that ran here moves activity forward, never back, and skips removed rows', async () => {
-  const changed: any[] = []
-  const index = new SessionIndex(':memory:', change => changed.push(change))
+test('a turn that ran here is kept beside the row, moves forward only, and skips removed rows', () => {
+  const index = new SessionIndex(':memory:')
   try {
     index.upsert(row('one', 10))
+    assert.equal(index.lastRanAt(runtime, idOf('one')), undefined)
     index.ranUntil(runtime, idOf('one'), 50)
-    await tick()
-    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50)
-    assert.equal(changed.at(-1).upserted[0].updatedAt, 50)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 10, 'the runtime\'s own time is left alone')
     index.ranUntil(runtime, idOf('one'), 30)
-    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50, 'an earlier time never makes the row older')
-    index.upsert(row('one', 20))
-    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 50, 'a stale session snapshot keeps the activity')
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50, 'an earlier time never moves it back')
+    index.ranUntil(runtime, idOf('missing'), 70)
+    assert.equal(index.lastRanAt(runtime, idOf('missing')), undefined)
     index.remove(runtime, idOf('one'))
     index.ranUntil(runtime, idOf('one'), 90)
-    assert.notEqual(index.get(runtime, idOf('one'))?.updatedAt, 90)
+    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
   } finally { index.close() }
 })
 

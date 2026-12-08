@@ -14361,6 +14361,7 @@ export class Host {
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit),
+        lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
       live: () => this.registry.all().flatMap((record) => {
