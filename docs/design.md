@@ -896,6 +896,7 @@ What stayed, and why:
 | Copy path · route endpoints · branch ages | Data, not prose. |
 | Move down (at the end) | Drops the project back into automatic order. |
 | Model descriptions (Codex) | The labels are codenames, and the six sentences are six. |
+| Manual note under the permission modes (Claude Code) | A consequence the label cannot carry: *Manual* reads as "asks for everything", and read-only commands still run without asking. One `MenuNote` for the group, from the adapter. |
 | Ask the agent to revert / cherry-pick | Drafts a message; does not do the thing. |
 | Open links in Browser pane · Persist sessions | Each says what the *off* state does. |
 | Clear browsing data | Names its blast radius: this pane, not your browser. |

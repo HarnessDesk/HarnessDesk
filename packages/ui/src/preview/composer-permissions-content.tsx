@@ -23,7 +23,7 @@ const AgentComposer = ({ variant }: { variant: typeof variants[number] }) => {
       { id: 'effort', type: 'select', category: 'thought_level', label: 'Effort', currentValue: 'xhigh', choices: [{ value: 'xhigh', label: 'Extra high' }] },
     ]
     const state = previewStore({ ...emptySnapshot(), activeRuntime: id,
-      runtimes: [{ id, name: variant.name, presentation: { name: variant.name }, capabilities: reviewers ? { optionNotes: true } : {} } as RuntimeInfo],
+      runtimes: [{ id, name: variant.name, presentation: { name: variant.name }, capabilities: reviewers || options.some(option => option.notes) ? { optionNotes: true } : {} } as RuntimeInfo],
       draftOptions: options, workspace: { path: '/workspace/demo', name: 'Demo' } as never,
     })
     return new Proxy(state, { get(target, property) {

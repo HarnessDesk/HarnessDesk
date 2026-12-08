@@ -79,6 +79,8 @@ export const promptSynthetic = (params: unknown): boolean => {
   return meta?.harnessdesk?.synthetic === true
 }
 const DEFAULT = 'default'
+/** What the default ("Manual") permission mode does not ask about, in the words the composer shows under the modes. */
+export const MANUAL_MODE_NOTE = 'Manual asks before edits and commands that change things. Read-only commands, such as ls, run without asking.'
 const EFFORT_OPTION_ID = 'effort'
 const AUTOCOMPACT_OPTION_ID = 'autocompact'
 const OUTPUT_STYLE_OPTION_ID = 'output_style'
@@ -986,9 +988,14 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
       return { ...option, currentValue: effort }
     }
     if (option.id === 'mode' && option.type === 'select') {
+      const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
       return { ...option, category: '_permissions', _meta: { ...option._meta,
         harnessdesk: { ...option._meta?.['harnessdesk'] as Record<string, unknown>,
-          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue } },
+          collaboration: { planValue: 'plan', actValue: option.currentValue === 'plan' ? 'default' : option.currentValue },
+          // "Manual" reads as "asks for everything", and Claude Code's default
+          // mode does not: it asks before changes, and runs the read-only
+          // commands it recognises (ls, cat, git status) without asking.
+          ...(manual ? { notes: [MANUAL_MODE_NOTE] } : {}) },
       } }
     }
     // Fast mode is a lane of the model, not a setting of the conversation:

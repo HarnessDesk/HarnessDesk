@@ -1434,7 +1434,10 @@ in [extending.md](extending.md).
   conversation: profiles, output style, compaction, sub-agent choice and
   experimental switches.
   **Permissions** has one slot for every runtime, filled with its own permission
-  levels. **Collaboration mode** is separate: plan first or act directly. When
+  levels. Where a level asks about less than its name suggests, the adapter says
+  so in a note under the list (`optionNotes`): Claude Code's *Manual* asks before
+  edits and commands that change things, and runs read-only commands such as
+  `ls` without asking. **Collaboration mode** is separate: plan first or act directly. When
   a runtime mixes planning into its permission list, adapter metadata splits the
   list into those two controls; both still send the runtime's existing option id
   and values. Choosing Act returns to the adapter-declared acting value;

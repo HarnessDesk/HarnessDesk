@@ -9,7 +9,7 @@ import { scratch } from './scratch.js'
 import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
-import { HarnessDeskClaudeAgent, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
+import { HarnessDeskClaudeAgent, MANUAL_MODE_NOTE, captureToolCall, captureStillHolds, recordToolCalls, recordedToolCallFor, withReadGuardAdmission, readCeilingHook, type RecordedToolCall, type ToolCallStore } from '../src/bridge.js'
 
 import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { describeAdapterConformance } from '@harnessdesk/adapter-testkit'
@@ -207,6 +207,20 @@ test('the shared ACP adapter keeps Claude effort controls in the reasoning categ
     assert.ok(effort)
     assert.equal(effort.category, 'thought_level')
     assert.equal(session.options().find((option) => option.id === 'mode')?.category, '_permissions')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('the permission modes say that Manual still runs read-only commands without asking', async () => {
+  const runtime = make()
+  await runtime.start()
+  try {
+    assert.equal(runtime.info.capabilities.optionNotes, true)
+    const session = await runtime.createSession({ cwd: WORKDIR })
+    const mode = session.options().find((option) => option.id === 'mode')
+    assert.ok(mode?.type === 'select' && mode.choices.some((choice) => choice.value === 'default'))
+    assert.deepEqual(mode.notes, [MANUAL_MODE_NOTE])
   } finally {
     await runtime.dispose()
   }
