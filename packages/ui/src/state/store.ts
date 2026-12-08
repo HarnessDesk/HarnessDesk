@@ -5619,7 +5619,14 @@ export class AppStore {
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
       const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-      if (pane) this.closePane(pane.id)
+      if (pane) {
+        this.closePane(pane.id)
+        // Closing it leaves a new-session page in the folder the conversation
+        // ran in. When that was a worktree, the page lands in the project
+        // instead, the same place "New session" starts.
+        const drafted = panes(this.#snapshot.layout.root).some((entry) => entry.view.kind === 'conversation' && !sessionOf(entry))
+        if (drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
+      }
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),

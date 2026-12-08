@@ -462,3 +462,16 @@ it('keeps "New session" in the open folder when it is not a worktree', () => {
   expect(started).not.toHaveBeenCalled()
   expect(draft).toHaveBeenCalledOnce()
 })
+
+it('lands in the project, not the worktree, after archiving the conversation in front', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('to-archive'), { runtime: AGENT })
+  expect(store.getSnapshot().workspace?.path).toBe(TREE.path)
+  const base = vi.mocked(store.transport.request).getMockImplementation()!
+  vi.mocked(store.transport.request).mockImplementation(((method: HostMethodName, params: never) =>
+    method === 'session/archive' ? Promise.resolve({ warning: null }) : base(method, params)) as never)
+  await store.archiveSession(sessionId('to-archive'), AGENT, 'To archive')
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+})
