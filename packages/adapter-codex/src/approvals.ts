@@ -253,17 +253,21 @@ export class ApprovalRouter {
   }
 
   /**
-   * A turn ended (finished or stopped) with questions still open. Codex no
-   * longer waits on them, so they close rather than staying on the desk and
-   * the phone looking as if an answer would still do something. Only the
-   * ended turn's own asks close; one that names no turn is left to
+   * A turn ended (finished or stopped) with permission requests still open
+   * (a command, a file change, a permission). Codex no longer waits on them,
+   * so they close rather than staying on the desk and the phone looking as if
+   * an answer would still do something. Questions (`userInput`,
+   * `elicitation`) stay the desk's, as every stopped turn's question does
+   * (docs/decisions.md), and close only when Codex says it settled them.
+   * Only the ended turn's own asks close; one that names no turn is left to
    * `serverRequest/resolved`.
    */
   endTurn(threadId: string, turn: string): void {
     const session = makeSessionId(threadId)
     for (const [key, entry] of [...this.#pending.entries()]) {
       const asked = entry.approval.turnId
-      if (entry.approval.sessionId === session && asked !== undefined && String(asked) === turn) {
+      const question = entry.approval.type === 'userInput' || entry.approval.type === 'elicitation'
+      if (!question && entry.approval.sessionId === session && asked !== undefined && String(asked) === turn) {
         this.#drop(key, entry, 'The turn ended before it was answered.')
       }
     }

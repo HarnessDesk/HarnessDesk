@@ -6411,12 +6411,13 @@ class AcpSession implements AgentSession {
   }
 
   /**
-   * Closes the permission requests one turn left open (`null`: every one), answering each `cancelled` and telling
+   * Closes the permission requests one turn asked and left open (`null`, a stop: every one), answering each `cancelled` and telling
    * every card it was abandoned. Questions are left alone (`#pendingPermissionAsks`).
    */
   #closePermissionAsks(turn: string | null, reason: string): void {
     for (const [id, asked] of [...this.#pendingPermissionAsks]) {
-      if (turn !== null && asked !== undefined && asked !== turn) continue
+      // A turn's end closes only its own asks; one asked between turns waits for a stop or its answer.
+      if (turn !== null && asked !== turn) continue
       this.#pendingPermissionAsks.delete(id)
       const resolve = this.#pendingPermissions.get(id)
       this.#pendingPermissions.delete(id)

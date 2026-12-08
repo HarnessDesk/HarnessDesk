@@ -86,3 +86,21 @@ test('a stopped turn’s question stays on the desk, unanswered, so a late answe
   const resolved = await until((event) => event.type === 'approval/resolved')
   assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'decided')
 })
+
+test('a permission request asked between turns is not closed by the next turn’s end', async (t) => {
+  const { runtime, events, until, lines } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'ask after the turn' }])
+  await until((event) => event.type === 'turn/completed')
+  const approval = requested(await until((event) => event.type === 'approval/requested'))
+  const before = events.filter((event) => event.type === 'turn/completed').length
+  await session.send([{ type: 'text', text: 'hello there' }])
+  await until(() => events.filter((event) => event.type === 'turn/completed').length > before)
+  assert.equal(events.some((event) => event.type === 'approval/resolved'), false, 'another turn’s end left it open')
+  await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+  const resolved = await until((event) => event.type === 'approval/resolved')
+  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'decided')
+  const deadline = Date.now() + 2_000
+  while (!lines().includes('permission yes') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+  assert.ok(lines().includes('permission yes'), lines().join('\n'))
+})

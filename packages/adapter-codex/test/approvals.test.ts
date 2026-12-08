@@ -456,6 +456,34 @@ test('a stopped turn closes its open approvals, so no card stays answerable on t
   assert.throws(() => router.respond('1' as never, { type: 'option', optionId: 'x' }))
 })
 
+test('a stopped turn’s question stays on the desk; only its permission requests close', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  router.handle(
+    { id: 1, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w', threadId: 't1', turnId: 'turn-1' }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  router.handle(
+    { id: 9, method: 'item/tool/requestUserInput', params: userInputParams([
+      { id: 'env', header: 'Env', question: 'Which environment?', isOther: false, isSecret: false, options: [{ label: 'Staging', description: '' }] },
+    ]) } satisfies CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+
+  router.endTurn('t1', 'turn-1')
+
+  const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
+  assert.deepEqual(resolved.map(e => e.approvalId), ['1'])
+  assert.equal(router.has('9' as never), true, 'the question is still the desk’s')
+  // A late answer to the question is still heard.
+  router.respond('9' as never, { type: 'answers', answers: { env: ['env:0'] } })
+  assert.deepEqual(replies, [{ answers: { env: { answers: ['Staging'] } } }])
+})
+
 test('a request Codex settled itself closes here too, without a reply', () => {
   const events: AgentEvent[] = []
   const router = new ApprovalRouter((event) => events.push(event))

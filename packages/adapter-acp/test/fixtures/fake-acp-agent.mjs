@@ -705,6 +705,18 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  if (text.includes('ask after the turn')) {
+    // A permission request sent between turns, as a background task might.
+    setTimeout(() => {
+      void request('session/request_permission', {
+        sessionId: state.id,
+        toolCall: { toolCallId: 'tc-between', title: 'poke_between_turns', kind: 'other' },
+        options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+      }).then(({ outcome }) => sequence(`permission ${outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome}`), () => sequence('permission failed'))
+    }, 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask and move on')) {
     // An agent that asks, then ends its prompt without waiting for the answer.
     void request('session/request_permission', {
