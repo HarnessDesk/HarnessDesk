@@ -704,3 +704,45 @@ it('starts a desk conversation on a high-risk mode saved as the agent default, w
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
     .toMatchObject({ options: { options: { mode: 'bypassPermissions' } } })
 })
+
+describe('a draft pick before the runtime answers', () => {
+  it('shows on the control at once and is replaced by the answer', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, draftOptions: declared })
+    let answer!: (options: readonly ConfigOption[]) => void
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/sessionDefaults') return new Promise<readonly ConfigOption[]>((resolve) => { answer = resolve })
+      return {}
+    }) as never)
+    const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    answer([{ ...declared[0]!, currentValue: 'current' } as ConfigOption, declared[1]!])
+    await picked
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    expect(store.getSnapshot().draftValues).toEqual({ model: 'current' })
+  })
+
+  it('goes back to the last known value when nothing answers', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+      if (method === 'runtime/sessionDefaults' && !params.values) return declared
+      if (method === 'runtime/sessionDefaults') throw new Error('The runtime stopped.')
+      return {}
+    }) as never)
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+    await store.loadDraftOptions()
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+    const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('current')
+    await picked
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+  })
+
+  it('never draws a choice the runtime does not offer', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, draftOptions: declared })
+    vi.spyOn(store.transport, 'request').mockImplementation((async () => new Promise(() => {})) as never)
+    void store.setNewSessionDefault(runtime, 'model', 'missing')
+    expect(store.getSnapshot().draftOptions?.find((one) => one.id === 'model')?.currentValue).toBe('old')
+  })
+})

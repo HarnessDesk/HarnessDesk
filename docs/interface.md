@@ -1474,9 +1474,18 @@ in [extending.md](extending.md).
   runtime without collaboration modes has no collaboration control. Draft picks
   retain their selected label while the toolbar has room. Model and effort
   take their natural content width; actual toolbar overflow folds the label.
-  Overflow folds in stages: the agent, More, context and mode chips each give up
-  their name, then their chevron, before Permissions or the model give up
-  theirs, so the model and the permission mode stay named in an ordinary draft.
+  Overflow folds in stages: in a conversation the agent, More, context and
+  mode chips each give up their name, then their chevron, before Permissions
+  or the model give up theirs. In a new conversation the agent is the choice
+  being made, so More, context and mode go first, then Permissions, and the
+  agent's name goes just before the model's — an ordinary draft names its
+  agent, its model and its permission mode.
+  Until a new conversation's agent says which models it offers — one just
+  picked may still be starting — the model control names the model it is
+  expected to start on (a saved pick, else the agent's default) and opens to
+  a line saying what it is waiting for, with **Manage models…**; it is refused
+  only when the agent is unavailable. A model picked in a draft shows on the
+  control at once and is put back if the agent refuses it.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.

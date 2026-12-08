@@ -2,7 +2,9 @@
   "composer": {
     "draft": {
       "folded": [
-        "agent"
+        "mode",
+        "more",
+        "context"
       ],
       "tight": []
     },
@@ -33,7 +35,11 @@
         "context",
         "model"
       ],
-      "tight": []
+      "tight": [
+        "mode",
+        "more",
+        "context"
+      ]
     },
     "live": {
       "folded": [
@@ -53,7 +59,11 @@
             "context",
             "model"
           ],
-          "tight": []
+          "tight": [
+            "mode",
+            "more",
+            "context"
+          ]
         },
         "live": {
           "folded": [
@@ -71,10 +81,12 @@
             "agent",
             "permissions",
             "more",
-            "context",
-            "model"
+            "context"
           ],
-          "tight": []
+          "tight": [
+            "more",
+            "context"
+          ]
         },
         "live": {
           "folded": [

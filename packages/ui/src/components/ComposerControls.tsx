@@ -106,6 +106,20 @@ const FOLD_STAGES = [
   ['permissions', 'folded'], ['model', 'folded'],
   ['permissions', 'tight'], ['model', 'tight'],
 ] as const
+/**
+ * A new conversation's order. There the agent is the main choice — the one
+ * the conversation is about to be started with — and a coloured mark alone
+ * did not say which it was, so its name stays as long as anything else can
+ * give up words first. In a conversation the agent is already decided, and
+ * its name goes first.
+ */
+const DRAFT_FOLD_STAGES = [
+  ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
+  ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+  ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
+  ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+] as const satisfies readonly (typeof FOLD_STAGES)[number][]
+const foldStages = (layout: string | undefined) => layout === 'live' ? FOLD_STAGES : DRAFT_FOLD_STAGES
 type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
 /** How many of `FOLD_STAGES` apply. */
@@ -177,7 +191,7 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
   return (width) => {
     const widths = new Map(wideWidths)
     let step = 0
-    for (const [track, size] of FOLD_STAGES) {
+    for (const [track, size] of foldStages(layout)) {
       if (width >= total(widths)) break
       if (widths.has(track)) widths.set(track, sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
       step += 1
@@ -235,7 +249,7 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       window.removeEventListener('resize', onViewportResize)
     }
   }, [toolbar, layout])
-  const applied = menu ? [] : FOLD_STAGES.slice(0, step).filter(([track]) => track === name)
+  const applied = menu ? [] : foldStages(layout).slice(0, step).filter(([track]) => track === name)
   return { ref, folded: applied.length > 0, tight: applied.some(([, size]) => size === 'tight') }
 }
 
@@ -599,6 +613,7 @@ export const ModelControl = () => {
   const all = useComposerOptions()
   const { ask, dialog } = useOptionConfirm()
   const runtime = useRuntime()?.id
+  const agentName = useRuntime()?.presentation.name
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
   const models = slots.model.filter((option) => option.category === 'model')
@@ -625,6 +640,53 @@ export const ModelControl = () => {
   // picker, so hiding a model never changes how the others are named.
   const provider = first?.type === 'select' ? withoutSharedProvider(first).provider : null
   const model = offered?.type === 'select' && provider !== null ? withoutSharedProvider(offered).option : offered
+  // A new conversation's agent can take seconds to say what it offers — one
+  // that has only just been picked is still starting. A greyed control read
+  // as broken; this one names the model it knows of, opens, and says what it
+  // is waiting for. The same tree as the loaded control below, so a menu
+  // opened while waiting stays open when the list arrives.
+  if (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable') {
+    const saved = Object.values(snapshot.draftValues ?? {})
+    const models = snapshot.models ?? []
+    const known = models.find((one) => saved.includes(one.id)) ?? models.find((one) => one.isDefault)
+    const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
+      ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
+      : `Reading the models ${agentName ?? 'the runtime'} offers…`
+    return (
+      <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight}>
+        <InToolbar refer={ref}>
+          {dialog}
+          <OptionPopover
+            fullWidth
+            tightTrigger={tight}
+            title={`${known ? `${known.displayName} · ` : ''}Model and reasoning — ${waitingFor}`}
+            drop="up"
+            label={
+              <>
+                {known ? <ModelMark model={`${known.id} ${known.displayName}`} agent={agent} size={13} /> : <ModelIcon size={13} />}
+                {!folded && <Text role="row" truncate>{known?.displayName ?? 'Model'}</Text>}
+                {!tight && <Chevron />}
+              </>
+            }
+            panelWidth="wide" icons="none">
+            {(close) => (
+              <Menu close={close}>
+                <MenuNote>{waitingFor}</MenuNote>
+                {runtime && (
+                  <MenuItem
+                    icon={<SlidersIcon size={14} />}
+                    label="Manage models…"
+                    title="Choose which of this runtime's models the picker offers."
+                    onSelect={() => store.askSettings('models')}
+                  />
+                )}
+              </Menu>
+            )}
+          </OptionPopover>
+        </InToolbar>
+      </OptionTrack>
+    )
+  }
   if (!model) {
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>

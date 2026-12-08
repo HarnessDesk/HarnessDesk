@@ -9468,6 +9468,12 @@ export class AppStore {
   ): Promise<readonly ConfigOption[]> {
     const revision = this.#nextDraftRevision(runtime)
     const asked = modelFirstValues({ ...(this.#draftsByRuntime[runtime] ?? {}), [id]: value }, this.#draftOptionsByRuntime[runtime] ?? [])
+    // The pick shows on its control at once. The runtime's answer can take
+    // seconds — an agent that has only just started re-declares its whole
+    // list — and a control that still named the old choice read as a click
+    // that had not landed, so people clicked again. What the runtime answers
+    // replaces this; a refusal puts the old value back.
+    this.#showDraftPick(runtime, id, value)
     try {
       const params = { runtime, ...(this.#snapshot.workspace?.path ? { cwd: this.#snapshot.workspace.path } : {}) }
       let options = await this.transport.request('runtime/sessionDefaults', { ...params, values: asked })
@@ -9507,8 +9513,26 @@ export class AppStore {
         if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
         await this.#rememberDraftDefaults(runtime, asked, options, id)
         return options
-      } catch { return this.#draftOptionsByRuntime[runtime] ?? [] }
+      } catch {
+        // Nothing answered at all: the control goes back to what was last known.
+        if (this.#draftRevisions[runtime] === revision && this.#snapshot.activeRuntime === runtime) {
+          const known = this.#draftOptionsByRuntime[runtime]
+          this.#patch({ draftOptions: known && known.length > 0 ? known : null })
+        }
+        return this.#draftOptionsByRuntime[runtime] ?? []
+      }
     }
+  }
+
+  /** A draft pick drawn on its control before the runtime has answered (`#setNewSessionDefault`). */
+  #showDraftPick(runtime: RuntimeId, id: string, value: OptionValue): void {
+    const shown = this.#snapshot.draftOptions
+    if (this.#snapshot.activeRuntime !== runtime || !shown) return
+    const option = shown.find((one) => one.id === id)
+    if (!option || option.disabled || option.currentValue === value) return
+    if (option.type === 'boolean' ? typeof value !== 'boolean'
+      : option.type !== 'select' || typeof value !== 'string' || !option.choices.some((choice) => choice.value === value && !choice.disabled)) return
+    this.#patch({ draftOptions: shown.map((one) => one === option ? { ...one, currentValue: value } as ConfigOption : one) })
   }
 
   /**

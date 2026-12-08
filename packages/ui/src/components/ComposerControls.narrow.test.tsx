@@ -34,18 +34,31 @@ const tokenValue = (name: string): number => {
   return reference ? tokenValue(reference[1]!) : Number.parseFloat(value)
 }
 const wideTracks = ['add', 'work-in', 'agent', 'permissions', 'mode', 'extension', 'more', 'context', 'model', 'send']
-/** The stages the toolbar folds in: words first, then chevrons, Model last. */
-const foldStages = [
-  ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
-  ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
-  ['permissions', 'folded'], ['model', 'folded'],
-  ['permissions', 'tight'], ['model', 'tight'],
-] as const
+/**
+ * The stages the toolbar folds in: words first, then chevrons, Model last.
+ * In a conversation the agent is decided and its name goes first; in a new
+ * one the agent is the choice being made, so its name outlasts the chips
+ * around it.
+ */
+const foldStages = {
+  live: [
+    ['agent', 'folded'], ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
+    ['agent', 'tight'], ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+    ['permissions', 'folded'], ['model', 'folded'],
+    ['permissions', 'tight'], ['model', 'tight'],
+  ],
+  draft: [
+    ['more', 'folded'], ['context', 'folded'], ['mode', 'folded'],
+    ['more', 'tight'], ['context', 'tight'], ['mode', 'tight'],
+    ['permissions', 'folded'], ['agent', 'folded'], ['model', 'folded'],
+    ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+  ],
+} as const
 const toolbarGap = tokenValue('--hd-space-1-5')
 const wideToken = (track: string): string =>
   `--hd-composer-track-${track}${['permissions', 'mode', 'context'].includes(track) ? '-wide' : ''}`
 /** The narrowest width at which `target` still keeps its `size` stage unapplied. */
-const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', without: readonly string[] = []): number => {
+const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', without: readonly string[] = [], layout: 'draft' | 'live' = 'draft'): number => {
   const tracks = wideTracks.filter((track) => !without.includes(track))
   const widths = new Map(tracks.map((track) => [
     track,
@@ -53,7 +66,7 @@ const foldThreshold = (target: string, size: 'folded' | 'tight' = 'folded', with
   ]))
   widths.set('extension', tokenValue('--hd-composer-track-extension-empty'))
   const gaps = tracks.length * toolbarGap
-  for (const [track, stage] of foldStages) {
+  for (const [track, stage] of foldStages[layout]) {
     const threshold = [...widths.values()].reduce((sum, one) => sum + one, gaps)
     if (track === target && stage === size) return threshold
     if (widths.has(track)) widths.set(track, tokenValue(`--hd-composer-track-${track}-${stage}`))

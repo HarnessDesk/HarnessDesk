@@ -55,8 +55,8 @@ const snapshot = (workspace = true): AppSnapshot => ({
   sessions: new Map([[sessionKey(agent.id, liveSession.id), liveSession]]),
 })
 
-const draw = (isLive = false): void => {
-  const state = snapshot()
+const draw = (isLive = false, extra: Partial<AppSnapshot> = {}): void => {
+  const state = { ...snapshot(), ...extra }
   const store = {
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
@@ -98,8 +98,12 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
     expect(control?.getAttribute('aria-disabled'), reason).toBe('true')
     expect(control?.disabled, reason).toBe(false)
   }
-  // Nothing reported yet is not the same as nothing there.
-  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
+  // Nothing reported yet is not the same as nothing there. The model is the
+  // exception: a new conversation's model control waits in the open (below).
+  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(1)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')
+  expect(model?.getAttribute('aria-disabled')).not.toBe('true')
+  expect(model?.title).toBe('Model and reasoning — Agent One is starting. Its models appear here when it is ready.')
   expect(container.querySelector('[title="This runtime has no permission setting"]')).toBeNull()
   expect(container.querySelector('[data-composer-track="extension"] button')).toBeNull()
   expect(container.querySelector('[data-composer-track="more"] button')).toBeNull()
@@ -249,4 +253,37 @@ it('a named permission profile keeps its description on hover and its selection 
   const row = document.querySelector('[role="menuitemradio"][aria-checked="true"]')!
   expect(row.textContent).not.toContain('Checks files using the project configuration.')
   expect(row.getAttribute('title')).toBe('Checks files using the project configuration.')
+})
+
+it('names the known model while a new conversation waits for its agent, and opens on what it is waiting for', async () => {
+  draw(false, {
+    health: { state: 'ready' },
+    models: [
+      { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+      { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    ],
+  } as Partial<AppSnapshot>)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(model.textContent).toContain('Large model')
+  expect(model.title).toBe('Large model · Model and reasoning — Reading the models Agent One offers…')
+  await act(async () => { model.click() })
+  expect(document.body.textContent).toContain('Reading the models Agent One offers…')
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toContain('Manage models…')
+})
+
+it('names a saved pick over the default while waiting', () => {
+  draw(false, {
+    health: { state: 'ready' },
+    draftValues: { model: 'small' },
+    models: [
+      { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+      { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
+    ],
+  } as Partial<AppSnapshot>)
+  expect(container.querySelector('[data-composer-track="model"] button')?.textContent).toContain('Small model')
+})
+
+it('keeps the model control refused while its agent cannot start', () => {
+  draw(false, { health: { state: 'unavailable', reason: 'notInstalled', message: 'Not installed.' } } as Partial<AppSnapshot>)
+  expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
 })
