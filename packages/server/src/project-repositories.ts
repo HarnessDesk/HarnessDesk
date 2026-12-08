@@ -54,9 +54,10 @@ const savedMembers = (state: StateStore, anchor: string): { decided: boolean; me
   if (!Array.isArray(saved['members'])) return { decided: false, members: [] }
   const members = saved['members'].flatMap(entry => {
     const item = record(entry)
-    return typeof item['path'] === 'string' && typeof item['folder'] === 'string' ? [{ path: item['path'], folder: item['folder'] }] : []
+    // Stored links can arrive from a backup: only an absolute path is ever read back, as at save.
+    return typeof item['path'] === 'string' && isAbsolute(item['path']) && typeof item['folder'] === 'string' ? [{ path: item['path'], folder: item['folder'] }] : []
   })
-  return { decided: true, members }
+  return { decided: true, members: members.slice(0, MAX_MEMBERS) }
 }
 
 export const readProjectRepositories = async (state: StateStore, anchor: string): Promise<ProjectRepositories> => {

@@ -113,3 +113,13 @@ test('the wire checks the root and the list of paths before a handler sees them,
   for (const paths of [undefined, null, 'web', [42], [null], {}, { length: 0 }]) assert.throws(() => request('workspace/repositories/set', { root: '/project', paths }), ValidationError)
   for (const method of ['workspace/repositories/read', 'workspace/repositories/set']) assert.equal(clientTierFor(method), null)
 })
+
+test('stored links read back only absolute paths, at most 64, whatever a backup wrote', async t => {
+  const { anchor, state } = await fixture(t)
+  const members = [{ path: 'relative/web', folder: 'web' }, ...Array.from({ length: 70 }, (_, i) => ({ path: join(anchor, `r${i}`), folder: `r${i}` }))]
+  await state.setPreferences({ projectRepositories: { [anchor]: { members } } })
+  const read = await readProjectRepositories(state, anchor)
+  assert.equal(read.members.length, 64)
+  assert.ok(read.members.every(member => member.path.startsWith(anchor)))
+  assert.equal(linkedMembers(state).length, 64)
+})
