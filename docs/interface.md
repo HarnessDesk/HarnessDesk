@@ -424,7 +424,11 @@ nothing, having no window buttons to clear.
 **⌘K** is the way through the app without more chrome: actions, projects
 (opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
-slash commands, grouped in a fixed order and scored within each group.
+slash commands, grouped in a fixed order and scored within each group. A
+query of several words also finds an entry when each word that means something
+is somewhere in its label, keywords or hint, so a sentence of what the person
+wants reaches the command: *have another agent review the work* finds **Start
+with a team**.
 
 **⌘F finds in the conversation**: a bar under its header counts the matches in
 the transcript, collapsed work and tool output included (a fold that holds a
@@ -2552,7 +2556,11 @@ Agent, seat and evidence actually are.
 
 **New Team…** (⌘⇧N) opens one dialog from every door. It starts with the task
 and a few Flow cards with mini graphs; search and **All Flows** reveal the
-complete catalogue. Choosing one replaces the picker with a compact selected
+complete catalogue. Search reads a sentence the same way ⌘K does, against
+each Flow's name, description and roles, and what they add up to — a Flow with
+two Agent roles brings another agent; one with an independent or reviewing role
+reviews the work — so *have another agent review the work* finds **Write and
+review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
 A role that names no model shows the model the agent's own configuration starts

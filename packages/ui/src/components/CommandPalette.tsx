@@ -167,10 +167,16 @@ const GROUP_FILTER: Record<Entry['group'], EntryFilter | null> = {
 
 const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FILTER[entry.group]
 
+/** Words a sentence typed into the palette carries that say nothing about which command is meant. */
+const FILLER = new Set(['a', 'an', 'and', 'the', 'to', 'of', 'for', 'with', 'my', 'me', 'it', 'this', 'that', 'have', 'get', 'let', 'can', 'i', 'how', 'do'])
+
 /**
  * How well an entry answers the query. A substring anywhere in the label,
- * keywords or hint counts, earliest best; a scattered subsequence counts
- * only in the label, and only when at least two letters sit together —
+ * keywords or hint counts, earliest best. A query of several words — a
+ * sentence describing what the person wants, such as "have another agent
+ * review the work" — also counts when each word that means something appears
+ * somewhere in them, below any whole-phrase match. A scattered subsequence
+ * counts only in the label, and only when at least two letters sit together —
  * "pong" must not surface "Start with OPeNAI" by letters alone.
  */
 const score = (query: string, label: string, extra: string): number => {
@@ -181,6 +187,11 @@ const score = (query: string, label: string, extra: string): number => {
   if (inLabel > 0) return 80 - Math.min(inLabel, 40)
   const inExtra = extra.toLowerCase().indexOf(needle)
   if (inExtra >= 0) return 30
+  const words = needle.split(/\s+/).filter((word) => word.length > 1 && !FILLER.has(word))
+  if (words.length > 1) {
+    const text = `${label} ${extra}`.toLowerCase()
+    if (words.every((word) => text.includes(word))) return 25
+  }
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2
@@ -381,6 +392,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
               group: 'Actions' as const,
               label: 'Start with a team',
               title: 'Choose a shape this project ships',
+              // What a Team is for, in the words of someone who does not know the noun yet.
+              keywords: 'flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()

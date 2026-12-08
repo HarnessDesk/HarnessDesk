@@ -91,6 +91,28 @@ export const recordShapeStart = (id: string): void => {
   } catch { /* An unavailable preference store never refuses a Team start. */ }
 }
 
+/** Words a search sentence carries that say nothing about which shape is meant. */
+const FILLER = new Set(['a', 'an', 'and', 'the', 'to', 'of', 'for', 'with', 'my', 'me', 'it', 'this', 'that', 'have', 'get', 'let', 'can', 'i', 'how', 'do'])
+
+/**
+ * What a shape can be found by beyond its name: its whole description, the
+ * Agents its roles use, and — in the words of someone who does not know the
+ * catalogue's nouns — what its roles add up to. A shape with two Agent roles
+ * brings another agent; one whose role must be independent of another, or
+ * uses a reviewer, has that agent review the work.
+ */
+const searchText = (one: FlowEntry): string => {
+  const roles = one.policy?.roles ?? []
+  const agents = roles.filter(role => role.kind === 'agent')
+  const reviews = agents.some(role => role.independentOf.length > 0 || role.uses.some(use => /review/i.test(use)))
+  return [
+    one.name, one.summary ?? '', one.description ?? '',
+    ...agents.flatMap(role => [role.id, ...role.uses]),
+    agents.length > 1 ? 'another agent second agent several agents' : '',
+    reviews ? 'review reviewer reviews the work second opinion check' : '',
+  ].join(' ').toLocaleLowerCase()
+}
+
 export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<Record<string, number>>, query: string) => {
   const rank = (id: string): number => FRESH.indexOf(id) < 0 ? FRESH.length : FRESH.indexOf(id)
   const ordered = [...entries].sort((a, b) => (a.frontDoor?.order ?? Infinity) - (b.frontDoor?.order ?? Infinity) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
@@ -98,7 +120,13 @@ export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<R
   const other = ordered.filter(one => one.origin !== 'project')
   const most = other.filter(one => (starts[one.id] ?? 0) > 0).sort((a, b) => (starts[b.id] ?? 0) - (starts[a.id] ?? 0) || rank(a.id) - rank(b.id) || ordered.indexOf(a) - ordered.indexOf(b)).slice(0, 4)
   const needle = query.trim().toLocaleLowerCase()
-  const matches = (one: FlowEntry): boolean => !needle || `${one.name} ${shapeSummary(one)}`.toLocaleLowerCase().includes(needle)
+  const words = needle.split(/\s+/).filter(word => word.length > 1 && !FILLER.has(word))
+  const matches = (one: FlowEntry): boolean => {
+    if (!needle || `${one.name} ${shapeSummary(one)}`.toLocaleLowerCase().includes(needle)) return true
+    // A sentence of what the person wants: each word that means something is somewhere in what the shape does.
+    const text = searchText(one)
+    return words.length > 0 && words.every(word => text.includes(word))
+  }
   return { project: project.filter(matches), most: most.filter(matches), more: other.filter(one => !most.includes(one)).filter(matches) }
 }
 
