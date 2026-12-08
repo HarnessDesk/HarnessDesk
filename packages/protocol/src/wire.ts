@@ -2108,6 +2108,10 @@ export interface HostMethods {
   'workspace/verifyFolder': { params: { readonly folder: WorkspaceFolderBinding }; result: boolean | null }
   'workspace/commands/read': { params: { readonly root: string }; result: ProjectCommands }
   'workspace/commands/set': { params: { readonly root: string; readonly run: string | null; readonly setup?: string | null }; result: ProjectCommands }
+  /** The repositories inside a project folder, and the ones the person linked. */
+  'workspace/repositories/read': { params: { readonly root: string }; result: ProjectRepositories }
+  /** Replace the linked repositories; an empty list records "Not now". */
+  'workspace/repositories/set': { params: { readonly root: string; readonly paths: readonly string[] }; result: ProjectRepositories }
   'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */

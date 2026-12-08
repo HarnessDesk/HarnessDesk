@@ -692,6 +692,8 @@ export interface HostContext {
     boardRootOf(cwd: string): Promise<string | null>
     /** Drops the folder→board cache and re-points the Agent roster's watch; call when the set of workspaces changed. */
     forgetBoardRoots(): void
+    /** Drop cached open roots after the set of linked repositories changed. */
+    refreshRoots(): void
     /** Mints a short-lived ticket the preview route redeems for one file. */
     issuePreviewTicket(path: string, runtime: RuntimeId | undefined): string
   }

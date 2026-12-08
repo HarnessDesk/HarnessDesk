@@ -7754,6 +7754,7 @@ export class Host {
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
         forgetBoardRoots: () => this.#refreshWorkspaceRoots(),
+        refreshRoots: () => this.#refreshWorkspaceRoots(),
         issuePreviewTicket: (path, runtime) => {
           const ticket = randomBytes(24).toString('hex')
           this.#previewTickets.set(ticket, {

@@ -5,6 +5,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { readProjectCommands, saveProjectCommands } from '../project-commands.js'
+import { readProjectRepositories, saveProjectRepositories } from '../project-repositories.js'
 import { within, type Within } from '../seat-reads.js'
 import { isShellProjectIdentity } from '../shell-project.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, type WorkspaceRecord } from '../state.js'
@@ -124,6 +125,18 @@ export const workspaceMethods = {
   'workspace/commands/set': async (ctx, params) => {
     const project = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
     return saveProjectCommands(ctx.state, project, { run: params.run, ...(params.setup !== undefined ? { setup: params.setup } : {}) })
+  },
+
+  'workspace/repositories/read': async (ctx, params) => {
+    const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    return readProjectRepositories(ctx.state, anchor)
+  },
+
+  'workspace/repositories/set': async (ctx, params) => {
+    const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
+    const saved = await saveProjectRepositories(ctx.state, anchor, params.paths)
+    ctx.workspaces.refreshRoots()
+    return saved
   },
 
   'workspace/verifyFolder': async (ctx, { folder }) => {

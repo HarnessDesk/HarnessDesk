@@ -3,8 +3,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
 import { StateStore } from '../src/state.js'
 import { discoverRepositories, linkedMembers, readProjectRepositories, saveProjectRepositories } from '../src/project-repositories.js'
+import { workspaceMethods } from '../src/methods/workspace.js'
+import type { HostContext } from '../src/methods/context.js'
+import { confine } from '../src/workspace.js'
+
+// Dynamic access lets the regression fail as an assertion on the old table.
+const methods = workspaceMethods as unknown as Record<string, (ctx: HostContext, params: Record<string, unknown>) => Promise<unknown>>
 
 const repo = async (path: string, head = 'ref: refs/heads/main\n') => {
   await mkdir(join(path, '.git'), { recursive: true })
@@ -75,4 +82,34 @@ test('saving refuses relative paths, non-repositories, worktree files, duplicate
   const other = join(root, 'other', 'web'); await repo(other)
   await assert.rejects(saveProjectRepositories(state, anchor, [join(anchor, 'web'), other]), /same name/)
   await assert.rejects(saveProjectRepositories(state, anchor, Array.from({ length: 65 }, (_, i) => join(anchor, `r${i}`))), /at most 64/)
+})
+
+test('the wire reads and saves repositories for an open anchor and refuses an unopened one', async t => {
+  const { anchor, state } = await fixture(t)
+  let refreshed = 0
+  const refreshRoots = () => { refreshed += 1 }
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [anchor]); return anchor }, openRoots: () => [anchor], realPath: async (path: string) => path, refreshRoots } } as unknown as HostContext
+  const read = await methods['workspace/repositories/read']!(ctx, { root: anchor }) as { found: unknown[]; decided: boolean }
+  assert.equal(read.found.length, 3)
+  assert.equal(read.decided, false)
+  assert.equal(refreshed, 0)
+  const saved = await methods['workspace/repositories/set']!(ctx, { root: anchor, paths: [join(anchor, 'web')] }) as { members: unknown[] }
+  assert.deepEqual(saved.members, [{ path: join(anchor, 'web'), folder: 'web' }])
+  assert.equal(refreshed, 1)
+  const closed = { state, workspaces: { confineProjectRoot: async (path: string) => confine(path, []), openRoots: () => [], realPath: async (path: string) => path, refreshRoots } } as unknown as HostContext
+  await assert.rejects(methods['workspace/repositories/read']!(closed, { root: '/closed' }), /outside every open workspace/)
+  await assert.rejects(methods['workspace/repositories/set']!(closed, { root: '/closed', paths: [join(anchor, 'api')] }), /outside every open workspace/)
+  assert.deepEqual(linkedMembers(state), [{ anchor, path: join(anchor, 'web') }])
+  assert.equal(refreshed, 1)
+})
+
+test('the wire checks the root and the list of paths before a handler sees them, and keeps both methods off the client door', () => {
+  const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
+  assert.doesNotThrow(() => request('workspace/repositories/read', { root: '/project' }))
+  assert.doesNotThrow(() => request('workspace/repositories/set', { root: '/project', paths: [] }))
+  assert.doesNotThrow(() => request('workspace/repositories/set', { root: '/project', paths: ['/project/web', '/project/api'] }))
+  for (const params of [{}, { root: 42 }, { root: null }]) assert.throws(() => request('workspace/repositories/read', params), ValidationError)
+  assert.throws(() => request('workspace/repositories/set', { paths: [] }), ValidationError)
+  for (const paths of [undefined, null, 'web', [42], [null], {}, { length: 0 }]) assert.throws(() => request('workspace/repositories/set', { root: '/project', paths }), ValidationError)
+  for (const method of ['workspace/repositories/read', 'workspace/repositories/set']) assert.equal(clientTierFor(method), null)
 })
