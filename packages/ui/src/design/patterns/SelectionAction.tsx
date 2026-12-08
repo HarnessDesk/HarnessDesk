@@ -10,15 +10,17 @@ import styles from './SelectionAction.module.css'
  * ask about it in the conversation and, on a change, write a note on it that
  * waits with the others until they are sent to the agent.
  */
-export const SelectionAction = ({ id, rect, onAsk, onNote, onDismiss }: {
+export const SelectionAction = ({ id, rect, onAsk, onNote, noting = false, onDismiss }: {
   readonly id?: string
   readonly rect: DOMRect
   readonly onAsk: () => void
   /** Offered where the selected lines can carry a note for the agent. */
   readonly onNote?: (note: string) => void
+  /** Opens with the note field already showing: the person asked for a note, not for the choice. */
+  readonly noting?: boolean
   readonly onDismiss: () => void
 }) => {
-  const [note, setNote] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(noting && onNote ? '' : null)
   const save = (): void => {
     if (!note?.trim()) return
     onNote?.(note)

@@ -38,6 +38,7 @@ import { countTextChanges, type ChangeCounts } from './counts'
 import { mergeTheme } from './merge-theme'
 import type { EditorLineTarget } from './state'
 import { rebaseFileChange } from './rebase'
+import { noteGutter } from './note-gutter'
 
 /**
  * A CodeMirror view, as a React component.
@@ -135,6 +136,11 @@ export interface CodeViewProps {
   readonly onSelection?: (selection: EditorSelection | null, selectionChanged?: boolean) => void
   /** Cmd/Ctrl+S. The pane decides what saving means; the editor only reports it. */
   readonly onSave?: () => void
+  /**
+   * Where the lines can take a note for the agent: a "+" beside the hovered and
+   * the cursor's line, and ⌥⌘N, pick the lines and then call this.
+   */
+  readonly onNoteLines?: () => void
   readonly ariaLabel?: string
   readonly className?: string
 }
@@ -162,6 +168,7 @@ export const EditorSurface = ({
   onChange,
   onSelection,
   onSave,
+  onNoteLines,
   ariaLabel,
   className,
   original,
@@ -182,6 +189,7 @@ export const EditorSurface = ({
     minimap: new Compartment(),
     tab: new Compartment(),
     save: new Compartment(),
+    note: new Compartment(),
   }).current
 
   // Held in refs so the keymap and update listener — installed once, at
@@ -205,6 +213,10 @@ export const EditorSurface = ({
 
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
+  const onNoteRef = useRef(onNoteLines)
+  onNoteRef.current = onNoteLines
+  const notes = onNoteLines !== undefined
+  const noteExtension = useMemo((): Extension => notes ? noteGutter(() => onNoteRef.current?.()) : [], [notes])
   onChangeRef.current = onChange
   onSaveRef.current = onSave
   const onCountsRef = useRef(onCountsChange)
@@ -241,6 +253,7 @@ export const EditorSurface = ({
           mergeTheme,
         ]),
         compartments.gutter.of(gutterExtension),
+        compartments.note.of(noteExtension),
         linkedLine,
         EditorView.theme({ '.cm-linkedLine': { backgroundColor: 'var(--hd-accent-dim)' } }),
         highlightSpecialChars(),
@@ -393,6 +406,10 @@ export const EditorSurface = ({
   useEffect(() => {
     view.current?.dispatch({ effects: compartments.gutter.reconfigure(gutterExtension) })
   }, [compartments, gutterExtension])
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: compartments.note.reconfigure(noteExtension) })
+  }, [compartments, noteExtension])
 
   useEffect(() => {
     view.current?.dispatch({

@@ -99,7 +99,11 @@ a turn's card, a history view — has no line buttons.
 
 For a conversation's own changes the bar also offers **Add note…**: a field
 opens under it for what should change on the picked lines, and **Add note**
-keeps it. The notes of a conversation collect above its diff, in the panel and
+keeps it. So the note can be found without knowing the line number is a
+button, each code line shows a small filled **+** at its start while the
+pointer is over the row or the button has the keyboard (Tab reaches it after
+the line's number): it picks that line, or keeps a pick that already covers
+it, and opens the same note field. The notes of a conversation collect above its diff, in the panel and
 on the review page alike, with a button per note to remove it. **Send notes to
 agent** sends all of them as one message — each with its file, line numbers,
 quoted lines and note — through the message box's own queue, and empties the
@@ -218,6 +222,10 @@ line number picks its line, and Shift-click extends the pick, as in the
 Changes panel's diff. On a conversation's own Changes view the same floating
 action also offers **Add note…**: the note joins the list the Changes panel
 keeps, which shows above the editor with its **Send note to agent** button.
+There a narrow gutter beside the line numbers shows a **+** on the line under
+the pointer and on the cursor's line; pressing it, or **⌥⌘N**, picks that line
+(or keeps the pick that covers it) and opens the floating action on its note
+field.
 
 **Review** on a turn's changed-files card enters Editor mode with Changed
 selected and the first file in Changes, scrolled to its first changed line and
