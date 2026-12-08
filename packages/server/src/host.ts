@@ -12963,6 +12963,8 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
+    // Read before the fold clears it: only a turn this host saw running moves the conversation's activity time.
+    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -13086,6 +13088,7 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
+      if (ranHere) this.#sessionIndex.ranUntil(runtime, record.session.id, Date.now())
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than

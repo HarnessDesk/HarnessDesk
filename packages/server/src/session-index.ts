@@ -309,6 +309,18 @@ export class SessionIndex {
     if (result.changes) this.#notify(runtime, id, false)
   }
 
+  /**
+   * A turn this host watched run ended at `at`. The conversation's own record keeps the time it was opened (`updatedAt`
+   * on the session a runtime hands back), so without this a conversation that has just worked reads as started and
+   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here moves
+   * it; a replayed completion is history and leaves activity alone. Never makes a row older.
+   */
+  ranUntil(runtime: RuntimeId, id: SessionId, at: number): void {
+    const result = this.#db.prepare('UPDATE sessions SET updated_at=MAX(COALESCE(updated_at,0),?) WHERE runtime=? AND id=? AND removed_at IS NULL')
+      .run(at, runtime, id)
+    if (result.changes) this.#notify(runtime, id, false)
+  }
+
   list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
     const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const archived = options.archived === 'only' ? 1 : 0
