@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { clientTierFor, parseClientMessage, ValidationError } from '@harnessdesk/protocol'
 import { StateStore, type WorkspaceRecord } from '../src/state.js'
@@ -19,7 +19,8 @@ const repo = async (path: string, head = 'ref: refs/heads/main\n') => {
 }
 
 const fixture = async (t: { after: (fn: () => Promise<void>) => void }) => {
-  const root = await mkdtemp(join(tmpdir(), 'hd-repos-test-'))
+  // Where it really is: a linked repository is kept there, and so is the project that links it.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-repos-test-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const anchor = join(root, 'acme')
   await repo(join(anchor, 'web'))
@@ -176,12 +177,116 @@ test('a folder in a project reaches the repositories linked into it that lie out
   assert.deepEqual(await projectRootsFor(state, realpath, away), [])
 })
 
-test('a repository linked under a spelling that leads somewhere else is left out, as it is not the folder that was linked', async t => {
+test('a stored link whose spelling leads somewhere else is left out, as it is not the folder that was linked', async t => {
   const { root, anchor, away, web, state } = await project(t)
-  const alias = join(await realpath(root), 'alias'); await symlink(away, alias, 'dir')
-  // A repository is there to be saved, whatever the spelling reaches it by.
-  await saveProjectRepositories(state, anchor, [web, alias, away])
+  const alias = join(root, 'alias'); await symlink(away, alias, 'dir')
+  // Save keeps where a repository really is; a backup, or an earlier version, can hold a spelling that only leads there.
+  const members = [web, alias, away].map(path => ({ path, folder: basename(path) }))
+  await state.setPreferences({ projectRepositories: { [anchor]: { members } } })
   assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+})
+
+test('a repository linked through a folder that is a link is saved where it really is, and is given to an agent from then on', async t => {
+  const { root, anchor, state } = await project(t)
+  // As a person's own `code` folder can lead to another volume: the repository is reached through a link to its parent.
+  const shared = join(root, 'volume', 'shared'), ui = join(shared, 'ui'); await repo(ui)
+  const code = join(root, 'code'); await symlink(shared, code, 'dir')
+  const saved = await saveProjectRepositories(state, anchor, [join(code, 'ui')])
+  assert.deepEqual(saved.members, [{ path: ui, folder: 'ui' }])
+  assert.deepEqual(linkedMembers(state), [{ anchor, path: ui }])
+  // What was saved is what an agent is handed, not a spelling that reads back as another folder and is dropped.
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: ui, real: ui }])
+})
+
+test('a repository linked by a link to it is saved where the link leads, and two spellings of one repository are one member', async t => {
+  const { root, anchor, away, web, state } = await project(t)
+  const alias = join(root, 'alias'); await symlink(away, alias, 'dir')
+  const inside = join(root, 'inside'); await symlink(web, inside, 'dir')
+  assert.deepEqual((await saveProjectRepositories(state, anchor, [alias])).members, [{ path: away, folder: 'away' }])
+  // The first spelling keeps its place, and a repository is one member however many ways it is reached.
+  const saved = await saveProjectRepositories(state, anchor, [alias, web, away, inside])
+  assert.deepEqual(saved.members, [{ path: away, folder: 'away' }, { path: web, folder: 'web' }])
+  assert.deepEqual(await projectRootsFor(state, realpath, anchor), [{ path: away, real: away }])
+})
+
+test('a folder that is not a repository where it leads is refused, however it is spelled, and nothing is saved', async t => {
+  const { root, anchor, web, state } = await project(t)
+  await saveProjectRepositories(state, anchor, [web])
+  const plain = join(root, 'deep', 'plain'); await mkdir(plain, { recursive: true })
+  const worktree = join(root, 'worktree'); await mkdir(worktree); await writeFile(join(worktree, '.git'), 'gitdir: /elsewhere\n')
+  const toPlain = join(root, 'to-plain'), toWorktree = join(root, 'to-worktree'), hop = join(root, 'hop')
+  await symlink(plain, toPlain, 'dir'); await symlink(worktree, toWorktree, 'dir'); await symlink(plain, hop, 'dir')
+  // `..` is followed through a link: the folder that holds `hop` is a repository, the folder that holds where it leads is not.
+  await repo(root)
+  for (const spelled of [toPlain, toWorktree, `${hop}/..`]) {
+    await assert.rejects(saveProjectRepositories(state, anchor, [web, spelled]), /not a git repository/, spelled)
+  }
+  assert.deepEqual((await readProjectRepositories(state, anchor)).members, [{ path: web, folder: 'web' }])
+})
+
+test('a folder is held to where it leads, not to how it is spelled, and one that cannot be read is not a repository', async t => {
+  const { anchor, web, state } = await project(t)
+  // The spelling is a repository; where it leads is not.
+  await assert.rejects(saveProjectRepositories(state, anchor, [web], async path => path === web ? join(anchor, 'docs') : path), /not a git repository/)
+  await assert.rejects(saveProjectRepositories(state, anchor, [web], async () => { throw new Error('unreadable') }), /not a git repository/)
+  assert.equal((await readProjectRepositories(state, anchor)).decided, false)
+})
+
+test('a repository is named by where it is in the project as it really is, when the project is spelled through a link', async t => {
+  const { root, anchor, state } = await project(t)
+  const spelled = join(root, 'acme-link'); await symlink(anchor, spelled, 'dir')
+  const saved = await saveProjectRepositories(state, spelled, [join(spelled, 'web'), join(spelled, 'services', 'billing')])
+  assert.deepEqual(saved.members, [{ path: join(anchor, 'web'), folder: 'web' }, { path: join(anchor, 'services', 'billing'), folder: 'services/billing' }])
+})
+
+test('repositories whose volume does not answer are refused when the deadline comes, together, and are not asked again while a call is out', async t => {
+  const { root, anchor, web, state } = await project(t)
+  const slow = join(root, 'slow'), slower = join(root, 'slower')
+  for (const path of [slow, slower]) await repo(path)
+  await saveProjectRepositories(state, anchor, [web])
+  const asked: string[] = []
+  let release!: () => void
+  const hung = new Promise<void>(resolve => { release = resolve })
+  t.after(async () => release())
+  // Each of these only answers once it is let go.
+  const realPath = async (path: string): Promise<string> => { if (path !== slow && path !== slower) return realpath(path); asked.push(path); await hung; return path }
+  const started = Date.now()
+  await assert.rejects(saveProjectRepositories(state, anchor, [web, slow, slower], realPath, 50), /did not answer in time/)
+  assert.ok(Date.now() - started < 5_000, 'the save waited for the volume')
+  assert.deepEqual(asked.sort(), [slow, slower])
+  // Nothing was saved: the links the person had are as they were.
+  assert.deepEqual((await readProjectRepositories(state, anchor)).members, [{ path: web, folder: 'web' }])
+  // A volume that has not come back is not asked again: this answers at once rather than at its deadline.
+  const again = Date.now()
+  await assert.rejects(saveProjectRepositories(state, anchor, [web, slow], realPath, 2_000), /did not answer in time/)
+  assert.equal(asked.length, 2, 'a volume that had not answered was asked again')
+  assert.ok(Date.now() - again < 1_500, 'the save waited for a volume that was already known to be silent')
+  // Once the calls have come back, they are asked about again.
+  release()
+  await new Promise(done => setTimeout(done, 50))
+  const saved = await saveProjectRepositories(state, anchor, [web, slow, slower], realPath, 50)
+  assert.deepEqual(saved.members.map(member => member.path), [web, slow, slower])
+  assert.equal(asked.length, 4)
+})
+
+test('the repositories of a save are asked about together, so that a slow one does not hold up the next', async t => {
+  const { root, anchor, state } = await project(t)
+  const first = join(root, 'first'), second = join(root, 'second')
+  for (const path of [first, second]) await repo(path)
+  let askedSecond!: () => void
+  const secondAsked = new Promise<void>(resolve => { askedSecond = resolve })
+  // The first answers only once the second has been asked, which a save that asked one volume after another would not reach.
+  const realPath = async (path: string): Promise<string> => { if (path === first) await secondAsked; if (path === second) askedSecond(); return path }
+  const saved = await saveProjectRepositories(state, anchor, [first, second], realPath, 2_000)
+  assert.deepEqual(saved.members.map(member => member.path), [first, second])
+})
+
+test('a linked repository that the wire is asked to save is saved where the host says it really is', async t => {
+  const { anchor, web, state } = await project(t)
+  const alias = join(anchor, 'alias')
+  const ctx = { state, workspaces: { confineProjectRoot: async () => anchor, realPath: async (path: string) => path === alias ? web : path, refreshRoots: () => {} } } as unknown as HostContext
+  const saved = await methods['workspace/repositories/set']!(ctx, { root: anchor, paths: [alias] }) as { members: unknown[] }
+  assert.deepEqual(saved.members, [{ path: web, folder: 'web' }])
 })
 
 test('a linked repository replaced by a link to a wider folder is left out, even where that folder is a repository too', async t => {

@@ -1,8 +1,8 @@
-import { lstat, readFile, readdir } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { FoundRepository, ProjectRepositories, ProjectRepository, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import { pathWithin } from './path-identity.js'
-import { within } from './seat-reads.js'
+import { within, type Within } from './seat-reads.js'
 import { savedWorkspaceFolder, type StateStore, type WorkspaceRecord } from './state.js'
 import { samePath } from './worktree.js'
 import { CONFINE_DEADLINE_MS, directFolderPath, holdRoots, readWorkspaceFolder, rootHeld } from './workspace.js'
@@ -64,21 +64,54 @@ const savedMembers = (state: StateStore, anchor: string): { decided: boolean; me
   return { decided: true, members: members.slice(0, MAX_MEMBERS) }
 }
 
+/**
+ * The repositories of the project at `anchor`, the folder as the host resolved it: those linked, which are kept where
+ * they really are, and those found inside it, which are under the anchor's own spelling and so are the same folders.
+ */
 export const readProjectRepositories = async (state: StateStore, anchor: string): Promise<ProjectRepositories> => {
   if (await isRepository(anchor)) return { anchor, kind: 'repository', members: [], found: [], decided: true }
   const { decided, members } = savedMembers(state, anchor)
   return { anchor, kind: 'folder', members, found: await discoverRepositories(anchor), decided }
 }
 
-export const saveProjectRepositories = async (state: StateStore, anchor: string, paths: readonly string[]): Promise<ProjectRepositories> => {
+/**
+ * Replaces the repositories linked into the project at `anchor`, which is the folder as the host resolved it, with
+ * `paths`.
+ *
+ * Each is kept where it really is (`realPath`), however it was spelled. A link is read back only while its spelling is
+ * the folder it leads to (`stillLinked`), so one kept as the person spelled it would be accepted here, shown as linked,
+ * and then never handed to an agent nor admitted as an open folder: a repository reached through a link to its parent
+ * folder, or by a link to itself. Two spellings of one repository are one member, under the first that was given. A
+ * folder that is not a repository where it leads, or whose volume does not answer within `deadlineMs`, is refused, and
+ * nothing is saved; one that does not answer is held, and not asked about again until its call has come back (`bounded`).
+ * A name is given by where the repository is in the project as it really is.
+ */
+export const saveProjectRepositories = async (
+  state: StateStore,
+  anchor: string,
+  paths: readonly string[],
+  realPath: (path: string) => Promise<string> = path => realpath(path),
+  deadlineMs: number = CONFINE_DEADLINE_MS,
+): Promise<ProjectRepositories> => {
   if (paths.length > MAX_MEMBERS) throw new Error(`A project links at most ${MAX_MEMBERS} repositories.`)
+  for (const path of paths) if (!isAbsolute(path)) throw new Error(`The repository path must be absolute: ${path}`)
+  // Names come from where the project really is; as it was given when the disk will not say.
+  const home = await leads(anchor, () => realPath(anchor), deadlineMs) ?? anchor
+  // Asked together, so that a save waits for one deadline, not for one volume after another.
+  const answers = await Promise.all(paths.map(path => bounded(path, async () => {
+    const real = await realPath(path)
+    return { real, repository: await isRepository(real) }
+  }, deadlineMs)))
   const members: ProjectRepository[] = []
-  for (const path of paths) {
-    if (!isAbsolute(path)) throw new Error(`The repository path must be absolute: ${path}`)
-    if (!await isRepository(path)) throw new Error(`This folder is not a git repository: ${path}`)
-    const folder = folderName(anchor, path)
+  for (const [index, path] of paths.entries()) {
+    const answer = answers[index]!
+    if (answer.settled === 'late') throw new Error(`This folder did not answer in time, so it was not linked: ${path}`)
+    if (answer.settled === 'error' || !answer.value.repository) throw new Error(`This folder is not a git repository: ${path}`)
+    const { real } = answer.value
+    if (members.some(member => samePath(directFolderPath(member.path), directFolderPath(real)))) continue
+    const folder = folderName(home, real)
     if (members.some(member => member.folder === folder)) throw new Error(`Two repositories have the same name: ${folder}`)
-    members.push({ path, folder })
+    members.push({ path: real, folder })
   }
   await state.setPreferences({ [KEY]: { ...record(state.state.preferences[KEY]), [anchor]: { members } } })
   return readProjectRepositories(state, anchor)
@@ -119,9 +152,10 @@ export interface ProjectRoot {
  * folder it names itself, not another one the spelling now leads to, and still a repository, as a link must be when it
  * is saved. Anything else is left out of what the host gives an agent and admits as an open folder.
  *
- * A link is kept under the spelling it was saved with, which save does not resolve, so a spelling that now leads
- * somewhere else no longer names the folder that was linked. macOS's system folders (`/var`, `/tmp`, `/etc`) are
- * reached under two names that are one place, and count as one here, as they do wherever the host compares folders.
+ * A link is kept where the repository really was when it was saved (`saveProjectRepositories`), so a spelling that now
+ * leads somewhere else no longer names the folder that was linked; nor does one that was never resolved, as a backup
+ * or an earlier version can hold. macOS's system folders (`/var`, `/tmp`, `/etc`) are reached under two names that are
+ * one place, and count as one here, as they do wherever the host compares folders.
  */
 const stillLinked = async (path: string, real: string): Promise<boolean> =>
   samePath(directFolderPath(path), directFolderPath(real)) && await isRepository(real)
@@ -138,17 +172,24 @@ export const readLinkedRepository = async (path: string): Promise<WorkspaceFolde
 }
 
 /**
- * Where `path` leads, as `lead` answers, within `deadlineMs`; `undefined` when it does not answer in time, or fails.
+ * What `read` answers about `path` within `deadlineMs`: its value, its failure, or `late` when the disk has not answered
+ * by then, and also for a path that is held, which is not asked at all.
  *
  * A volume that has stopped answering never says, and the call cannot be taken back: it keeps a thread of the pool until
  * the volume does. The path is held (`holdRoots`) until that call has come back, and is not asked about again meanwhile,
  * as confinement does for a root of its own (`workspace.ts`).
  */
-const leads = async (path: string, lead: () => Promise<string | undefined>, deadlineMs: number): Promise<string | undefined> => {
-  if (rootHeld(path)) return undefined
-  let call: Promise<string | undefined> | undefined
-  const answered = await within(() => (call = lead()), deadlineMs)
+const bounded = async <T>(path: string, read: () => Promise<T>, deadlineMs: number): Promise<Within<T>> => {
+  if (rootHeld(path)) return { settled: 'late' }
+  let call: Promise<T> | undefined
+  const answered = await within(() => (call = read()), deadlineMs)
   if (answered.settled === 'late') holdRoots([path], [call!])
+  return answered
+}
+
+/** Where `path` leads, as `lead` answers, within `deadlineMs`; `undefined` when it does not answer in time, or fails. */
+const leads = async (path: string, lead: () => Promise<string | undefined>, deadlineMs: number): Promise<string | undefined> => {
+  const answered = await bounded(path, lead, deadlineMs)
   return answered.settled === 'value' ? answered.value : undefined
 }
 

@@ -134,7 +134,8 @@ export const workspaceMethods = {
 
   'workspace/repositories/set': async (ctx, params) => {
     const anchor = await ctx.workspaces.realPath(await ctx.workspaces.confineProjectRoot(params.root))
-    const saved = await saveProjectRepositories(ctx.state, anchor, params.paths)
+    // Each repository is kept where the host says it really is, as the anchor is.
+    const saved = await saveProjectRepositories(ctx.state, anchor, params.paths, path => ctx.workspaces.realPath(path))
     ctx.workspaces.refreshRoots()
     return saved
   },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { itemId, runtimeId, turnId, type RuntimeId, type Session, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
@@ -18,8 +18,10 @@ import { makeRepo } from './fixtures/provenance-repo.js'
  * folder open as a project: two repositories inside it and one outside it, all three linked. `work` holds the
  * project, and is not itself one.
  */
-const desk = async (t: { after: (fn: () => unknown) => void }, base: string = tmpdir()) => {
-  const scratch = await mkdtemp(join(base, 'hd-linked-session-'))
+const desk = async (t: { after: (fn: () => unknown) => void }, base?: string) => {
+  const made = await mkdtemp(join(base ?? tmpdir(), 'hd-linked-session-'))
+  // A linked repository is kept where it really is, so the desk's folders are, unless it is built to show a spelling that differs.
+  const scratch = base === undefined ? await realpath(made) : made
   const work = join(scratch, 'work')
   const anchor = join(work, 'acme')
   const web = join(anchor, 'web'), api = join(anchor, 'api')
@@ -125,6 +127,22 @@ test('a conversation switched to an agent that takes extra folders is given its 
   live.send = input => { sent.push(input); return send(input) }
   await host.call('turn/send', { ...active, input: typed('Carry on') })
   assert.equal(sent.length, 1)
+})
+
+test('a repository linked through a link to its parent folder is given to a conversation where it really is, and does not hold it from another agent', async t => {
+  const { host, work, anchor, outside, takes, refuses } = await desk(t)
+  // As a person's own `code` folder can lead to another volume: the repository is spelled through a link to its parent.
+  const code = join(work, 'code'); await symlink(dirname(outside), code, 'dir')
+  const saved = await host.call('workspace/repositories/set', { root: anchor, paths: [join(code, basename(outside))] })
+  assert.deepEqual(saved.members, [{ path: outside, folder: basename(outside) }])
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
+  assert.deepEqual(takes.sessions.get(original.id)?.settings().workspaceRoots, [anchor, outside])
+  // The folder it holds is the project's, so the conversation is still an ordinary one that another agent can take over.
+  const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'through-a-link' })
+  assert.equal(line.segments.length, 2)
+  assert.equal(refuses.lastCreateOptions?.workspaceRoots, undefined)
 })
 
 test('a conversation given folders by its caller still cannot be switched, whether or not the agent reports them', async t => {

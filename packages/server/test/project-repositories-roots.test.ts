@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
@@ -69,4 +69,29 @@ test('a linked folder that has stopped being a repository is no longer an open r
   assert.ok(await host.call('git/status', { root: outside.dir }))
   await rm(join(outside.dir, '.git'), { recursive: true })
   await assert.rejects(host.call('git/status', { root: outside.dir }), /outside every open workspace/)
+})
+
+test('a linked repository reached through a link to its parent folder is saved and admitted as an open root where it really is', async t => {
+  const { host, anchor } = await desk(t)
+  const outside = await makeRepo()
+  await outside.git('commit', '--allow-empty', '-m', 'Initial fixture')
+  // As a person's own `code` folder can lead to another volume: the repository is spelled through a link to its parent.
+  const code = join(dirname(anchor), 'code'); await symlink(dirname(outside.dir), code, 'dir')
+  const saved = await host.call('workspace/repositories/set', { root: anchor, paths: [join(code, basename(outside.dir))] })
+  assert.deepEqual(saved.members, [{ path: outside.dir, folder: basename(outside.dir) }])
+  // The host admits what was saved, which is the folder itself, rather than a spelling it would not take for it.
+  assert.ok(await host.call('git/status', { root: outside.dir }))
+})
+
+test('a project folder spelled through a link finds and links its repositories under where they really are, so the one is the other', async t => {
+  const { host, anchor } = await desk(t)
+  // The folder is opened as it is spelled here, which on a Mac is behind `/var`; its repositories are where it really is.
+  const real = await realpath(anchor)
+  await mkdir(join(anchor, 'web', '.git'), { recursive: true })
+  const saved = await host.call('workspace/repositories/set', { root: anchor, paths: [join(anchor, 'web')] })
+  assert.equal(saved.anchor, real)
+  assert.deepEqual(saved.members, [{ path: join(real, 'web'), folder: 'web' }])
+  // What was found is what was linked, so that a window can show the one as the other.
+  assert.deepEqual(saved.found.map(found => found.path), [join(real, 'web')])
+  assert.deepEqual(await host.call('workspace/repositories/read', { root: anchor }), saved)
 })
