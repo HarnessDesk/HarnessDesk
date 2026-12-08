@@ -419,7 +419,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : policyPending || !preview ? 'Checking the seats and inputs…'
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
-    : errors.length ? errors[0]!.text.split('\n')[0]!
+    : errors.length ? errors[0]!.text.split('\n').join(' ')
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
