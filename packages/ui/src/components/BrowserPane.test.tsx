@@ -288,7 +288,9 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(view, harness)
-    const marked = container.querySelectorAll('[title="OpenAI Codex drives this tab"]')
+    const marked = container.querySelectorAll('[title^="OpenAI Codex drives this tab."]')
+    // The chip says what driving means, not only who: a person new to the pane could not tell (blind test G7).
+    expect(marked[0]?.getAttribute('title')).toContain('the agent reads this page and clicks, types and navigates here')
     expect(marked).toHaveLength(1)
     expect(marked[0]?.textContent).toContain('OpenAI Codex')
     expect(tabs()[0]?.contains(marked[0]!)).toBe(true)
@@ -336,7 +338,7 @@ describe('BrowserPane', () => {
 
   it('keeps the driven mark, and does not refuse, with no active conversation', () => {
     mount(browserView('https://a.test/'), drivingStore('browser_click', true, false))
-    expect(container.querySelectorAll('[title="OpenAI Codex drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenAI Codex drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
@@ -360,7 +362,7 @@ describe('BrowserPane', () => {
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/'), harness)
     // Still marked — something here can drive a page, and the tab says so.
-    expect(container.querySelectorAll('[title="The browser tools drive this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="The browser tools drive this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
     expect(container.textContent).not.toContain('Runtimes')
   })
@@ -383,7 +385,7 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
-    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenCode drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('OpenAI Codex')
   })
 
@@ -404,7 +406,7 @@ describe('BrowserPane', () => {
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(browserView('https://a.test/', sessionBrowserProfile('opencode', 's9')), harness)
-    expect(container.querySelectorAll('[title="OpenCode drives this tab"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[title^="OpenCode drives this tab."]')).toHaveLength(1)
     expect(container.textContent).not.toContain('cannot receive browser tools')
   })
 
