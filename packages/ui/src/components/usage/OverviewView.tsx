@@ -95,6 +95,7 @@ export const OverviewView = ({
         onMetricChange={onStripMetricChange}
         onOpenPlan={onOpenPlan}
         reading={ledgerStillReading(ledger, snapshot.scan)}
+        progress={snapshot.scan}
       />
 
       {historyProblem ?? <Spend

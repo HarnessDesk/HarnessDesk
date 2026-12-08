@@ -193,4 +193,31 @@ describe('OverviewStrip during a first read of the transcripts', () => {
     // The pressed cell still says which measure the chart below plots.
     expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Tokens')
   })
+
+  it('shows what it has counted so far, each figure saying it is still counting', () => {
+    // The scan commits each transcript as it reads it: 760 files in, these are real, only not all of it.
+    const partial = { ...ledger('listPrice'), totalCost: 4.5, totalTokens: 12_000 }
+    act(() =>
+      root.render(
+        <OverviewStrip
+          reports={[]}
+          ledger={partial}
+          wideLedger={null}
+          range={30}
+          now={Date.parse('2026-09-30T12:00:00Z')}
+          metric="tokens"
+          onMetricChange={() => {}}
+          onOpenPlan={() => {}}
+          reading
+          progress={{ filesDone: 760, filesTotal: 7115 }}
+        />,
+      ),
+    )
+    const text = host.textContent ?? ''
+    expect(text).toContain('$4.50')
+    expect(text).toContain('12K')
+    expect(text).toContain('Still counting · 760 of 7,115 files')
+    expect(text).not.toContain('Reading transcripts…')
+    expect(host.querySelector('button[aria-pressed="true"]')?.getAttribute('title')).toContain('still reading')
+  })
 })

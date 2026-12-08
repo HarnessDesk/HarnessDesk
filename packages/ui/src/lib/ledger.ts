@@ -53,6 +53,20 @@ export type ChartMetric = 'cost' | 'tokens' | 'turns'
 export const ledgerStillReading = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
   scan?.running === true && (report === null || report.scannedAt === null)
 
+/**
+ * A first read in progress that has already counted something. The scan
+ * commits each transcript as it goes, so these are real figures, only not
+ * all of them yet: shown, and labelled as still counting.
+ */
+export const ledgerCountedSoFar = (report: LedgerReport | null, scan: { readonly running: boolean } | null | undefined): boolean =>
+  ledgerStillReading(report, scan) && report !== null && (report.daily.length > 0 || (report.totalTokens ?? 0) > 0)
+
+/** What a partial figure says of itself: how far the first read has got. */
+export const stillCountingLabel = (scan: { readonly filesDone: number; readonly filesTotal: number } | null | undefined): string =>
+  scan && scan.filesTotal > 0
+    ? `Still counting · ${scan.filesDone.toLocaleString()} of ${scan.filesTotal.toLocaleString()} files`
+    : 'Still counting'
+
 /** A comparison needs amounts measured on the same basis in both reports. */
 export const comparableReports = (report: LedgerReport | null, wide: LedgerReport | null, metric: ChartMetric): boolean => {
   if (!report || !wide) return false

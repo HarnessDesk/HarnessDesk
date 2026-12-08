@@ -34,7 +34,13 @@ export type DashboardView = 'overview' | 'plans' | 'spend' | 'activity' | 'proje
 
 /** Start a read on first use. One promise per input shares pending reads on tab switches.
  * Only the current input may paint, even if a previous scope answers late. */
-function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>) {
+/**
+ * One read, redone whenever `read` changes. `query` names what is asked,
+ * apart from when: a read redone for the same question (a first scan
+ * counting further) keeps the last answer on screen until the new one
+ * lands, rather than blanking every figure between two partial totals.
+ */
+function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, query?: string) {
   const request = useMemo(() => {
     let pending: Promise<T | null> | null = null
     return () => pending ??= read().then(value => {
@@ -45,18 +51,18 @@ function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>) {
       throw error
     })
   }, [read])
-  const [result, setResult] = useState<{ request: typeof request; value: T | null; error: string | null } | null>(null)
+  const [result, setResult] = useState<{ request: typeof request; query?: string; value: T | null; error: string | null } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let current = true
     void request().then(value => {
-      if (current) setResult({ request, value, error: null })
+      if (current) setResult({ request, query, value, error: null })
     }, (error: unknown) => {
-      if (current) setResult({ request, value: null, error: error instanceof Error ? error.message : 'Recorded usage could not be read.' })
+      if (current) setResult({ request, query, value: null, error: error instanceof Error ? error.message : 'Recorded usage could not be read.' })
     })
     return () => { current = false }
-  }, [enabled, request])
-  return result?.request === request ? result : null
+  }, [enabled, request, query])
+  return result?.request === request || (query !== undefined && result?.query === query && result.value !== null) ? result : null
 }
 
 /** Controlled retained Dashboard body. View and account scope belong to destination history. */
@@ -114,10 +120,13 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [active, store])
 
   const scanFinished = snapshot.scan?.finishedAt
+  // A first scan commits each transcript as it reads it, so the figures can
+  // be asked again as it goes: a tenth of the way at a time, not per file.
+  const scanStep = snapshot.scan?.running ? Math.floor(snapshot.scan.filesDone / Math.max(1, snapshot.scan.filesTotal) * 10) : -1
   const today = localMidnight(now)
   // A new scan, day or activation starts a fresh set of reports. The same
   // project or runtime query can be used by more than one Dashboard view.
-  const ledgerCache = useMemo(() => new Map<string, Promise<LedgerReport | null>>(), [store, scanFinished, today, revision, active])
+  const ledgerCache = useMemo(() => new Map<string, Promise<LedgerReport | null>>(), [store, scanFinished, scanStep, today, revision, active])
   const readLedger = useCallback((days: number, groupBy: LedgerQuery['groupBy']) => {
     const key = JSON.stringify([days, groupBy, scope])
     const saved = ledgerCache.get(key)
