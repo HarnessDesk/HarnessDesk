@@ -245,6 +245,21 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('$210')
     expect(host.textContent).toContain('Still counting · 760 of 7,115 files')
     expect(host.textContent).not.toContain('Reading transcripts…')
+
+    // The next tenth asks again. Until that answer lands the last one stays
+    // on screen: the figures never blank back to a dash between two totals.
+    const waiting: ((value: unknown) => void)[] = []
+    const later = { ...partial, totalCost: 480, daily: [{ ...partial.daily[0]!, cost: 480 }] }
+    const before = vi.mocked(store.ledger).mock.calls.length
+    vi.mocked(store.ledger).mockImplementation(() => new Promise(resolve => { waiting.push(resolve) }) as never)
+    await act(async () => { snapshot = { ...snapshot, scan: { ...snapshot.scan!, filesDone: 1500 } }; listeners.forEach(listener => listener()) })
+    await act(async () => { await Promise.resolve() })
+    expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
+    expect(host.textContent).toContain('$210')
+    expect(host.textContent).not.toContain('Reading transcripts…')
+    expect(host.textContent).toContain('Still counting · 1,500 of 7,115 files')
+    await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
+    expect(host.textContent).toContain('$480')
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {

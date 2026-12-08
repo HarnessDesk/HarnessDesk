@@ -37,10 +37,11 @@ export type DashboardView = 'overview' | 'plans' | 'spend' | 'activity' | 'proje
 /**
  * One read, redone whenever `read` changes. `query` names what is asked,
  * apart from when: a read redone for the same question (a first scan
- * counting further) keeps the last answer on screen until the new one
- * lands, rather than blanking every figure between two partial totals.
+ * counting further, a refresh) keeps the last answer on screen until the new
+ * one lands, rather than blanking every figure between two partial totals.
+ * A different question (another range, grouping or account) starts blank.
  */
-function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, query?: string) {
+function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, query: string) {
   const request = useMemo(() => {
     let pending: Promise<T | null> | null = null
     return () => pending ??= read().then(value => {
@@ -51,7 +52,7 @@ function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, qu
       throw error
     })
   }, [read])
-  const [result, setResult] = useState<{ request: typeof request; query?: string; value: T | null; error: string | null } | null>(null)
+  const [result, setResult] = useState<{ request: typeof request; query: string; value: T | null; error: string | null } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let current = true
@@ -62,7 +63,7 @@ function useDashboardRead<T>(enabled: boolean, read: () => Promise<T | null>, qu
     })
     return () => { current = false }
   }, [enabled, request, query])
-  return result?.request === request || (query !== undefined && result?.query === query && result.value !== null) ? result : null
+  return result?.request === request || (result?.query === query && result.value !== null) ? result : null
 }
 
 /** Controlled retained Dashboard body. View and account scope belong to destination history. */
@@ -140,14 +141,14 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   }, [store, scope, ledgerCache])
   const history = view === 'overview' || view === 'spend'
   const periodRead = useDashboardRead(active && history,
-    useCallback(() => readLedger(range, pivot), [readLedger, range, pivot]))
+    useCallback(() => readLedger(range, pivot), [readLedger, range, pivot]), JSON.stringify(['period', range, pivot, scope]))
   const ledger = periodRead?.value ?? null
   const wideLedger = useDashboardRead(active && history,
-    useCallback(() => readLedger(Math.min(365, range * 2), 'runtime'), [readLedger, range]))?.value ?? null
+    useCallback(() => readLedger(Math.min(365, range * 2), 'runtime'), [readLedger, range]), JSON.stringify(['wide', range, scope]))?.value ?? null
   const yearRead = useDashboardRead(active && view === 'activity',
-    useCallback(() => readLedger(365, 'runtime'), [readLedger]))
+    useCallback(() => readLedger(365, 'runtime'), [readLedger]), JSON.stringify(['year', scope]))
   const projectLedger = useDashboardRead(active && view === 'projects',
-    useCallback(() => readLedger(range, 'project'), [readLedger, range]))?.value
+    useCallback(() => readLedger(range, 'project'), [readLedger, range]), JSON.stringify(['projects', range, scope]))?.value
 
   const projectRoot = snapshot.workspace?.repo?.root ?? snapshot.workspace?.path ?? null
   // A range belongs to its project. Reset before its new read, rather than
@@ -159,7 +160,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     if (!projectRoot) return null
     const to = Date.now()
     return store.readUsageInsight({ root: projectRoot, from: to - insightDays * 86_400_000, to, ...(scope ? { runtime: scope } : {}) })
-  }, [store, projectRoot, insightDays, scope, scanFinished, today, revision, active]))
+  }, [store, projectRoot, insightDays, scope, scanFinished, today, revision, active]), JSON.stringify(['insight', projectRoot, insightDays, scope]))
 
   const off = useMemo(() => new Set(snapshot.usageOff), [snapshot.usageOff])
   const tracked = useMemo(

@@ -345,12 +345,12 @@ export class LedgerStore {
     return { path: row.path, size: row.size, mtime: row.mtime, offset: row.offset, tail }
   }
 
-  #insertRow_: StatementSync | undefined
+  #preparedInsertRow: StatementSync | undefined
   #commitStatements: { readonly dropRows: StatementSync; readonly dropHours: StatementSync; readonly addHour: StatementSync; readonly saveCursor: StatementSync } | undefined
 
   /** Prepared once: a first scan commits thousands of files, and re-preparing four statements for each was work spent on nothing. */
   #insertRowStatement(): StatementSync {
-    return this.#insertRow_ ??= this.#db.prepare(`
+    return this.#preparedInsertRow ??= this.#db.prepare(`
       INSERT INTO usage (file, day, runtime, model, project, input, output, cacheRead, cacheWrite, reasoning, requests, turns, vendorCost, vendored)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(file, day, runtime, model, project, vendored) DO UPDATE SET
