@@ -68,26 +68,62 @@ const hasDependencies = (manifest: Record<string, unknown>): boolean =>
 export const detectSetupCommand = async (root: string): Promise<string | null> => {
   let realRoot: string
   try { realRoot = await realpath(root) } catch { return null }
-  const manifest = await readManifest(root)
-  if (manifest) {
-    const present = await Promise.all(NODE_LOCKS.map(([name]) => lockHere(root, realRoot, name)))
-    const locked = [...new Set(NODE_LOCKS.flatMap(([, manager], index) => present[index] ? [manager] : []))]
-    let manager: NodeManager | undefined
-    if (manifest['packageManager'] !== undefined) {
-      const declared = typeof manifest['packageManager'] === 'string' ? /^(npm|pnpm|yarn|bun)@\S+$/.exec(manifest['packageManager'])?.[1] as NodeManager | undefined : undefined
-      if (!declared || locked.some(one => one !== declared)) return null
-      manager = declared
-    } else if (locked.length > 1) return null
-    else manager = locked[0]
+  const node = await nodeProject(root, realRoot)
+  if (node) {
+    const { manifest, manager, locked } = node
+    if (manager === null) return null
     if (!manager) return hasDependencies(manifest) ? 'npm install' : null
     switch (manager) {
       case 'pnpm': return 'pnpm install'
       case 'yarn': return 'yarn install'
       case 'bun': return 'bun install'
       // npm ci needs the lockfile it installs from exactly.
-      case 'npm': return locked.length ? 'npm ci' : 'npm install'
+      case 'npm': return locked ? 'npm ci' : 'npm install'
     }
   }
   for (const [lock, command] of OTHER_SETUPS) if (await lockHere(root, realRoot, lock)) return command
   return null
+}
+
+/**
+ * The package.json in the root, and the one manager its declaration and
+ * lockfiles agree on: undefined when nothing names one, null when they
+ * disagree. Undefined itself when there is no readable manifest.
+ */
+const nodeProject = async (root: string, realRoot: string): Promise<{ readonly manifest: Record<string, unknown>; readonly manager: NodeManager | null | undefined; readonly locked: boolean } | undefined> => {
+  const manifest = await readManifest(root)
+  if (!manifest) return undefined
+  const present = await Promise.all(NODE_LOCKS.map(([name]) => lockHere(root, realRoot, name)))
+  const locked = [...new Set(NODE_LOCKS.flatMap(([, manager], index) => present[index] ? [manager] : []))]
+  if (manifest['packageManager'] !== undefined) {
+    const declared = typeof manifest['packageManager'] === 'string' ? /^(npm|pnpm|yarn|bun)@\S+$/.exec(manifest['packageManager'])?.[1] as NodeManager | undefined : undefined
+    return { manifest, manager: !declared || locked.some(one => one !== declared) ? null : declared, locked: locked.length > 0 }
+  }
+  return { manifest, manager: locked.length > 1 ? null : locked[0], locked: locked.length > 0 }
+}
+
+/** The scripts that start a project for a person to look at, in the order they are preferred. */
+const RUN_SCRIPTS = ['dev', 'start'] as const
+
+/**
+ * The command that most likely runs this project for looking at: its
+ * package.json's `dev` script, else `start`, through the manager its
+ * lockfile pins (npm when none does). Read, never run; offered as one
+ * button the person presses. Null when the manifests disagree about the
+ * manager or the project declares neither script.
+ */
+export const detectRunCommand = async (root: string): Promise<string | null> => {
+  let realRoot: string
+  try { realRoot = await realpath(root) } catch { return null }
+  const node = await nodeProject(root, realRoot)
+  if (!node || node.manager === null) return null
+  const scripts = record(node.manifest['scripts'])
+  const script = RUN_SCRIPTS.find(name => typeof scripts[name] === 'string' && (scripts[name] as string).trim())
+  if (!script) return null
+  switch (node.manager ?? 'npm') {
+    case 'pnpm': return `pnpm ${script}`
+    case 'yarn': return `yarn ${script}`
+    case 'bun': return `bun run ${script}`
+    case 'npm': return script === 'start' ? 'npm start' : `npm run ${script}`
+  }
 }

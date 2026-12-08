@@ -22,14 +22,14 @@ test('saved run commands are shared by project worktrees and survive a host relo
   const worktree = join(root, 'feature'); await mkdir(worktree)
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => { await confine(path, [root]); return root }, openRoots: () => [root], repoOf: async () => ({ root, worktree: true }), realPath: async (path: string) => path } } as unknown as HostContext
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null, suggestedRun: null })
   await methods['workspace/commands/set']!(ctx, { root: worktree, run: 'pnpm dev -- --host 127.0.0.1' })
   const reloaded = new StateStore(join(root, 'state.json')); await reloaded.load()
   assert.deepEqual(await methods['workspace/commands/read']!({ ...ctx, state: reloaded }, { root }), { run: 'pnpm dev -- --host 127.0.0.1', setup: null, suggestedSetup: null })
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'bad\0command' }))
   await assert.rejects(methods['workspace/commands/set']!(ctx, { root, run: 'x'.repeat(16_385) }))
   await methods['workspace/commands/set']!(ctx, { root, run: null })
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: worktree }), { run: null, setup: null, suggestedSetup: null, suggestedRun: null })
 })
 test('a project with no saved setup is offered the command its lockfile implies, and a saved one is not second-guessed', async t => {
   const { detectSetupCommand } = await import('../src/project-commands.js')
@@ -72,9 +72,40 @@ test('a project with no saved setup is offered the command its lockfile implies,
   await writeFile(join(project, 'package.json'), '{}'); await writeFile(join(project, 'package-lock.json'), '{}')
   const state = new StateStore(join(root, 'state.json')); await state.load()
   const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => path, openRoots: () => [project], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'npm ci' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'npm ci', suggestedRun: null })
   await methods['workspace/commands/set']!(ctx, { root: project, run: null, setup: 'make deps' })
-  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: 'make deps' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: 'make deps', suggestedRun: null })
+})
+
+test('a project with no saved run command is offered its dev or start script, never run', async t => {
+  const { detectRunCommand } = await import('../src/project-commands.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-run-detect-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const at = async (files: Record<string, string>) => {
+    const dir = await mkdtemp(join(root, 'p-'))
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text)
+    return detectRunCommand(dir)
+  }
+  const dev = '{"scripts":{"dev":"vite","start":"node server.js"}}'
+  assert.equal(await at({ 'package.json': dev }), 'npm run dev')
+  assert.equal(await at({ 'package.json': '{"scripts":{"start":"node server.js"}}' }), 'npm start')
+  assert.equal(await at({ 'package.json': dev, 'pnpm-lock.yaml': '' }), 'pnpm dev')
+  assert.equal(await at({ 'package.json': dev, 'yarn.lock': '' }), 'yarn dev')
+  assert.equal(await at({ 'package.json': dev, 'bun.lock': '' }), 'bun run dev')
+  assert.equal(await at({ 'package.json': '{"packageManager":"pnpm@9.0.0","scripts":{"start":"x"}}' }), 'pnpm start')
+  // Nothing to run, or manifests that disagree about the manager, earn no guess.
+  assert.equal(await at({ 'package.json': '{"scripts":{"build":"tsc","dev":"  "}}' }), null)
+  assert.equal(await at({ 'package.json': dev, 'yarn.lock': '', 'package-lock.json': '{}' }), null)
+  assert.equal(await at({ 'README.md': '' }), null)
+
+  const project = await mkdtemp(join(root, 'project-'))
+  await writeFile(join(project, 'package.json'), dev); await writeFile(join(project, 'pnpm-lock.yaml'), '')
+  const state = new StateStore(join(root, 'state.json')); await state.load()
+  const ctx = { state, workspaces: { confineProjectRoot: async (path: string) => path, openRoots: () => [project], repoOf: async () => null, realPath: async (path: string) => path } } as unknown as HostContext
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: null, setup: null, suggestedSetup: 'pnpm install', suggestedRun: 'pnpm dev' })
+  // A saved run command is the person's; the guess goes away.
+  await methods['workspace/commands/set']!(ctx, { root: project, run: 'pnpm dev --port 4000' })
+  assert.deepEqual(await methods['workspace/commands/read']!(ctx, { root: project }), { run: 'pnpm dev --port 4000', setup: null, suggestedSetup: 'pnpm install' })
 })
 
 test('saving a command refuses unopened roots and invalid command text without spawning anything', async () => {

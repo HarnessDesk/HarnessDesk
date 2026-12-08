@@ -198,6 +198,35 @@ describe('BrowserPane blank page', () => {
     expect(harness.calls.reopenClosedBrowserTab).toHaveBeenCalledWith('p1')
   })
 
+  test('offers the project’s run command as one button, and runs it only when pressed', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
+      ? { run: null, setup: null, suggestedRun: 'pnpm dev' } : undefined)
+    const runProjectInBrowser = vi.fn(async () => undefined)
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' } }
+    const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser } as unknown as AppStore
+    const view = browserView(BLANK)
+    mount(view, { ...harness, store })
+    await act(async () => { await Promise.resolve() })
+    expect(request).toHaveBeenCalledWith('workspace/commands/read', { root: '/work/lantern' })
+    const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Run pnpm dev')
+    expect(button).toBeDefined()
+    // Reading what the project would run starts nothing.
+    expect(runProjectInBrowser).not.toHaveBeenCalled()
+    click(button)
+    expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active })
+  })
+
+  test('offers no run button when the project names nothing to run', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async () => ({ run: null, setup: null, suggestedRun: null }))
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/notes', name: 'notes' } }
+    mount(browserView(BLANK), { ...harness, store: { ...harness.store, getSnapshot: () => snapshot, transport: { request } } as unknown as AppStore })
+    await act(async () => { await Promise.resolve() })
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.startsWith('Run'))).toBe(false)
+    expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)
+  })
+
   test('offers an address when nothing was closed', () => {
     mount(browserView(BLANK))
     expect([...container.querySelectorAll('button')].some((one) => one.textContent?.trim() === 'Enter an address')).toBe(true)

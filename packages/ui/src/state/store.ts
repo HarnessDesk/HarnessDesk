@@ -5,6 +5,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
+import { firstLocalUrl } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
@@ -6500,11 +6501,24 @@ export class AppStore {
    * one, else in the workspace. Work subjects show the selected terminal in
    * their pane. The process is the runtime's; closing its pane only hides it.
    */
-  openTerminal(options: TerminalOpenOptions = {}): Promise<void> {
+  openTerminal(options: TerminalOpenOptions = {}): Promise<string | undefined> {
     return this.#openTerminal(options)
   }
 
-  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<void> {
+  /**
+   * The empty browser's one button: runs the project's command in a docked
+   * terminal and, when the server prints its first loopback address, loads
+   * it into the tab the button was in. Only ever from that press; nothing
+   * runs on its own. A server that never prints an address keeps running in
+   * the dock, and the tab stays where it was.
+   */
+  async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
+    const terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, ...(options.session ? { session: options.session } : {}) })
+    if (!terminalId) return
+    this.#watchLocalUrl(terminalId, (url) => this.navigateBrowserTab(options.paneId, options.tabId, url))
+  }
+
+  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -6577,11 +6591,13 @@ export class AppStore {
             ? currentIntent ?? { tool: 'terminal', mode: 'terminal', open: false } : chooseSubjectTool(this.#snapshot.workbench, subject, 'terminal')), selectedTerminal: mount.id } } }
       }
       this.#setWorkbench(opened)
+      return terminalId
     } catch (error) {
       this.resultNotice('error', describe(error))
     } finally {
       this.#terminalOpeningOrigins.delete(origin)
     }
+    return undefined
   }
 
   /** Replaces a tab's exited process with a fresh one of the same shape. */
@@ -6666,16 +6682,23 @@ export class AppStore {
   watchDevServerPort(): void {
     const view = activeTerminal(this.#snapshot.workbench)
     if (!view) return
-    let buffer = ''
-    const off = this.onTerminal(view.terminalId, (notification) => {
-      if (notification.method !== 'terminal/output') return
-      buffer += atob(notification.params.data)
-      const match = /(?:localhost|127\.0\.0\.1):(\d{2,5})/.exec(buffer)
-      if (!match) return
-      cleanup()
-      const url = `http://localhost:${match[1]}`
+    this.#watchLocalUrl(view.terminalId, (url) => {
       this.resultNotice('info', `Dev server is up — opening ${url}`)
       openExternal(url)
+    })
+  }
+
+  /** One shot, with a deadline: the first loopback address a terminal prints, colour codes and all. */
+  #watchLocalUrl(terminalId: string, found: (url: string) => void): void {
+    let buffer = ''
+    const off = this.onTerminal(terminalId, (notification) => {
+      if (notification.method !== 'terminal/output') return
+      // Bounded: a chatty server that never names an address is not kept whole.
+      buffer = (buffer + atob(notification.params.data)).slice(-16_384)
+      const url = firstLocalUrl(buffer)
+      if (!url) return
+      cleanup()
+      found(url)
     })
     const timer = setTimeout(() => cleanup(), 60_000)
     const cleanup = (): void => {

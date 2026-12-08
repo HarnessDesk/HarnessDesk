@@ -1,6 +1,27 @@
 import type { BackgroundTask } from '@harnessdesk/protocol'
 import { sanitizeText } from './sanitize'
 
+const isLoopback = (url: URL): boolean =>
+  !url.username && !url.password && (url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname))
+
+/**
+ * The first loopback address a dev server printed, from raw terminal output:
+ * colour codes stripped first (Vite bolds the port), a bare
+ * `localhost:5173` read as http. Null until one has been printed whole —
+ * up to the whitespace after it, so a port split across two chunks is
+ * never read short.
+ */
+export const firstLocalUrl = (output: string): string | null => {
+  for (const match of sanitizeText(output).matchAll(/(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
+    try {
+      const text = match[0].replace(/[.,;)]+$/, '')
+      const url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`)
+      if (isLoopback(url)) return url.href
+    } catch { /* A partial printed URL is not an address yet. */ }
+  }
+  return null
+}
+
 /** A projection of the agent's registry only; never an OS process or port scan. */
 export const conversationServers = (tasks: readonly BackgroundTask[]): readonly { task: BackgroundTask; urls: readonly string[] }[] => tasks.flatMap(task => {
   if (task.state !== 'running' || task.kind !== 'command' || !task.command) return []
@@ -8,7 +29,7 @@ export const conversationServers = (tasks: readonly BackgroundTask[]): readonly 
   for (const match of sanitizeText(task.output ?? '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
     try {
       const url = new URL(match[0].replace(/[.,;)]+$/, ''))
-      if (!url.username && !url.password && (url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname))) urls.add(url.href)
+      if (isLoopback(url)) urls.add(url.href)
     } catch { /* A partial printed URL is not an address yet. */ }
   }
   // A known serve command can be shown before its first ready message. The

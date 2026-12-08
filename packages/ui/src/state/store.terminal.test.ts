@@ -458,3 +458,22 @@ it('uses the bound conversation and its runtime for shell restart, and keeps an 
   expect(opened[1]).toMatchObject({ cwd: workspace.realPath, expectedFolder: { path: workspace.realPath, identity: 'later' } })
   expect(opened[1]).not.toHaveProperty('sessionId')
 })
+
+it('runs the project from a blank browser and loads the first local address it prints into that tab', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const navigate = vi.spyOn(store, 'navigateBrowserTab').mockImplementation(() => {})
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: 'browser-1', tabId: 'tab-1' })
+  expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: PROJECT, command: 'pnpm dev' }))
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  const output = (text: string) => handlers.onNotification({ method: 'terminal/output', params: { terminalId: 'fixture-pty', data: btoa(text) } } as never)
+  // Vite bolds the port, and a chunk can end mid-address: neither is read short.
+  output('  VITE ready\n  Local:   \x1b[36mhttp://localhost:\x1b[1m51')
+  expect(navigate).not.toHaveBeenCalled()
+  output('73\x1b[22m/\x1b[39m\n')
+  expect(navigate).toHaveBeenCalledWith('browser-1', 'tab-1', 'http://localhost:5173/')
+  // One shot: a second address later is the server's business, not the tab's.
+  output('  Network: http://127.0.0.1:5174/\n')
+  expect(navigate).toHaveBeenCalledTimes(1)
+})
