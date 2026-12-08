@@ -3180,9 +3180,11 @@ export class Host {
             try {
               const requested = () => (key === 'createSession' ? args[0] : key === 'resumeSession' || key === 'forkSession' ? args[1] : undefined) as Partial<SessionOptions> | undefined
               // Folders the caller asked for are told apart from the project's own before the session exists, so that nothing
-              // waits between its creation and its being recorded as restricted.
+              // waits between its creation and its being recorded as restricted. The project's own are those that were
+              // derived for this creation, where they were: the disk is not read a second time to find them again.
               const asking = requested()
-              const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd)).length : 0
+              const derived = asking ? this.#derivedRoots.get(asking) : undefined
+              const askedRoots = asking?.workspaceRoots?.length ? (await this.#askedRoots(asking.workspaceRoots, asking.cwd, derived)).length : 0
               const result = await Reflect.apply(member, target, args)
               const creation = requested()
               if (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
@@ -7686,6 +7688,7 @@ export class Host {
           if (record) await this.#releaseSessionBody(record, true)
         },
         attach: (runtime, id, live) => this.#attach(runtime, id, live),
+        noteProjectRoots: (request, project) => { this.#derivedRoots.set(request, project) },
         withRepos: (page) => this.#withRepos(page),
         routeToHolders: (runtime, page) => this.#routeToHolders(runtime, page),
         applyArchive: (runtime, page, filter) => {
@@ -7864,14 +7867,22 @@ export class Host {
   }
 
   /**
+   * What the host derived from its project's links for each conversation it is creating, by the options it hands the
+   * agent to create it: the folders it gave beyond the working one, as they were read when it gave them. Written by the
+   * creation that derived them and nothing else (`noteProjectRoots`), so nothing a caller sends can name one.
+   */
+  readonly #derivedRoots = new WeakMap<object, readonly ProjectRoot[]>()
+
+  /**
    * The extra folders of a conversation that its caller asked for, as against those the host derived from its
    * project's links (`projectRoots`). Only the first can make a conversation unlike an ordinary one: the second are
    * recomputed for any agent the conversation is carried to. Nothing is known to be the host's unless it is shown now:
-   * a folder the host cannot place is the caller's, and a repository unlinked since is no longer the project's.
+   * a folder the host cannot place is the caller's, and a repository unlinked since is no longer the project's. Where
+   * the host has just derived them (`derived`), that is what is shown, and the disk is not read again.
    */
-  async #askedRoots(roots: readonly string[] | undefined, cwd: string | undefined): Promise<string[]> {
+  async #askedRoots(roots: readonly string[] | undefined, cwd: string | undefined, derived?: readonly ProjectRoot[]): Promise<string[]> {
     if (!cwd) return [...(roots ?? [])]
-    return requestedRoots(roots, cwd, await this.#projectRoots(roots, cwd))
+    return requestedRoots(roots, cwd, derived ?? await this.#projectRoots(roots, cwd))
   }
 
   /**
@@ -10626,8 +10637,10 @@ export class Host {
       method: 'event',
       params: {
         runtime: runtime.info.id,
-        // As the registry now holds them, which is the handle's plus the Agent it was seated as.
-        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? live.settings() },
+        // As the registry now holds them, which is the handle's plus the Agent it was seated as, and the host's judgement
+        // of its extra folders. The handle's own, where the registry holds none, is laid under the same two: what an
+        // agent reports of either is not the host's to repeat.
+        event: { type: 'session/settings', sessionId: id, settings: record.session.settings ?? judgedSettings(seatedSettings(live.settings(), record.seatedAs), record.rootsJudged) },
       },
     })
     this.#push({

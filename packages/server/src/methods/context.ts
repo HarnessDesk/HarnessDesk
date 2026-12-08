@@ -74,6 +74,7 @@ import type { LibraryUpdates } from '../library-updates.js'
 import type { LibraryUsageReader } from '../library-usage.js'
 import type { Logger } from '../log.js'
 import type { SessionNames } from '../names.js'
+import type { ProjectRoot } from '../project-repositories.js'
 import type { SeatedAs, SessionRecord, SessionRegistry } from '../registry.js'
 import type { StateStore } from '../state.js'
 import type { AuthoringPlane } from '../authoring/plane.js'
@@ -467,6 +468,13 @@ export interface HostContext {
     read(runtime: AgentRuntime, id: SessionId): Promise<Session>
     /** Joins a live handle to the registry and announces it. */
     attach(runtime: AgentRuntime, id: SessionId, live: AgentSession): Session
+    /**
+     * Notes which of the extra folders in `request`, the options about to be handed an agent to create a conversation,
+     * the host derived from its project's links (`project`), as against those a caller asked for. The creation is then
+     * judged by what was read when they were derived, and the disk is not read a second time to tell the two apart:
+     * a moment's silence from it would count the project's own folders against the conversation for good.
+     */
+    noteProjectRoots(request: object, project: readonly ProjectRoot[]): void
     withRepos(page: Page<SessionSummary>): Promise<Page<SessionSummary>>
     routeToHolders(runtime: AgentRuntime, page: Page<SessionSummary>): Page<SessionSummary>
     applyArchive(runtime: AgentRuntime, page: Page<SessionSummary>, filter: ArchiveFilter): Promise<Page<SessionSummary>>

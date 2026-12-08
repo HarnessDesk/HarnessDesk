@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { itemId, runtimeId, turnId, type RuntimeId, type Session, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
+import { itemId, runtimeId, turnId, type AgentSession, type RuntimeId, type Session, type SessionSettings, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { saveProjectRepositories } from '../src/project-repositories.js'
 import { StateStore } from '../src/state.js'
@@ -143,6 +144,32 @@ test('a repository linked through a link to its parent folder is given to a conv
   const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'through-a-link' })
   assert.equal(line.segments.length, 2)
   assert.equal(refuses.lastCreateOptions?.workspaceRoots, undefined)
+})
+
+test('a conversation is not held from other agents because the disk was silent the second time the host looked at its project', async t => {
+  const { host, anchor, outside, takes, refuses } = await desk(t)
+  // The host reads the project's links to hand the agent its folders, and is then handed the agent's `createSession`
+  // to call: from that moment the disk fails for a moment, as a volume can while it is busy, and anything it is asked
+  // is told the linked repository is not one.
+  let failing = false
+  const create = takes.createSession.bind(takes)
+  Object.defineProperty(takes, 'createSession', { configurable: true, get: () => { failing = true; return create } })
+  t.after(() => { Reflect.deleteProperty(takes, 'createSession') })
+  const lstat = fsPromises.lstat
+  const linked = join(outside, '.git')
+  const hook = t.mock.method(fsPromises, 'lstat', async (...args: Parameters<typeof lstat>) => {
+    if (failing && String(args[0]) === linked) throw Object.assign(new Error('input/output error'), { code: 'EIO' })
+    return lstat(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports() })
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  failing = false
+  assert.deepEqual(takes.lastCreateOptions?.workspaceRoots, [anchor, outside])
+  // Which of its folders the project gave it was read when they were given. What a second reading of the disk says
+  // does not change it: the folder is the project's, so another agent may take the conversation over.
+  const line = await host.call('session/switchAgent', { runtime: takes.info.id, sessionId: original.id, targetRuntime: refuses.info.id, attemptId: 'silent-disk' })
+  assert.equal(line.segments.length, 2)
 })
 
 test('a conversation given folders by its caller still cannot be switched, whether or not the agent reports them', async t => {
@@ -374,6 +401,36 @@ test('a project admitted by starting a Team in it is judged again, as one opened
   await host.call('goal/start', { root: team.dir, sentence: 'Inspect the repository' })
   await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge again once the project was admitted')
   assert.deepEqual(heard.latest(original.id)?.projectRoots, [stranger.dir])
+})
+
+test('a conversation reopened is told what is the host\'s to say of it as the host holds it, whatever its agent reports', async t => {
+  const { host, work, anchor, outside, takes } = await desk(t)
+  const heard = heardSettings(host, takes.info.id)
+  takes.echoesAtCreate = true
+  const original = await host.call('session/create', { runtime: takes.info.id, options: { cwd: anchor } })
+  await until(() => heard.latest(original.id)?.projectRoots?.length === 1, 5_000, 'the host to judge the conversation')
+  // The agent's own handle goes on saying a folder nobody linked is the project's, and that it was seated as an Agent.
+  const notes = join(work, 'notes')
+  await takes.sessions.get(original.id)!.updateSettings({ projectRoots: [notes], agent: 'forged' })
+  // What the host tells windows when it reopens a conversation is the registry's record of its settings, or, where the
+  // registry holds none, the handle's own: here a record that holds none.
+  const upsert = host.registry.upsert.bind(host.registry)
+  const hook = t.mock.method(host.registry, 'upsert', (session: Session, live: AgentSession | null) => {
+    const record = upsert(session, live)
+    const { settings: _held, ...without } = record.session
+    record.session = without
+    return record
+  })
+  t.after(() => hook.mock.restore())
+  host.registry.detachAll(takes.info.id, original.id)
+  const before = heard.all.length
+  await host.call('session/resume', { runtime: takes.info.id, sessionId: original.id })
+  hook.mock.restore()
+  const told = heard.all.slice(before).filter(({ id }) => id === String(original.id))
+  assert.ok(told.length > 0, 'the host tells windows the settings of what it reopened')
+  assert.ok(told.every(({ settings }) => !settings.projectRoots?.includes(notes)))
+  assert.deepEqual(told.at(-1)?.settings.projectRoots, [outside])
+  assert.ok(told.every(({ settings }) => settings.agent === undefined))
 })
 
 test('a folder an agent reports as the project\'s is not told as the project\'s unless the project links it', async t => {
