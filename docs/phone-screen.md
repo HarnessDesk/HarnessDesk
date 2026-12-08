@@ -59,8 +59,12 @@ is changed, from `screen/state`: the desk's switch is off (Settings › Mobile o
 the computer), this phone is not allowed (its own **Use apps** switch further
 down the same page), macOS is older than 14, a grant is missing (named, in
 System Settings › Privacy & Security on the computer), or the screen is locked.
+When both switches are off, it names both, in the order they are turned on.
 Only a state the phone could not read at all says the computer is unreachable,
-and the phone reads it again whenever its link to the desk comes back.
+and the phone reads it again whenever its link to the desk comes back. While
+**Use apps** is open on a reason, the phone reads `screen/state` again every
+three seconds, so a switch turned on at the desk shows without closing the
+page: the desk sends a phone without the `screen` tier no event about it.
 
 ## Why it is part of the desk, not a plugin
 
@@ -195,6 +199,10 @@ keeps painting while covered. The wire contract below does not change.
   request waited out the 15-second timeout; it now reads what the pipe holds.) A running session shows
   under the switch — the phone, the app and the window title — with **Stop**,
   which ends it as `stoppedAtDesk`.
+- **What an allowed phone sees.** The open windows of every app not on the
+  never-allowed list, each by app and title, so the person can tell three
+  browser windows apart — the same windows the phone could open and see in
+  full. The switch's own description says so, where it is turned on.
 - **Its own phone tier, `screen`.** Never in a phone's default tiers. Granted per
   phone at the desk, in the **Use apps** list under the switch (one switch per
   paired phone, shown while the switch is on), removable at any time; removing

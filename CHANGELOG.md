@@ -7,6 +7,11 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A phone can start a session in a project again after a session has run in a worktree of it.** The desk records a session's worktree as an opened folder that takes its project's name, so the project's name had two folders and the phone was offered no folder at all; New session on the phone showed "No folder" and could not be changed. A worktree of a project that is open is now left out of the phone's list, and the project is offered and picked.
+- **Settings › Mobile is easier to find.** It sits in Preferences after Notifications, settings search finds it by "iPhone", "connect a phone" and "use apps", and ⌘K offers **Connect a phone**.
+- **Pairing reads plainly.** The pairing link's copy is a labelled **Copy link** button, and **Allow this phone?** says what the phone may do without the tier names in brackets.
+- **The apps switch says what an allowed phone sees.** Settings › Mobile › **Use this computer's apps from a phone** now says the phone sees your open windows by title.
+
 - **Request independent review works after the agent has committed.** It refused with "no recorded starting commit" whenever the agent committed during its turn, which Claude Code and OpenCode do on their own. The desk now records the commit a conversation starts on when its first message is sent, and reviews from there; an older conversation with none reviews from where its worktree branched.
 - **Add a note on a line of the diff and send them all to the agent.** Pick a line (Shift for a range) in Changes, choose **Add note…**, and write what should change. The notes collect above the diff, and **Send notes to agent** sends them as one message with each file, lines, quoted code and note.
 - **A Flow that reviews changes says so instead of refusing a project start.** In Flows, its **Start Team** is off with a line saying it starts from a branch, a pull request, or a conversation's review.

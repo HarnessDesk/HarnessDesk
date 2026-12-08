@@ -1552,6 +1552,10 @@ this layer has no store — so it is handed back rather than dropped. A row
 that stays shown while the tick is up hears about it through
 `onCopiedChange`.
 
+Where the copy is the row's main action rather than a convenience beside
+some text, `caption` gives it words ("Copy link"), drawn as an outline
+button that reads "Copied" for the same moment.
+
 ### `CustomizeTabs`
 
 `packages/ui/src/design/patterns/CustomizeTabs.tsx`

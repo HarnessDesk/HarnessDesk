@@ -77,7 +77,7 @@ import { useProjectList } from './SessionTree'
  */
 const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: React.ReactNode; keywords: string }> = {
   lead: { label: 'Lead', icon: <LeadIcon size={14} />, keywords: 'lead dex lex provider key allowances' },
-  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone pair qr code mobile devices remove' },
+  phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone iphone pair qr code mobile devices remove use apps' },
   runtimes: { label: 'Runtimes', icon: <ServerIcon size={14} />, keywords: 'runtimes installed agents accounts sign in' },
   profile: { label: 'Account', icon: <UserIcon size={14} />, keywords: 'profile account nickname display name account name picture photo identity' },
   general: { label: 'General', icon: <SlidersIcon size={14} />, keywords: 'general desk name rename this desk backup restore diagnostics data' },
@@ -491,6 +491,18 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         run: () => {
           close()
           host.openSettings('archive')
+        },
+      },
+      {
+        // Under the words someone holding a phone types; Settings › Mobile is where it is filed.
+        id: 'connect-phone',
+        group: 'Actions',
+        label: 'Connect a phone',
+        icon: <MobileIcon size={14} />,
+        keywords: 'connect add pair phone iphone mobile qr code link settings',
+        run: () => {
+          close()
+          host.openSettings('phone')
         },
       },
       ...SETTINGS_PAGES.map(

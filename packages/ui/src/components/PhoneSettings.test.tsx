@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PhoneLinkState, PhonePairing, ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { PhoneSettings, PhoneSettingsSection } from './PhoneSettings'
+import { PHONE_ALLOW_WORDS, PhoneSettings, PhoneSettingsSection, SWITCH_DESC } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -61,6 +61,16 @@ it('says how each phone is connected, and whether the code works away from this 
   expect(box.textContent).toContain('Connected on this network')
   expect(box.textContent).toContain('on this network or away from it')
 })
+it('Allow this phone? says what the phone may do in plain words, with no tier codes in the sentence', () => {
+  expect(PHONE_ALLOW_WORDS).toContain('see your sessions')
+  expect(PHONE_ALLOW_WORDS).toContain('answer permission requests')
+  expect(PHONE_ALLOW_WORDS).not.toMatch(/\((Read|Run|Answer)\)/)
+})
+
+it('the apps switch says, before it is turned on, that an allowed phone sees open windows by title', () => {
+  expect(SWITCH_DESC).toContain('open windows by title')
+})
+
 /* Add a phone: the code on the page while it can pair, and only then. */
 
 const COPY = '[aria-label="Copy the pairing link"]'
@@ -77,6 +87,8 @@ it('copies exactly the pairing link, for pasting on the phone, without printing 
   const pairing = code(Date.now() + 60_000)
   const { box, onCopyFailed } = mount(linked, pairing)
   expect(box.textContent).toContain('Or paste the link on the phone')
+  // A labelled button, not a bare icon: the fallback is an action the person has to find.
+  expect(copyButton(box)!.textContent).toBe('Copy link')
   expect(box.textContent).not.toContain(pairing.url)
   expect(box.textContent).not.toContain('c=abc')
   await act(async () => { copyButton(box)!.click() })

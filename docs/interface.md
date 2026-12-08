@@ -734,7 +734,9 @@ the host's signed-out state after success. A failure stays in the confirmation;
 offline deletion says **Can't reach HarnessDesk. Try again when you're online.**
 and offers no local-only deletion.
 
-**Settings › Mobile** is always in Access. **Enable Mobile** turns phone
+**Settings › Mobile** is always in Preferences, after Notifications. Search
+finds it by phone words (iPhone, connect a phone, use apps), and ⌘K offers
+**Connect a phone**, which opens it. **Enable Mobile** turns phone
 connections on or off immediately and keeps the explicit choice across launches.
 Off disconnects phones while retaining their pairings, and leaves the account
 signed in. Account relay access still needs **Reachable from your phone**.
@@ -1642,14 +1644,14 @@ Account slots stay with their runtime; the count is runtimes, not accounts.
 
 | Group | Pages |
 | --- | --- |
-| **Preferences** | Account · General · Appearance · Notifications · Keyboard shortcuts |
+| **Preferences** | Account · General · Appearance · Notifications · Mobile · Keyboard shortcuts |
 | **Agents** | Runtimes · Models · Lead · Hooks · Extensions |
 | **Conversations** | Workspaces · History · Archive · Storage |
-| **Access** | Mobile · Permissions · Browser |
+| **Access** | Permissions · Browser |
 
 The order is the order a new window is read in: this app, how it looks, what
-it says; the agents and what each one brings; the work you have opened and put
-away; how other devices and agents reach it and what they may do. What is shared
+it says, the phone it is set up with once; the agents and what each one brings; the work you have opened and put
+away; how agents reach it and what they may do. What is shared
 across them — skills, MCP
 servers and plugins — is not a Settings page but the sidebar's **Customize**. Hooks and
 Extensions are the active runtime's own; their hover text names that runtime.

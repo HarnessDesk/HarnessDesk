@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   deskContextContent, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
-import { PhoneWork, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
+import { PhoneWork, phoneProjectRoots, phoneSessionValues, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import { assessApproval, isLowRiskCommand, phoneApprovalId } from '../src/phone-thread.js'
 
@@ -245,6 +245,28 @@ test('the phone lists admitted projects with no sessions, omits ambiguous names 
   for (const project of ['alpha', 'zeta']) await work.sessionStart({ text: 'Hello', project })
   assert.deepEqual(started, ['/Users/jane/alpha', '/Users/jane/zeta'])
   await assert.rejects(work.sessionStart({ text: 'Hello', project: 'shared' }), /more than one/i)
+})
+
+test('a session worktree is not offered beside its open project, so the project stays one name the phone can pick', async () => {
+  const project = '/Users/jane/lantern-drift', worktree = '/Users/jane/.harnessdesk/worktrees/lantern-drift-1/session-1'
+  const sub = '/Users/jane/lantern-drift/packages/app', lone = '/Users/jane/.harnessdesk/worktrees/other-1/session-2'
+  const identity = (checkoutRoot: string, of: string) => ({ project: of, checkoutRoot, gitCommonDir: `${of}/.git` })
+  const workspaces = [
+    { path: worktree, realPath: worktree, shellIdentity: identity(worktree, project) },
+    { path: project, realPath: project, shellIdentity: identity(project, project) },
+    // A folder inside the main checkout is the person's own choice, and stays.
+    { path: sub, realPath: sub, shellIdentity: identity(project, project) },
+    // A worktree whose project is not open is the only way to that work, and stays.
+    { path: lone, realPath: lone, shellIdentity: identity(lone, '/Users/jane/other') },
+    { path: '/Users/jane/plain' },
+  ]
+  const roots = phoneProjectRoots(workspaces)
+  assert.deepEqual(roots, [project, sub, lone, '/Users/jane/plain'])
+  // The desk names a worktree by its repository, which is how one name came to have two roots.
+  const { work } = rig({ projectRoots: () => roots, projectName: root => root === worktree || root === project ? 'lantern-drift' : null })
+  assert.ok((await work.snapshot()).projects.includes('lantern-drift'))
+  const both = rig({ projectRoots: () => [worktree, project], projectName: () => 'lantern-drift' })
+  assert.deepEqual((await both.work.snapshot()).projects, [], 'the shape the phone was sent before')
 })
 
 test('admitted project names are scrubbed before collision checks, sorted and capped at fifty', async () => {
