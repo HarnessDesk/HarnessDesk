@@ -5284,6 +5284,20 @@ export class AppStore {
     )
   }
 
+  /**
+   * A fresh conversation with `runtime`, in the open project, carrying
+   * nothing from the one in front — the plain "talk to another agent" that a
+   * hand-off is not. It is a draft, as ⌘N is: the agent's thread begins with
+   * the first message.
+   */
+  async newChatWith(runtime: RuntimeId): Promise<void> {
+    this.newProjectDraft()
+    if (this.#snapshot.activeRuntime === runtime) return
+    await this.selectRuntime(runtime)
+    // A cheap idle agent stays idle; no ready event will load its draft controls.
+    if (this.#snapshot.activeRuntime === runtime && this.#snapshot.health?.state === 'idle') await this.loadDraftOptions()
+  }
+
   /** The conversation menu's entry; same hand-off, summary carried. */
   async continueElsewhere(target: RuntimeId, key = this.#snapshot.activeSessionKey): Promise<void> {
     await this.handOff(target, 'summary', key)

@@ -150,3 +150,23 @@ it('gives every permission choice the description its agent wrote, on hover', ()
   const guardian = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(row => row.textContent?.trim() === 'Guardian sub-agent')!
   expect(guardian.closest('[title]')?.getAttribute('title')).toBe('A second agent reads each approval request and answers it in your place.')
 })
+it('names the permission the person moved off its recommendation, not the first one listed', async () => {
+  const sandbox = { id: 'permissions', label: 'Sandbox', category: '_permissions', type: 'select', currentValue: ':workspace', recommendedValue: ':workspace',
+    choices: [{ value: ':workspace', label: 'Workspace write' }, { value: ':read-only', label: 'Read only' }] } as ConfigOption
+  const approvals = { id: 'approvals', label: 'Approvals', category: '_permissions', type: 'select', currentValue: 'on-request', recommendedValue: 'on-request',
+    choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }] } as ConfigOption
+  const state = { ...emptySnapshot(), activeRuntime: runtimeId('test'),
+    runtimes: [{ id: runtimeId('test'), presentation: { name: 'Agent' }, capabilities: {} } as unknown as RuntimeInfo], draftOptions: [sandbox, approvals] }
+  const setOption = vi.fn(async (id: string, value: string | boolean) => {
+    state.draftOptions = state.draftOptions.map(option => option.id === id ? { ...option, currentValue: value } as ConfigOption : option); render()
+  })
+  const store = { getSnapshot: () => state, subscribe: () => () => {}, setOption } as unknown as AppStore
+  const render = () => act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
+  render()
+  const chip = () => container.querySelector('[data-composer-track="permissions"] button')!
+  expect(chip().textContent).toContain('Workspace write')
+  await choose('permissions', 'Ask for everything')
+  expect(setOption).toHaveBeenLastCalledWith('approvals', 'untrusted')
+  expect(chip().textContent).toContain('Ask for everything')
+  expect(chip().getAttribute('aria-label')).toBe('Permissions — Ask for everything')
+})
