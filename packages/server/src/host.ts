@@ -7915,10 +7915,11 @@ export class Host {
 
   /**
    * The options a conversation is opened again with, or branched with: the ones it came with and, where its project links
-   * repositories, the folders it works across, read as a creation reads them (`projectRootsWith`). Where none is linked
-   * now, an agent that keeps what it held is told what it holds less what the host gave it, which takes a repository
-   * unlinked since away and leaves a folder the person added. What each kind of conversation gets, and what the host
-   * cannot tell, is in docs/decisions.md ("A conversation in a project carries its linked repositories").
+   * repositories, the folders it works across, read as a creation reads them (`projectRootsWith`), with the folders the
+   * agent holds that the host did not give. Where none is linked now, an agent that keeps what it held is told what it
+   * holds less what the host gave it, which takes a repository unlinked since away and leaves a folder the person added;
+   * where the project could not be read to the end, nothing is taken. What each kind of conversation gets, and what the
+   * host cannot tell, is in docs/decisions.md ("A conversation in a project carries its linked repositories").
    */
   async #withProjectRoots(runtime: AgentRuntime, key: 'resumeSession' | 'forkSession', session: SessionId,
     options: Partial<SessionOptions> | undefined): Promise<Partial<SessionOptions> | undefined> {
@@ -7933,13 +7934,17 @@ export class Host {
       const cwd = options?.cwd ?? known?.session.cwd ?? this.#sessionIndex.get(id, session)?.cwd
       if (!cwd) return options
       const realPath = (path: string) => this.#realPath(path)
-      const read = await projectRootsWith(this.#state, realPath, cwd, undefined)
       // The folders the agent was last heard to hold beyond its own, which the host takes away only as far as it gave them.
-      // Nothing is known of them after the host restarted, nor of a restricted conversation's, and a project that could not
-      // be read to the end is not one with nothing in it.
-      const held = restricted || !read.settled ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
-      const kept = await withoutGifts(this.#state, realPath, held, known?.rootsGiven)
+      // Nothing is known of them after the host restarted, nor of a restricted conversation's.
+      const held = restricted ? [] : extraRoots(known?.session.settings?.workspaceRoots, cwd)
+      // Asked together, so that the disk is waited for once.
+      const [read, kept] = await Promise.all([
+        projectRootsWith(this.#state, realPath, cwd, undefined),
+        withoutGifts(this.#state, realPath, held, known?.rootsGiven),
+      ])
       if (read.roots) return { ...options, workspaceRoots: [...new Set([...read.roots, ...kept])] }
+      // A project that could not be read to the end is not one with nothing in it, and nothing is taken for it.
+      if (!read.settled) return options
       return kept.length < held.length ? { ...options, workspaceRoots: [cwd, ...kept] } : options
     } catch (error) {
       this.#logger.warn('the repositories linked to a conversation\'s project could not be read; it was opened without them', { runtime: id, session: String(session), error: String(error) })

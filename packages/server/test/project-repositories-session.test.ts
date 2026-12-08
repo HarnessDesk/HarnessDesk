@@ -1097,6 +1097,57 @@ test('a conversation whose project\'s repositories cannot be read in time is reo
   assert.ok(takes.sessions.get(original.id), 'the agent opened the conversation')
 })
 
+test('a conversation whose project\'s repositories are read in part is told those that answered, and keeps the folder the person added', async t => {
+  const { host, anchor, outside, second, notes, agent, original } = await holdingAddedFolder(t)
+  // The volume one of the two repositories is on has stopped answering, so the host holds it and does not ask again.
+  let release = () => {}
+  holdRoots([second], [new Promise<void>(resolve => { release = resolve })])
+  t.after(() => release())
+  restart(host, agent, original.id)
+  await host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+  // What was not read is not told, and nothing is taken from the conversation for it: the folder the host did not give stays.
+  assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor, outside, notes])
+  assert.deepEqual(agent.foldersOf(original.id), [anchor, outside, notes])
+  const fork = await host.call('session/fork', { runtime: agent.info.id, sessionId: original.id })
+  assert.deepEqual(agent.lastForkOptions?.workspaceRoots, [anchor, outside, notes])
+  assert.deepEqual(agent.foldersOf(fork.id), [anchor, outside, notes])
+})
+
+test('what a reopen finds of the folders a conversation holds is asked while its project is read, so that the disk is waited for once', async t => {
+  const { host, anchor, outside, second, notes, agent, original } = await holdingAddedFolder(t)
+  restart(host, agent, original.id)
+  // The disk is silent about one repository until it is told to answer, and is asked where each folder leads meanwhile.
+  const placed: string[] = []
+  const silent: string[] = []
+  let answer = () => {}
+  const answered = new Promise<void>(resolve => { answer = resolve })
+  const lstat = fsPromises.lstat
+  const realpath = fsPromises.realpath
+  const hooks = [
+    t.mock.method(fsPromises, 'lstat', async (...args: Parameters<typeof lstat>) => {
+      if (String(args[0]) === join(second, '.git')) { silent.push(String(args[0])); await answered }
+      return lstat(...args)
+    }),
+    t.mock.method(fsPromises, 'realpath', async (...args: Parameters<typeof realpath>) => {
+      placed.push(String(args[0]))
+      return realpath(...args)
+    }),
+  ]
+  syncBuiltinESMExports()
+  t.after(() => { for (const hook of hooks) hook.mock.restore(); syncBuiltinESMExports() })
+  const reopened = host.call('session/resume', { runtime: agent.info.id, sessionId: original.id })
+  reopened.catch(() => {})
+  try {
+    await until(() => silent.length > 0, 5_000, 'the host to read the repository the disk is silent about')
+    assert.ok(placed.includes(notes), 'the folder the person added was looked up while the project was still being read')
+  } finally {
+    // Whether or not it was, the disk answers now: a host that is waiting for it cannot stop until it has.
+    answer()
+  }
+  await reopened
+  assert.deepEqual(agent.lastResumeOptions?.workspaceRoots, [anchor, outside, second, notes])
+})
+
 test('a conversation whose project\'s links cannot be derived at all is reopened with no extra folders, and still opens', async t => {
   const { host, anchor, takes } = await desk(t)
   takes.echoesAtCreate = true
