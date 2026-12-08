@@ -301,6 +301,17 @@ test('a branch left behind by a removed worktree still counts as taken', async (
   assert.equal(wt.branch, 'harnessdesk/left-behind-2', 'the bare branch was stepped around, not tripped over')
 })
 
+test('a folder left in the worktree home also counts as taken', async (t) => {
+  // `worktree add` refuses a path that already exists, even with no branch
+  // or worktree entry behind it.
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const home = await worktreeHome(repo, stateDir)
+  await mkdir(join(home, 'leftover'), { recursive: true })
+  const wt = await worktrees.create(repo, { name: 'Leftover' })
+  assert.equal(wt.branch, 'harnessdesk/leftover-2', 'the leftover folder was stepped around, not tripped over')
+  assert.equal(basename(wt.path), 'leftover-2')
+})
+
 test('removing a worktree with uncommitted work is refused, naming what would be lost', async (t) => {
   const { repo, worktrees } = await fixture(t)
   const wt = await worktrees.create(repo, { name: 'risky' })

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -465,9 +465,13 @@ export const create = async (
     ...tied.map((entry) => entry.branch),
     ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
   ])
+  // A folder left in the worktree home (a removed worktree git no longer
+  // lists, or a half-finished one) also takes the name: `worktree add`
+  // refuses a path that is already there.
+  const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
   let slug = slugify(options.name)
   let attempt = 1
-  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`)) {
+  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
     attempt += 1
     slug = `${slugify(options.name)}-${attempt}`
   }
