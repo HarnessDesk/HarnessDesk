@@ -1547,7 +1547,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     : checking
     ? 'Starts in a new worktree if Git confirms a committed repository; checking Git'
     : automatic
-    ? 'Starts in a new worktree on its own branch, made when you send'
+    ? 'Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.'
     : armed
     ? `Starts in a new worktree on ${armedBranch}, made when you send`
     : chosenHere && !linked

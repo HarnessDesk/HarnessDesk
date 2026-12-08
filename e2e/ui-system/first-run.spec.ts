@@ -74,6 +74,21 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(text).toHaveValue('Find and fix a failing test')
   })
 
+  test(`the new-worktree default keeps its words when the toolbar is crowded in ${theme}`, async ({ page }) => {
+    await open(page, theme, '&repo')
+    await welcome(page).getByRole('button', { name: 'Choose folder…', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Choose a project folder' }).getByRole('button', { name: 'Open “storefront”', exact: true }).click()
+    // At this width the toolbar is short of room and the work-in track has to give some back.
+    await page.setViewportSize({ width: 1100, height: 900 })
+    const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
+    await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
+    const clipped = (locator: typeof place) => locator.evaluate(button => [...button.querySelectorAll<HTMLElement>('[data-slot="text"]')].some(word => word.scrollWidth > word.clientWidth) || button.scrollWidth > button.clientWidth)
+    expect(await clipped(place)).toBe(false)
+    // The folder's name is the one that yields, as the toolbar's fold steps count it.
+    const folder = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'storefront' })
+    expect((await folder.boundingBox())!.width).toBeLessThan(80)
+  })
+
   test(`a desk that has worked opens drafts on the plain pane in ${theme}`, async ({ page }) => {
     await open(page, theme, '&worked', 'What should we build?')
     await expect(welcome(page)).toHaveCount(0)

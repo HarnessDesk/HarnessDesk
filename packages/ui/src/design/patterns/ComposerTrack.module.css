@@ -58,6 +58,20 @@
   flex: 0 1 auto;
 }
 
+/* Inside the track, the yielding is the folder name's alone, as the toolbar's
+   fold steps count it. Left to flex, each control shrank by its share, so the
+   folder's button (which never shrinks) kept its name and the place beside
+   it lost its words: "New worktree" read "New worktr…" at the default width
+   (blind test round 9). A control with a word that yields shrinks; the
+   others keep their words. */
+.trackShrinkable :global([data-align]):not(:has([data-composer-yields])) {
+  flex-shrink: 0;
+}
+
+.trackShrinkable :global([data-align]):has([data-composer-yields]) > button {
+  flex-shrink: 1;
+}
+
 .trackContentSized :global([data-full-width][data-align] > button),
 .trackPermissions:not([data-folded]):not([data-tight]) :global([data-full-width][data-align] > button),
 .trackMode:not([data-folded]):not([data-tight]) :global([data-full-width][data-align] > button) {

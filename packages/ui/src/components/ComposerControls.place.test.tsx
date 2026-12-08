@@ -89,7 +89,7 @@ it('defaults a project draft to its own worktree and makes Local an explicit cho
   rig()
 
   expect(trigger()?.textContent).toContain('New worktree')
-  expect(trigger()?.title).toBe('Starts in a new worktree on its own branch, made when you send')
+  expect(trigger()?.title).toBe('Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.')
 
   open()
   const popup = document.querySelector('[data-popup-kind="wide-menu"]')!
@@ -577,5 +577,5 @@ it('leaves the new folder’s own default alone when no hand-off is carried', as
   // Nothing outranked the workspace, so nothing is pinned: the draft still
   // starts in a worktree of its own, as it does for any folder.
   expect(store.getSnapshot().draftPlace).toBeNull()
-  expect(trigger()?.title).toBe('Starts in a new worktree on its own branch, made when you send')
+  expect(trigger()?.title).toBe('Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.')
 })
